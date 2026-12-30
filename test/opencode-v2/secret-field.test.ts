@@ -150,7 +150,7 @@ harnessTest.each([
       screen.type(letter);
       await Bun.sleep(20);
     }
-    await screen.until("> •");
+    await screen.until("•▏");
     screen.type("\r");
     const answer = await secretAnswer(h, id);
     const sha = createHash("sha256").update(value).digest("hex");
@@ -250,7 +250,7 @@ harnessTest(
     await askSecret(h, closed.id, QUESTION);
     await closed.screen.until(FIELD);
     closed.screen.type(value);
-    await closed.screen.until("> •");
+    await closed.screen.until("•▏");
     await closed.screen.kill("SIGTERM");
     expect(await secretAnswer(h, closed.id)).toStartWith("The user declined");
 
@@ -299,7 +299,7 @@ harnessTest.each([60, 120, 400])(
     // Enter in the empty field does nothing either.
     screen.type("\r");
     await Bun.sleep(1_000);
-    expect(since(screen, from)).not.toContain("> •");
+    expect(since(screen, from)).not.toContain("•▏");
     expect(runs()).toBe(before);
     screen.type("\u001B");
     expect(await secretAnswer(h, id)).toStartWith("The user declined; ");
@@ -325,13 +325,16 @@ harnessTest(
       await screen.until("Not taken");
       screen.type("\r");
       await Bun.sleep(500);
+      // The next key takes the notice away; seen first, since one frame can hold both.
+      screen.mark();
       screen.type("\u007F");
+      await screen.until(`In ${WORK}`);
     }
     expect(runs()).toBe(before);
     // Longer than Linux lets one variable be: the program cannot start.
     screen.mark();
     screen.type(`\u001B[200~${left}${"x".repeat(150_000)}${right}\u001B[201~`);
-    await screen.until("> •");
+    await screen.until("•▏");
     await Bun.sleep(3_000);
     screen.type("\r");
     expect(await secretAnswer(h, id)).toStartWith("The command could not be started");
@@ -376,7 +379,7 @@ const RULED: [command: string, shell: string, secret: "same" | "refused"][] = [
   ["git -C /etc status", "ran", "same"],
   ["  rm   -rf victim  ", "denied", "same"],
   ["touch 'asked two.txt'", `asked ["touch 'asked two.txt'"]`, "same"],
-  ["LEVEL=1 rm -rf victim", "ran", "refused"],
+  ["LEVEL=1 rm -rf nothing", "ran", "refused"],
   ["id -un & rm -rf victim", "denied", "refused"],
   ["echo --otp=$(rm -rf victim)", "denied", "refused"],
   ["id -un\nrm -rf victim", "denied", "refused"],
@@ -401,9 +404,10 @@ harnessTest(
         if (key) await call("answer", { id: question, key, value: marker() });
       });
       for (const end = Date.now() + 60_000; Date.now() < end; await Bun.sleep(300)) {
-        if (answer.startsWith("error: ")) return "denied";
+        if (answer.startsWith("error: "))
+          return /permission|denied/iu.test(answer) ? "denied" : answer;
         if (answer.startsWith("Not run: ")) {
-          expect(answer).toContain("shell tool");
+          expect(answer).toContain("put it into a script");
           return "refused";
         }
         if (answer) return "ran";
@@ -416,9 +420,9 @@ harnessTest(
       return "no answer";
     };
     const seen = [];
-    for (const [command, shell] of RULED) {
+    for (const [command] of RULED) {
       const got = [await outcome("shell", command), await outcome("workit_secret", command)];
-      seen.push([command, got[0], got[1] === got[0] || got[1] === shell ? "same" : got[1]]);
+      seen.push([command, got[0], got[1] === got[0] ? "same" : got[1]]);
     }
     expect(seen).toEqual(RULED);
     expect(inside(h, `ls -d ${WORK}/victim ${WORK}/asked* 2>/dev/null`).trim()).toBe(
@@ -437,7 +441,7 @@ harnessTest(
     await askSecret(h, id, QUESTION);
     await screen.until(FIELD);
     screen.type(value);
-    await screen.until("> •");
+    await screen.until("•▏");
     await screen.kill("SIGKILL");
     inside(h, "pkill -9 opencode");
     await Bun.sleep(1_000);
