@@ -51,7 +51,10 @@ import {
   userHome,
 } from "./workit-paths.mjs";
 
-const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+// In the compiled program (workit-core core/compiled.ts) this file is the script it was started with.
+const compiled = globalThis.workitCompiledParts;
+const self = compiled ? realpathSync(process.argv[1]) : fileURLToPath(import.meta.url);
+const root = path.resolve(path.dirname(self), "..");
 const source = path.join(root, "src", "run.ts");
 const dist = path.join(root, "dist", "workit-hook.js");
 const mode = process.env.WORKIT_CLAUDE_RUNTIME;
@@ -162,7 +165,7 @@ if (tooOld && hookNode && !noHome)
       range: hookNode.range,
       floor: hookNode.floor,
       found: foundNode,
-      script: fileURLToPath(import.meta.url),
+      script: self,
       argv: process.argv.slice(2),
       env: process.env,
       isStart: (event) => {
@@ -1326,7 +1329,7 @@ if (nativeAnswer !== null) {
   process.stdout.write("{}\n");
 } else if (noHome) {
   failOpen(noHome);
-} else if (fromSource) {
+} else if (fromSource && !compiled) {
   const override = Number(process.env.WORKIT_HOOK_DEADLINE_MS);
   const bunTimeoutMs =
     Number.isFinite(override) && override > 0 ? (override < 500 ? 5_000 : override) : 20_000;
@@ -1343,10 +1346,11 @@ if (nativeAnswer !== null) {
         : `bun is required for the local pin (${run.error.message})`,
     );
   else process.exitCode = run.status ?? 0;
-} else if (existsSync(dist)) {
+} else if (compiled || existsSync(dist)) {
   let runClaudeHook;
   try {
-    ({ runClaudeHook } = await import(pathToFileURL(dist).href));
+    ({ runClaudeHook } = await (compiled?.["workit-hook.js"]() ??
+      import(pathToFileURL(dist).href)));
   } catch (error) {
     failOpen(`cannot load ${dist} (${error instanceof Error ? error.message : String(error)})`);
   }

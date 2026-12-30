@@ -754,7 +754,8 @@ function writeRunEvent(
   }
 }
 
-if (import.meta.main) {
+/** The process that is `workit`: runs its argv, records the run and exits. */
+export async function runCli(): Promise<never> {
   const startedCwd = process.cwd();
   trackWrites();
   ignoreBrokenPipes();
@@ -806,3 +807,5 @@ if (import.meta.main) {
   await flushStreams();
   process.exit(code);
 }
+
+if (import.meta.main) await runCli();

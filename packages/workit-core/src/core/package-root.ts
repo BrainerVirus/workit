@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { ownFile } from "./compiled";
 
 // Package-local asset root. Core modules resolve their static assets relative to
 // their own package root (templates/, commands/, skills/, hygiene/). In the
@@ -11,7 +11,7 @@ import { fileURLToPath } from "node:url";
 // is the package root for both the monorepo source (packages/<pkg>/src/core/…)
 // and a bundled adapter entry (packages/<pkg>/dist/….js).
 export const packageRoot = (): string => {
-  let dir = path.dirname(fileURLToPath(import.meta.url));
+  let dir = path.dirname(ownFile(import.meta.url));
   while (true) {
     const parent = path.dirname(dir);
     // ponytail: stop at the filesystem root even without an ancestor package.json,

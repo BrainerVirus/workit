@@ -3,12 +3,12 @@
 // before loading the Workit runtime chunk.
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { ownFile } from "@workit-dev/core/src/core/compiled";
 
 const foundNode = process.env.WORKIT_HOOK_NODE_VERSION || process.versions.node;
 const nodeFloor = (): { range: string; floor: number[] } | null => {
   try {
-    const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+    const root = path.resolve(path.dirname(ownFile(import.meta.url)), "..");
     const range = (
       JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")) as {
         engines?: { node?: string };
@@ -40,7 +40,7 @@ if (tooOld) {
     code = await belowFloor(
       antigravityHost(),
       { ...tooOld, found: foundNode },
-      fileURLToPath(import.meta.url),
+      ownFile(import.meta.url),
     );
   } catch (error) {
     process.stderr.write(

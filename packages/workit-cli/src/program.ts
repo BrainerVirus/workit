@@ -1,0 +1,68 @@
+// The entry of the compiled program (scripts/build-program.ts, docs/agents/compiled.md):
+// Workit's command and the hooks of Claude Code, Codex and Antigravity in one
+// executable that needs no Node. It takes the place of `node` in front of the
+// same entry script (`<program> <package>/dist/index.js <args>`), so what starts
+// Workit's code, and what Workit starts itself with, names the same script for both.
+import { readFileSync, realpathSync } from "node:fs";
+import { createRequire } from "node:module";
+import path from "node:path";
+import { runInThisContext } from "node:vm";
+import { setCompiledParts } from "@workit-dev/core/src/core/compiled";
+import pkg from "../package.json" with { type: "json" };
+
+setCompiledParts({
+  "catch-up.js": () => import("../../workit-claude-code/src/catch-up"),
+  "workit-hook.js": () => import("../../workit-claude-code/src/hook"),
+  "ytrack-guard.js": () =>
+    require("@workit-dev/core/src/hooks/ytrack-guard") as typeof import("@workit-dev/core/src/hooks/ytrack-guard"),
+});
+
+const cli = async (): Promise<unknown> => (await import("./main")).runCli();
+
+/** The entry scripts the program holds, by package and path. */
+const ENTRIES: Record<string, Record<string, () => Promise<unknown>>> = {
+  "@workit-dev/cli": { "dist/index.js": cli },
+  "@workit-dev/claude-code": {
+    "dist/workit.js": cli,
+    "bin/workit-hook.mjs": () => import("../../workit-claude-code/bin/workit-hook.mjs"),
+  },
+  "@workit-dev/codex": {
+    "dist/workit-hook.js": () => import("../../workit-codex/hooks/launcher"),
+  },
+  "@workit-dev/antigravity": {
+    "dist/workit-hook.js": () => import("../../workit-antigravity/hooks/launcher"),
+  },
+};
+
+/** The compiled copy of the entry script `file`; null for any other file, or one of another version. */
+const entryAt = (file: string): (() => Promise<unknown>) | null => {
+  try {
+    const real = realpathSync(file);
+    const root = path.resolve(path.dirname(real), "..");
+    const { name, version } = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
+    if (version !== pkg.version) return null;
+    return ENTRIES[name]?.[path.relative(root, real).split(path.sep).join("/")] ?? null;
+  } catch {
+    return null;
+  }
+};
+
+const [own, first, ...rest] = [process.argv[0] ?? process.execPath, ...process.argv.slice(2)];
+if (first === "-e") {
+  // One of Workit's own small scripts, as `node -e` runs it.
+  const [source = "", ...args] = rest;
+  process.argv = [own, ...args];
+  Object.assign(globalThis, { require: createRequire(process.execPath) });
+  runInThisContext(source);
+} else if (first === "--program-version") {
+  process.stdout.write(`workit-program ${pkg.version}\n`);
+} else {
+  const entry = first === undefined ? null : entryAt(first);
+  if (entry) {
+    process.argv = [own, path.resolve(first), ...rest];
+    await entry();
+  } else {
+    process.stderr.write(`workit-program: ${first} is no entry of Workit ${pkg.version}\n`);
+    process.exit(126);
+  }
+}

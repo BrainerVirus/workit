@@ -10,6 +10,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { grantsDir } from "../autonomy";
+import { compiledPart } from "../core/compiled";
 import { resolveConfigDir } from "../core/config";
 import { configDir as workitConfigDir } from "../core/workit-paths.mjs";
 import { resolveWorkspaceFrom } from "../core/workspaces";
@@ -71,6 +72,13 @@ export const isYouTrackConfigured = (
 
 let cachedGate: YtrackGateFn | null = null;
 
+/** In the compiled program the guard is a part of it, never a file beside it. */
+const compiledGate = (): boolean => {
+  const part = compiledPart("ytrack-guard.js") as { ytrackGate: YtrackGateFn } | undefined;
+  if (part) cachedGate = part.ytrackGate;
+  return part !== undefined;
+};
+
 /** Resolve the sibling ytrack-guard module (.js in dist/, .ts in source). */
 const resolveGuardPath = (): string | null => {
   const dir = path.dirname(fileURLToPath(import.meta.url));
@@ -112,6 +120,7 @@ export async function preloadYtrackGate(
       ? rawCmd
       : "";
   if (!command || !namesYtrack(command) || !isYouTrackConfigured(cwd, env)) return;
+  if (compiledGate()) return;
   const target = resolveGuardPath();
   if (!target) return;
   try {
@@ -135,7 +144,7 @@ export const runYtrackGate = (
   ask: boolean,
 ): HookDecision | null => {
   if (!namesYtrack(command) || !isYouTrackConfigured(cwd)) return null;
-  if (!cachedGate) {
+  if (!cachedGate && !compiledGate()) {
     const target = resolveGuardPath();
     if (!target) return null;
     try {

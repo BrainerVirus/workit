@@ -19,7 +19,7 @@
 // an empty stdin when the launcher runs from source (bun 1.3.14).
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { ownFile } from "@workit-dev/core/src/core/compiled";
 
 /** A Node below this package's own engines minimum cannot load the bundle. The
  * launcher then re-runs itself on a Node that can (core/node-resolve.mjs, loaded
@@ -34,7 +34,7 @@ import { fileURLToPath } from "node:url";
 const foundNode = process.env.WORKIT_HOOK_NODE_VERSION || process.versions.node;
 const nodeFloor = (): { range: string; floor: number[] } | null => {
   try {
-    const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+    const root = path.resolve(path.dirname(ownFile(import.meta.url)), "..");
     const range = (
       JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")) as {
         engines?: { node?: string };
@@ -66,11 +66,7 @@ if (tooOld) {
   let code = 0;
   try {
     const { belowFloor } = await import("./fail-loud");
-    code = await belowFloor(
-      codexHost(),
-      { ...tooOld, found: foundNode },
-      fileURLToPath(import.meta.url),
-    );
+    code = await belowFloor(codexHost(), { ...tooOld, found: foundNode }, ownFile(import.meta.url));
   } catch (error) {
     // No home directory either: one line, and the hook fails open.
     process.stderr.write(
