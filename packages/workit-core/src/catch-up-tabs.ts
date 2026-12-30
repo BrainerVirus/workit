@@ -309,8 +309,7 @@ const releaseLink = (
 };
 
 /**
- * What **Agree** says of a row, under the words of its first question: with their
- * ids Workit knows what to close when the message arrives (`agreedIn`).
+ * What **Agree** says of a row, under the words of its first question, with their ids.
  */
 const agreeSay = (
   [ask, ...others]: readonly OpenAsk[],
@@ -322,33 +321,6 @@ const agreeSay = (
     `${own.agreedTo(advice)} [${shortId(ask)}]`,
     ...others.map((each) => `${wordings.get(each)} [${shortId(each)}]`),
   ].join("\n");
-
-/**
- * The row that a sent card says yes to, by its title and its text: only when the
- * panel would put exactly this text on it for `asks`, the open ones of a session.
- * So nothing closes that changed meanwhile, nor by a text that the person changed.
- * Where the panel cut it, a change behind the cut would not show: then nothing.
- */
-export const agreedIn = (title: string, text: string, asks: readonly OpenAsk[]): OpenAsk[] => {
-  const own = [EN, ...Object.values(WORDS)].find((each) => title.startsWith(`${each.agreed} · `));
-  if (!own) return [];
-  for (const [, letters] of ROOMS) {
-    const wordings = wordingsOf(asks, letters);
-    for (const row of twinsOf(asks)) {
-      const [{ recommend }] = row;
-      const advice = recommend && plain(recommend, letters);
-      if (!advice || text !== `${wordings.get(row[0])}\n${agreeSay(row, advice, wordings, own)}`)
-        continue;
-      const isHidden =
-        advice !== plain(recommend, Number.POSITIVE_INFINITY) ||
-        row.some(
-          (ask) => ask.before && wordings.get(ask) !== plain(ask.text, Number.POSITIVE_INFINITY),
-        );
-      return isHidden ? [] : row;
-    }
-  }
-  return [];
-};
 
 const lastAskedAt = ({ saidAt, at }: OpenAsk): string => saidAt ?? at;
 

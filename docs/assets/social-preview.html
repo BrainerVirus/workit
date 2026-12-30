@@ -65,8 +65,7 @@
         line-height: 40px;
         color: #33405e;
       }
-      /* The panel out of the page's own picture (docs/assets/catch-up-panel.webp),
-         pasted in and held by four corners. */
+      /* The catch-up as a printout, pasted in and held by four corners. */
       .plate {
         position: absolute;
         left: 218px;
@@ -81,7 +80,14 @@
       .plate .print-of {
         width: 100%;
         height: 100%;
-        background: url("catch-up-panel.webp") -112px -396px / 1204px auto no-repeat;
+        margin: 0;
+        padding: 14px 22px;
+        box-sizing: border-box;
+        background: #f6f9f2;
+        font:
+          21px/34px ui-monospace,
+          "DejaVu Sans Mono",
+          monospace;
       }
       .plate::after {
         content: "";
@@ -128,7 +134,13 @@
       What your coding agent really did, and what needs you<br />when you are back. For Claude Code,
       OpenCode and Codex.
     </p>
-    <div class="plate"><div class="print-of"></div></div>
+    <div class="plate">
+      <pre class="print-of"><b>You were away 5 h. The agent worked the whole time.</b>
+<b>Needs you</b>  1. Show times in the harbor's own time zone?
+              I recommend: yes
+           2. Publish 1.8.0 tonight?   I recommend: yes
+<b>Done</b>       1.7.2 released; 3 fixes</pre>
+    </div>
     <div class="stamp print">Verified<small>9a4fcd3 &middot; not the author</small></div>
   </body>
 </html>

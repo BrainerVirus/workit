@@ -212,7 +212,7 @@ const setMode = (io: Io, mode: string): number => {
   return emit(io, ok({ catchUp: mode }), () =>
     mode === "off"
       ? "catch-up: shows only when you run it"
-      : "catch-up: shows by itself when you are back after 30 minutes with 20 of work, a result or a question",
+      : "catch-up: shows by itself, once, when you are back after four hours or on a new day and something came meanwhile",
   );
 };
 

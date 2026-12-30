@@ -17,10 +17,8 @@ workit doctor
 workit setup           # optional: let agents run Workit's delivery verbs without a prompt
 ```
 
-OpenCode Desktop then asks whether to enable the plugin "Workit": that is the
-[panel](hosts.md#the-catch-up-panel-in-opencode-desktop) that shows what needs
-you when you are back. Every host shows the [catch-up](concepts.md#catch-up) in
-its own way, with nothing to set.
+When you are back, every host shows the [catch-up](concepts.md#catch-up), what
+needs you first, in its own way and with nothing to set.
 
 `workit setup` shows the exact diff, asks once (`--yes` for a script,
 `--dry-run` to only look) and writes a Workit-owned block into each host's own

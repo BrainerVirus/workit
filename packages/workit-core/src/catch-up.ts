@@ -175,7 +175,7 @@ const ms = (at: string): number => Date.parse(at);
 const iso = (at: number): string => new Date(at).toISOString();
 /**
  * No secret gets out of the state, also none of an old row: the person's text,
- * the panel, the notices, the recap and `--json` are all made from it. An
+ * the band, the notices, the recap and `--json` are all made from it. An
  * agent's sentences lose more than a title or a name, in which "token refresh"
  * is no secret: those, branches and addresses go through `redactDeep` at the end.
  */

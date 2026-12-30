@@ -199,7 +199,7 @@ Besides `updates`, `config.json` holds `idleServers` (`report`, `on` or `off`:
 [idle servers](processes.md#idle-servers-and-stacks); it only reports by default, since stopping a server can break work), `locale` (the language of Workit's
 prompts and drafts, e.g. `en` or `es-419`), `localeOptions` (the locales the
 setup wizard offers), `catchUp` (`auto`, the default, shows the
-[catch-up](concepts.md#catch-up) by itself when you are back, `off` never; set it with
+[catch-up](concepts.md#catch-up) by itself when you are back after four hours or on a new day, `off` never; set it with
 `workit catch-up --set <mode>`), `breaks` (what happens at a good moment to compact a long OpenCode
 session: `auto`, the default, `ask` or `off`, or an object with a `default` and one mode per workspace name under
 `workspaces`; set it with `workit breaks --set <mode> [--workspace]`),

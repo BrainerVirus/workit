@@ -164,18 +164,20 @@ Over 25 lines Done shrinks first. Budget: 200 ms to build, 5 ms for a hook to wr
 | --- | --- |
 | Claude Code | `systemMessage` of `UserPromptSubmit` and `SessionStart`: tried, shown at once; from 2.1.326 on [a band above the prompt](#the-band-in-claude-code), with one line left in the conversation |
 | OpenCode TUI | `session.synthetic` with `resume: false`: tried, all lines of the `description` show at once |
-| OpenCode Desktop (2.6.7) | the same message: tried, **one line shows**; a click and then pointing at it shows the rest, or [the panel](#the-panel-in-opencode-desktop) all of it. So the first line has the absence, the first thing that waits and the number of new results. Two notices side by side, such as OpenCode's own "Instructions updated" after a restart, fold into "2 Notices" |
+| OpenCode Desktop (2.6.7) | the same message: tried, **one line shows**; a click and then pointing at it shows the rest. So the first line has the absence, the first thing that waits and the number of new results. Two notices side by side, such as OpenCode's own "Instructions updated" after a restart, fold into "2 Notices" |
 | Codex | `systemMessage`: documented, not tried |
 
-**When it shows (slice 4).** At the first typed message after 30 min without one in any session of the repository, when the agent worked 20 min of them, or a PR merged, a release came out or a question was added in them (a guess alone is not enough, nor a question within 10 min of the person's last message: it was probably read): the session's own view, or the
-repository's when only others have such news. The model gets one line that says so. One file per absence makes it show once, whichever session, plugin instance or restarted host comes first.
+**When it shows** (since 2026-12-30, #1508). At the first typed message after 4 h without one in any session of this machine, or after 30 min over midnight, or at the end of an absence that the person announced; when the agent worked 20 min of them, or a PR merged, a release came out or a question was added in them (a guess alone is not enough, nor a question within 10 min of the person's last message: it was probably read): the session's own view, or the
+repository's when only others have such news. At most 8 lines (`briefLines`): the absence, up to three questions, one line each for trouble, done, running, next, decided and the other sessions; `(+2)` counts what only the whole text has. The model gets one line that says what is on the screen, never that all of it was read. Until then it came after 30 min and in up to 25 lines: in a week of real use that was too often and too long.
+**On demand.** `/workit-catch-up` in OpenCode puts the whole text of the verb into the conversation without a model turn, and counts as shown (`catchUpNow`). A message that waits in the inbox when a run ends would start another turn, so during a run it comes after the next tool or at the end. L: `workit catch-up` in a terminal and the command of Claude Code do not count as shown.
+One file per absence makes it show once, whichever session, plugin instance or restarted host comes first.
 Work is the time from step to step with at most 30 min between, and the time a check ran; a longer gap is none. It ends where the machine or, on OpenCode, the server started again. A message that waits behind a run, or arrives during one, gets it after the next tool: sent at once it could cost a model call; after ten minutes of waiting it is dropped.
 Running has only the checks and helpers there, not the background commands: those are in SQLite, and a prompt waits for no database.
 Running has one line a piece (branch): the check that runs in it, else its helper; the agent's recap has all of them. The trunk is no piece.
 Trouble ends with a newer pass of the same check, or with a review of the same kind that comes after it in the way the merge gate orders them (the same function: not by the session that failed it on that commit or wrote it), with its merge, a closed PR or a deleted branch, whichever session did it. A result for another commit than the branch's last one changes nothing.
 No trouble does not mean that the gate lets it merge. It reads more than a prompt can wait for: a failed review still counts there after a rebase, an amended message or an empty commit, and a pass by a session that Workit did not issue does not.
 <a id="a-helper-that-died"></a>
-**A helper that died** (#1387). A helper whose run an error ended stands under Trouble, and so in the panel's **Now**, with the title that its lead gave it and the host's reason: one row a helper, however often it fails.
+**A helper that died** (#1387). A helper whose run an error ended stands under Trouble, and so in **Now** of the band, with the title that its lead gave it and the host's reason: one row a helper, however often it fails.
 It goes when the same session runs again, when a new helper starts on the same branch, whichever lead sent it (one that was at work beside it does not count), or when its branch is merged, closed or gone. A failure without a branch has only its title: a new helper of the same lead with that title takes up one of them, the newest.
 What takes it up is recorded under the lead whose helper failed, so that lead's own view has it too. Its piece is no longer under Running, until somebody has a step there.
 Nothing red stands for ever: a helper without a branch never lands, and the lead may do its work itself, so it goes after 3 days, which last over a weekend; while the person is here, as other trouble, when the rows are no longer read (the day before).
@@ -196,25 +198,25 @@ At work is also a helper that is idle itself while a command in the background, 
 Until then, and for one that has no such line, nobody knows where it works: while one like that is at work in any live session of the checkout, finished pieces show as before, for 30 min after their last step. An end that Workit 4.3.0 or older stamped (`idle - -`, now `idle - whole`) says nothing of what goes on beside it, so it gets the old rule too.
 `catch-up-helpers.test.ts` has a table of the ways in which a helper starts: in none does a piece that somebody works in show for less time than before.
 Between `helper.started` and the first `busy` stamp the start is the newer word, so it shows. With no stamp, or one that cannot be read, it shows for 30 min after its last step. A helper that a usage limit ended is over too, and the limit is told on its own.
-**Other sessions.** One window shows the catch-up, so its last line says what waits in the others: "2 more wait in another session: “Which color for the door?”". A session is named by the first words of its first question, since Workit knows no title of it; two are named, the rest counted. It counts questions: one that two of them ask with the same recommendation, or that stands above already with it, is one (`isSameAsk`; "merge it?" is another thing in each). Only questions that are no guess, of sessions that the person typed in within 14 days, so none of a helper. It does not count into Needs you, and has a row without buttons in the panel and the last line of the band.
-At the person's next message in such a session it shows its own open questions, once, also right after the other window: nobody told them there. So each question stands in full in one window: also a window that shows the view of the whole repository, having no news of its own, has only the line for it, and the line goes once the person typed in that session since they are back. What is asked there later is named again. A session that never asked, or asks only a `?`, shows nothing, and so does one where they typed since.
+**Other sessions.** One window shows the catch-up, so its last line says what waits in the others: "2 more wait in another session: “Which color for the door?”". A session is named by the first words of its first question, since Workit knows no title of it; two are named, the rest counted. It counts questions: one that two of them ask with the same recommendation, or that stands above already with it, is one (`isSameAsk`; "merge it?" is another thing in each). Only questions that are no guess, of sessions that the person typed in within 14 days, so none of a helper. It does not count into Needs you, and is the last line of the band.
+**No question gets lost.** Four hours are counted over the whole machine, so only the first session that the person types in shows the catch-up, and it knows nothing of other repositories. So each other session that asked something shows its own open questions, once, at their first message there since they came back (`person.back` in the state dir against the session's `.typed`): up to seven, the rest counted. It does so also when another window named them, when that one had nothing to show, or when they came back to a folder where Workit keeps nothing. The line of another session goes once the person typed there; what is asked there later is named again. A session that never asked, or asks only a `?`, shows nothing.
 Past 300 ms it shows nothing, and it does not come back for that absence. `workit catch-up --set off` turns it off. Measured on a ledger of 43 MB at load 11 to 15: 60 of 60 shown, about 120 ms more on Node;
 nothing to show costs 0 to 4 ms.
 
 ### The band in Claude Code
 
-The plugin's mod draws the catch-up above the prompt, from the tabs of [the panel](catch-up-panel.md) (`personTabs`): the sentence on the absence, Needs you first, then the others as far as the rows reach, then how many are left, a button and `/workit-catch-up`.
+The plugin's mod draws the catch-up above the prompt, from the tabs of `catch-up-tabs.ts` (`personTabs`): the sentence on the absence, Needs you first, then the others as far as the rows reach, then how many are left, a button and `/workit-catch-up`.
 Both open all of it in the host's pane, as of now, which scrolls and which Escape closes. No model call.
 
 - **Big** at the return: at most 14 rows, two less than the host gives, and half of the screen. **Small** is one row with the absence and the counts: by its button and by the person's next message. "Open" makes it big again. The buttons: a click, or Ctrl+X, Tab, Enter.
-- **No close**, as in OpenCode: the small row stays in that session, since it costs one row, and goes by itself when nothing is left, with `/clear`, with the session, or at the end of the next turn once `catchUp` is `off`. The host's `[-]` hides the band of all plugins.
+- **No close**: the small row stays in that session, since it costs one row, and goes by itself when nothing is left, with `/clear`, with the session, or at the end of the next turn once `catchUp` is `off`. The host's `[-]` hides the band of all plugins.
 - **Newest.** After each turn, and only while there is a band, a process of the plugin's own reads the same absence anew. Small stays small. Of two reads the one asked for last stands, whichever ends first.
 - **Said once.** When the band can be seen, the `systemMessage` is one line: the absence, the first thing that waits, how much is new (the number of What's new). Else it is all of it, as before.
 - **Nothing gets lost.** A hook cannot ask the host whether a band shows. So the mod says it at each message (`shows`, the host's process, the time), and the prompt hook believes only a word of the same process and of the last 30 s. No word, `shows: false` or a damaged file: the whole text.
   The mod takes what the hook left in any case. With nothing to draw (an absence with commits alone), no data, or a band that went out of sight meanwhile, it prints the whole text into the conversation: in doubt twice, never nowhere.
   A message from the phone (Remote Control) is read there, so the mod says `shows: false` for it. The prompt does not wait for the mod: a word that comes too late shows the whole text.
 - **The way of the data.** Two small files in the plugin's data folder ([file-locations.md](../agents/file-locations.md#state-markers)). The hook leaves the absence and the text; the mod empties that file and asks `bin/workit-hook.mjs` (event `WorkitCatchUp`) for the tabs, which can cost a `git` call, so the prompt does not pay for it.
-- **Not taken over from the panel**: Agree, Reply, Undo and the other buttons that write into the message.
+- **No buttons that write** into the message (Agree, Reply, Undo).
 
 What the band can do. Tried in a real terminal with a scripted provider (2.1.358, and as named); "docs" means only read in the documentation or the types:
 
@@ -234,17 +236,9 @@ What the band can do. Tried in a real terminal with a scripted provider (2.1.358
 | Desktop app, VS Code | the test kit draws it for `desktop` and `vscode`. Not seen in the apps. VS Code has no hotkeys (docs) |
 | Team and Enterprise logins | a built-in guard may skip some hooks of a mod (docs). Not tried; without the mod's word the whole text shows |
 
-### The panel in OpenCode Desktop
+### OpenCode Desktop had a panel
 
-All of the catch-up, above the message box, as soon as the message is sent: a `./gui-experimental` part of the plugin that the app asks the person to enable, and again after each change of its files.
-How it looks, its tabs, its small bar, its quotes and links, and what the app's window API can do: [catch-up-panel.md](catch-up-panel.md). Here is what it is built on:
-
-- **Data, no words.** The message carries `metadata.workitCatchUp`, which the model does not get: a `version`, the sentence on the absence, the words of its buttons and `tabs` with `items`. They are built from the state of the text (`personTabs`), but not shortened to 25 lines: at most 30 items a tab and 48 KB, the rest counted.
-  The part draws them as text only. New content needs no new file; a test holds the hash of the files, so a change that asks everybody again is a decision.
-- **What it does not know shows nothing.** Another version, damaged data, an app without the part, a part that is off: the line alone.
-- **The line in the conversation stays** beside the panel: a part cannot hide a notice, and the server cannot know whether the part is on.
-- **Who can send one.** Of the messages only a synthetic one brings a panel, not a prompt with the same field. Whoever can call the server's own signed-in API, a plugin too, can send it: the same reach as the one line.
-- **Colors.** Always the app's own; no choice of its own (decided by the user, 2026-12-24). Words have the app's strong text color, notes and states its weaker ones, as in its own todo list.
+Up to 5.0.1 it drew the tabs above the message box, in a part that the app asked the person to enable and again after each change of its files. #1508 removed it: it was a second screen to keep, and the text in the conversation says the same.
 
 ## I am away
 
