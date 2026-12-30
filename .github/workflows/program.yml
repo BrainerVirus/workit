@@ -1,0 +1,82 @@
+name: Compiled program
+
+# Workit compiled by `bun compile` (docs/agents/compiled.md). Bun compiles for the
+# system it runs on alone, so each system builds its own. Publishes nothing.
+on:
+  pull_request:
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: program-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  program:
+    name: program ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-x64, runner: ubuntu-24.04 }
+          - { name: linux-arm64, runner: ubuntu-24.04-arm }
+          - { name: darwin-arm64, runner: macos-latest }
+          - { name: darwin-x64, runner: macos-15-intel }
+          - { name: win32-x64, runner: windows-latest }
+          - { name: win32-arm64, runner: windows-11-arm }
+    defaults:
+      run:
+        shell: bash
+    env:
+      EXE: program/workit-program${{ startsWith(matrix.name, 'win32') && '.exe' || '' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+
+      - name: Install deps
+        run: bun install --frozen-lockfile
+
+      - name: Build packages
+        run: bun run build
+
+      - name: Compile
+        run: |
+          bun --version; bun -p 'process.arch'
+          time bun packages/workit-cli/scripts/build-program.ts "$EXE"
+          "$EXE" --program-version
+          gzip -9c "$EXE" | wc -c
+
+      - name: Compare with Node
+        if: ${{ !cancelled() }}
+        run: bun scripts/prove-program.ts "$EXE"
+
+      # For the interim report: what the system does with an unsigned one.
+      - name: npm, quarantine, SmartScreen
+        if: ${{ !cancelled() }}
+        run: |
+          sed 's/workit-native/workit-program/g; s/"--version"/"--program-version"/g; s/ --version`/ --program-version`/g' \
+            crates/workit-native/scripts/npm-delivery.mjs > "$RUNNER_TEMP/delivery.mjs"
+          node "$RUNNER_TEMP/delivery.mjs" "$EXE"
+          if [[ "$RUNNER_OS" == macOS ]]; then codesign -dvv "$EXE" 2>&1 || true; codesign --verify --strict "$EXE" 2>&1 || true; fi
+
+      - name: Without Node, on other distributions
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: |
+          for image in debian:11 centos:7 alpine:3.21; do
+            echo "== $image"
+            docker run --rm -v "$PWD/program:/p:ro" "$image" /p/workit-program --program-version || true
+          done
