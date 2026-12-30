@@ -1,6 +1,6 @@
 // The `private-names` repo rule: this repository is public, and tests and docs
 // once used the maintainer's real employer, repos, usernames, SSH alias and home
-// directory as sample values. oxlint only sees JS/TS, so this rule scans every
+// directory as sample values. the linter only sees JS/TS, so this rule scans every
 // tracked file itself: its path, and its bytes as ASCII/UTF-8 and as UTF-16 LE
 // and BE, so binaries and UTF-16 text are covered too. The names are stored
 // split into fragments so that a grep for them over the repo stays clean, this

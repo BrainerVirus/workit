@@ -536,5 +536,5 @@ const plugin = {
   ),
 };
 
-/** @public oxlint loads it from oxlintrc.json `jsPlugins`. */
+/** @public `bun lint` loads it from oxlintrc.json `jsPlugins`. */
 export default plugin;

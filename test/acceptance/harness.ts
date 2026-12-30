@@ -60,7 +60,6 @@ export type QualificationReport = {
 export type ToolchainEvidence = {
   node: string;
   bun: string;
-  typescript: string;
   zod: string;
   mcpSdk: string;
   hosts: Record<CodingHost, string>;
@@ -244,7 +243,6 @@ const probeHostVersions = (): Record<CodingHost, string> => {
 
 export const collectToolchainEvidence = (): ToolchainEvidence => {
   const mcpPkg = readPkgJson("workit-mcp");
-  const rootPkg = JSON.parse(readFileSync(path.join(REPO_ROOT, "package.json"), "utf8"));
   const hosts = probeHostVersions();
   for (const host of CODING_HOSTS) {
     if (!hostVersionIsProbed(hosts[host])) {
@@ -254,7 +252,6 @@ export const collectToolchainEvidence = (): ToolchainEvidence => {
   return {
     node: process.version,
     bun: process.versions.bun ?? "unknown",
-    typescript: rootPkg.devDependencies.typescript,
     zod: mcpPkg.dependencies.zod,
     mcpSdk: mcpPkg.dependencies["@modelcontextprotocol/sdk"],
     hosts,
