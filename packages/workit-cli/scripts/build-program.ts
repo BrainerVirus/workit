@@ -37,7 +37,7 @@ mkdirSync(path.dirname(outfile), { recursive: true });
  */
 const BUN_ONLY = (
   "native-addons ffi bundler macros test inspector profiler image archive sql redis s3 " +
-  "html-rewriter webview shell serve http3 udp webassembly password yaml toml json5 jsonl xml " +
+  "html-rewriter webview shell serve http3 udp password yaml toml json5 jsonl xml " +
   "markdown cron secrets fs-router terminal csrf cookie color glob diff plugin module-graph"
 ).split(" ");
 

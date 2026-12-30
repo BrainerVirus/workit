@@ -13,7 +13,7 @@ export const CURRENT_OLD = ".current-old";
 
 const shSingle = (value: string): string => `'${value.replaceAll("'", `'\\''`)}'`;
 
-/** What starts the compiled program from inside `current`; absent while its switch is off. */
+/** The compiled program inside `current`; absent where it is off or was not installed (musl). */
 type Program = { program?: string };
 
 /**
@@ -22,17 +22,17 @@ type Program = { program?: string };
  */
 const programSh = (program: string): string => `program=${shSingle(program)}
 case \${${PROGRAM_ENV}:-} in 0|false|off|no) ;; *)
-  if [ -f "$program" ]; then
-    if "$program" --program-version >/dev/null 2>&1; then exec "$program" "$entry" "$@"; fi
-    echo "workit: the compiled program $program does not start; Node runs Workit instead (workit doctor says more)" >&2
-  fi;;
+  # The braces keep the shell's own word on a crash off the screen too.
+  case $({ "$program" --program-version; } 2>/dev/null) in
+    "workit-program "*) exec "$program" "$entry" "$@";;
+  esac
+  echo "workit: the compiled program $program does not start; Node runs Workit instead (workit doctor says more)" >&2;;
 esac
 `;
 
 const programCmd = (program: string): string[] => [
   `set "WORKIT_EXE=${program.replaceAll("/", "\\")}"`,
   `if "%${PROGRAM_ENV}%"=="0" goto node`,
-  'if not exist "%WORKIT_EXE%" goto node',
   '"%WORKIT_EXE%" --program-version >nul 2>&1',
   "if not errorlevel 1 (",
   '  set "WORKIT_PICK=%WORKIT_EXE%"',

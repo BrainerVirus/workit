@@ -87,6 +87,28 @@ export const isOwnedLauncher = (file: string): boolean => {
   }
 };
 
+/** The compiled program of the current install, where it is on and was installed. */
+const installedProgram = (
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = process.platform,
+): string | null => {
+  const target = programTarget(platform);
+  const file = path.join(
+    ownedPaths(env, platform).current,
+    "node_modules",
+    ...programPackage(target).split("/"),
+    "bin",
+    programFile(platform),
+  );
+  return programOn(env, target) && existsSync(file) ? file : null;
+};
+
+/** Whether the launcher at `file` was written before the compiled program was here. */
+export const lacksProgram = (file: string, env: NodeJS.ProcessEnv): boolean => {
+  const program = installedProgram(env);
+  return program !== null && !readFileSync(file, "utf8").includes(program);
+};
+
 /**
  * Point `current` at `dir` (below versions/): a new link beside it renamed
  * over it (atomic on POSIX). Windows uses a junction, which a rename cannot
@@ -135,21 +157,11 @@ export const writeLaunchers = (context: {
 }): { launcher: string; linked: string; foreign: string | null; dangling?: string } => {
   const platform = context.platform ?? process.platform;
   const paths = ownedPaths(context.env, platform);
-  const target = programTarget(platform);
+  const program = installedProgram(context.env, platform);
   const options = {
     root: paths.root,
     installNode: context.installNode,
-    ...(programOn(context.env, target)
-      ? {
-          program: path.join(
-            paths.current,
-            "node_modules",
-            ...programPackage(target).split("/"),
-            "bin",
-            programFile(platform),
-          ),
-        }
-      : {}),
+    ...(program ? { program } : {}),
   };
   const content = platform === "win32" ? launcherCmd(options) : launcherScript(options);
   writeAtomic(paths.launcher, content, 0o755);
