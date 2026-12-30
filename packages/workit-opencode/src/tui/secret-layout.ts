@@ -1,0 +1,99 @@
+// What the hidden field draws in a terminal of any size (docs/specs/secret-field.md).
+// Every row is made here and none by the app: so the command wraps whole, scrolls
+// in what is left, and the field and both answers never leave the window.
+import type { SecretWords } from "@workit-dev/core/src/core/secret/words";
+import { displayWidth } from "./sessions";
+
+const GRAPHEMES = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+/** `text` in rows of at most `width` cells, cut anywhere: no part of a command may be lost. */
+export const wrapped = (text: string, width: number): string[] => {
+  const rows = [""];
+  let used = 0;
+  for (const { segment } of GRAPHEMES.segment(text.replaceAll("\t", "  "))) {
+    // Measured only when it has to be: this runs for each key that is pressed.
+    const cells = /^[ -~]$/u.test(segment) ? 1 : displayWidth(segment);
+    if (used + cells > width) {
+      rows.push("");
+      used = 0;
+    }
+    rows[rows.length - 1] += segment;
+    used += cells;
+  }
+  return rows;
+};
+
+/** Prose breaks between words, and within one only where it is longer than a row. */
+const prose = (text: string, width: number): string[] => {
+  const rows: string[] = [];
+  let row = "";
+  for (const word of text.split(/\s+/u)) {
+    const longer = row ? `${row} ${word}` : word;
+    if (displayWidth(longer) <= width) {
+      row = longer;
+      continue;
+    }
+    const isLong = displayWidth(word) > width;
+    if (row && !isLong) rows.push(row);
+    const parts = wrapped(isLong ? longer : word, width);
+    row = parts.pop()!;
+    rows.push(...parts);
+  }
+  return [...rows, row];
+};
+
+/** The dialog's own rim, and a row of the app above and below it. */
+const RIM = 4;
+/** The command keeps so many rows, whatever else has to go. */
+const LEAST = 3;
+const BLANKS = 4;
+
+export const fieldRows = (
+  words: SecretWords,
+  {
+    width,
+    height,
+    offset,
+    typed,
+  }: { width: number; height: number; offset: number; typed: number },
+) => {
+  const part = (text: string) => prose(text, width);
+  const command = words.command
+    .flatMap((line) => wrapped(line, width - 2))
+    .map((row) => `  ${row}`);
+  const head = [...part(words.name), ...part(words.asker), ...part(words.why)];
+  const field = `> ${"•".repeat(Math.min(typed, width - 3))}▏`;
+  const answers = part(`Enter: ${words.run} · Esc: ${words.decline}`);
+  const place = part(words.place);
+  const promise = part(words.promise);
+  const room = height - RIM - head.length - answers.length - place.length - 2;
+  // Blank rows go first, then the promise.
+  const isAiry = room - promise.length - BLANKS >= Math.min(command.length, 2 * LEAST);
+  const isFull = isAiry || room - promise.length >= Math.min(command.length, LEAST);
+  const view = Math.min(
+    command.length,
+    Math.max(LEAST, room - (isFull ? promise.length : 0) - (isAiry ? BLANKS : 0)),
+  );
+  /** How far the command can scroll. */
+  const last = command.length - view;
+  const from = Math.min(Math.max(0, offset), last);
+  const where = last > 0 ? ` ↑↓ ${from + 1}-${from + view}/${command.length}` : "";
+  const blank = isAiry ? [""] : [];
+  return {
+    rows: [
+      ...head,
+      ...blank,
+      ...part(words.only + where),
+      ...command.slice(from, from + view),
+      ...place,
+      ...blank,
+      field,
+      ...blank,
+      ...(isFull ? promise : []),
+      ...blank,
+      ...answers,
+    ],
+    last,
+    view,
+  };
+};

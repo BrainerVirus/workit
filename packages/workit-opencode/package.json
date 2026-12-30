@@ -27,13 +27,15 @@
   "files": [
     "dist/",
     "assets/",
+    "gui-secret/",
     "index.ts"
   ],
   "type": "module",
   "main": "./dist/plugin.js",
   "exports": {
     ".": "./dist/plugin.js",
-    "./tui": "./dist/tui.js"
+    "./tui": "./dist/tui.js",
+    "./gui-experimental": "./gui-secret/plugin.toml"
   },
   "publishConfig": {
     "access": "public"

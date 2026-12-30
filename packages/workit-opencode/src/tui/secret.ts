@@ -1,0 +1,175 @@
+// The hidden field in OpenCode's terminal app (docs/specs/secret-field.md).
+// The app's prompt dialog cannot hide its text, so this one draws a dot for each
+// character and keeps the text to itself. It takes every key while it is open:
+// what is typed must not reach the message box behind it.
+import { thisMachine } from "@workit-dev/core/src/core/secret/questions";
+import type { SecretWords } from "@workit-dev/core/src/core/secret/words";
+import { SECRET_RPC } from "../secret-rpc";
+import { fieldRows } from "./secret-layout";
+
+type Key = {
+  readonly name: string;
+  readonly sequence: string;
+  readonly ctrl: boolean;
+  readonly meta: boolean;
+  preventDefault(): void;
+  stopPropagation(): void;
+};
+type Paste = { readonly bytes?: Uint8Array; readonly text?: string; preventDefault(): void };
+type Keys = {
+  prependListener(event: "keypress", fn: (key: Key) => void): void;
+  prependListener(event: "paste", fn: (paste: Paste) => void): void;
+  off(event: "keypress" | "paste", fn: unknown): void;
+};
+type Text = { content: string };
+/** The part of the terminal app's drawing library that the field uses. */
+type Drawing = { TextRenderable: new (renderer: unknown, options: object) => Text };
+
+export interface SecretContext {
+  readonly renderer: {
+    readonly keyInput: Keys;
+    readonly width: number;
+    readonly height: number;
+    on(event: "resize", fn: () => void): unknown;
+    off(event: "resize", fn: () => void): unknown;
+  };
+  readonly theme: { readonly text: { readonly base: unknown } };
+  readonly client: {
+    rpc(definition: typeof SECRET_RPC): {
+      take(input: object, options?: object): Promise<{ key?: string; words?: SecretWords }>;
+      answer(input: object, options?: object): Promise<unknown>;
+    };
+  };
+  readonly data: {
+    listen(
+      fn: (event: { details: { type: string; data?: unknown; location?: unknown } }) => void,
+    ): () => void;
+  };
+  readonly ui: {
+    readonly dialog: {
+      show(render: () => unknown, onClose?: () => void): void;
+      set(options: object): void;
+      clear(): void;
+    };
+    readonly router: { current(): { readonly sessionID?: string } };
+  };
+}
+
+/** Not a dependency: the app puts its own copy in the place of this name, and another one would draw into nothing. */
+const DRAWING = "@opentui/core";
+const loadDrawing = (): Promise<Drawing> => import(DRAWING) as Promise<Drawing>;
+
+/** The cells of a row in the app's large dialog, and those beside it. */
+const WIDTH = 72;
+const PADDING = 3;
+/** Its padding, and the column that the app keeps free at each side. */
+const MARGIN = 8;
+
+/** Shows the field when a session asks for a secret; until then it only listens. Returns what stops it. */
+export const watchSecrets = (context: SecretContext, load = loadDrawing): (() => void) => {
+  const rpc = context.client.rpc(SECRET_RPC);
+  const { keyInput } = context.renderer;
+  let shown: { id: string; close: () => void } | null = null;
+
+  const open = async (id: string, location: unknown): Promise<void> => {
+    const mine = {
+      id,
+      close: (): void => {
+        shown = null;
+      },
+    };
+    shown = mine;
+    // Loaded first: a question that is taken and cannot be drawn would wait for nobody.
+    const drawing = await load().catch(() => null);
+    const { key, words } = drawing
+      ? await rpc
+          .take({ id, machine: thisMachine() }, { location })
+          .catch((): { key?: string; words?: SecretWords } => ({}))
+      : {};
+    // It may be over by now.
+    if (shown !== mine) return;
+    if (!drawing || !key || !words) return mine.close();
+    let value = "";
+    let field: Text | null = null;
+    let offset = 0;
+    const layout = () =>
+      fieldRows(words, {
+        width: Math.min(WIDTH, context.renderer.width - MARGIN),
+        height: context.renderer.height,
+        offset,
+        typed: Array.from(value).length,
+      });
+    const draw = (): void => {
+      if (field) field.content = layout().rows.join("\n");
+    };
+    const scroll = (by: number): void => {
+      offset = Math.max(0, Math.min(layout().last, offset + by));
+    };
+    const end = (answer?: string): void => {
+      if (shown !== mine) return;
+      shown = null;
+      keyInput.off("keypress", onKey);
+      keyInput.off("paste", onPaste);
+      context.renderer.off("resize", draw);
+      value = "";
+      context.ui.dialog.clear();
+      void rpc
+        .answer({ id, key, ...(answer ? { value: answer } : {}) }, { location })
+        .catch(() => {});
+    };
+    const onKey = (pressed: Key): void => {
+      pressed.preventDefault();
+      pressed.stopPropagation();
+      const { name, sequence, ctrl, meta } = pressed;
+      if (name === "escape" || (ctrl && name === "c")) return end();
+      if (name === "return" || name === "enter") {
+        if (value) end(value);
+        return;
+      }
+      if (name === "up" || name === "down") scroll(name === "up" ? -1 : 1);
+      else if (name === "pageup" || name === "pagedown")
+        scroll((name === "pageup" ? -1 : 1) * layout().view);
+      else if (name === "backspace") value = Array.from(value).slice(0, -1).join("");
+      else if (ctrl && name === "u") value = "";
+      else if (!ctrl && !meta && !/^\p{Cc}/u.test(sequence)) value += sequence;
+      draw();
+    };
+    const onPaste = (paste: Paste): void => {
+      paste.preventDefault();
+      value += (paste.text ?? new TextDecoder().decode(paste.bytes)).replace(/[\r\n]+$/u, "");
+      draw();
+    };
+    keyInput.prependListener("keypress", onKey);
+    keyInput.prependListener("paste", onPaste);
+    context.renderer.on("resize", draw);
+    mine.close = () => end();
+    context.ui.dialog.show(
+      () => {
+        field = new drawing.TextRenderable(context.renderer, {
+          content: layout().rows.join("\n"),
+          wrapMode: "none",
+          fg: context.theme.text.base,
+          paddingLeft: PADDING,
+          paddingRight: PADDING,
+        });
+        return field;
+      },
+      () => end(),
+    );
+    // In the middle there is room above and below; the default place is a quarter down.
+    context.ui.dialog.set({ size: "large", centered: true });
+  };
+
+  const stop = context.data.listen(({ details }) => {
+    const data = details.data as { id: string; sessions?: string[]; anywhere?: boolean };
+    if (details.type === "rpc.workit-secret.over" && data.id === shown?.id) shown.close();
+    if (details.type !== "rpc.workit-secret.asked" || shown) return;
+    const { sessionID } = context.ui.router.current();
+    if (data.anywhere || (sessionID && data.sessions?.includes(sessionID)))
+      void open(data.id, details.location);
+  });
+  return () => {
+    stop();
+    shown?.close();
+  };
+};

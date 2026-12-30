@@ -1,9 +1,10 @@
 // The Workit OpenCode TUI plugin (dist/tui.js, the package's `./tui` export).
-// Loading it only registers a command; `/workit-sessions` loads the picker and
-// runs the workit CLI when it fires. The keymap layer lives inside an `app`
+// Loading it registers commands and listens for a question for a secret
+// (secret.ts); `/workit-sessions` loads the picker and runs the workit CLI when it fires. The keymap layer lives inside an `app`
 // slot render, as OpenCode's own `/btw` does: a layer made outside a component
 // is disposed at once. Types are a local slice of @opencode/plugin/tui, whose
 // JSX types need Solid, which Workit does not ship.
+import { watchSecrets, type SecretContext } from "./secret";
 import type { SessionsDialog } from "./sessions";
 
 interface KeymapLayer {
@@ -39,7 +40,7 @@ interface TuiContext {
 
 export default {
   id: "workit.tui",
-  setup(context: TuiContext): void {
+  setup(context: TuiContext & SecretContext): () => void {
     context.ui.slot({
       append: "app",
       render: () => {
@@ -78,5 +79,7 @@ export default {
         return null;
       },
     });
+    // An older host has no RPC, and its server part no tool that asks.
+    return typeof context.client.rpc === "function" ? watchSecrets(context) : () => {};
   },
 };

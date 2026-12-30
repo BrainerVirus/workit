@@ -110,6 +110,11 @@
       "description": "When `workit breaks --set` last ran; it writes this. A session where Workit stopped after two failed compactions tries again after it.",
       "type": "string"
     },
+    "secretField": {
+      "description": "Whether an agent in OpenCode may ask you to type a password, token or login code for one command into a hidden field: on (default) or off, where it gives you the command to run yourself.",
+      "type": "string",
+      "enum": ["on", "off"]
+    },
     "requests": {
       "description": "Whether what you ask an agent for is taken down for `workit requests`: off (default) or silent, where a small model of the session's own provider reads each message you type, masked, and nothing is shown.",
       "type": "string",
