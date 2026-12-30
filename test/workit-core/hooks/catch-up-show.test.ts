@@ -17,7 +17,7 @@ import { overviewOnReturn, recordPersonSeen } from "@/packages/workit-core/src/h
 import type { BandAbsence } from "@/packages/workit-core/src/catch-up-band";
 import { bandData } from "@/packages/workit-core/src/catch-up-band-tabs";
 import { isReturn } from "@/packages/workit-core/src/hooks/person-seen";
-import { catchUpNow, noteAsked } from "@/packages/workit-core/src/hooks/catch-up-show";
+import { catchUpNow, noteAsked, settleAsked } from "@/packages/workit-core/src/hooks/catch-up-show";
 import { readCatchUp, type CatchUp } from "@/packages/workit-core/src/catch-up";
 import { useConfigHome, type ConfigHome } from "@/test/shared/grant-home";
 import { tempRoot } from "./hook-fixtures";
@@ -391,6 +391,7 @@ test("Given a session without news of its own, When the person comes back to it,
 test("Given the person asks for it, Then they get what `workit catch-up` says under the same first line, whatever there is, and it does not come by itself for the same absence", () => {
   const cwd = repo([...AWAY, { ...ask(40, "Second"), item: "b1b2c3d4e5f6" }]);
   noteAsked(input(cwd));
+  settleAsked(input(cwd));
   const { text, note } = catchUpNow(input(cwd), () => [])!;
   expect(text).toStartWith("Needs you (2)  1. Pick a color\n               2. Second\nDone ");
   expect(text).toContain("\nRunning        nothing\n");

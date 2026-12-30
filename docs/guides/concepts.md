@@ -264,7 +264,7 @@ It costs no model turn: the agent only gets one line that says what is on your s
 Codex and the OpenCode terminal you see its lines in the conversation. Claude Code 2.1.326 and newer shows one line and
 the rest [above the prompt](claude-code.md#the-catch-up-above-the-prompt); an older one shows the lines in the conversation. OpenCode Desktop shows its
 first line, which is the first question, and the others when you click it and then point at it. While the agent works, it comes after the agent's next tool call. When it cannot be
-ready in one second it comes at your next message. Its Running part has no background commands; those
+ready in one second it comes at your next message; after three tries one line says that it could not be shown. Its Running part has no background commands; those
 are in `workit catch-up`. `workit catch-up --set off` turns it off
 ([configuration](configuration.md#config-files)).
 

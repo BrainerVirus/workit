@@ -45,6 +45,7 @@ const en = {
   /** The label of the absence where a question stands first, and what came in it, in the middle of a sentence. */
   awayRow: "Away",
   fresh: (count: number) => (count === 1 ? "1 thing is new" : `${count} things are new`),
+  failedToShow: (command: string) => `The catch-up could not be shown: ${command} shows it.`,
   awayOn: (time: string) =>
     `Workit: away is on since ${time}, questions wait. Back? Say so, or run: workit away --end`,
   worked: "The agent worked the whole time.",
@@ -132,6 +133,7 @@ const es: Words = {
   days: "días",
   away: (time) => `Estuviste fuera ${time}.`,
   awayRow: "Fuera",
+  failedToShow: (command) => `No se pudo mostrar el resumen: ${command} lo muestra.`,
   fresh: (count) => `hay ${count} ${count === 1 ? "novedad" : "novedades"}`,
   awayOn: (time) =>
     `Workit: ausente desde las ${time}, las preguntas esperan. ¿De vuelta? Dilo o ejecuta: workit away --end`,
@@ -218,6 +220,7 @@ const pt: Words = {
   days: "dias",
   away: (time) => `Você ficou fora ${time}.`,
   awayRow: "Fora",
+  failedToShow: (command) => `Não foi possível mostrar o resumo: ${command} o mostra.`,
   fresh: (count) => `há ${count} ${count === 1 ? "novidade" : "novidades"}`,
   awayOn: (time) =>
     `Workit: ausente desde ${time}, as perguntas esperam. Voltou? Diga ou execute: workit away --end`,

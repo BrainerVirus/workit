@@ -417,17 +417,29 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
     const waiting = overviews.get(session.id);
     // After ten minutes its times are no longer right: a new one takes its place.
     const waits = waiting !== undefined && Date.now() - waiting.at <= 10 * 60_000;
+    const late = waits ? null : waiting?.expire();
     if (!waits) overviews.delete(session.id);
-    const back = observePerson(root, session, text, { isAnswer, waits });
-    if (back) overviews.set(session.id, { ...back, at: Date.now() });
+    const back = observePerson(root, session, text, {
+      isAnswer,
+      waits: waits || Boolean(late) || asked.waits(session.id),
+    });
+    const next = late ?? back;
+    if (next) overviews.set(session.id, { ...next, at: Date.now() });
   };
   /** The overview that waits for the session, once, and what to call when it does not arrive. */
   const takeOverview = (sessionID: string) => {
     const waiting = overviews.get(sessionID);
     overviews.delete(sessionID);
-    // Left out here it is still owed, and the next message brings it.
-    const lost = waiting && Date.now() - waiting.at <= 10 * 60_000 ? waiting.take() : null;
-    return waiting && lost ? { text: waiting.text, note: waiting.note, lost } : undefined;
+    // Left out here it is still owed, and the next message brings it, unless this was the last try.
+    const isLate = waiting && Date.now() - waiting.at > 10 * 60_000;
+    const next = isLate ? waiting.expire() : waiting;
+    const undo = next?.take();
+    if (!next || !undo) return undefined;
+    const lost = (): void => {
+      const say = undo();
+      if (say) spawnNotes.set(sessionID, [...(spawnNotes.get(sessionID) ?? []), { text: say }]);
+    };
+    return { text: next.text, note: next.note, lost };
   };
   /** `description` on the screen, `text` for the model before the prompt it goes with; false when it did not arrive in time. */
   const tell = async (
@@ -1005,6 +1017,7 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
   void lookAtResumed().catch(() => undefined);
   return async () => {
     subscription.abort();
+    asked.stop();
     breaks.stop();
     nextModel.stop();
     const kept = requests.stop();

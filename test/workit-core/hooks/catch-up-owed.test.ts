@@ -125,12 +125,64 @@ test("Given a session of another repository whose own questions were too slow, T
   expect(types(cwd).screen).toBeUndefined();
 });
 
-test("Given a ledger that is always too slow, Then a few messages try, and the later ones do not read it for this", () => {
+const FAILED = "The catch-up could not be shown: workit catch-up shows it.";
+
+test("Given a ledger that is always too slow, Then three messages try, the third says once that it could not be shown, and later ones do not read it for this", () => {
   // No question: the note for the agent reads the ledger for one.
   const cwd = repo([seen(300), merged(50)]);
-  const reads = Array.from({ length: 6 }, () => slowly(1_100, () => types(cwd)));
-  expect(reads.every(({ value }) => value.screen === undefined)).toBe(true);
-  expect(reads.map((each) => each.reads > 0)).toEqual([true, true, true, false, false, false]);
+  const tries = Array.from({ length: 5 }, () => slowly(1_100, () => types(cwd)));
+  expect(tries.map(({ value }) => value.screen)).toEqual([
+    undefined,
+    undefined,
+    FAILED,
+    undefined,
+    undefined,
+  ]);
+  expect(tries.map(({ reads }) => reads > 0)).toEqual([true, true, true, false, false]);
+  expect(types(cwd).screen).toBeUndefined();
+});
+
+test("Given two sessions whose own questions are always too slow, Then the person hears it once for the absence", () => {
+  const [one, two] = [repo(OLD), repo(OLD)];
+  for (const cwd of [one, two]) askedIn(cwd, "s-a");
+  types(repo([seen(300)]), "s-b");
+  const screens = [one, one, one, two, two, two].map(
+    (cwd) => slowly(1_100, () => types(cwd)).value.screen,
+  );
+  expect(screens.filter(Boolean)).toEqual([FAILED]);
+  expect(types(two).screen).toBeUndefined();
+});
+
+test("Given a session that tried the return once in vain before another one told it, Then its own questions get two more tries, not three", () => {
+  const cwd = repo(NEWS);
+  askedIn(cwd, "s-a");
+  slowly(1_100, () => types(cwd));
+  expect(types(cwd, "s-b").screen).toContain("the last day counts");
+  expect(slowly(1_100, () => types(cwd)).value.screen).toBeUndefined();
+  expect(slowly(1_100, () => types(cwd)).value.screen).toBe(FAILED);
+  expect(types(cwd).screen).toBeUndefined();
+});
+
+test("Given two windows in which the person types at the same moment, Then one of them finds that they were away and shows it", () => {
+  const cwd = repo(NEWS);
+  const { writeFileSync: write } = fs;
+  let other: string | undefined;
+  let isFirst = true;
+  // The second one does all of its work right after the first one's first stamp.
+  const wrote = spyOn(fs, "writeFileSync").mockImplementation((...args) => {
+    write(...args);
+    if (!isFirst || String(args[0]) !== path.join(stateDir(), "person.seen")) return;
+    isFirst = false;
+    other = types(cwd, "s-b").screen;
+  });
+  let first: string | undefined;
+  try {
+    first = types(cwd).screen;
+  } finally {
+    wrote.mockRestore();
+  }
+  expect(isFirst).toBe(false);
+  expect([first, other].filter((screen) => screen?.includes("Pick a color"))).toHaveLength(1);
 });
 
 const announced = (ago: number) =>

@@ -17,6 +17,8 @@ import { askedLines, briefLines, ownLines, returnLine, tellsMore } from "../catc
 import { configuredLocale, timeOf, wordsFor } from "../catch-up-words";
 import { catchUpMode } from "../core/config";
 import {
+  giveUp,
+  holdReturn,
   isReturn,
   isUntold,
   noteShown,
@@ -42,12 +44,15 @@ export type Overview = {
 };
 /** One that comes by itself, before it is on the screen. */
 export type OwedOverview = Overview & {
-  state: CatchUp;
+  /** Null for the line that it could not be shown. */
+  state: CatchUp | null;
   /**
    * Right before it goes on the screen: null when something else told it meanwhile, else what to
-   * call when it did not arrive.
+   * call when it did not arrive: after the last try that gives what the agent has to say instead.
    */
-  take: () => (() => void) | null;
+  take: () => (() => string | null) | null;
+  /** It waited too long to be right: after the last try that gives the line that says so. */
+  expire: () => OwedOverview | null;
 };
 
 /** Files of absences that are over; `<epoch ms>-<session>` is of a session that told its own questions after one. */
@@ -96,6 +101,19 @@ const awayFor = ({ away }: CatchUp): string =>
 
 const idOf = (session: string): string =>
   createHash("sha256").update(session).digest("hex").slice(0, 16);
+
+/** After the last try: one line on the screen; or, when that does not arrive either, the agent says it. */
+const failedOverview = (host: HookInput["host"]): OwedOverview => {
+  const command = host === "opencode" ? `/${CATCH_UP_COMMAND}` : "workit catch-up";
+  return {
+    state: null,
+    text: wordsFor(configuredLocale()).failedToShow(command),
+    note: `Workit: the catch-up could not be shown, and a line on the user's screen says so; ${MORE}`,
+    take: () => () =>
+      `Workit: the user is back, and their catch-up could not be shown on their screen. Tell them in one line: ${command} shows it.`,
+    expire: () => null,
+  };
+};
 
 /** Only what `session` still asks the person, or left out of its list. */
 const ownOf = (state: CatchUp, { session }: PersonHere, host: HookInput["host"]) => {
@@ -176,10 +194,11 @@ export function overviewOwed(
       settleReturn(input, at);
       return null;
     }
-    tryToTell(input, at);
+    const isLast = tryToTell(input, at);
+    const failed = () => (isLast && giveUp(input, at) ? failedOverview(input.host) : null);
     const until = Date.now() + limitMs;
     const found = findOwed(input, at, until, hostStart);
-    if (!found || Date.now() > until) return null;
+    if (!found || Date.now() > until) return failed();
     const { name, isReturn: isWhole, ...overview } = found;
     if (!overview.text) {
       settleReturn(input, at);
@@ -192,9 +211,11 @@ export function overviewOwed(
       return () => {
         fs.rmSync(shownFile(at.store, name), { force: true });
         for (const each of undo) each();
+        // What puts it on the screen fails, so that line would fail too.
+        return failed()?.take()?.() ?? null;
       };
     };
-    return { ...overview, take };
+    return { ...overview, take, expire: failed };
   } catch {
     return null;
   }
@@ -210,7 +231,8 @@ export function overviewOnReturn(
     const owed = overviewOwed(input, at, options);
     if (!at || !owed?.take()) return null;
     const { state, text, note } = owed;
-    if (input.host !== "claude_code" || !handToBand(at.session, state, text)) return { text, note };
+    if (!state || input.host !== "claude_code" || !handToBand(at.session, state, text))
+      return { text, note };
     if (!state.away)
       return {
         text: state.needsYou.length ? returnLine(state, wordsFor(configuredLocale())) : text,
@@ -226,16 +248,27 @@ export function overviewOnReturn(
   }
 }
 
-/** The person gave the command for the catch-up: they are here, and what they get now does not come by itself too. Never throws. */
-export const noteAsked = (input: HookInput): void => {
+/**
+ * The person gave the command for the catch-up: they are here. Until it is shown (`settleAsked`) no
+ * short one comes in its place; the result ends that. Never throws.
+ */
+export const noteAsked = (input: HookInput): (() => void) => {
+  recordPersonSeen(input, `/${CATCH_UP_COMMAND}`, { isAnswer: false });
+  return holdReturn();
+};
+
+/** Its text goes on the screen now, so it does not come by itself too. What takes that back, when it did not arrive. Never throws. */
+export const settleAsked = (input: HookInput): (() => void) => {
   try {
-    recordPersonSeen(input, `/${CATCH_UP_COMMAND}`, { isAnswer: false });
     const at = personSession(input);
-    if (!at) return;
-    noteShown(at);
-    settleReturn(input, at);
+    if (!at) return () => {};
+    const undo = [settleReturn(input, at), noteShown(at)];
+    return () => {
+      for (const each of undo) each();
+    };
   } catch {
     // The text they asked for matters more.
+    return () => {};
   }
 };
 

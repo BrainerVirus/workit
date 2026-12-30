@@ -1,12 +1,25 @@
 // `/workit-catch-up` in OpenCode Desktop and the terminal: the registered command puts the text of
 // `workit catch-up` on the screen, starts no model turn, and what it told does not come by itself.
 import { afterEach, beforeEach, expect, setDefaultTimeout, setSystemTime, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
 import { LEAD, cleanup, standingRepo } from "../workit-core/hooks/standing-fixture";
 import { spawnHeavyTimeout } from "@/test/shared/timeouts";
+import {
+  overviewOnReturn,
+  recordPersonSeen,
+  type HookInput,
+} from "@/packages/workit-core/src/hooks/index";
 import { waitingForPerson } from "@/packages/workit-core/src/needs-you";
 import { fakeHost, user } from "./fake-host";
 
@@ -73,6 +86,8 @@ const setup = async (
     utimesSync(path.join(each, "person.seen"), at(300), at(300));
   }
   const host = await fakeHost(root, LEAD, model, time ? { time } : {});
+  // Without it the server names no model, and the plugin takes the way of the other providers.
+  if (model !== MODEL) host.state.chosen = model;
   stops.push(host.stop);
   return { root, host };
 };
@@ -266,4 +281,106 @@ test("Given a catch-up that waited longer than ten minutes behind a run, Then it
   await host.prompt("go on", "msg_2");
   await host.after();
   expect(heads(host)).toEqual([SHOWN]);
+});
+
+const backFile = () => path.join(process.env.WORKIT_STATE_DIR!, "person.back");
+/** The catch-up that comes by itself: only the whole text says what runs when nothing does. */
+const shorts = (host: Host): string[] =>
+  host.state.sent.flatMap(({ description }) =>
+    description.startsWith(SHOWN) && !description.includes("\nRunning ") ? [SHOWN] : [],
+  );
+
+test("Given the command during a run and then a server that stops or crashes, Then the short one comes with the next message, once", async () => {
+  for (const end of ["stops", "crashes"]) {
+    const { root, host } = await setup(RUNNING);
+    await host.command(COMMAND);
+    if (end === "stops") await host.stop();
+    else {
+      // What a process leaves that had this pid before.
+      const { mtime } = statSync(backFile());
+      const left = JSON.parse(readFileSync(backFile(), "utf8"));
+      writeFileSync(backFile(), JSON.stringify({ ...left, held: `${process.pid}:1` }));
+      utimesSync(backFile(), mtime, mtime);
+    }
+    const next = await fakeHost(root, LEAD, MODEL);
+    stops.push(next.stop);
+    await next.prompt("hello", "msg_1");
+    await next.prompt("go on", "msg_2");
+    expect(shorts(next), end).toEqual([SHOWN]);
+  }
+});
+
+test("Given a server that refuses the text of the command, at once or after a run, Then the short one comes with the next message, once", async () => {
+  for (const time of [undefined, RUNNING]) {
+    const { host } = await setup(time);
+    host.state.refuses = 1;
+    await host.command(COMMAND).catch(() => undefined);
+    await host.after();
+    expect(heads(host)).toEqual([]);
+    for (const id of ["msg_1", "msg_2"]) {
+      await host.prompt("hello", id);
+      await host.after();
+    }
+    expect(shorts(host)).toEqual([SHOWN]);
+    expect(heads(host)).toEqual([SHOWN]);
+  }
+});
+
+test("Given a command that waits for a run, When the person types in another window of the machine, Then nothing shows there, and the whole text comes once", async () => {
+  const { root, host } = await setup(RUNNING);
+  await host.command(COMMAND);
+  const other: HookInput = {
+    host: "codex_cli",
+    cwd: root,
+    session: { id: "s-other", agentId: null, agentType: null, parentId: null },
+    permissionMode: null,
+    transcriptPath: null,
+    event: { kind: "context.turn" },
+  };
+  const typesThere = () => overviewOnReturn(other, recordPersonSeen(other, "hi"));
+  expect(typesThere()).toBeNull();
+  await host.after();
+  expect(heads(host)).toEqual([SHOWN]);
+  expect(shorts(host)).toEqual([]);
+  expect(typesThere()).toBeNull();
+});
+
+test("Given a server that refuses it three times, Then the agent is asked to say so, once, and the person's later messages try no more", async () => {
+  const ASKS =
+    "their catch-up could not be shown on their screen. Tell them in one line: /workit-catch-up shows it.";
+  const { host } = await setup();
+  host.state.refuses = 3;
+  const asked: boolean[] = [];
+  for (const id of ["msg_1", "msg_2", "msg_3", "msg_4"]) {
+    await host.prompt("hello", id);
+    const { system } = await host.request([user("hello", id)]);
+    asked.push(JSON.stringify(system).includes(ASKS));
+  }
+  expect(asked).toEqual([false, false, true, false]);
+  expect(heads(host)).toEqual([]);
+
+  const agent = await setup(undefined, { providerID: "claude-agent", id: "claude-opus-5" });
+  agent.host.state.refuses = 3;
+  for (const id of ["msg_1", "msg_2", "msg_3", "msg_4", "msg_5"])
+    await agent.host.prompt("hello", id);
+  const texts = agent.host.state.sent.map(({ text }) => text).join("\n");
+  expect(texts.split(ASKS)).toHaveLength(2);
+  expect(heads(agent.host)).toEqual([]);
+});
+
+test("Given a catch-up that waits too long behind a run three times, Then one line says that it could not be shown", async () => {
+  const { host } = await setup(RUNNING);
+  for (const id of ["msg_1", "msg_2", "msg_3"]) {
+    await host.prompt("hello", id);
+    setSystemTime(new Date(Date.now() + 11 * 60_000));
+  }
+  await host.after();
+  await host.prompt("go on", "msg_4");
+  await host.after();
+  expect(heads(host)).toEqual([]);
+  expect(
+    host.state.sent.filter(({ description }) =>
+      description.includes("The catch-up could not be shown: /workit-catch-up shows it."),
+    ),
+  ).toHaveLength(1);
 });
