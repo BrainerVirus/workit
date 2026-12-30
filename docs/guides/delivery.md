@@ -1145,8 +1145,10 @@ only a suggestion. The check:
   as `workit check <name>`; otherwise `pr create` and `pr edit --body-file`
   untick it and print a note. What stands around the command does not matter:
   quotes, a prompt sign, `CI=1`, "no errors", the next indented line. A box in
-  a code fence counts too, so write an example of one unticked. A box that
-  names no configured check stays as written. Workit never ticks a box itself.
+  a code fence counts too, so write an example of one unticked. A command of one
+  word (`pytest`, `make`) is not looked for, since a sentence can hold that word:
+  only `workit check <name>` names such a check. A box that names no configured
+  check stays as written. Workit never ticks a box itself.
 
 A body that misses a heading or keeps a comment exits 3 with
 `pr_template_unfilled` (`data.reason`, `missingHeadings` and `leftComments` in
@@ -1187,8 +1189,12 @@ Head 4be1c2d: lint, typecheck passed; test failed · Review: verified (live), no
   gave it. A verdict on another commit reads `carried from` or
   `stale: reviewed` with that commit. Its text (`--how`) is never published.
 - Each write takes out every block and writes one, where the first marker was,
-  else at the end of the **Proof** section, else at the end of the body. Markers
-  in a code fence count as well, so never quote them in a body.
+  else at the end of the **Proof** section, else at the end of the body. A marker
+  is Workit's only when it is alone on its line, and a marker line in a code
+  fence counts too; one in a sentence or behind `> ` is text and stays. A write
+  takes out at most the marker lines and the single line between a start line and
+  the end line right after it: when more lines stand there, they stay, below the
+  new block.
 - The block comes from this machine's ledger only, so a block that another of
   your machines wrote is replaced: refresh it on the machine that ran the checks.
 - With no check recorded for the head it reads `No check recorded for <head>`.
@@ -1203,7 +1209,10 @@ Head 4be1c2d: lint, typecheck passed; test failed · Review: verified (live), no
 - A [shared workspace](#shared-workspaces) gets no block: it would name Workit.
 
 The markers are a convention, not a signature: someone who edits the body on
-the forge can change the block until the next write.
+the forge can change the block until the next write. The body is read right
+before the write, so an edit made on the forge in that moment is overwritten. Of
+two verdicts recorded at once, the block can show the earlier one until the next
+write.
 
 ### Shared workspaces
 
