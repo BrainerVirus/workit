@@ -56,21 +56,37 @@ function gitlabCiFile(cwd: string, rev: string): boolean | null {
   return run.ok ? run.stdout.trim().length > 0 : null;
 }
 
-type ActionsRun = { id: number; name: string | null; status: string | null };
+/** A GitHub Actions run; a re-run keeps its id and raises `attempt`. */
+export type ActionsRun = {
+  id: number;
+  name: string | null;
+  workflowId: number | null;
+  status: string | null;
+  conclusion: string | null;
+  attempt: number;
+  /** When the latest attempt started. */
+  startedAt: string | null;
+  url: string | null;
+};
 
 /**
  * The GitHub Actions runs for commit `sha`. A 404 (Actions off, or never
  * used) is no run; any other failure, an unexpected body, or a run the forge
  * keys to another commit is null (unknown).
  */
-function actionsRuns(source: CiSource, sha: string): ActionsRun[] | null {
+export function actionsRuns(source: CiSource, sha: string): ActionsRun[] | null {
   const { forge } = source;
   type Runs = {
     workflow_runs?: Array<{
       id: number;
       name?: string | null;
+      workflow_id?: number;
       head_sha?: string | null;
       status?: string | null;
+      conclusion?: string | null;
+      run_attempt?: number;
+      run_started_at?: string | null;
+      html_url?: string | null;
     }>;
   };
   let read: ForgeResult<Runs>;
@@ -89,7 +105,16 @@ function actionsRuns(source: CiSource, sha: string): ActionsRun[] | null {
   const runs = read.data?.workflow_runs;
   if (!Array.isArray(runs)) return null;
   if (runs.some((run) => run.head_sha && run.head_sha !== sha)) return null;
-  return runs.map((run) => ({ id: run.id, name: run.name ?? null, status: run.status ?? null }));
+  return runs.map((run) => ({
+    id: run.id,
+    name: run.name ?? null,
+    workflowId: run.workflow_id ?? null,
+    status: run.status ?? null,
+    conclusion: run.conclusion ?? null,
+    attempt: run.run_attempt ?? 1,
+    startedAt: run.run_started_at ?? null,
+    url: run.html_url ?? null,
+  }));
 }
 
 const describeRuns = (runs: ActionsRun[], where: string): string => {
