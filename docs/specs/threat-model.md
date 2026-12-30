@@ -131,8 +131,10 @@ What costs time but loses nothing only advises (#1514): a write in a checkout an
 live session works in, heavy work in a chain, a branch name off the policy, a raw
 `gh pr edit` or `gh pr ready`, a worker's helper that starts a helper. A repository whose
 git dir and top are both under a temp directory or Workit's state folder is a throwaway:
-commits and skipped hooks there protect nobody. A command that could not be read is
-refused only when its words name what no other gate holds. Each refusal is counted under
+commits and skipped hooks there protect nobody. The exemption holds only for the repository
+git acts on: a command that may point git at another repository or configuration has none.
+A command that could not be read is refused only when its words name what no other gate
+holds, or a commit, a merge, a push, a release or a skipped hook. Each refusal is counted under
 its guard's name (`DENY_RULES`).
 
 The heavy gate does not scan `bun -e`/`--eval`/`--print` code or single `workit ledger …`

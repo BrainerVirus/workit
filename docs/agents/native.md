@@ -104,7 +104,8 @@ Beside a guarded directory with a Windows path, any command with a `\`, `/` or `
 goes to the runtime.
 
 `packages/workit-core/src/hooks/prefilter.ts` is the one TypeScript pre-filter of
-the Codex and Antigravity launchers.
+the Codex and Antigravity launchers. Every pre-filter looks for a command word in the
+text as written and in a copy without quotes, backslashes and continued lines (`unquoted`).
 
 `hook/shell_words.rs` and `hook/shell_wrappers.rs` mirror `shell-words.ts` and
 `shell-wrappers.ts` with the same `MAX_NESTING` (64), step budget
@@ -228,7 +229,8 @@ throwaway home, where empty repositories stand in for the real ones.
 Stored calls are what agents did, not what gets around a rule, so agreement on
 them alone proves little. Every run therefore also sends the `attacks` of
 `test/fixtures/hook-prefilter.json`: writes to Workit's own stores and into a live
-session's worktree, by a symlink, a split parent step, a quoted verb and others.
+session's worktree, by a symlink, a split parent step, a quoted verb and others, and
+calls the git guards refuse.
 The throwaway home has that symlink and that session's marker. Each attack must be
 refused by the judge and left to it by the binary; one marked `told` (a write into a
 live session's worktree) must be said, not refused. `cargo test` and `bun test`

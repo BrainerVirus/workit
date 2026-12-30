@@ -41,10 +41,11 @@ workspace (a repository with a Workit store, or one `workspaces.json` matches):
   (a ledger row or `Workit-Session` trailer) is recorded, so a failed commit
   never records someone else's HEAD.
 - A new branch name off the policy, and a chain with heavy work, run with a
-  line of advice.
+  line of advice, once per session for the same line.
 - A commit on a protected branch and one that skips the repository's git hooks
   are denied only in a real checkout, not in a throwaway repository under a temp
-  directory or Workit's state folder.
+  directory or Workit's state folder. A command that names another repository or
+  configuration for git (`GIT_DIR`, `git config --file`) is judged as in a real one.
 - `--help`, `git push --dry-run` and a push to a remote other than the one
   workit pushes to (a fork) are never denied.
 - A Workit verb whose exit code is its answer (`workit ci wait`, `check`,
