@@ -280,7 +280,10 @@ a temp `HOME` in `io.env` or its deps, never the real home.
 
 No file may dominate a Windows shard, since those run serially: the forge suites
 are split by area under `test/workit-core/forge/` (shared harness in
-`forge/shared.ts`). Windows shards cache the installed `node_modules` trees,
+`forge/shared.ts`), and the cleanup claim and trash suites into
+`cleanup-claim*.test.ts` and `cleanup-trash*.test.ts` (`cleanup-claim-world.ts`,
+`cleanup-trash-world.ts`): one file of 7 to 11 minutes was the wall time of a
+run. Windows shards cache the installed `node_modules` trees,
 keyed by OS, Bun version and the `bun.lock` hash with no fallback key (a cold
 `bun install` took 70-75 s; the bun download cache restored slower than that).
 `bun install --frozen-lockfile` still runs after the restore.
