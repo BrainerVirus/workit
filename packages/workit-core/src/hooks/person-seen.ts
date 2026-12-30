@@ -138,10 +138,9 @@ const returnedElsewhere = (input: HookInput, at: PersonSession): number | null =
     const last = writtenAt(stamp);
     if (back === null || (last !== null && last >= back)) return null;
     touch(stamp);
-    // Without that file the session never asked anything (hooks/needs-you.ts).
-    return fs.existsSync(`${sessionMarkerFile(input, at.session, at.store)}.asks`)
-      ? Math.floor(back)
-      : null;
+    // Without that file, or with an empty one (`{}`), the session never asked anything (hooks/needs-you.ts).
+    const asks = `${sessionMarkerFile(input, at.session, at.store)}.asks`;
+    return (fs.statSync(asks, { throwIfNoEntry: false })?.size ?? 0) > 2 ? Math.floor(back) : null;
   } catch {
     return null;
   }
@@ -222,7 +221,12 @@ export function recordPersonSeen(
     touch(stamp);
     appendHookObserved(
       input.cwd,
-      { type: "person.seen", actor: { host: input.host, session: at.session, agentId: null } },
+      {
+        type: "person.seen",
+        // It hides no question, unlike one of an older version (needs-rules.ts).
+        keeps: true,
+        actor: { host: input.host, session: at.session, agentId: null },
+      },
       { store: { root: at.store, shared: true } },
     );
   } catch {

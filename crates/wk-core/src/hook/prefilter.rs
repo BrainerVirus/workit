@@ -347,29 +347,62 @@ pub fn denied_unjudged(kind: CallKind, text: &str, agent_type: Option<&str>) -> 
     }
 }
 
+/// `text` in lower case with `/` between steps and no empty or `.` step.
 #[must_use]
 pub fn normalize_guarded_slashes(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    let mut prev_slash = false;
     for ch in text.chars() {
         if ch == '\\' || ch == '/' {
-            if !prev_slash {
+            if out.ends_with("/.") {
+                out.pop();
+            }
+            if !out.ends_with('/') {
                 out.push('/');
-                prev_slash = true;
             }
         } else {
             out.push(ch.to_ascii_lowercase());
-            prev_slash = false;
         }
     }
     out
 }
 
+/// `text` as the mention rules read it (`hooks/write-reach.ts` `guardedForms`):
+/// as written and with quotes and backslashes gone, each also with a line
+/// continued by a backslash joined, in JSON text too.
+#[must_use]
+pub fn guarded_forms(text: &str) -> [String; 4] {
+    let forms = |form: &str| {
+        [
+            normalize_guarded_slashes(form),
+            normalize_guarded_slashes(&strip_quotes_and_backslashes(form)),
+        ]
+    };
+    let [flat, bare] = forms(text);
+    let [joined_flat, joined_bare] = forms(&join_continued_lines(text));
+    [flat, bare, joined_flat, joined_bare]
+}
+
+fn join_continued_lines(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('\\') {
+        let (before, tail) = rest.split_at(at);
+        out.push_str(before);
+        rest = ["\\\n", "\\\r\n", r"\\\n", r"\\\r\n"]
+            .into_iter()
+            .find_map(|continued| tail.strip_prefix(continued))
+            .unwrap_or_else(|| {
+                out.push('\\');
+                tail.get(1..).unwrap_or("")
+            });
+    }
+    out.push_str(rest);
+    out
+}
+
 #[must_use]
 pub fn mentions_guarded_text(text: &str) -> bool {
-    let flat = normalize_guarded_slashes(text);
-    let bare = strip_quotes_and_backslashes(text).to_ascii_lowercase();
-    [flat.as_str(), bare.as_str()].into_iter().any(|all| {
+    guarded_forms(text).iter().any(|all| {
         all.contains("issued")
             || all.contains("approvals")
             || all.contains("agent-stamps")

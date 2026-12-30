@@ -30,6 +30,7 @@ import {
 } from "./raw-git";
 import { MAX_SCRIPT_DEPTH, ScriptDepthError } from "./shell-wrappers";
 import { segmentsOf, type Segment, type ShellDialect } from "./shell-words";
+import { inStateStore } from "./write-reach";
 import { unlessStopped } from "../git/run";
 
 const NONE: HookDecision = { kind: "none" };
@@ -1234,9 +1235,6 @@ const CONFIG_FILES = ["workspaces.json", SEAL_FILE];
 /** The config dirs whose workspaces.json is guarded: this env's and the account home's (grants). */
 const configDirs = (): string[] => [resolveConfigDir(), grantsDir()];
 
-/** The per-clone store (store/clone-db/schema.ts) and its -wal, -shm and -journal. */
-const STORE_DB = /^store\.db(?:-wal|-shm|-journal)?$/;
-
 /**
  * Whether `file` is `<git common dir>/workit` itself, its `ledger`,
  * or its `store.db*`: under a dir named `.git`, or one holding HEAD
@@ -1296,15 +1294,6 @@ const partsUnder = (
   return relative.startsWith("..") || p.isAbsolute(relative) ? null : relative.split(p.sep);
 };
 
-/**
- * Workit's per-user stores, `<state>/workit.db`, `threads.db` and `index.db`
- * with their -wal and -shm, the hook-denial spool (`<state>/hook-denials/`
- * per-burst files and legacy `hook-denials.spool*`), and the agent hand-off
- * spool (`<state>/agent-handoffs/`).
- */
-const EVENT_FILE =
-  /^(?:(?:workit|threads|index)\.db(?:-wal|-shm)?|hook-denials(?:\.spool(?:\.\d+){0,2})?|agent-handoffs)$/;
-
 /** Which state registry `target` is or is inside: `<state>/issued*` or `<state>/approvals`. */
 export const underRegistry = (
   state: string,
@@ -1313,19 +1302,12 @@ export const underRegistry = (
   platform: NodeJS.Platform = process.platform,
   real: (file: string) => string = (file) => file,
 ): Registry | null => {
-  const parts = partsUnder(state, cwd, target, platform, real) ?? [];
-  const first = parts[0];
-  if (first?.startsWith("issued")) return "issued";
-  // The verdict store, or a non-git folder's ledger (<state>/folders/<slug>/ledger).
-  // Or Workit's stores and its hook-denial spool (docs/specs/events-db.md, threads.md, index-db.md).
-  if (
-    first === "verdicts" ||
-    first === "agent-stamps" ||
-    (first !== undefined && EVENT_FILE.test(first)) ||
-    (first === "folders" && (parts[2] === "ledger" || STORE_DB.test(parts[2] ?? "")))
-  )
-    return "ledger";
-  return first === "approvals" ? "approvals" : null;
+  const parts = partsUnder(state, cwd, target, platform, real);
+  if (!parts || !inStateStore(parts)) return null;
+  if (parts[0].startsWith("issued")) return "issued";
+  // The verdict store, the agent stamps, a non-git folder's ledger (<state>/folders/<slug>/ledger),
+  // or Workit's stores and spools (docs/specs/events-db.md, threads.md, index-db.md).
+  return parts[0] === "approvals" ? "approvals" : "ledger";
 };
 
 /** Whether `target` is `<state>/issued*` or inside it (see underRegistry). */

@@ -26,8 +26,8 @@ import {
   type StoredRow,
 } from "./ledger";
 import { recentWork, type RecentWork } from "./ledger-queries";
-import { questionKey, twinsOf } from "./hooks/needs-likeness";
-import { asksIn, byFact, type OpenAsk, worthALook } from "./needs-you";
+import { askKey, isVague } from "./hooks/needs-reader";
+import { asksIn, byFact, leftToSee, type OpenAsk, worthALook } from "./needs-you";
 
 const MINUTE = 60_000;
 /** Shorter than this the person was not away. */
@@ -117,15 +117,15 @@ export type CatchUp = {
   /** When the person last typed something here. */
   typedAt: string | null;
   needsYou: OpenAsk[];
+  /** What the newest lists left out and nobody settled, of every session, the newest first: not counted under Needs you. */
+  leftOut: OpenAsk[];
   /**
    * Seen from one session: the others of the repository in which something waits that the
    * person was not told since they are back, the newest first. `text`: its first question,
    * `count`: its questions that neither this session nor a newer one of these asks, `at`: when its newest was first asked.
    */
   elsewhere: { text: string; count: number; at: string }[];
-  /** The probably answered, and guesses no answer repeated, hidden in this time; counted, listed only when asked for. */
-  expired: OpenAsk[];
-  /** What an agent's `Settled:` line closed in this time, and earlier ones whose own words speak against it; counted with the probably answered. */
+  /** What an agent's `Settled:` line closed in this time, and earlier ones whose own words speak against it; counted. */
   settled: OpenAsk[];
   /** What the person does themselves: not counted, listed only when asked for. */
   theirs: OpenAsk[];
@@ -900,34 +900,33 @@ const build = (
 
 /** What waits for the person, of `session` or of all. */
 const waiting = (rows: readonly StoredRow[], session: string | null, since: number) => {
-  const { open, expired, settled, theirs } = asksIn(rows);
+  const { open, left, settled, theirs } = asksIn(rows);
+  const masked = (ask: OpenAsk): OpenAsk => ({
+    ...ask,
+    text: redactProse(ask.text),
+    ...(ask.recommend ? { recommend: redactProse(ask.recommend) } : {}),
+    ...(ask.piece ? { piece: redactProse(ask.piece) } : {}),
+    ...(ask.settled ? { settled: redactProse(ask.settled) } : {}),
+  });
   const own = (asks: OpenAsk[]) =>
-    asks.flatMap((ask): OpenAsk[] =>
-      session !== null && ask.session !== session
-        ? []
-        : [
-            {
-              ...ask,
-              text: redactProse(ask.text),
-              ...(ask.before ? { before: ask.before.map(redactProse) } : {}),
-              ...(ask.recommend ? { recommend: redactProse(ask.recommend) } : {}),
-              ...(ask.piece ? { piece: redactProse(ask.piece) } : {}),
-              ...(ask.settled ? { settled: redactProse(ask.settled) } : {}),
-            },
-          ],
-    );
+    asks.filter((ask) => session === null || ask.session === session).map(masked);
   return {
     needsYou: own(open),
+    // Of every session: the person may never go back to the one that asked.
+    leftOut: leftToSee({ left }).toReversed().map(masked),
     theirs: own(theirs),
-    expired: own(expired.filter(({ hiddenAt = "" }) => ms(hiddenAt) >= since)),
     settled: own(settled.filter((ask) => worthALook(ask, since))),
   };
 };
 
+/** The same for two sessions that ask the same and recommend the same choice; null for "merge it?", which says only at its place what it asks. */
+const questionKey = ({ text, recommend = "" }: OpenAsk): string | null =>
+  isVague(text) ? null : `${askKey(text)}\0${askKey(recommend)}`;
+
 /**
  * What waits as `here` shows it. Another session that the person typed in lately tells
  * them its own questions at their next message there, so here they are a line, and only
- * until that message. No guess, and nothing of a helper, where nobody types.
+ * until that message. Nothing of a helper, where nobody types.
  */
 const waitingAt = (
   { asks, typed }: RecentWork,
@@ -940,13 +939,13 @@ const waitingAt = (
   }: Pick<Scope, "session" | "here" | "back" | "now"> & {
     since: number;
   },
-): Pick<CatchUp, "needsYou" | "expired" | "settled" | "theirs" | "elsewhere"> => {
+): Pick<CatchUp, "needsYou" | "leftOut" | "settled" | "theirs" | "elsewhere"> => {
   const all = waiting(asks, session, since);
   if (here === null) return { ...all, elsewhere: [] };
   const others = new Map<string, OpenAsk[]>();
   for (const ask of asksIn(asks).open) {
     const of = ask.session;
-    if (!of || of === here || ask.via === "text") continue;
+    if (!of || of === here) continue;
     if (now - (typed.get(of) ?? 0) <= TYPED_MS) others.set(of, [...(others.get(of) ?? []), ask]);
   }
   const untoldIn = ([of, own]: [string, OpenAsk[]]) => {
@@ -970,9 +969,9 @@ const waitingAt = (
     .flatMap(untoldIn)
     .toSorted((a, b) => b.at.localeCompare(a.at))
     .flatMap(({ untold, at }) => {
-      const own = twinsOf(untold).filter((row) => !row.some(isTold));
+      const own = untold.filter((ask) => !isTold(ask));
       for (const ask of untold) told.add(questionKey(ask));
-      return own.length ? [{ text: redactProse(own[0][0].text), count: own.length, at }] : [];
+      return own.length ? [{ text: redactProse(own[0].text), count: own.length, at }] : [];
     });
   return {
     ...all,
@@ -1060,12 +1059,12 @@ export const readCatchUp = (cwd: string, options: CatchUpOptions): LedgerResult<
   return read.ok ? { ok: true, value: read.value.build(options.session, options.here) } : read;
 };
 
-/** Whether something the person has to know came while they were away; a guess, or a question they probably read, does not count alone. */
+/** Whether something the person has to know came while they were away; a question they probably read does not count alone. */
 const hasNews = ({ view, away, decided, done, needsYou, elsewhere }: CatchUp): boolean =>
   away !== null &&
   (away.workedMs >= WORKED_MS ||
     [...decided, ...done.merged, ...done.released].some(({ isNew }) => isNew) ||
-    [...needsYou.filter(({ via }) => via !== "text"), ...(view === "repository" ? elsewhere : [])]
+    [...needsYou, ...(view === "repository" ? elsewhere : [])]
       // One that they probably read is none.
       // One that came back for its day is as new as that.
       .some((ask) => {

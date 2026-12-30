@@ -66,7 +66,6 @@ import {
   observePerson,
   observeQuestion,
   observeSkillLoad,
-  observeStart,
   observeUndo,
   openForPerson,
 } from "./skills";
@@ -451,9 +450,6 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
   ): Promise<void> => {
     try {
       const session = await sessionFacts(ctx, sessionID);
-      // No run of it ended yet, and none is under way.
-      if (session && prompt && session.idle === undefined && !session.running)
-        observeStart(root, session);
       // Before this message gets its row: what is taken back came earlier.
       if (session && prompt) await undo.onPrompt(sessionID, session.undoStaged);
       const back = session && prompt ? observePerson(root, session, prompt.text) : null;
@@ -487,7 +483,7 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
           (await tell(
             sessionID,
             text,
-            overview?.folded ?? absent?.description ?? "Workit: what is open",
+            overview?.text ?? absent?.description ?? "Workit: what is open",
           ));
         if (absent && !told) away.lost(sessionID, absent.line);
         if (asks && !(told && point === "prompt")) notTold(root, session);
@@ -502,7 +498,7 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
         (await injectionSessionOf(session)) ?? session,
         notes,
         point,
-        overview?.folded ?? absent?.description,
+        overview?.text ?? absent?.description,
       );
     } catch {
       // Fail open: a throw here would refuse the user's prompt or fail the tool.

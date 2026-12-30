@@ -235,8 +235,7 @@ const goesIn = (file: string, since: string): Goes | null => {
  * A stop while the person is away and a free piece is left: the agent goes on.
  * Three bounds, since an item's words are the agent's and change: once per
  * item, only after a commit or a begun piece since the last time, and at most
- * MOST_GOES times in one absence. A guess from the text never counts, nor does
- * a count that cannot be kept. Null leaves the stop as it is.
+ * MOST_GOES times in one absence. A count that cannot be kept is none. Null leaves the stop as it is.
  */
 export function awayStop(input: HookInput): Extract<HookDecision, { kind: "continue" }> | null {
   try {
@@ -249,7 +248,7 @@ export function awayStop(input: HookInput): Extract<HookDecision, { kind: "conti
     if (!at || !file || !goes || goes.items.length >= MOST_GOES) return null;
     const read = waitingInSession(input.cwd, at.session);
     if (!read.ok) return null;
-    const next = read.value.find(({ via, item }) => via !== "text" && !goes.items.includes(item));
+    const next = read.value.find(({ item }) => !goes.items.includes(item));
     const pieces = next ? freePieces(input.cwd, at.session, blocking(input.cwd, at.session)) : [];
     if (!next || !pieces.length) return null;
     const steps = stepCount(input.cwd, at.session);

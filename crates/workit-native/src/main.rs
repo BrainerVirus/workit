@@ -1,5 +1,5 @@
-//! `workit-native`: proves that a Rust binary with its own SQLite reaches and
-//! runs on every system Workit supports. No product path calls it.
+//! `workit-native`: answers the hook calls no gate can care about, and holds
+//! the per-user store and the operational verbs (docs/agents/native.md).
 
 mod check_cli;
 mod doctor;
@@ -60,7 +60,7 @@ const USAGE: &str = "usage: workit-native --version
                                         prune per-clone store.db blobs/tasks or expired per-user/hook markers
        workit-native check --list [--cwd <dir>] [--json]
        workit-native check <name> | [--name <n>] [--shell] [--no-lease --reason <why>] [--timeout <s>] [--no-record] [--full] [--json] -- <cmd...>
-                                        load check config or run light/ad-hoc checks with redacted log & ledger recording (exit 4 for heavy lease)
+                                        load check config or run light/ad-hoc checks (exit 4 for a heavy lease, or without --no-record: only the runtime records)
        workit-native pr status [--pr <n> | --branch <b>] [--cwd <dir>] [--repo <owner/name>] [--no-behind] [--json]
                                         query GitHub PR status, checks, threads, blockers, next, and babysit (exit 4 for non-GitHub)
        workit-native ci wait [--pr <n> | --branch <b> | --ref <b>] [--head <sha>] [--timeout <dur>] [--interval <dur>] [--grace <dur>] [--json]

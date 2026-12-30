@@ -20,7 +20,6 @@ import { clockOf, timeOf, wordsFor, type Words } from "./catch-up-words";
 import { youTrackTarget } from "./core/youtrack";
 import type { KeptNote } from "./catch-up-notes";
 import { redactProse } from "./forge/redact";
-import { twinsOf } from "./hooks/needs-likeness";
 import { shortId, type OpenAsk } from "./needs-you";
 
 type PanelLink = { label: string; url: string; help: string };
@@ -99,8 +98,6 @@ const EN = {
   earlier: (count: number) =>
     `${count} earlier ${count === 1 ? "question" : "questions"}, not asked again`,
   nothingNew: "Nothing new since you were last here",
-  guess: "Maybe not a question for you",
-  alsoAsked: (texts: string) => `also asked: ${texts}`,
   agree: "Agree",
   agreed: "Agreed",
   agreedTo: (advice: string) => `Agreed with the recommendation: ${advice}`,
@@ -154,8 +151,6 @@ const WORDS: Readonly<Record<string, TabWords>> = {
         ? "1 pregunta anterior que no se repitió"
         : `${count} preguntas anteriores que no se repitieron`,
     nothingNew: "Nada nuevo desde tu última visita",
-    guess: "Quizás no es una pregunta para ti",
-    alsoAsked: (texts) => `también preguntó: ${texts}`,
     agree: "De acuerdo",
     agreed: "Aceptado",
     agreedTo: (advice) => `Acepto la recomendación: ${advice}`,
@@ -207,8 +202,6 @@ const WORDS: Readonly<Record<string, TabWords>> = {
         ? "1 pergunta anterior que não se repetiu"
         : `${count} perguntas anteriores que não se repetiram`,
     nothingNew: "Nada de novo desde a sua última visita",
-    guess: "Talvez não seja uma pergunta para você",
-    alsoAsked: (texts) => `também perguntou: ${texts}`,
     agree: "De acordo",
     agreed: "Aceito",
     agreedTo: (advice) => `Aceito a recomendação: ${advice}`,
@@ -308,30 +301,11 @@ const releaseLink = (
   return url ? { link: { label, url, help: own.release(label, pr) } } : {};
 };
 
-/**
- * What **Agree** says of a row, under the words of its first question, with their ids.
- */
-const agreeSay = (
-  [ask, ...others]: readonly OpenAsk[],
-  advice: string,
-  wordings: ReadonlyMap<OpenAsk, string>,
-  own: TabWords,
-): string =>
-  [
-    `${own.agreedTo(advice)} [${shortId(ask)}]`,
-    ...others.map((each) => `${wordings.get(each)} [${shortId(each)}]`),
-  ].join("\n");
-
 const lastAskedAt = ({ saidAt, at }: OpenAsk): string => saidAt ?? at;
 
-/**
- * The questions that the agent listed for the person and did not ask again, the newest
- * first. A guess from the text of an answer is none: often it is a piece of a sentence.
- */
-const earlierAsks = ({ expired, settled }: Pick<CatchUp, "expired" | "settled">) =>
-  [...expired.filter(({ answered }) => answered), ...settled]
-    .filter(({ via }) => via !== "text")
-    .toSorted((a, b) => (lastAskedAt(b) ?? "").localeCompare(lastAskedAt(a) ?? ""));
+/** The questions that the agent called settled, the newest first. */
+const earlierAsks = ({ settled }: Pick<CatchUp, "settled">) =>
+  settled.toSorted((a, b) => (lastAskedAt(b) ?? "").localeCompare(lastAskedAt(a) ?? ""));
 
 /** Another day in few letters: "Dec 24", "24 dic", "24 dez". */
 const dayWords = (at: string, locale: string): string =>
@@ -368,65 +342,35 @@ const earlierRow = (context: Context, max: number): PanelItem[] => {
     : [];
 };
 
-/**
- * The rows of the text (`twinsOf`). A row has one answer, about its newest words
- * and recommendation: Agree and a quote name each of its questions with its id.
- */
+/** Agree and a quote name the question with its id. */
 const needsItems = (context: Context): PanelItem[] => {
   const { state, words, own, letters } = context;
   const wordings = wordingsOf(state.needsYou, letters);
-  const adviceOf = ({ recommend }: OpenAsk) => recommend && plain(recommend, letters);
-  return twinsOf(state.needsYou).map((row) => {
-    const [ask, ...others] = row;
-    const { item, via, piece } = ask;
-    const advice = adviceOf(ask);
-    /** An older recommendation counts only while the newest words have none. */
-    const olderOf = (each: OpenAsk) => (advice || !each.recommend ? null : adviceOf(each)!);
+  return state.needsYou.map((ask) => {
+    const { item, piece, recommend, due } = ask;
+    const advice = recommend && plain(recommend, letters);
     const asked = wordings.get(ask) ?? "";
-    const also = own.alsoAsked(
-      others
-        .map((each) => {
-          const older = olderOf(each);
-          return `“${wordings.get(each)}”${older ? ` (${words.recommend(older)})` : ""}`;
-        })
-        .join(", "),
-    );
-    const note = [
-      advice,
-      piece && words.blocks(plain(pieceWords(piece), letters)),
-      via === "text" && own.guess,
-      others.length > 0 && (advice ? also : sentence(also)),
-    ].filter(Boolean);
-    const quote = [
-      asked,
-      ...(advice ? [words.recommend(advice)] : []),
-      ...others.flatMap((each) => {
-        const older = olderOf(each);
-        return [wordings.get(each), ...(older ? [words.recommend(older)] : [])];
-      }),
-      // For the agent, in the order of the questions.
-      ...(others.length ? [row.map((each) => `[${shortId(each)}]`).join(" ")] : []),
-    ];
+    const note = [advice, piece && words.blocks(plain(pieceWords(piece), letters))].filter(Boolean);
     return {
       id: item,
       sign: "open",
       text: asked,
       ...(note.length ? { note: note.join(" · ") } : {}),
       // What the person does themselves needs no yes.
-      ...(advice && (ask.due === undefined || others.length > 0)
+      ...(advice && due === undefined
         ? {
             acts: [
               {
                 label: own.agree,
-                // The host puts the words of the first one above it.
-                say: agreeSay(row, advice, wordings, own),
+                // The host puts the words of the question above it.
+                say: `${own.agreedTo(advice)} [${shortId(ask)}]`,
                 card: own.agreed,
                 main: true,
               },
             ],
           }
         : {}),
-      quote: quote.join("\n"),
+      quote: [asked, ...(advice ? [words.recommend(advice)] : [])].join("\n"),
     };
   });
 };

@@ -543,6 +543,56 @@ const hasTaskStore = (cwd) => {
   }
 };
 
+/**
+ * What only Workit writes in its state dir, by path below it: `*` stands for any
+ * rest of a name, `#` for a number. write-gate.ts refuses a write to one or into
+ * it by this list too; crates/workit-native/src/hook_state.rs holds a copy
+ * (hook-prefilter-fixture.test.ts compares them).
+ */
+const STATE_STORES = [
+  "issued*",
+  "approvals",
+  "verdicts",
+  "agent-stamps",
+  "agent-handoffs",
+  "hook-denials",
+  "hook-denials.spool",
+  "hook-denials.spool.#",
+  "hook-denials.spool.#.#",
+  "workit.db",
+  "workit.db-wal",
+  "workit.db-shm",
+  "threads.db",
+  "threads.db-wal",
+  "threads.db-shm",
+  "index.db",
+  "index.db-wal",
+  "index.db-shm",
+  "folders/*/ledger",
+  "folders/*/store.db",
+  "folders/*/store.db-wal",
+  "folders/*/store.db-shm",
+  "folders/*/store.db-journal",
+];
+const STATE_STORE = new RegExp(
+  `^(?:${STATE_STORES.join("|").replaceAll(".", "\\.").replaceAll("*", "[^/]*").replaceAll("#", "\\d+")})(?:/|$)`,
+);
+/** Whether `parts`, a path's steps below the state dir, lead to one of STATE_STORES or into it. */
+const inStateStore = (parts) => STATE_STORE.test(parts.join("/"));
+
+/**
+ * `text` as the mention rules read it: lower case, `/` between steps, no empty or
+ * `.` step; as written and with quotes and backslashes gone (`work""spaces.json`),
+ * each also with a line continued by a backslash joined, in JSON text too.
+ */
+const guardedForms = (text) => {
+  const steps = (form) => form.toLowerCase().replace(/\/(?:\.?\/)+/g, "/");
+  return [text, text.replace(/\\\r?\n|\\\\(?:\\r)?\\n/g, "")].flatMap((form) => [
+    steps(form.replaceAll("\\", "/")),
+    steps(form.replace(/['"\\]/g, "")),
+  ]);
+};
+
 /** The guarded dirs' tests: `canon` a file's real path, `at` a guarded path or below it. */
 const reachTests = (dirs) => {
   const fold = (value) => (dirs.fold ? value.toLowerCase() : value);
@@ -602,10 +652,7 @@ const reachTests = (dirs) => {
     });
   const at = (file) =>
     configs.some((dir) => within(dir, file)) ||
-    (within(state, file) &&
-      /^(?:issued[^\\/]*|approvals|verdicts|agent-stamps|folders[\\/][^\\/]+[\\/](?:ledger|store\.db(?:-wal|-shm|-journal)?))(?:[\\/]|$)/.test(
-        path.relative(state, file),
-      )) ||
+    (within(state, file) && inStateStore(path.relative(state, file).split(path.sep))) ||
     repoLedger(file);
   return { canon, at };
 };
@@ -619,14 +666,18 @@ const fileReaches = (file, cwd, dirs) => {
 /** Whether shell `text` run in `cwd` may write a guarded path: one of its words names one. */
 const mayReachWith = (text, cwd, dirs) => {
   const { canon, at } = reachTests(dirs);
-  const bare = text.replace(/\\\r?\n/g, "").replace(/['"\\]/g, "");
-  // Left to the runtime: an ANSI-C quote, a brace list, and a guarded dir whose own name
-  // holds a character the split below cuts at.
+  const joined = text.replace(/\\\r?\n/g, "");
+  const bare = joined.replace(/['"\\]/g, "");
+  // Left to the runtime: an ANSI-C quote, a brace list, and any path beside a guarded dir whose
+  // own name holds a character the split below cuts at, or that is a Windows path (`bare` has
+  // lost its separators).
   const BREAKS = /[\s;&|()<>=:,]/;
   if (
     /\$['"]/.test(text) ||
     /(?<!\$)\{[^\s{}]*,[^\s{}]*\}/.test(bare) ||
-    ([dirs.state, ...dirs.configs].some((dir) => BREAKS.test(dir)) && /[/~]/.test(bare))
+    [dirs.state, ...dirs.configs].some((dir) =>
+      /^(?:[a-z]:|\\)/i.test(dir) ? /[\\/~]/.test(joined) : BREAKS.test(dir) && /[/~]/.test(bare),
+    )
   )
     return true;
   const words = new Set(bare.split(/[\s;&|()<>=:,]+/).filter(Boolean));
@@ -682,10 +733,8 @@ const reachDirs = () =>
  * `$HOME/...` match too.
  */
 const mentionsGuarded = (text) => {
-  const flat = (value) => value.replaceAll("\\", "/").toLowerCase();
-  const tail = (dir) => flat(dir).split("/").slice(-2).join("/");
-  // As written, and with quotes and backslashes gone (`work""spaces.json`, `work\spaces.json`).
-  return [flat(text), text.replace(/['"\\]/g, "").toLowerCase()].some(
+  const tail = (dir) => guardedForms(dir)[0].split("/").slice(-2).join("/");
+  return guardedForms(text).some(
     (all) =>
       /issued|approvals|agent-stamps|workspaces\.json/.test(all) ||
       [tail(stateDir()), tail(workitConfigDir(process.env)), tail(workitConfigDir({}))].some(

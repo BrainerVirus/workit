@@ -2,7 +2,8 @@
 // eight lines, at the first message they type after four hours without them on this machine or
 // on a new day, or after an absence they announced, and only when something came meanwhile. On
 // demand (`catchUpNow`): all of it. A session they type in later shows once what itself still
-// asks, in whichever repository: no other window told that in full. No model turn: the host puts the text on the screen, and the
+// asks, in whichever repository: no other window told that in full. A host may fold all but the first line,
+// so that is the first question with its recommendation. No model turn: the host puts the text on the screen, and the
 // model gets one line that says what stands there. `catchUp: "off"` in config.json turns off the
 // one that comes by itself. The prompt waits for that one, so it has a time limit after which it
 // shows nothing: hooks fail open.
@@ -12,7 +13,7 @@ import path from "node:path";
 import { handToBand } from "../catch-up-band";
 import { runningChecks, type RunningReader } from "../catch-up-checks";
 import { bootedAt, readCatchUp, readReturn, type CatchUp } from "../catch-up";
-import { briefLines, headLine, ownLines, personLines, returnLine } from "../catch-up-person";
+import { askedLines, briefLines, ownLines, returnLine } from "../catch-up-person";
 import { configuredLocale, timeOf, wordsFor } from "../catch-up-words";
 import { catchUpMode } from "../core/config";
 import {
@@ -33,8 +34,6 @@ export const CATCH_UP_COMMAND = "workit-catch-up";
 export type Overview = {
   /** The person's text. */
   text: string;
-  /** The same behind a first line that says what matters most, for a host that folds the rest. */
-  folded: string;
   /** What the model is told. */
   note: string;
 };
@@ -64,31 +63,28 @@ const claimAbsence = (store: string, from: string): boolean => {
 
 const MORE = "if they ask what happened: workit catch-up --agent.";
 
+/** The server of OpenCode cannot tell which of its apps shows the message. */
+const foldedIn = (host: HookInput["host"]): string =>
+  host === "opencode" ? ", folded to its first line in OpenCode Desktop" : "";
+
 const overviewOf = (
   state: CatchUp,
   { from, to }: NonNullable<CatchUp["away"]>,
   host: HookInput["host"],
 ): Overview => {
-  const words = wordsFor(configuredLocale());
-  const brief = briefLines(state, words);
-  const lines = [headLine(state, words), ...brief];
+  const lines = briefLines(state, wordsFor(configuredLocale()));
   const time = timeOf(Date.parse(to) - Date.parse(from), wordsFor("en"));
-  // The server of OpenCode cannot tell which of its apps shows the message.
-  const seen =
-    host === "opencode"
-      ? "one line on it is on their screen, the rest folded under it in OpenCode Desktop"
-      : `a summary of ${lines.length} lines is on their screen`;
+  const first = state.needsYou.length ? ", the first question on top," : "";
   return {
     text: lines.join("\n"),
-    folded: [returnLine(state, words), ...brief].join("\n"),
-    note: `Workit: the user was away ${time}; ${seen}; ${MORE}`,
+    note: `Workit: the user was away ${time}; a summary of ${lines.length} ${lines.length === 1 ? "line" : "lines"}${first} is on their screen${foldedIn(host)}; ${MORE}`,
   };
 };
 
 const idOf = (session: string): string =>
   createHash("sha256").update(session).digest("hex").slice(0, 16);
 
-/** What this session still asks a person who came back to another one at `returned`; a guess alone is nothing. */
+/** What this session still asks a person who came back to another one at `returned`, or left out of its list. */
 const ownOnReturn = (
   input: HookInput,
   { session, store }: PersonHere,
@@ -96,19 +92,17 @@ const ownOnReturn = (
   until: number,
 ): Overview | null => {
   const read = readCatchUp(input.cwd, { session, env: process.env, running: () => [], until });
-  if (!read.ok || !read.value.needsYou.some(({ via }) => via !== "text")) return null;
-  const state = { ...read.value, away: null };
+  if (!read.ok) return null;
+  const leftOut = read.value.leftOut.filter((ask) => ask.session === session);
+  const state = { ...read.value, leftOut, away: null };
   const words = wordsFor(configuredLocale());
-  if (Date.now() > until || !claim(store, `${returned}-${idOf(session)}`)) return null;
   const text = ownLines(state, words).join("\n");
-  const overview = {
-    text,
-    folded: `${returnLine(state, words)}\n${text}`,
-    note: `Workit: what this session still asks the user is on their screen${input.host === "opencode" ? ", folded under one line in OpenCode Desktop" : ""}; ${MORE}`,
+  if (!text || Date.now() > until || !claim(store, `${returned}-${idOf(session)}`)) return null;
+  const isBand = input.host === "claude_code" && handToBand(session, state, text);
+  return {
+    text: isBand && state.needsYou.length ? returnLine(state, words) : text,
+    note: `Workit: what this session still asks the user is on their screen${foldedIn(input.host)}; ${MORE}`,
   };
-  return input.host === "claude_code" && handToBand(session, state, text)
-    ? { ...overview, text: overview.folded.split("\n", 1)[0] }
-    : overview;
 };
 
 /**
@@ -145,8 +139,7 @@ export function overviewOnReturn(
     if (input.host !== "claude_code" || !handToBand(session, state, overview.text)) return overview;
     // Said twice on one screen it is noise: beside the band one line stays in the conversation.
     return {
-      ...overview,
-      text: overview.folded.split("\n", 1)[0],
+      text: returnLine(state, wordsFor(configuredLocale())),
       note: `Workit: the user was away ${timeOf(Date.parse(to) - Date.parse(from), wordsFor("en"))}; one line on it is on their screen, the rest in the band above their prompt; ${MORE}`,
     };
   } catch {
@@ -155,23 +148,18 @@ export function overviewOnReturn(
 }
 
 /**
- * The person asks for the catch-up with a command of the host: the text of `workit catch-up` in
- * this session, behind one line for a host that folds the rest. They are here now and saw it, so
+ * The person asks for the catch-up with a command of the host: what `workit catch-up` says in
+ * this session, under the head of the short one. They are here now and saw it, so
  * it does not come by itself for the same absence. Null when it cannot be read.
  */
-export const catchUpNow = (
-  input: HookInput,
-  running: RunningReader,
-): Omit<Overview, "folded"> | null => {
+export const catchUpNow = (input: HookInput, running: RunningReader): Overview | null => {
   const read = readCatchUp(input.cwd, { session: input.session.id, env: process.env, running });
   if (!read.ok) return null;
-  const words = wordsFor(configuredLocale());
-  const text = personLines(read.value, words).map((line) => line.label + line.text);
   recordPersonSeen(input, `/${CATCH_UP_COMMAND}`);
   const at = personSession(input);
   if (at) noteShown(at);
   return {
-    text: [returnLine({ ...read.value, away: null }, words), "", ...text].join("\n"),
-    note: `Workit: the user ran /${CATCH_UP_COMMAND}. One line of the catch-up is on their screen, the rest folded under it in OpenCode Desktop; nothing to do now; ${MORE}`,
+    text: askedLines(read.value, wordsFor(configuredLocale())).join("\n"),
+    note: `Workit: the user ran /${CATCH_UP_COMMAND}. The catch-up is on their screen${foldedIn(input.host)}; nothing to do now; ${MORE}`,
   };
 };

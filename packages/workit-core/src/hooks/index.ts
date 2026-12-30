@@ -31,7 +31,6 @@ export { endLiveSession, liveOwner } from "../core/live-session";
 export { asksUser, stopDecision, stopObligation, type StopObligation } from "./stop";
 export { callKey, noteRawCommit, rawGitPost, rawGitPre } from "./raw-git";
 export { recordPersonSeen } from "./person-seen";
-export { markSaidOnce, saidOnce } from "./said-once";
 export {
   forgetNote,
   noteMayCome,

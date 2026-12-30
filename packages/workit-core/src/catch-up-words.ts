@@ -42,6 +42,9 @@ const en = {
     `${all} at a compaction, not confirmed by you, ${fresh} new: workit catch-up --noted`,
   days: "days",
   away: (time: string) => `You were away ${time}.`,
+  /** The label of the absence where a question stands first, and what came in it, in the middle of a sentence. */
+  awayRow: "Away",
+  fresh: (count: number) => (count === 1 ? "1 thing is new" : `${count} things are new`),
   awayOn: (time: string) =>
     `Workit: away is on since ${time}, questions wait. Back? Say so, or run: workit away --end`,
   worked: "The agent worked the whole time.",
@@ -58,14 +61,12 @@ const en = {
   nothing: "nothing",
   nothingNew: "nothing new",
   recommend: (text: string) => `I recommend: ${text}`,
-  /** What is not shown; `hidden` adds how to see it, where a command can be typed. */
-  unseen: (answered: number, guesses: number) =>
-    [
-      ...(answered ? [`${answered} probably answered`] : []),
-      ...(guesses ? [`${guesses} older ${guesses === 1 ? "guess" : "guesses"}`] : []),
-    ].join(" and "),
-  hidden: (unseen: string) => `${unseen} hidden: workit catch-up --expired`,
+  /** What an agent's `Settled:` line closed; `hidden` adds how to see it, where a command can be typed. */
+  unseen: (settled: number) => `${settled} settled by the agent`,
+  hidden: (unseen: string) => `${unseen}: workit catch-up --noted`,
   more: (count: number) => `${count} more`,
+  /** What a newer list no longer has, and nobody settled. */
+  leftOut: (count: number) => `Left out of the newest list (${count})`,
   /** `also`: something waits here too. */
   elsewhere: (count: number, sessions: number, names: string, also: boolean) =>
     `${count}${also ? " more" : ""} ${count === 1 ? "waits" : "wait"} in ${sessions === 1 ? "another session" : `${sessions} other sessions`}: ${names}`,
@@ -130,6 +131,8 @@ const es: Words = {
     `${all} al compactar, sin confirmar por ti, ${fresh} de ahora: workit catch-up --noted`,
   days: "días",
   away: (time) => `Estuviste fuera ${time}.`,
+  awayRow: "Fuera",
+  fresh: (count) => `hay ${count} ${count === 1 ? "novedad" : "novedades"}`,
   awayOn: (time) =>
     `Workit: ausente desde las ${time}, las preguntas esperan. ¿De vuelta? Dilo o ejecuta: workit away --end`,
   worked: "El agente trabajó todo el tiempo.",
@@ -145,15 +148,10 @@ const es: Words = {
   nothing: "nada",
   nothingNew: "nada nuevo",
   recommend: (text) => `Recomiendo: ${text}`,
-  unseen: (answered, guesses) =>
-    [
-      ...(answered
-        ? [`${answered} ya ${answered === 1 ? "respondida" : "respondidas"}, al parecer`]
-        : []),
-      ...(guesses ? [`${guesses} ${guesses === 1 ? "duda anterior" : "dudas anteriores"}`] : []),
-    ].join("; "),
-  hidden: (unseen) => `Sin mostrar: ${unseen}: workit catch-up --expired`,
+  unseen: (settled) => `${settled} ${settled === 1 ? "cerrada" : "cerradas"} por el agente`,
+  hidden: (unseen) => `${unseen}: workit catch-up --noted`,
   more: (count) => `${count} más`,
+  leftOut: (count) => `Fuera de la lista más reciente (${count})`,
   elsewhere: (count, sessions, names, also) =>
     `${count === 1 ? "Espera" : "Esperan"} ${count}${also ? " más" : ""} en ${sessions === 1 ? "otra sesión" : `otras ${sessions} sesiones`}: ${names}`,
   allNew: "todo nuevo (+)",
@@ -219,6 +217,8 @@ const pt: Words = {
     `${all} ao compactar, sem sua confirmação, ${fresh} de agora: workit catch-up --noted`,
   days: "dias",
   away: (time) => `Você ficou fora ${time}.`,
+  awayRow: "Fora",
+  fresh: (count) => `há ${count} ${count === 1 ? "novidade" : "novidades"}`,
   awayOn: (time) =>
     `Workit: ausente desde ${time}, as perguntas esperam. Voltou? Diga ou execute: workit away --end`,
   worked: "O agente trabalhou o tempo todo.",
@@ -234,17 +234,10 @@ const pt: Words = {
   nothing: "nada",
   nothingNew: "nada novo",
   recommend: (text) => `Recomendo: ${text}`,
-  unseen: (answered, guesses) =>
-    [
-      ...(answered
-        ? [`${answered} já ${answered === 1 ? "respondida" : "respondidas"}, ao que parece`]
-        : []),
-      ...(guesses
-        ? [`${guesses} ${guesses === 1 ? "dúvida anterior" : "dúvidas anteriores"}`]
-        : []),
-    ].join("; "),
-  hidden: (unseen) => `Sem mostrar: ${unseen}: workit catch-up --expired`,
+  unseen: (settled) => `${settled} ${settled === 1 ? "encerrada" : "encerradas"} pelo agente`,
+  hidden: (unseen) => `${unseen}: workit catch-up --noted`,
   more: (count) => `mais ${count}`,
+  leftOut: (count) => `Fora da lista mais recente (${count})`,
   elsewhere: (count, sessions, names, also) =>
     `${also ? "Mais " : ""}${count} ${count === 1 ? "espera" : "esperam"} em ${sessions === 1 ? "outra sessão" : `outras ${sessions} sessões`}: ${names}`,
   allNew: "tudo novo (+)",

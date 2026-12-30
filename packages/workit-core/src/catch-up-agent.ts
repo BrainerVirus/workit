@@ -86,6 +86,7 @@ const PLACES = {
   shells: "background commands",
   questions: "questions",
   theirs: "things the person does",
+  leftOut: "questions left out of a newer list",
   next: "next steps",
   worked: "last work",
   open: "not landed",
@@ -357,7 +358,7 @@ const sections = (
       () =>
         lastAskedFirst(state.needsYou).map(
           (ask) =>
-            `${shortId(ask)} ${ask.via === "text" ? "? " : ""}"${cut(ask.text)}"${ask.recommend ? ` (you recommended: "${cut(ask.recommend)}")` : ""}${ask.piece ? ` (blocks: ${cut(ask.piece)})` : ""}`,
+            `${shortId(ask)} "${cut(ask.text)}"${ask.recommend ? ` (you recommended: "${cut(ask.recommend)}")` : ""}${ask.piece ? ` (blocks: ${cut(ask.piece)})` : ""}`,
         ),
       all,
       use === "compacted" ? MOST_ASKS : undefined,
@@ -367,6 +368,13 @@ const sections = (
       "the person does these themselves, do not list them again",
       () => state.theirs.map((ask) => `${shortId(ask)} "${cut(ask.text)}"`),
       all,
+    ),
+    section(
+      "leftOut",
+      "left out of the newest list, not settled",
+      () => (state.leftOut ?? []).map((ask) => `${shortId(ask)} "${cut(ask.text)}"`),
+      // After a compaction the agent's next note tells its own.
+      ["full", "brief"],
     ),
     section(
       "open",
@@ -500,7 +508,9 @@ export const recapLines = (
             ],
       );
     const tail = [
-      ...(shown.needsYou?.length || (use !== "brief" && state.session && shown.noted?.length)
+      ...(shown.needsYou?.length ||
+      shown.leftOut?.length ||
+      (use !== "brief" && state.session && shown.noted?.length)
         ? [done]
         : []),
       ...(use === "full" ? ["all of it: workit catch-up --json"] : []),

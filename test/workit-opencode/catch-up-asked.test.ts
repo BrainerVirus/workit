@@ -92,11 +92,15 @@ test("Given a person who is back, When they run /workit-catch-up, Then the scree
   await host.command(COMMAND);
   expect(host.state.sent).toHaveLength(1);
   const [message] = host.state.sent;
-  expect(message.description).toBe(`Needs you: Pick a color\n\n${text}`);
+  expect(message.description).toStartWith("Needs you (1)  1. Pick a color   I recommend: blue\n");
+  expect(message.description).toEndWith("\nAway           5 h, 1 thing is new");
+  // Under that head it says what the verb says.
+  const words = (from: string) => from.slice(from.indexOf("\nDone")).replaceAll(/ +/gu, " ");
+  expect(words(message.description)).toStartWith(words(text));
   expect(message.resume).toBe(false);
   expect(host.state.prompts).toEqual([]);
   await host.prompt("hello", "msg_1");
-  expect(host.state.sent.filter(({ description }) => description.includes("away"))).toEqual([
+  expect(host.state.sent.filter(({ description }) => description.includes("Away"))).toEqual([
     message,
   ]);
 });
@@ -108,7 +112,7 @@ test("Given the command, Then the model reads one line on what is on the screen 
   const shown = { ...user(text), metadata };
   const beside = await host.request([shown, user("go on")]);
   const first = beside.messages[0].content[0].text;
-  expect(first).toContain("the user ran /workit-catch-up. One line of the catch-up is on their");
+  expect(first).toContain("the user ran /workit-catch-up. The catch-up is on their");
   expect(first).not.toContain("Pick a color");
   const alone = await host.request([shown]);
   expect(alone.messages.at(-1)!.content[0].text).toContain("There is nothing to do");
@@ -129,11 +133,13 @@ test("Given a run, When the person asks, Then it waits for the next tool or the 
     await host.emit(`session.execution.${type}`, { sessionID: LEAD });
     await Bun.sleep(100);
     await host.after();
-    const shown = host.state.sent.filter(({ description }) => description.startsWith("Needs you:"));
+    const shown = host.state.sent.filter(({ description }) =>
+      description.startsWith("Needs you (1)"),
+    );
     expect(shown, type).toHaveLength(1);
   }
   const { host } = await setup(RUNNING);
   await host.command(COMMAND);
   await host.after();
-  expect(host.state.sent.at(-1)!.description).toStartWith("Needs you: Pick a color\n");
+  expect(host.state.sent.at(-1)!.description).toStartWith("Needs you (1)  1. Pick a color");
 });

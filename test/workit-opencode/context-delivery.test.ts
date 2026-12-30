@@ -3,10 +3,11 @@
 // conversation. These suites drive the registered plugin's own hooks with the
 // payload shape opencode 2.6.6 sent (captured from an isolated instance).
 import { afterEach, expect, setDefaultTimeout, setSystemTime, spyOn, test } from "bun:test";
-import { appendFileSync, mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import definition from "@/packages/workit-opencode/src/v2/plugin";
+import { readCatchUp } from "@/packages/workit-core/src/catch-up";
 import { endAway, readAway, setAway } from "@/packages/workit-core/src/catch-up-away";
 import { readLedger } from "@/packages/workit-core/src/ledger";
 import { roomIn } from "@/packages/workit-opencode/src/v2/catch-up-compaction";
@@ -617,29 +618,49 @@ test("Given an open question, When the person writes, Then every provider's mode
   }
 });
 
-test("Given a session that begins now and one that ran before, When their requests are built, Then the first says once what waits, to its end, and the other repeats it", async () => {
+test("Given a question that the newest list lacks, When nobody writes in that session again, Then the first message of a new session tells its agent, once, and the person sees it as left out", async () => {
   for (const model of [CLAUDE, OTHER]) {
     const { root } = standingRepo();
-    const contract = async (host: Awaited<ReturnType<typeof boot>>) => {
-      const event = await host.context(LEAD);
-      return `${event.options.claudeCodeInstructions ?? ""}${systemText(event)}`;
-    };
-    // The session has the same id under both models.
-    rmSync(path.join(process.env.WORKIT_STATE_DIR!, "said-once"), { recursive: true, force: true });
-    const old = await boot(root, model);
-    old.current.time = IDLE;
-    await old.prompt(LEAD);
-    expect(await contract(old)).toContain("repeating all still open");
-
     const host = await boot(root, model);
-    await host.prompt(LEAD);
-    expect(await contract(host)).toContain("Workit keeps it");
-    // After a run, a restart and a compaction it is the same session.
-    const later = await boot(root, model);
-    later.current.time = IDLE;
-    await later.prompt(LEAD, "again");
-    await later.compaction(LEAD);
-    expect(await contract(later)).toContain("Workit keeps it");
+    const stored: Record<string, unknown>[] = [];
+    host.current.stored = stored;
+    for (const [nth, items] of [
+      ["Approve the release text?", "Change the lab password"],
+      ["Change the lab password"],
+    ].entries()) {
+      const created = Date.now();
+      // The second run answers a helper's report, which no person wrote.
+      stored.push({
+        type: "assistant",
+        id: `msg_${nth}`,
+        time: { created, completed: created },
+        finish: "stop",
+        content: [
+          { type: "text", text: `**Needs you**\n${items.map((item) => `- ${item}`).join("\n")}` },
+        ],
+      });
+      host.current.time = { busy: created, idle: created + 1 };
+      host.current.outcome = "succeeded";
+      await host.emit({
+        type: "session.execution.succeeded",
+        data: { sessionID: LEAD },
+        durable: { seq: nth + 1 },
+      });
+    }
+    const read = readCatchUp(root, { session: "ses_new", env: process.env, running: () => [] });
+    if (!read.ok) throw new Error(read.error);
+    expect(read.value).toMatchObject({
+      needsYou: [],
+      leftOut: [{ text: "Approve the release text?", session: LEAD }],
+    });
+    const told = () => host.sent.filter(({ text }) => text.includes("Approve the release text?"));
+    await host.prompt("ses_new", "hello", "steer", "msg_a");
+    await host.prompt("ses_new", "and now?", "steer", "msg_b");
+    expect(told()).toHaveLength(1);
+    expect(told()[0]).toMatchObject({ sessionID: "ses_new", resume: false });
+    expect(told()[0].text).toMatch(
+      /left out of the newest list \(1\): \[[0-9a-f]{6}\] "Approve the release text\?"/u,
+    );
   }
 });
 
@@ -868,7 +889,7 @@ const leftAlone = (root: string): void => {
     utimesSync(stamp, at(300), at(300));
   }
 };
-const overviews = (sent: Sent[]) => sent.filter(({ description }) => description.includes("away"));
+const overviews = (sent: Sent[]) => sent.filter(({ description }) => /away/iu.test(description));
 
 test("Given a person who is back, When they type, Then one message before the prompt shows the overview and tells any model one line; a child's prompt and the next one show nothing", async () => {
   for (const model of [CLAUDE, OTHER]) {
@@ -884,11 +905,12 @@ test("Given a person who is back, When they type, Then one message before the pr
     expect(host.sent.filter(({ sessionID }) => sessionID === LEAD)).toHaveLength(1);
     const [message] = overviews(host.sent);
     expect(message).toMatchObject({ sessionID: LEAD, delivery: "steer", resume: false });
-    expect(message.description).toMatch(
-      /^You were away 5 h\. Needs you: Pick a color\nNeeds you {2}1\. Pick a color$/u,
+    expect(message.description).toMatch(/^Needs you \(1\) {2}1\. Pick a color\nAway {11}5 h$/u);
+    expect(message.text).toContain(
+      "the user was away 5 h; a summary of 2 lines, the first question on top, is on their",
     );
-    expect(message.text).toContain("the user was away 5 h; one line on it is on their screen");
-    expect(message.text).not.toContain("Pick a color");
+    // The person's text is not the model's: that one gets the question as its own note.
+    expect(message.text).not.toContain("1. Pick a color");
     expect(JSON.stringify(message.metadata ?? {})).not.toContain("Pick a color");
   }
 });

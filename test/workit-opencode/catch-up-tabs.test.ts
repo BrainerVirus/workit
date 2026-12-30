@@ -52,10 +52,9 @@ const FULL = {
   away: { from: ago(100), to: NOW, workedMs: 95 * 60_000, working: true, lastStep: ago(2) },
   needsYou: [
     { item: "a1b2c3d4e5f6", text: "Release 2.4.0?", recommend: "yes, today", via: "list" },
-    { item: "b1b2c3d4e5f6", text: "Change the lab password", via: "text", piece: "storage" },
+    { item: "b1b2c3d4e5f6", text: "Change the lab password", via: "list", piece: "storage" },
   ],
   elsewhere: [],
-  expired: [],
   settled: [],
   done: {
     since: ago(100),
@@ -145,7 +144,7 @@ test("Given a catch-up with one of everything, Then three tabs have it with coun
       id: "b1b2c3d4e5f6",
       sign: "open",
       text: "Change the lab password",
-      note: "blocks storage · Maybe not a question for you",
+      note: "blocks storage",
       quote: "Change the lab password",
     },
   ]);
@@ -325,7 +324,7 @@ test("Given commit ids, markup and control characters in what an agent wrote, Th
   expect(item.text).toBe("Merge the ‹b›fix‹/b› now");
 });
 
-test("Given one question in two wordings, or two of one title, Then a row has the newest words and recommendation, and Agree and a quote name each with its id", () => {
+test("Given two questions of one title, Then each has a row, an Agree and a quote of its own, whatever was recommended", () => {
   const ask = (item: string, text: string, at: number, recommend?: string) => ({
     ...FULL.needsYou[0],
     item,
@@ -339,35 +338,19 @@ test("Given one question in two wordings, or two of one title, Then a row has th
       needsYou: [ask("a1b2c3d4e5f6", old[0], 9, old[1]), ask("b1b2c3d4e5f6", now[0], 5, now[1])],
     }).tabs[0].items;
   const [cli, server] = ["License: which one for the CLI?", "License: which one for the server?"];
-  for (const advice of ["MIT", undefined]) {
-    const [row, ...more] = rows([cli, advice], [server, "MIT"]);
-    expect(more).toEqual([]);
-    expect(row.note).toBe(`MIT · also asked: “${cli}”`);
-    expect(row.acts![0].say).toBe(`Agreed with the recommendation: MIT [b1b2c3]\n${cli} [a1b2c3]`);
-    expect(row.quote).toBe(`${server}\nI recommend: MIT\n${cli}\n[b1b2c3] [a1b2c3]`);
+  for (const advice of ["MIT", "Apache"]) {
+    const two = rows([cli, advice], [server, "MIT"]);
+    expect(two.map(({ acts }) => acts![0].say)).toEqual([
+      `Agreed with the recommendation: ${advice} [a1b2c3]`,
+      "Agreed with the recommendation: MIT [b1b2c3]",
+    ]);
+    expect(two.map(({ note }) => note)).toEqual([advice, "MIT"]);
+    expect(two[1].quote).toBe(`${server}\nI recommend: MIT`);
   }
-  // Two different choices are two rows, each with its own Agree.
-  const two = rows([cli, "Apache"], [server, "MIT"]);
-  expect(two.map(({ acts }) => acts![0].say)).toEqual([
-    "Agreed with the recommendation: Apache [a1b2c3]",
-    "Agreed with the recommendation: MIT [b1b2c3]",
-  ]);
-  // Told again it is one, whatever was recommended before.
-  const [again, ...none] = rows(
-    ["Boat name: what name do you want?", "Heron"],
-    ["Boat name: what should it be called?", "Kestrel"],
-  );
-  expect(none).toEqual([]);
-  expect(again.note).toBe("Kestrel · also asked: “Boat name: what name do you want?”");
-  // The newest words have no recommendation: the older one is only shown.
-  const [open] = rows([cli, "MIT"], [server]);
-  expect(open.acts).toBeUndefined();
-  expect(open.note).toBe(`Also asked: “${cli}” (I recommend: MIT)`);
 });
 
-test("Given hidden questions, one that blocks a branch, and what can be undone or dropped, Then nothing that the person reads has an id, a command or a path", () => {
+test("Given a settled question, one that blocks a branch, and what can be undone or dropped, Then nothing that the person reads has an id, a command or a path", () => {
   const ask = { ...FULL.needsYou[0], piece: "feature/the-new-panel" };
-  const expired = [{ ...ask, answered: true }, ask];
   const lines = {
     en: "1 earlier question, not asked again",
     es: "1 pregunta anterior que no se repitió",
@@ -375,7 +358,7 @@ test("Given hidden questions, one that blocks a branch, and what can be undone o
   };
   for (const [locale, line] of Object.entries(lines)) {
     const options = { locale, requests: REQUESTS };
-    const { tabs, title, away } = tabsOf({ needsYou: [ask], expired }, options);
+    const { tabs, title, away } = tabsOf({ needsYou: [ask], settled: [ask] }, options);
     expect(tabs[0].items.at(-1)!.text).toBe(line);
     expect(tabs[0].items[0].note).toContain(" the new panel");
     const read = tabs.flatMap(({ items, roll, name, none, more = "" }) => [

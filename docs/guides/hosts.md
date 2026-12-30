@@ -425,11 +425,11 @@ moves an entry from the deprecated `plugin` key, and doctor warns until it does.
 ### The catch-up in OpenCode
 
 `/workit-catch-up`, in the Desktop app and in the terminal, shows the [catch-up](concepts.md#catch-up) in the
-conversation: the text of `workit catch-up`, without a model turn. While the agent works, it comes after its next
+conversation: what `workit catch-up` says, with the first question on top, without a model turn. While the agent works, it comes after its next
 tool call or at the end of its run. When you are back after four hours or on a new day, a short one of at most eight
 lines comes by itself.
 
-The terminal shows all lines. Desktop 2.6.7 shows the first one, with what waits for you first, and the others when you click it.
+The terminal shows all lines. Desktop 2.6.7 shows the first one, which is the first question, and the others when you click it and then point at it.
 There is nothing to enable: up to 5.0.1 the Desktop app asked for a panel of Workit's, which is gone.
 
 ## Codex CLI / desktop
