@@ -939,12 +939,20 @@ fn run_gh_json(repo: &ForgeRepo, args: &[String]) -> Result<Value, ForgeError> {
     let stderr = err_reader.join().unwrap_or_default();
     if !status.success() {
         let err = String::from_utf8_lossy(&stderr).trim().to_owned();
-        let lower = err.to_ascii_lowercase();
-        let non_transient = lower.contains("401")
-            || lower.contains("403")
-            || lower.contains("404")
-            || lower.contains("not found")
-            || lower.contains("not logged into");
+        let out = String::from_utf8_lossy(&stdout);
+        let lower_err = err.to_ascii_lowercase();
+        let combined_lower = format!("{lower_err}\n{}", out.to_ascii_lowercase());
+        let is_403_rate_limit = lower_err.contains("403")
+            && (combined_lower.contains("rate limit")
+                || combined_lower.contains("too many requests")
+                || combined_lower.contains("retry-after")
+                || combined_lower.contains("abuse detection")
+                || combined_lower.contains("rate_limited"));
+        let non_transient = lower_err.contains("401")
+            || (lower_err.contains("403") && !is_403_rate_limit)
+            || lower_err.contains("404")
+            || lower_err.contains("not found")
+            || lower_err.contains("not logged into");
         let msg = format!("gh api exited {:?}: {}", status.code(), redact_log(&err));
         return Err(if non_transient {
             ForgeError::permanent(msg)
@@ -967,21 +975,22 @@ fn run_gh_json(repo: &ForgeRepo, args: &[String]) -> Result<Value, ForgeError> {
             .and_then(|e| e.get("message"))
             .and_then(Value::as_str)
             .unwrap_or("GraphQL error");
+        let rate_limited = first_type == "RATE_LIMITED"
+            || (first_type == "FORBIDDEN" && first_msg.to_ascii_lowercase().contains("rate limit"));
         let msg = format!("GitHub GraphQL error: {}", redact_log(first_msg));
-        return Err(if first_type == "NOT_FOUND" || first_type == "FORBIDDEN" {
-            ForgeError::permanent(msg)
-        } else {
-            ForgeError::transient(msg)
-        });
+        return Err(
+            if !rate_limited && (first_type == "NOT_FOUND" || first_type == "FORBIDDEN") {
+                ForgeError::permanent(msg)
+            } else {
+                ForgeError::transient(msg)
+            },
+        );
     }
     Ok(parsed)
 }
 
 fn fetch_required_contexts(repo: &ForgeRepo, branch: &str) -> Option<Vec<String>> {
     let encoded_branch = encode_path_segment(branch);
-    let mut found: BTreeSet<String> = BTreeSet::new();
-    let mut readable = false;
-
     let branch_args = vec![
         "api".into(),
         format!(
@@ -989,33 +998,9 @@ fn fetch_required_contexts(repo: &ForgeRepo, branch: &str) -> Option<Vec<String>
             repo.owner, repo.name
         ),
     ];
-    if let Ok(val) = run_gh_json(repo, &branch_args)
-        && val.get("protection").is_some()
-    {
-        readable = true;
-        if let Some(rsc) = val
-            .get("protection")
-            .and_then(|p| p.get("required_status_checks"))
-        {
-            if let Some(arr) = rsc.get("contexts").and_then(Value::as_array) {
-                for item in arr {
-                    if let Some(s) = item.as_str()
-                        && !s.is_empty()
-                    {
-                        found.insert(s.to_owned());
-                    }
-                }
-            }
-            if let Some(arr) = rsc.get("checks").and_then(Value::as_array) {
-                for item in arr {
-                    if let Some(s) = item.get("context").and_then(Value::as_str)
-                        && !s.is_empty()
-                    {
-                        found.insert(s.to_owned());
-                    }
-                }
-            }
-        }
+    let branch_val = run_gh_json(repo, &branch_args).ok()?;
+    if !branch_val.is_object() {
+        return None;
     }
 
     let rules_args = vec![
@@ -1025,31 +1010,52 @@ fn fetch_required_contexts(repo: &ForgeRepo, branch: &str) -> Option<Vec<String>
             repo.owner, repo.name
         ),
     ];
-    if let Ok(Value::Array(rules)) = run_gh_json(repo, &rules_args) {
-        readable = true;
-        for rule in rules {
-            if rule.get("type").and_then(Value::as_str) == Some("required_status_checks")
-                && let Some(arr) = rule
-                    .get("parameters")
-                    .and_then(|p| p.get("required_status_checks"))
-                    .and_then(Value::as_array)
-            {
-                for item in arr {
-                    if let Some(s) = item.get("context").and_then(Value::as_str)
-                        && !s.is_empty()
-                    {
-                        found.insert(s.to_owned());
-                    }
+    let rules_val = run_gh_json(repo, &rules_args).ok()?;
+    let rules = rules_val.as_array()?;
+
+    let mut found: BTreeSet<String> = BTreeSet::new();
+    if let Some(rsc) = branch_val
+        .get("protection")
+        .and_then(|p| p.get("required_status_checks"))
+    {
+        if let Some(arr) = rsc.get("contexts").and_then(Value::as_array) {
+            for item in arr {
+                if let Some(s) = item.as_str()
+                    && !s.is_empty()
+                {
+                    found.insert(s.to_owned());
+                }
+            }
+        }
+        if let Some(arr) = rsc.get("checks").and_then(Value::as_array) {
+            for item in arr {
+                if let Some(s) = item.get("context").and_then(Value::as_str)
+                    && !s.is_empty()
+                {
+                    found.insert(s.to_owned());
                 }
             }
         }
     }
 
-    if readable {
-        Some(found.into_iter().collect())
-    } else {
-        None
+    for rule in rules {
+        if rule.get("type").and_then(Value::as_str) == Some("required_status_checks")
+            && let Some(arr) = rule
+                .get("parameters")
+                .and_then(|p| p.get("required_status_checks"))
+                .and_then(Value::as_array)
+        {
+            for item in arr {
+                if let Some(s) = item.get("context").and_then(Value::as_str)
+                    && !s.is_empty()
+                {
+                    found.insert(s.to_owned());
+                }
+            }
+        }
     }
+
+    Some(found.into_iter().collect())
 }
 
 fn encode_path_segment(input: &str) -> String {
@@ -1458,9 +1464,16 @@ fn fetch_branch_checks(repo: &ForgeRepo, branch: &str) -> Result<BranchChecks, F
         ))
     })?;
     let required_contexts = fetch_required_contexts(repo, branch);
+    let mut checks = latest_per_name(all_checks);
+    if let Some(ref required) = required_contexts {
+        let required_set: BTreeSet<&str> = required.iter().map(String::as_str).collect();
+        for check in &mut checks {
+            check.required = Some(required_set.contains(check.context.as_str()));
+        }
+    }
     Ok(BranchChecks {
         sha: resolved_sha,
-        checks: latest_per_name(all_checks),
+        checks,
         required_contexts,
     })
 }

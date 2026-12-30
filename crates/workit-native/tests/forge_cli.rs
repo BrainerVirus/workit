@@ -314,7 +314,7 @@ fn pr_status_handles_outdated_threads_missing_required_stale_rollup_local_sha_an
     install_fake_gh(
         &bin_dir,
         &format!(
-            "case \"$2\" in graphql) cat \"{resp}\" ;; repos/*/branches/*) cat \"{prot}\" ;; repos/*/rules/*) echo '[]' ;; *) exit 1 ;; esac",
+            "case \"$2\" in graphql) cat \"{resp}\" ;; repos/*/rules/*) echo '[]' ;; repos/*/branches/*) cat \"{prot}\" ;; *) exit 1 ;; esac",
             resp = resp_file.display(),
             prot = prot_file.display(),
         ),
@@ -506,7 +506,7 @@ fn pr_status_rejects_mid_pagination_head_movement_and_filters_fork_prs() {
     install_fake_gh(
         &bin_dir,
         &format!(
-            "case \"$*\" in *pullRequests*) cat \"{f}\" ;; *pullRequest\\(number*) cat \"{p77}\" ;; *branches*) echo '{{\"protection\":{{\"required_status_checks\":{{\"contexts\":[]}}}}}}' ;; *rules*) echo '[]' ;; *) exit 1 ;; esac",
+            "case \"$*\" in *pullRequests*) cat \"{f}\" ;; *pullRequest\\(number*) cat \"{p77}\" ;; *rules/branches/*) echo '[]' ;; *branches/*) echo '{{\"protection\":{{\"required_status_checks\":{{\"contexts\":[]}}}}}}' ;; *) exit 1 ;; esac",
             f = f_file.display(),
             p77 = p77_file.display(),
         ),
@@ -609,7 +609,7 @@ fn ci_wait_polls_pr_and_branch_and_aborts_on_missing_branch() {
     install_fake_gh(
         &bin_dir,
         &format!(
-            "case \"$2\" in graphql) c=$(cat \"{cf}\"); c=$((c + 1)); echo \"$c\" > \"{cf}\"; if [ \"$c\" -eq 1 ]; then cat \"{p1}\"; else cat \"{p2}\"; fi ;; repos/*/branches/*) echo '{{\"protection\":{{\"required_status_checks\":{{\"contexts\":[\"ci\"]}}}}}}' ;; repos/*/rules/*) echo '[]' ;; *) exit 1 ;; esac",
+            "case \"$2\" in graphql) c=$(cat \"{cf}\"); c=$((c + 1)); echo \"$c\" > \"{cf}\"; if [ \"$c\" -eq 1 ]; then cat \"{p1}\"; else cat \"{p2}\"; fi ;; repos/*/rules/*) echo '[]' ;; repos/*/branches/*) echo '{{\"protection\":{{\"required_status_checks\":{{\"contexts\":[\"ci\"]}}}}}}' ;; *) exit 1 ;; esac",
             cf = count_file.display(),
             p1 = poll1.display(),
             p2 = poll2.display(),
@@ -651,7 +651,7 @@ fn ci_wait_polls_pr_and_branch_and_aborts_on_missing_branch() {
     install_fake_gh(
         &bin_dir,
         &format!(
-            "case \"$2\" in graphql) cat \"{f}\" ;; repos/*/branches/*) echo '{{\"protection\":{{\"required_status_checks\":{{\"contexts\":[]}}}}}}' ;; repos/*/rules/*) echo '[]' ;; *) exit 1 ;; esac",
+            "case \"$2\" in graphql) cat \"{f}\" ;; repos/*/rules/*) echo '[]' ;; repos/*/branches/*) echo '{{\"protection\":{{\"required_status_checks\":{{\"contexts\":[]}}}}}}' ;; *) exit 1 ;; esac",
             f = fail_resp.display()
         ),
     );
@@ -683,7 +683,7 @@ fn ci_wait_polls_pr_and_branch_and_aborts_on_missing_branch() {
     install_fake_gh(
         &bin_dir,
         &format!(
-            "case \"$2\" in graphql) cat \"{c}\" ;; repos/*/branches/*) echo '{{\"protection\":{{\"required_status_checks\":{{\"contexts\":[]}}}}}}' ;; repos/*/rules/*) echo '[]' ;; *) exit 1 ;; esac",
+            "case \"$2\" in graphql) cat \"{c}\" ;; repos/*/rules/*) echo '[]' ;; repos/*/branches/*) echo '{{\"protection\":{{\"required_status_checks\":{{\"contexts\":[]}}}}}}' ;; *) exit 1 ;; esac",
             c = conflict_resp.display()
         ),
     );
@@ -726,7 +726,7 @@ fn ci_wait_polls_pr_and_branch_and_aborts_on_missing_branch() {
     install_fake_gh(
         &bin_dir,
         &format!(
-            "case \"$*\" in *pullRequests*) echo '{no_prs}' ;; *object\\(expression*) cat \"{b}\" ;; *branches*) echo '{{\"protection\":{{\"required_status_checks\":{{\"contexts\":[\"ci\"]}}}}}}' ;; *rules*) echo '[]' ;; *) exit 1 ;; esac",
+            "case \"$*\" in *pullRequests*) echo '{no_prs}' ;; *object\\(expression*) cat \"{b}\" ;; *rules/branches/*) echo '[]' ;; *branches/*) echo '{{\"protection\":{{\"required_status_checks\":{{\"contexts\":[\"ci\"]}}}}}}' ;; *) exit 1 ;; esac",
             b = b_ok_file.display(),
         ),
     );
@@ -788,6 +788,373 @@ fn ci_wait_polls_pr_and_branch_and_aborts_on_missing_branch() {
     let tag_json: Value = serde_json::from_slice(&tag_out.stdout).expect("json");
     assert_eq!(tag_json["needsRuntime"], true);
     assert_eq!(tag_json["reason"], "tag_wait_needs_runtime");
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[cfg(unix)]
+#[test]
+fn branch_checks_maps_required_contexts_onto_check_required_and_missing_required() {
+    let root = temp_dir("branch-required-map");
+    let repo = root.join("repo");
+    let bin_dir = root.join("bin");
+    fs::create_dir_all(&repo).expect("mkdir repo");
+    fs::create_dir_all(&bin_dir).expect("mkdir bin");
+    init_repo_with_remote(&repo, "https://github.com/acme/demo.git");
+
+    let head = "2222222222222222222222222222222222222222";
+    let no_prs = r#"{"data":{"repository":{"pullRequests":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}"#;
+
+    // 1. Required check (matched by raw context "ci" even with workflow display name "CI / ci")
+    //    that is SKIPPED fails the branch wait because check.required is mapped to Some(true).
+    let required_skipped = serde_json::json!({
+        "data": { "repository": { "object": {
+            "oid": head,
+            "statusCheckRollup": { "contexts": {
+                "pageInfo": { "hasNextPage": false, "endCursor": null },
+                "nodes": [
+                    {
+                        "__typename": "CheckRun", "name": "ci", "status": "COMPLETED",
+                        "conclusion": "SKIPPED", "detailsUrl": "https://github.com/acme/demo/runs/1",
+                        "databaseId": 1,
+                        "checkSuite": { "workflowRun": { "databaseId": 10, "workflow": { "databaseId": 1, "name": "CI" } } }
+                    },
+                    {
+                        "__typename": "CheckRun", "name": "optional", "status": "COMPLETED",
+                        "conclusion": "SUCCESS", "detailsUrl": "https://github.com/acme/demo/runs/2",
+                        "databaseId": 2,
+                        "checkSuite": { "workflowRun": { "databaseId": 10, "workflow": { "databaseId": 1, "name": "CI" } } }
+                    }
+                ]
+            }}
+        }}}
+    });
+    let req_skip_file = root.join("req_skip.json");
+    fs::write(&req_skip_file, required_skipped.to_string()).expect("write req_skip");
+    install_fake_gh(
+        &bin_dir,
+        &format!(
+            "case \"$*\" in *pullRequests*) echo '{no_prs}' ;; *object\\(expression*) cat \"{f}\" ;; *rules/branches/*) echo '[]' ;; *branches/*) echo '{{\"protection\":{{\"required_status_checks\":{{\"contexts\":[\"ci\"]}}}}}}' ;; *) exit 1 ;; esac",
+            f = req_skip_file.display(),
+        ),
+    );
+    let fail_out = run_with_fake_gh(
+        &repo,
+        &bin_dir,
+        &[
+            "ci",
+            "wait",
+            "--branch",
+            "main",
+            "--interval",
+            "20ms",
+            "--timeout",
+            "2s",
+            "--grace",
+            "0ms",
+            "--json",
+        ],
+    );
+    assert_eq!(fail_out.status.code(), Some(1));
+    let fail_json: Value = serde_json::from_slice(&fail_out.stdout).expect("json");
+    assert_eq!(fail_json["data"]["state"], "failed");
+    assert_eq!(fail_json["data"]["reason"], "checks_failing");
+    assert_eq!(
+        fail_json["data"]["ref"]["missingRequired"],
+        serde_json::json!([])
+    );
+
+    // 2. Non-required check that is SKIPPED does NOT fail the branch wait; missing required check
+    //    is surfaced in data.ref.missingRequired.
+    let optional_skipped = serde_json::json!({
+        "data": { "repository": { "object": {
+            "oid": head,
+            "statusCheckRollup": { "contexts": {
+                "pageInfo": { "hasNextPage": false, "endCursor": null },
+                "nodes": [
+                    {
+                        "__typename": "CheckRun", "name": "ci", "status": "COMPLETED",
+                        "conclusion": "SUCCESS", "detailsUrl": "https://github.com/acme/demo/runs/3",
+                        "databaseId": 3,
+                        "checkSuite": { "workflowRun": { "databaseId": 11, "workflow": { "databaseId": 1, "name": "CI" } } }
+                    },
+                    {
+                        "__typename": "CheckRun", "name": "optional", "status": "COMPLETED",
+                        "conclusion": "SKIPPED", "detailsUrl": "https://github.com/acme/demo/runs/4",
+                        "databaseId": 4,
+                        "checkSuite": { "workflowRun": { "databaseId": 11, "workflow": { "databaseId": 1, "name": "CI" } } }
+                    }
+                ]
+            }}
+        }}}
+    });
+    let opt_skip_file = root.join("opt_skip.json");
+    fs::write(&opt_skip_file, optional_skipped.to_string()).expect("write opt_skip");
+    install_fake_gh(
+        &bin_dir,
+        &format!(
+            "case \"$*\" in *pullRequests*) echo '{no_prs}' ;; *object\\(expression*) cat \"{f}\" ;; *rules/branches/*) echo '[{{\"type\":\"required_status_checks\",\"parameters\":{{\"required_status_checks\":[{{\"context\":\"lint\"}}]}}}}]' ;; *branches/*) echo '{{\"protection\":{{\"required_status_checks\":{{\"contexts\":[\"ci\"]}}}}}}' ;; *) exit 1 ;; esac",
+            f = opt_skip_file.display(),
+        ),
+    );
+    let pass_out = run_with_fake_gh(
+        &repo,
+        &bin_dir,
+        &[
+            "ci",
+            "wait",
+            "--branch",
+            "main",
+            "--interval",
+            "20ms",
+            "--timeout",
+            "2s",
+            "--grace",
+            "0ms",
+            "--json",
+        ],
+    );
+    assert_eq!(pass_out.status.code(), Some(0));
+    let pass_json: Value = serde_json::from_slice(&pass_out.stdout).expect("json");
+    assert_eq!(pass_json["data"]["state"], "ready");
+    assert_eq!(
+        pass_json["data"]["ref"]["missingRequired"],
+        serde_json::json!(["lint"])
+    );
+
+    // 3. When required contexts cannot be read (e.g. rules endpoint fails), check.required stays
+    //    None so a skipped check is not flagged failing and missingRequired is null.
+    install_fake_gh(
+        &bin_dir,
+        &format!(
+            "case \"$*\" in *pullRequests*) echo '{no_prs}' ;; *object\\(expression*) cat \"{f}\" ;; *rules/branches/*) echo 'gh: HTTP 500' >&2; exit 1 ;; *branches/*) echo '{{\"protection\":{{\"required_status_checks\":{{\"contexts\":[\"ci\"]}}}}}}' ;; *) exit 1 ;; esac",
+            f = req_skip_file.display(),
+        ),
+    );
+    let unknown_out = run_with_fake_gh(
+        &repo,
+        &bin_dir,
+        &[
+            "ci",
+            "wait",
+            "--branch",
+            "main",
+            "--interval",
+            "20ms",
+            "--timeout",
+            "2s",
+            "--grace",
+            "0ms",
+            "--json",
+        ],
+    );
+    assert_eq!(unknown_out.status.code(), Some(0));
+    let unknown_json: Value = serde_json::from_slice(&unknown_out.stdout).expect("json");
+    assert_eq!(unknown_json["data"]["state"], "ready");
+    assert_eq!(unknown_json["data"]["ref"]["missingRequired"], Value::Null);
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[cfg(unix)]
+#[test]
+fn fetch_required_contexts_fails_closed_when_either_endpoint_fails() {
+    let root = temp_dir("required-contexts-fail-closed");
+    let repo = root.join("repo");
+    let bin_dir = root.join("bin");
+    fs::create_dir_all(&repo).expect("mkdir repo");
+    fs::create_dir_all(&bin_dir).expect("mkdir bin");
+    init_repo_with_remote(&repo, "https://github.com/acme/demo.git");
+
+    let head = "3333333333333333333333333333333333333333";
+    let pr_payload = serde_json::json!({
+        "data": { "repository": { "pullRequest": {
+            "number": 88, "title": "fail closed", "url": "https://github.com/acme/demo/pull/88",
+            "state": "OPEN", "isDraft": false, "isInMergeQueue": false,
+            "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN",
+            "baseRefName": "main", "baseRefOid": head,
+            "baseRef": { "target": { "oid": head } },
+            "headRefName": "feature/test", "headRefOid": head,
+            "reviewDecision": "APPROVED",
+            "reviewThreads": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+            "commits": { "nodes": [{ "commit": {
+                "oid": head,
+                "statusCheckRollup": { "state": "SUCCESS", "contexts": {
+                    "pageInfo": { "hasNextPage": false, "endCursor": null },
+                    "nodes": [{
+                        "__typename": "CheckRun", "name": "ci", "status": "COMPLETED",
+                        "conclusion": "SUCCESS", "detailsUrl": "https://github.com/acme/demo/runs/88",
+                        "databaseId": 88, "isRequired": true,
+                        "checkSuite": { "workflowRun": { "databaseId": 8, "workflow": { "databaseId": 1, "name": "CI" } } }
+                    }]
+                }}
+            }}]}
+        }}}
+    });
+    let pr_file = root.join("pr.json");
+    fs::write(&pr_file, pr_payload.to_string()).expect("write pr");
+
+    // Case A: /branches/{b} succeeds, /rules/branches/{b} fails with 500 -> missingRequired is null.
+    install_fake_gh(
+        &bin_dir,
+        &format!(
+            "case \"$2\" in graphql) cat \"{p}\" ;; repos/*/rules/*) echo 'gh: HTTP 500' >&2; exit 1 ;; repos/*/branches/*) echo '{{\"protection\":{{\"required_status_checks\":{{\"contexts\":[\"ci\",\"lint\"]}}}}}}' ;; *) exit 1 ;; esac",
+            p = pr_file.display(),
+        ),
+    );
+    let out_a = run_with_fake_gh(&repo, &bin_dir, &["pr", "status", "--pr", "88", "--json"]);
+    assert_eq!(out_a.status.code(), Some(0));
+    let doc_a: Value = serde_json::from_slice(&out_a.stdout).expect("json a");
+    assert_eq!(doc_a["checks"]["missingRequired"], Value::Null);
+
+    // Case B: /branches/{b} fails with 403, /rules/branches/{b} succeeds -> missingRequired is null.
+    install_fake_gh(
+        &bin_dir,
+        &format!(
+            "case \"$2\" in graphql) cat \"{p}\" ;; repos/*/rules/*) echo '[{{\"type\":\"required_status_checks\",\"parameters\":{{\"required_status_checks\":[{{\"context\":\"ruleset-only\"}}]}}}}]' ;; repos/*/branches/*) echo 'gh: HTTP 403' >&2; exit 1 ;; *) exit 1 ;; esac",
+            p = pr_file.display(),
+        ),
+    );
+    let out_b = run_with_fake_gh(&repo, &bin_dir, &["pr", "status", "--pr", "88", "--json"]);
+    assert_eq!(out_b.status.code(), Some(0));
+    let doc_b: Value = serde_json::from_slice(&out_b.stdout).expect("json b");
+    assert_eq!(doc_b["checks"]["missingRequired"], Value::Null);
+
+    // Case C: both endpoints succeed (unprotected classic branch without protection key + ruleset) ->
+    // returns complete ruleset set.
+    install_fake_gh(
+        &bin_dir,
+        &format!(
+            "case \"$2\" in graphql) cat \"{p}\" ;; repos/*/rules/*) echo '[{{\"type\":\"required_status_checks\",\"parameters\":{{\"required_status_checks\":[{{\"context\":\"ci\"}},{{\"context\":\"ruleset-lint\"}}]}}}}]' ;; repos/*/branches/*) echo '{{\"name\":\"main\",\"protected\":false}}' ;; *) exit 1 ;; esac",
+            p = pr_file.display(),
+        ),
+    );
+    let out_c = run_with_fake_gh(&repo, &bin_dir, &["pr", "status", "--pr", "88", "--json"]);
+    assert_eq!(out_c.status.code(), Some(0));
+    let doc_c: Value = serde_json::from_slice(&out_c.stdout).expect("json c");
+    assert_eq!(
+        doc_c["checks"]["missingRequired"],
+        serde_json::json!(["ruleset-lint"])
+    );
+
+    let _ = fs::remove_dir_all(&root);
+}
+
+#[cfg(unix)]
+#[test]
+fn ci_wait_retries_403_rate_limits_and_aborts_on_permission_403() {
+    let root = temp_dir("ci-wait-403-rate-limit");
+    let repo = root.join("repo");
+    let bin_dir = root.join("bin");
+    fs::create_dir_all(&repo).expect("mkdir repo");
+    fs::create_dir_all(&bin_dir).expect("mkdir bin");
+    init_repo_with_remote(&repo, "https://github.com/acme/demo.git");
+
+    let head = "4444444444444444444444444444444444444444";
+    let ok_pr = serde_json::json!({
+        "data": { "repository": { "pullRequest": {
+            "number": 12, "title": "rate limit retry", "url": "https://github.com/acme/demo/pull/12",
+            "state": "OPEN", "isDraft": false, "isInMergeQueue": false,
+            "mergeable": "MERGEABLE", "mergeStateStatus": "CLEAN",
+            "baseRefName": "main", "baseRefOid": head,
+            "baseRef": { "target": { "oid": head } },
+            "headRefName": "feature/test", "headRefOid": head,
+            "reviewDecision": "APPROVED",
+            "reviewThreads": { "pageInfo": { "hasNextPage": false, "endCursor": null }, "nodes": [] },
+            "commits": { "nodes": [{ "commit": {
+                "oid": head,
+                "statusCheckRollup": { "state": "SUCCESS", "contexts": {
+                    "pageInfo": { "hasNextPage": false, "endCursor": null },
+                    "nodes": [{
+                        "__typename": "CheckRun", "name": "ci", "status": "COMPLETED",
+                        "conclusion": "SUCCESS", "detailsUrl": "https://github.com/acme/demo/runs/12",
+                        "databaseId": 12, "isRequired": true,
+                        "checkSuite": { "workflowRun": { "databaseId": 120, "workflow": { "databaseId": 1, "name": "CI" } } }
+                    }]
+                }}
+            }}]}
+        }}}
+    });
+    let ok_file = root.join("ok.json");
+    let count_file = root.join("count");
+    fs::write(&ok_file, ok_pr.to_string()).expect("write ok");
+    fs::write(&count_file, "0").expect("write count");
+
+    // Poll 1: HTTP 403 primary API rate limit exceeded (stderr)
+    // Poll 2: HTTP 403 secondary rate limit (stdout JSON body)
+    // Poll 3: passes
+    install_fake_gh(
+        &bin_dir,
+        &format!(
+            "case \"$2\" in graphql) c=$(cat \"{cf}\"); c=$((c + 1)); echo \"$c\" > \"{cf}\"; if [ \"$c\" -eq 1 ]; then echo 'gh: API rate limit exceeded for user ID 1 (HTTP 403)' >&2; exit 1; elif [ \"$c\" -eq 2 ]; then echo '{{\"message\":\"You have exceeded a secondary rate limit\"}}'; echo 'gh: HTTP 403' >&2; exit 1; else cat \"{ok}\"; fi ;; repos/*/rules/*) echo '[]' ;; repos/*/branches/*) echo '{{\"protection\":{{\"required_status_checks\":{{\"contexts\":[\"ci\"]}}}}}}' ;; *) exit 1 ;; esac",
+            cf = count_file.display(),
+            ok = ok_file.display(),
+        ),
+    );
+    let retried = run_with_fake_gh(
+        &repo,
+        &bin_dir,
+        &[
+            "ci",
+            "wait",
+            "--pr",
+            "12",
+            "--interval",
+            "20ms",
+            "--timeout",
+            "5s",
+            "--json",
+        ],
+    );
+    assert_eq!(
+        retried.status.code(),
+        Some(0),
+        "stderr: {}",
+        String::from_utf8_lossy(&retried.stderr)
+    );
+    let retried_json: Value = serde_json::from_slice(&retried.stdout).expect("json");
+    assert_eq!(retried_json["ok"], true);
+    assert_eq!(retried_json["data"]["state"], "ready");
+    assert_eq!(retried_json["data"]["polls"], 3);
+
+    // Genuine permission 403 aborts permanently after 1 poll (no retries).
+    let perm_count = root.join("perm_count");
+    fs::write(&perm_count, "0").expect("write perm_count");
+    install_fake_gh(
+        &bin_dir,
+        &format!(
+            "c=$(cat \"{cf}\"); c=$((c + 1)); echo \"$c\" > \"{cf}\"; echo 'gh: Resource not accessible by integration (HTTP 403)' >&2; exit 1",
+            cf = perm_count.display(),
+        ),
+    );
+    let aborted = run_with_fake_gh(
+        &repo,
+        &bin_dir,
+        &[
+            "ci",
+            "wait",
+            "--pr",
+            "12",
+            "--interval",
+            "20ms",
+            "--timeout",
+            "5s",
+            "--json",
+        ],
+    );
+    assert_ne!(aborted.status.code(), Some(0));
+    assert!(
+        String::from_utf8_lossy(&aborted.stderr).contains("Resource not accessible"),
+        "stderr: {}",
+        String::from_utf8_lossy(&aborted.stderr)
+    );
+    assert_eq!(
+        fs::read_to_string(&perm_count)
+            .expect("read perm_count")
+            .trim(),
+        "1",
+        "genuine 403 permission error must abort immediately without retrying"
+    );
 
     let _ = fs::remove_dir_all(&root);
 }
