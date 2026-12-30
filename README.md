@@ -27,8 +27,6 @@ You need Node.js 24 or newer:
 npx @workit-dev/cli@latest init   # installs the CLI, and Workit into the coding agents you pick
 ```
 
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/catch-up-panel-reading-dark.webp"><img alt="The panel above the message box of OpenCode Desktop lists two questions, each with a recommendation and the buttons Agree and Reply. A long question opens under Show more, two earlier questions unfold, Still open puts one back, and a click on Agree adds the answer to the message. Its tabs: Needs you, Now, What's new." src="docs/assets/catch-up-panel-reading.webp" width="740"></picture><br><em>What needs you, in OpenCode Desktop, with made-up work.</em></p>
-
 **See it first:** [how Workit works](https://brainervirus.github.io/workit/),
 an illustrated tour ([source](docs/how-it-works.html)).
 
@@ -49,7 +47,7 @@ Run `workit setup` in your own terminal: it shows the change and asks once.
 | Host | What it gets | When you are back |
 | --- | --- | --- |
 | [Claude Code](docs/guides/claude-code.md) | a plugin: hooks, skills, and agents that build, verify and review | a band [above the prompt](docs/guides/claude-code.md#the-catch-up-above-the-prompt) (2.1.326+; older: text in the conversation) |
-| [OpenCode](docs/guides/hosts.md#opencode) (2.0.18+) | a plugin: hooks, `workit_*` tools, skills, agents and approvals in its own prompt | Desktop: [a panel](docs/guides/hosts.md#the-catch-up-panel-in-opencode-desktop), once you enable it; terminal: text in the conversation |
+| [OpenCode](docs/guides/hosts.md#opencode) (2.0.18+) | a plugin: hooks, `workit_*` tools, skills, agents and approvals in its own prompt | text in the conversation, and `/workit-catch-up` any time |
 | [Codex](docs/guides/hosts.md#codex-cli--desktop) CLI and desktop | a plugin: hooks, skills and agents, plus the CLI | text in the conversation |
 | [No host](docs/guides/install.md) | the `workit` CLI alone; every verb works without one | `workit catch-up` |
 
@@ -132,6 +130,15 @@ Skills load automatically when the task fits, or explicitly: `/wk-<name>`
   [design record](docs/workit-next/spec.md),
   [release qualification](docs/qualification/qualification.md),
   [history](docs/archive/README.md), [changelog](CHANGELOG.md)
+
+## Versions
+
+A new major version means that you have to do something: change a setting by
+hand, or act to keep your data. Everything else is a minor version or a patch,
+also when a part that only agents call goes away. Its old name then says in one
+line what to use, and `workit doctor` names a setting that is no longer read.
+What counts as public is in
+[the version rule](docs/agents/release.md#when-a-version-is-major).
 
 ## Contributing
 

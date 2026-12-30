@@ -332,9 +332,9 @@ test("Given a local source pin, When skills register, Then cross-skill reference
   }
 });
 
-/** The aliases and Workit's own command, without the one that a user has. */
+/** The aliases and Workit's own commands, without the one that a user has. */
 const commandNames = (taken?: string): string[] =>
-  [...Object.keys(WORKIT_SKILL_ALIASES), "workit-next-model"]
+  [...Object.keys(WORKIT_SKILL_ALIASES), "workit-catch-up", "workit-next-model"]
     .filter((name) => name !== taken)
     .toSorted();
 

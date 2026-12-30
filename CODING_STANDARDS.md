@@ -65,7 +65,8 @@ what to fix.
 - `docs/qualification/capabilities.md`: `test/acceptance/deterministic.test.ts`
   (regenerate with `bun run write:capabilities`).
 - Conventional Commits: commitlint on commit messages (`bun run hooks:install`)
-  and on the PR title in CI (`.github/workflows/pr-title.yml`).
+  and on the PR title in CI (`.github/workflows/pr-title.yml`). `!` is refused:
+  [when a version is major](docs/agents/release.md#when-a-version-is-major).
 - Lint, format, types and unused exports: `bun run check` and `bun run knip`.
 - Rust ([native.md](docs/agents/native.md)): rustfmt and clippy; `unwrap`, `expect`, `panic!` and
   slice indexing are denied outside tests, and `unsafe` outside a function that allows it

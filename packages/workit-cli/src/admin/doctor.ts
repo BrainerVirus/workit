@@ -102,6 +102,7 @@ import { whyNotRead } from "@workit-dev/core/src/requests";
 import { endOld as endOldWords } from "@workit-dev/core/src/requests-texts";
 import { strayEntries } from "@workit-dev/core/src/store/folder-store";
 import { CHECKOUT_LEFTOVERS } from "@workit-dev/core/src/core/checkout-leftovers";
+import { REMOVED_FILES, REMOVED_NAMES } from "../removed-names";
 import { OPENCODE_NPM_PIN, isCurrentWorkitPlugin } from "./registration";
 import {
   readWorkspacesResult,
@@ -282,6 +283,7 @@ type DoctorCheckId =
   | "codex_grant_rules"
   | "checks_config"
   | "workit_notes"
+  | "removed_settings"
   | "stray_workit"
   | "requests"
   | "config_schema"
@@ -1763,39 +1765,31 @@ const OBSOLETE_CONFIG_KEYS: Partial<Record<ConfigSchemaFile, Record<string, stri
   },
 };
 
+const configFiles = (res: Resolved): Array<[ConfigSchemaFile, string]> => [
+  ["config.json", path.join(res.configDir, "config.json")],
+  ["workspaces.json", path.join(res.configDir, "workspaces.json")],
+  ["vcs.json", res.env.WORKIT_VCS_CONFIG ?? path.join(res.configDir, "vcs.json")],
+  ["youtrack.json", res.env.WORKIT_YOUTRACK_CONFIG ?? path.join(res.configDir, "youtrack.json")],
+];
+
 /**
  * Each config file checked against its published JSON Schema (#614), naming
  * the file and the JSON path of every bad value. A warning, never a failure:
  * Workit itself reads these values leniently and falls back.
  */
 const checkConfigSchema = (res: Resolved): DoctorCheck => {
-  const files: Record<ConfigSchemaFile, string> = {
-    "config.json": path.join(res.configDir, "config.json"),
-    "workspaces.json": path.join(res.configDir, "workspaces.json"),
-    "vcs.json": res.env.WORKIT_VCS_CONFIG ?? path.join(res.configDir, "vcs.json"),
-    "youtrack.json": res.env.WORKIT_YOUTRACK_CONFIG ?? path.join(res.configDir, "youtrack.json"),
-  };
   const problems: string[] = [];
   const obsolete: string[] = [];
-  for (const [name, file] of Object.entries(files) as Array<[ConfigSchemaFile, string]>) {
+  for (const [name, file] of configFiles(res)) {
     const parsed = existsSync(file) ? readJson(file) : null;
     if (!parsed) continue;
-    const old = new Map<string, string[]>();
     for (const issue of configSchemaIssues(name, parsed)) {
-      if (issue.ignored) {
-        old.set(issue.message, [...(old.get(issue.message) ?? []), issue.path]);
-        continue;
-      }
+      if (issue.ignored) continue; // checkRemovedSettings names it.
       const why = OBSOLETE_CONFIG_KEYS[name]?.[issue.path];
       if (why && issue.message.startsWith("unknown key")) {
         problems.push(`${file} ${issue.path}: obsolete key (${why})`);
         obsolete.push(`delete "${issue.path}" from ${file}`);
       } else problems.push(`${file} ${issue.path}: ${issue.message}`);
-    }
-    if (old.size) {
-      const said = [...old].map(([why, paths]) => `${paths.join(", ")}: ${why}`).join(" ");
-      problems.push(`${file} ${said}`);
-      obsolete.push(`delete ${[...old.values()].flat().join(", ")} from ${file}`);
     }
   }
   if (problems.length === 0)
@@ -3071,6 +3065,38 @@ const checkWorkitNotes = (res: Resolved): DoctorCheck => {
     status: "warn",
     detail: `${count} untracked file${count === 1 ? "" : "s"} in .workit/ besides team config (checks.json, risk-paths): ${found.notes.slice(0, 3).join(", ")}${count > 3 ? ", …" : ""}`,
     fix: "workit doctor --fix (moves them into `workit dir notes`, keeping their paths)",
+  };
+};
+
+/** The settings in the config files that nothing reads any more, one part per file and reason. */
+const oldSettings = (res: Resolved): string[] =>
+  configFiles(res).flatMap(([name, file]) => {
+    const old = new Map<string, string[]>();
+    for (const { ignored, message, path: at } of configSchemaIssues(name, readJson(file) ?? {}))
+      if (ignored) old.set(message, [...(old.get(message) ?? []), at]);
+    return [...old].map(
+      ([why, at]) => `${at.join(", ")} in ${file}: ${why.replace(/\.$/u, "")}; you can delete it`,
+    );
+  });
+
+/** Files and settings of a removed feature: ignored, and named here; silent without any. */
+const checkRemovedSettings = (res: Resolved): DoctorCheck | null => {
+  const shown = askGit(res.cwd, ["rev-parse", "--show-toplevel"]);
+  const left = Object.entries(REMOVED_FILES).filter(
+    ([file]) => shown.ok && existsSync(path.join(shown.stdout.trim(), file)),
+  );
+  const settings = oldSettings(res);
+  if (left.length + settings.length === 0) return null;
+  return {
+    id: "removed_settings",
+    status: "info",
+    detail: [
+      ...left.map(
+        ([file, name]) =>
+          `${file} is ignored since ${REMOVED_NAMES[name].since} (workit ${name} is gone); you can delete it`,
+      ),
+      ...settings,
+    ].join("; "),
   };
 };
 
@@ -4427,6 +4453,7 @@ const RUN_CHECKS: Array<(res: Resolved) => DoctorCheck | null> = [
   checkHookRuns,
   checkChecksConfig,
   checkWorkitNotes,
+  checkRemovedSettings,
   checkStrayWorkit,
   checkRequests,
   checkUpdates,

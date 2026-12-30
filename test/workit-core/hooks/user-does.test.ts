@@ -19,7 +19,6 @@ import { recapLines } from "@/packages/workit-core/src/catch-up-agent";
 import { personLines } from "@/packages/workit-core/src/catch-up-person";
 import { wordsFor } from "@/packages/workit-core/src/catch-up-words";
 import { exactIn, sharedExact } from "@/packages/workit-core/src/hooks/needs-code";
-import { twinsOf } from "@/packages/workit-core/src/hooks/needs-likeness";
 import { takeSettled } from "@/packages/workit-core/src/hooks/needs-reader";
 import { leaveToPerson } from "@/packages/workit-core/src/hooks/needs-you";
 import {
@@ -74,8 +73,8 @@ const sessionOf = (host: "claude-code" | "codex") => {
   };
   const texts = (part: "open" | "theirs") => asks()[part].map(({ text }) => text);
   const find = (text: string) => {
-    const { open, theirs, expired } = asks();
-    return [...open, ...theirs, ...expired].find((ask) => ask.text === text)!;
+    const { open, theirs } = asks();
+    return [...open, ...theirs].find((ask) => ask.text === text)!;
   };
   return {
     cwd,
@@ -200,7 +199,7 @@ test("Given open items that name one file or one command, Then each has a row of
   ]) {
     const session = sessionOf("claude-code");
     session.answers(list(...items));
-    expect(twinsOf(session.asks().open).map((row) => row.length)).toEqual([1, 1]);
+    expect(session.asks().open).toHaveLength(2);
   }
 });
 

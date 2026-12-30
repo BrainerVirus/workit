@@ -12,7 +12,6 @@
 // blocking) and stays 100% silent on ordinary PRs and on `fix:` PRs that
 // recorded a failing check before a passing check and changed a test file.
 import { changedLines } from "./policy/line-diff";
-import { concurrencyDiffSignals } from "./policy/signals";
 import { diffRaw, readBlobs, worktreeTop } from "../git/rev";
 import { checksOnBranch } from "../ledger-queries";
 
@@ -204,20 +203,6 @@ export function prTestGuidance(
         if (PARSING_CODE.test(addedText)) addEvidence("parsing", rel);
         if (HOST_EVENTS_CODE.test(addedText)) addEvidence("host-events", rel);
         if (CLEANUP_LOCKS_CODE.test(addedText)) addEvidence("cleanup-locks", rel);
-      }
-
-      const concurrency = concurrencyDiffSignals(rel, before, after);
-      if (!concurrency.unread && concurrency.score > 0) {
-        if (
-          concurrency.families.includes("state_machine") ||
-          concurrency.families.includes("queues") ||
-          concurrency.score >= 2
-        ) {
-          addEvidence("state-order", rel);
-        }
-        if (concurrency.families.includes("locks") || concurrency.families.includes("toctou")) {
-          addEvidence("cleanup-locks", rel);
-        }
       }
     }
   }

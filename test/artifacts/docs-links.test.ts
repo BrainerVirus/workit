@@ -179,7 +179,11 @@ const loadedBy = (html: string): string[] => [
 
 test("the tour loads only small files of its own, and the Pages workflow publishes each", () => {
   const files = loadedBy(readRepo(TOUR) ?? "");
-  expect(files.length).toBeGreaterThanOrEqual(4);
+  // It has no picture now: without this the rest would prove nothing.
+  expect(loadedBy('<img src="assets/a.webp"><link href="b.css">')).toEqual([
+    "assets/a.webp",
+    "b.css",
+  ]);
   const copied = [
     ...(readRepo(".github/workflows/pages.yml") ?? "").matchAll(/^\s+cp (\S+) site\/(\S*)$/gmu),
   ];

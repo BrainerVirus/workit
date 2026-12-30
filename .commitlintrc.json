@@ -1,3 +1,5 @@
 {
-  "extends": ["@commitlint/config-conventional"]
+  "extends": ["@commitlint/config-conventional"],
+  "helpUrl": "https://github.com/BrainerVirus/workit/blob/main/docs/agents/release.md#when-a-version-is-major",
+  "rules": { "subject-exclamation-mark": [2, "never"] }
 }

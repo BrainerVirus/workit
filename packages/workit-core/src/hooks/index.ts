@@ -83,7 +83,7 @@ export {
   type KeptRecap,
 } from "./compaction";
 export type { HostWork } from "../catch-up-agent";
-export { overviewOnReturn, type Overview } from "./catch-up-show";
+export { overviewOnReturn, overviewOwed, type OwedOverview } from "./catch-up-show";
 export {
   awayNote,
   awayNoteWaits,

@@ -10,20 +10,23 @@ const scratch = mkdtempSync(path.join(os.tmpdir(), "wk-doctor-schema-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 let count = 0;
-const row = (files: Record<string, unknown>) => {
+const doctorOn = (files: Record<string, unknown>) => {
   const configDir = path.join(scratch, `config-${count++}`);
   mkdirSync(configDir, { recursive: true });
   for (const [name, value] of Object.entries(files))
     writeFileSync(path.join(configDir, name), `${JSON.stringify(value, null, 2)}\n`);
-  return runDoctor({
+  const { checks } = runDoctor({
     host: "cli",
     cwd: scratch,
     home: scratch,
     configDir,
     stateDir: path.join(scratch, "state"),
     env: { PATH: process.env.PATH ?? "", WORKIT_CONFIG: configDir },
-  }).checks.find((check) => check.id === "config_schema")!;
+  });
+  return { checks, dir: configDir };
 };
+const row = (files: Record<string, unknown>) =>
+  doctorOn(files).checks.find((check) => check.id === "config_schema")!;
 
 test("Given a workspaces.json with an invalid value, When doctor runs, Then it names the file and the JSON path", () => {
   const check = row({
@@ -59,8 +62,8 @@ test("Given a config.json with the timezone key older wizards wrote, When doctor
   expect(check.fix).toBe(`delete "timezone" from ${file}`);
 });
 
-test("Given the model settings that 5.1 took out, When doctor runs, Then one line per file says that they are ignored, wherever they stand", () => {
-  const check = row({
+test("Given the model settings that 5.1 took out, When doctor runs, Then one info row says that they are ignored, wherever they stand, and the schema row has nothing against them", () => {
+  const { checks, dir } = doctorOn({
     "config.json": { locale: "en", requestsModels: { openai: "small" } },
     "workspaces.json": {
       models: { enforce: "strict" },
@@ -72,20 +75,16 @@ test("Given the model settings that 5.1 took out, When doctor runs, Then one lin
       })),
     },
   });
-  const dir = path.join(scratch, `config-${count - 1}`);
-  expect(check.status).toBe("warn");
-  expect(check.detail).not.toContain("unknown key");
-  const lines = check.detail.split("; ").filter((line) => line.includes("workspaces.json"));
-  expect(lines).toHaveLength(1);
-  for (const key of [
-    "models.enforce",
-    "workspaces[0].models.allowLeadOverride",
-    "workspaces[1].fanout.tierModels",
+  expect(checks.find(({ id }) => id === "config_schema")?.status).toBe("pass");
+  const old = checks.filter(({ id }) => id === "removed_settings");
+  expect(old).toHaveLength(1);
+  expect(old[0].status).toBe("info");
+  for (const said of [
+    `requestsModels in ${path.join(dir, "config.json")}: No longer read, ignored`,
+    "models.enforce, workspaces[0].models.allowLeadOverride, workspaces[1].models.allowLeadOverride in ",
+    "workspaces[0].fanout.tierModels, workspaces[1].fanout.tierModels in ",
   ])
-    expect(lines[0]).toContain(key);
-  expect(check.detail).toContain(
-    `${path.join(dir, "config.json")} requestsModels: No longer read, ignored`,
-  );
+    expect(old[0].detail).toContain(said);
 });
 
 test("Given OpenCode, When builder and judge both run on the lead's model, Then doctor says it once, and not once one of them has its own", () => {

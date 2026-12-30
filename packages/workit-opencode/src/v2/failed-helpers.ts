@@ -151,7 +151,7 @@ export const createFailedHelpers = (
     const run = { host: "opencode" as const, helper: id, ...known };
     if (helperWaits(root))
       takeUpHelper(root, { ...run, title: child.title, createdAt: child.created });
-    // Without a worktree of its own its steps say where it works; the panel looks at them anew.
+    // Without a worktree of its own its steps say where it works.
     if (known.branch === null && !isAgain) return true;
     const ran = { ...roleRan(child.agent, prompt), ...refRanOn(child.model) };
     return recordHelperStarted(root, { ...run, ran, once: child.busy, began: child.busy });

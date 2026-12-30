@@ -125,8 +125,6 @@ export type CatchUp = {
    * `count`: its questions that neither this session nor a newer one of these asks, `at`: when its newest was first asked.
    */
   elsewhere: { text: string; count: number; at: string }[];
-  /** Always empty: nothing is hidden. The panel and the person's text still read it (#1508). */
-  expired: OpenAsk[];
   /** What an agent's `Settled:` line closed in this time, and earlier ones whose own words speak against it; counted. */
   settled: OpenAsk[];
   /** What the person does themselves: not counted, listed only when asked for. */
@@ -177,7 +175,7 @@ const ms = (at: string): number => Date.parse(at);
 const iso = (at: number): string => new Date(at).toISOString();
 /**
  * No secret gets out of the state, also none of an old row: the person's text,
- * the panel, the notices, the recap and `--json` are all made from it. An
+ * the band, the notices, the recap and `--json` are all made from it. An
  * agent's sentences lose more than a title or a name, in which "token refresh"
  * is no secret: those, branches and addresses go through `redactDeep` at the end.
  */
@@ -214,8 +212,14 @@ export const lastAbsence = (
 
 type Span = { from: number; to: number };
 
-const absenceOf = (seen: readonly number[], now: number, left?: number): Span | null =>
-  left === undefined ? lastAbsence(seen, now) : { from: left, to: now };
+/** `end`: now, or when the person came back. */
+const absenceOf = (seen: readonly number[], end: number, left?: number): Span | null =>
+  left === undefined
+    ? lastAbsence(
+        seen.filter((at) => at <= end),
+        end,
+      )
+    : { from: left, to: end };
 
 /**
  * How much of an absence was work: from step to step where no more than
@@ -629,6 +633,7 @@ type Scope = {
   since: number | null;
   /** The absence that ends now, where the person announced it. */
   left?: number;
+  came?: number;
   now: number;
   /** When nobody waits for the answer any more (epoch ms). */
   until: number;
@@ -642,7 +647,19 @@ const build = (
   cwd: string,
   read: RecentWork,
   processes: readonly RunningItem[],
-  { session, here: shower, back, since, left: announced, now, until, stops, isReturn, env }: Scope,
+  {
+    session,
+    here: shower,
+    back,
+    since,
+    left: announced,
+    came,
+    now,
+    until,
+    stops,
+    isReturn,
+    env,
+  }: Scope,
 ): CatchUp => {
   const lead = session && leadOf(session);
   const known = new Map<string, boolean>();
@@ -655,7 +672,7 @@ const build = (
   };
   const rows = lead === null ? read.rows : read.rows.filter((row) => own(row.actor.session));
   // Here is here, whichever session of the repository the person typed in.
-  const last = since === null ? absenceOf(read.seen, now, announced) : null;
+  const last = since === null ? absenceOf(read.seen, came ?? now, announced) : null;
   // A session that began after the return had no part in it.
   const isLater =
     last !== null &&
@@ -917,7 +934,6 @@ const waiting = (rows: readonly StoredRow[], session: string | null, since: numb
     // Of every session: the person may never go back to the one that asked.
     leftOut: leftToSee({ left }).toReversed().map(masked),
     theirs: own(theirs),
-    expired: [],
     settled: own(settled.filter((ask) => worthALook(ask, since))),
   };
 };
@@ -942,7 +958,7 @@ const waitingAt = (
   }: Pick<Scope, "session" | "here" | "back" | "now"> & {
     since: number;
   },
-): Pick<CatchUp, "needsYou" | "leftOut" | "expired" | "settled" | "theirs" | "elsewhere"> => {
+): Pick<CatchUp, "needsYou" | "leftOut" | "settled" | "theirs" | "elsewhere"> => {
   const all = waiting(asks, session, since);
   if (here === null) return { ...all, elsewhere: [] };
   const others = new Map<string, OpenAsk[]>();
@@ -998,6 +1014,8 @@ export type CatchUpOptions = {
   ledger?: string;
   /** The person said at this time (epoch ms) that they leave, and is back now, whatever they typed meanwhile. */
   left?: number;
+  /** When they came back (epoch ms), where that was some messages ago. */
+  came?: number;
   /** Give up at this time (epoch ms). */
   until?: number;
   /** The person is back with this very message. */
@@ -1023,7 +1041,7 @@ const readWork = (cwd: string, options: CatchUpOptions): LedgerResult<Read> => {
   // One more day than what is counted finds the pieces that began before it.
   const wanted = (seen: readonly number[]): number => {
     if (since !== null) return since - DAY_MS;
-    const absence = absenceOf(seen, now, options.left);
+    const absence = absenceOf(seen, options.came ?? now, options.left);
     if (absence) return dayOf(absence.from) - DAY_MS;
     const here = seen.length > 0 && now - seen[0] > 2 * AWAY_MS;
     return here ? dayOf(now) - DAY_MS : now - UNSEEN_MS;
@@ -1049,6 +1067,7 @@ const readWork = (cwd: string, options: CatchUpOptions): LedgerResult<Read> => {
           until,
           stops,
           left: options.left,
+          came: options.came,
           isReturn: options.isReturn,
           env,
         }),
@@ -1063,10 +1082,11 @@ export const readCatchUp = (cwd: string, options: CatchUpOptions): LedgerResult<
 };
 
 /** Whether something the person has to know came while they were away; a question they probably read does not count alone. */
-const hasNews = ({ view, away, decided, done, needsYou, elsewhere }: CatchUp): boolean =>
+const hasNews = ({ view, away, decided, done, needsYou, leftOut, elsewhere }: CatchUp): boolean =>
   away !== null &&
   (away.workedMs >= WORKED_MS ||
     [...decided, ...done.merged, ...done.released].some(({ isNew }) => isNew) ||
+    leftOut.some(({ outAt }) => outAt !== undefined && ms(outAt) > ms(away.from)) ||
     [...needsYou, ...(view === "repository" ? elsewhere : [])]
       // One that they probably read is none.
       // One that came back for its day is as new as that.
@@ -1076,23 +1096,24 @@ const hasNews = ({ view, away, decided, done, needsYou, elsewhere }: CatchUp): b
       }));
 
 /**
- * What to show the person who just came back to `session`: null when they were
- * not away, or nothing they have to know came meanwhile (after an announced absence also then). The
- * session's own view, or the repository's when only others have news.
+ * What to show the person who came back to `session`: `news` is null when they were not away, or
+ * nothing they have to know came meanwhile (after an announced absence it is there all the same): the
+ * session's own view, or the repository's when only others have news. `tells`: whether a view has more
+ * to say than that they were away. `own`: that of the session, whatever there is.
  */
 export const readReturn = (
   cwd: string,
   options: CatchUpOptions & { session: string },
-): LedgerResult<CatchUp | null> => {
+  tells: (state: CatchUp) => boolean,
+): LedgerResult<{ news: CatchUp | null; own: CatchUp }> => {
   const read = readWork(cwd, { ...options, isReturn: true });
   if (!read.ok) return read;
-  let own: CatchUp | null = null;
+  const own = read.value.build(options.session, options.session);
   for (const session of [options.session, null]) {
-    const state = read.value.build(session, options.session);
+    const state = session === null ? read.value.build(null, options.session) : own;
     // A return some messages ago is over.
-    if (!state.away || ms(state.now) - ms(state.away.to) > MINUTE) break;
-    if (hasNews(state)) return { ok: true, value: state };
-    own ??= state;
+    if (!state.away || (options.came ?? ms(state.now)) - ms(state.away.to) > MINUTE) break;
+    if (hasNews(state) && tells(state)) return { ok: true, value: { news: state, own } };
   }
-  return { ok: true, value: options.left === undefined ? null : own };
+  return { ok: true, value: { news: options.left === undefined ? null : own, own } };
 };

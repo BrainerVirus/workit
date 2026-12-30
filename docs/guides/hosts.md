@@ -422,35 +422,15 @@ Workit needs OpenCode 2.0.18+: `workit doctor` fails `opencode_version` on an
 older CLI. Register Workit under `plugins`; `workit setup --hosts=opencode`
 moves an entry from the deprecated `plugin` key, and doctor warns until it does.
 
-### The catch-up panel in OpenCode Desktop
+### The catch-up in OpenCode
 
-OpenCode Desktop asks "Enable plugin "Workit"?" when it starts, and once more after an update that changed the
-panel's files, because Workit brings a part that draws in the app's window: it shows the
-[catch-up](concepts.md#catch-up) above the message box. It asks for one capability, `server-rpc`: with it the panel asks
-Workit's own part in the server what is open now. "Not now" keeps the one
-line in the conversation and the app asks again at its next start; to switch the panel off, use its switch in
-**Settings > Extensions > Plugins**, which leaves the rest of Workit on.
+`/workit-catch-up`, in the Desktop app and in the terminal, shows the [catch-up](concepts.md#catch-up) in the
+conversation: what `workit catch-up` says, with the first question on top, without a model turn. While the agent works, it comes after its next
+tool call or at the end of its run. When you are back after four hours or on a new day, a short one of at most eight
+lines comes by itself.
 
-- **Tabs.** Needs you, Now and What's new, right above the message box. The panel opens on the first one that has something.
-- **Make it small.** The arrow at the right, or Escape inside the panel, folds the content away; the bar with the tabs stays, and
-  one text after the other shows beside them. A click on a tab or on the text opens it. It stands still under the pointer and after its pause button. After one round it rests on what waits for you, until something new comes; the same button shows all of it once more.
-  The app remembers your choice, also when it starts again, and news never opens the panel. It cannot be closed; without anything to show there is no bar.
-- **Agree, Reply.** Agree puts the question and that you agree with the recommendation into your next message; Reply opens a box for your own
-  words, and the row then shows them, with Edit. Nothing is sent before you send it, and Take back takes it out again. A question you agreed to is settled as soon as the agent gets that message (one in the queue still waits),
-  and open again when you undo the message. A question with your reply waits, half full, until the agent's turn ends: then it is gone when the agent settled it, else open again.
-- **Always the newest.** A new question shows a second or two after the agent's turn ends, also while its subagents still work, and in each window.
-- **Long texts** are one line; Show more under it opens the whole text in place, Show less closes it.
-- **A helper's chat.** In Now a click on a row with an arrow opens the chat of the helper at work on it; Escape leads back. A helper has an arrow from its first recorded step on, a commit or a check.
-- **Not asked again.** "6 earlier questions, not asked again" counts what the agent called settled. A click shows them: "Still open" brings one back to Needs you, "Done" ends it. Both are saved at once, without a message. After Done the row stays, struck through, with Take back, until your next message or until you open another session; later `workit catch-up --noted` lists it with its id, and `--reopen <id>` opens it.
-- **Yours.** Something you said you do by a day (`--user-does <id> --due <day>`) comes back for it with Done and Later. After Later it comes back the next day.
-- **Notes.** What a compaction noted is one closed row at the end of What's new; only a rule that waits for your word stands by itself.
-- **The end of the bar** says "Back after 1 h 7 min" until you type again, and "Away since 14:10" while `workit away` is on.
-- **Links.** A point shows its pull request, or the version that brought it, when Workit recorded one. A click opens it in the browser.
-- **Again.** `/workit-catch-up`, or "Workit: show the catch-up" in the command palette, opens it big at any time as of now,
-  without a message to the model.
-
-The panel has the colors of the app and follows them. It was tried with OpenCode Desktop 2.6.7 (plugin contract
-1.22); an app that does not know the part shows the one line.
+The terminal shows all lines. Desktop 2.6.7 shows the first one, which is the first question, and the others when you click it and then point at it.
+There is nothing to enable: up to 5.0.1 the Desktop app asked for a panel of Workit's, which is gone.
 
 ## Codex CLI / desktop
 

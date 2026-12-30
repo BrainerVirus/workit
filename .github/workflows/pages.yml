@@ -2,14 +2,12 @@ name: Pages
 
 # Publishes the illustrated tour (docs/how-it-works.html) as the repository's
 # GitHub Pages site, from main. The page has inline CSS and JS, system fonts and
-# no CDN; its pictures go along under assets/, and the social preview card for
-# link previews (og:image).
+# no CDN; the social preview card for link previews (og:image) goes along.
 on:
   push:
     branches: [main]
     paths:
       - docs/how-it-works.html
-      - docs/assets/catch-up-panel*.webp
       - docs/assets/social-preview.png
       - .github/workflows/pages.yml
   workflow_dispatch:
@@ -32,9 +30,8 @@ jobs:
           persist-credentials: false
       - name: Assemble the site
         run: |
-          mkdir -p site/assets
+          mkdir -p site
           cp docs/how-it-works.html site/index.html
-          cp docs/assets/catch-up-panel*.webp site/assets/
           cp docs/assets/social-preview.png site/social-preview.png
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
         with:

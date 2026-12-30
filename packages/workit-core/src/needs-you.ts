@@ -107,7 +107,6 @@ export const readAsks = (cwd: string, session: string | null): LedgerResult<Asks
       done: own(all.done),
       theirs: own(all.theirs),
       answered: own(all.answered),
-      expired: [],
     },
   };
 };

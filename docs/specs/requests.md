@@ -1,7 +1,7 @@
 # Requests: what the person asks for is taken down
 
 Status: slice 1 of [#1367](https://github.com/BrainerVirus/workit/issues/1367), 2026-12-24. Off by default and silent: it writes rows that
-only `workit requests` shows. A week of real use decides whether the rest (states from facts, the panel's tab, catch-up, handoff) follows:
+only `workit requests` shows. A week of real use decides whether the rest (states from facts, catch-up, handoff) follows:
 90% of the requests taken down, under 10% too many.
 
 ## Rule

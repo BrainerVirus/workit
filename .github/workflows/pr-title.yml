@@ -36,4 +36,8 @@ jobs:
       - name: Lint PR title
         env:
           PR_TITLE: ${{ github.event.pull_request.title }}
-        run: printf '%s\n' "$PR_TITLE" | bunx commitlint --verbose
+        run: |
+          if [[ "${PR_TITLE%%:*}" == *'!' ]]; then
+            echo '::error::"!" makes a major version. That is only for an upgrade that makes a person change something by hand, or loses data: docs/agents/release.md#when-a-version-is-major'
+          fi
+          printf '%s\n' "$PR_TITLE" | bunx commitlint --verbose

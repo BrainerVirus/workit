@@ -42,6 +42,10 @@ const en = {
     `${all} at a compaction, not confirmed by you, ${fresh} new: workit catch-up --noted`,
   days: "days",
   away: (time: string) => `You were away ${time}.`,
+  /** The label of the absence where a question stands first, and what came in it, in the middle of a sentence. */
+  awayRow: "Away",
+  fresh: (count: number) => (count === 1 ? "1 thing is new" : `${count} things are new`),
+  failedToShow: (command: string) => `The catch-up could not be shown: ${command} shows it.`,
   awayOn: (time: string) =>
     `Workit: away is on since ${time}, questions wait. Back? Say so, or run: workit away --end`,
   worked: "The agent worked the whole time.",
@@ -58,8 +62,8 @@ const en = {
   nothing: "nothing",
   nothingNew: "nothing new",
   recommend: (text: string) => `I recommend: ${text}`,
-  /** What an agent's `Settled:` line closed; `hidden` adds how to see it, where a command can be typed. The second count is always 0 (#1508). */
-  unseen: (settled: number, _none: number) => (settled ? `${settled} settled by the agent` : ""),
+  /** What an agent's `Settled:` line closed; `hidden` adds how to see it, where a command can be typed. */
+  unseen: (settled: number) => `${settled} settled by the agent`,
   hidden: (unseen: string) => `${unseen}: workit catch-up --noted`,
   more: (count: number) => `${count} more`,
   /** What a newer list no longer has, and nobody settled. */
@@ -128,6 +132,9 @@ const es: Words = {
     `${all} al compactar, sin confirmar por ti, ${fresh} de ahora: workit catch-up --noted`,
   days: "días",
   away: (time) => `Estuviste fuera ${time}.`,
+  awayRow: "Fuera",
+  failedToShow: (command) => `No se pudo mostrar el resumen: ${command} lo muestra.`,
+  fresh: (count) => `hay ${count} ${count === 1 ? "novedad" : "novedades"}`,
   awayOn: (time) =>
     `Workit: ausente desde las ${time}, las preguntas esperan. ¿De vuelta? Dilo o ejecuta: workit away --end`,
   worked: "El agente trabajó todo el tiempo.",
@@ -143,8 +150,7 @@ const es: Words = {
   nothing: "nada",
   nothingNew: "nada nuevo",
   recommend: (text) => `Recomiendo: ${text}`,
-  unseen: (settled) =>
-    settled ? `${settled} ${settled === 1 ? "cerrada" : "cerradas"} por el agente` : "",
+  unseen: (settled) => `${settled} ${settled === 1 ? "cerrada" : "cerradas"} por el agente`,
   hidden: (unseen) => `${unseen}: workit catch-up --noted`,
   more: (count) => `${count} más`,
   leftOut: (count) => `Fuera de la lista más reciente (${count})`,
@@ -213,6 +219,9 @@ const pt: Words = {
     `${all} ao compactar, sem sua confirmação, ${fresh} de agora: workit catch-up --noted`,
   days: "dias",
   away: (time) => `Você ficou fora ${time}.`,
+  awayRow: "Fora",
+  failedToShow: (command) => `Não foi possível mostrar o resumo: ${command} o mostra.`,
+  fresh: (count) => `há ${count} ${count === 1 ? "novidade" : "novidades"}`,
   awayOn: (time) =>
     `Workit: ausente desde ${time}, as perguntas esperam. Voltou? Diga ou execute: workit away --end`,
   worked: "O agente trabalhou o tempo todo.",
@@ -228,8 +237,7 @@ const pt: Words = {
   nothing: "nada",
   nothingNew: "nada novo",
   recommend: (text) => `Recomendo: ${text}`,
-  unseen: (settled) =>
-    settled ? `${settled} ${settled === 1 ? "encerrada" : "encerradas"} pelo agente` : "",
+  unseen: (settled) => `${settled} ${settled === 1 ? "encerrada" : "encerradas"} pelo agente`,
   hidden: (unseen) => `${unseen}: workit catch-up --noted`,
   more: (count) => `mais ${count}`,
   leftOut: (count) => `Fora da lista mais recente (${count})`,

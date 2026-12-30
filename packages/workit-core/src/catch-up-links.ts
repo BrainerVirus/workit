@@ -1,4 +1,4 @@
-// Links of the catch-up (docs/specs/catch-up-panel.md): a point's pull request,
+// Links of the catch-up (docs/specs/catch-up.md): a point's pull request,
 // or the release that brought it. Only from what Workit recorded, never read
 // from an agent's words, and only to the forge that the repository's origin is on.
 import type { CatchUp } from "./catch-up";
