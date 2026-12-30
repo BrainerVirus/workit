@@ -13,7 +13,7 @@ use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use serde_json::{Value, json};
-use wk_core::hook::prefilter::is_js_whitespace;
+use wk_core::hook::prefilter::{STATE_STORES, is_js_whitespace, is_store_name};
 use wk_core::sha256;
 use wk_core::store_dir::{self, Platform};
 use wk_store::account_home::account_home;
@@ -329,7 +329,7 @@ pub fn helper_waits(cwd: &Path) -> bool {
         .is_ok_and(|mut entries| entries.next().is_some())
 }
 
-/// Whether `<config>/workspaces.json` configures `roles` or `tierModels`.
+/// Whether `<config>/workspaces.json` configures `roles`.
 /// Missing file returns `false`; unreadable file fails conservatively (`true`).
 pub fn role_models_configured(config_dir: &Path) -> bool {
     let text = match fs::read_to_string(config_dir.join("workspaces.json")) {
@@ -337,7 +337,7 @@ pub fn role_models_configured(config_dir: &Path) -> bool {
         Err(err) if err.kind() == ErrorKind::NotFound => return false,
         Err(_) => return true,
     };
-    has_json_key(&text, "roles") || has_json_key(&text, "tierModels")
+    has_json_key(&text, "roles")
 }
 
 /// Whether the running Claude Code plugin version is behind `installed_plugins.json`
@@ -431,8 +431,20 @@ pub fn mentions_guarded_dirs(text: &str, dirs: &HookDirs) -> bool {
         .any(|hay| needles.iter().any(|needle| hay.contains(needle.as_str())))
 }
 
+/// A `..` after a named step: from a symlink it climbs to another place than the text says.
+fn climbs(file: &str) -> bool {
+    let mut rest = file;
+    while let Some(after) = rest.strip_prefix("../").or_else(|| rest.strip_prefix("./")) {
+        rest = after.trim_start_matches('/');
+    }
+    rest.contains("/../") || rest.ends_with("/..")
+}
+
 /// Whether editing `file` relative to `cwd` reaches a guarded path (`write-reach.ts` `fileReaches`).
 pub fn file_reaches(file: &str, cwd: &Path, dirs: &HookDirs) -> bool {
+    if climbs(file) {
+        return true;
+    }
     let target = canon(&cwd.join(file));
     is_guarded_canonical(&target, &dirs.state_canon, &dirs.configs_canon)
 }
@@ -561,34 +573,6 @@ fn is_guarded_canonical(file: &Path, state_canon: &Path, configs_canon: &[PathBu
     file.strip_prefix(state_canon).is_ok_and(in_state_store) || in_repo_ledger(file)
 }
 
-/// What only Workit writes in its state dir: a copy of `STATE_STORES` in
-/// `hooks/write-reach.ts` (`hook-prefilter-fixture.test.ts` compares them).
-const STATE_STORES: &[&str] = &[
-    "issued*",
-    "approvals",
-    "verdicts",
-    "agent-stamps",
-    "agent-handoffs",
-    "hook-denials",
-    "hook-denials.spool",
-    "hook-denials.spool.#",
-    "hook-denials.spool.#.#",
-    "workit.db",
-    "workit.db-wal",
-    "workit.db-shm",
-    "threads.db",
-    "threads.db-wal",
-    "threads.db-shm",
-    "index.db",
-    "index.db-wal",
-    "index.db-shm",
-    "folders/*/ledger",
-    "folders/*/store.db",
-    "folders/*/store.db-wal",
-    "folders/*/store.db-shm",
-    "folders/*/store.db-journal",
-];
-
 /// Whether `rel`, a path below the state dir, leads to one of `STATE_STORES` or into it.
 fn in_state_store(rel: &Path) -> bool {
     STATE_STORES.iter().any(|store| {
@@ -599,20 +583,6 @@ fn in_state_store(rel: &Path) -> bool {
                 .is_some_and(|step| is_store_name(want, &step.as_os_str().to_string_lossy()))
         })
     })
-}
-
-/// One step of a `STATE_STORES` path: `*` ends a name with anything, `#` is a number.
-fn is_store_name(want: &str, name: &str) -> bool {
-    if let Some(start) = want.strip_suffix('*') {
-        return name.starts_with(start);
-    }
-    let mut parts = name.split('.');
-    want.split('.').all(|want| {
-        parts.next().is_some_and(|part| {
-            part == want
-                || (want == "#" && !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
-        })
-    }) && parts.next().is_none()
 }
 
 fn within(parent: &Path, child: &Path) -> bool {

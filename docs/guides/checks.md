@@ -275,7 +275,7 @@ workit lock status                # who holds the lease; `workit lock wait` wait
   through the lease (Claude Code, OpenCode), or denied with the exact
   rewrite on Codex and Claude Code in auto mode (which refuses a call a
   hook changed). A
-  chain with heavy parts is denied with each part's lease command, and a
+  chain with heavy parts runs with a note of each part's lease command, and a
   command a host permission rule names runs outside the lease
   ([verification guide](verification.md#heavy-commands-and-the-lease)).
 - **The lease is a weighted budget and a queue.** It is shared across every

@@ -12,7 +12,7 @@ import {
   inRepoLedger,
   underConfig,
   underRegistry,
-  writesOf,
+  literalWrites,
 } from "@/packages/workit-core/src/hooks/write-gate";
 import { useConfigHome, type ConfigHome } from "@/test/shared/grant-home";
 import { fixture } from "./hook-fixtures";
@@ -121,8 +121,8 @@ test("Given a Windows path with backslashes, unquoted or quoted, in Git Bash or 
   const winState = "C:\\Users\\RUNNER~1\\st";
   const config = "C:\\Users\\RUNNER~1\\AppData\\Roaming\\workit";
   const found = (command: string, dialect: "posix" | "powershell") =>
-    writesOf(command, 0, dialect, "win32", true)
-      .known.map(
+    literalWrites(command, dialect, ["C:\\w"], "win32")
+      .map(
         (file) =>
           underRegistry(winState, "C:\\w", file, "win32") ??
           (inRepoLedger(file) ? "ledger" : null) ??
@@ -186,4 +186,16 @@ test("Given literal `.git/workit` removal, When rm targets it directly, Then led
     `mv ${sh(path.join(repo, ".git", "workit"))} /tmp/moved`,
   ])
     expect(refusal("Bash", { command }), command).toContain("ledger guard");
+});
+
+test("Given Git Bash on Windows, When a backslash quotes a letter instead of parting a path, Then the write is found in both readings", () => {
+  const store = path.win32.resolve("C:\\s\\workit\\threads.db");
+  const found = (command: string) =>
+    literalWrites(command, "posix", ["C:\\s"], "win32").map((file) => path.win32.resolve(file));
+  for (const command of [
+    "c\\d workit && rm threads.db",
+    "cd workit && r\\m threads.db",
+    "rm C:\\s\\workit\\threads.db",
+  ])
+    expect(found(command), command).toContain(store);
 });

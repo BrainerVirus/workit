@@ -75,7 +75,7 @@ const WORKSPACE: Doc = {
     feedback:
       '`workit feedback` for this workspace: `off` hides its contract line and makes the verb refuse; `{ "account": "<login>" }` names the GitHub login it posts with; workspaces inside this one inherit it.',
     liveSessionGuard:
-      "Whether the live-session guard denies edits in a checkout another live agent session owns (default true).",
+      "Whether the live-session guard says so when a write lands in a checkout another live agent session works in (default true).",
     shared:
       "Whether this workspace's repos are shared with a team that must not see Workit named (default false): `workit pr create` and `workit pr edit` then warn, never block, when the PR title, body or a new doc names it.",
     fanout: {

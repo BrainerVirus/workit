@@ -1,6 +1,6 @@
 // Live-session markers (#274): which agent session last wrote in a checkout,
-// so another session's write gate can refuse to edit a checkout a live agent
-// owns. One marker per checkout (a worktree's top level: worktrees of one
+// so another session that writes there is told, once, that a live agent works
+// in it. One marker per checkout (a worktree's top level: worktrees of one
 // repository are distinct checkouts) in the per-user state dir, so nothing is
 // written into a repository Workit does not manage:
 // `<state>/live-sessions/<hash of the checkout>.json`, holding the owner's
@@ -10,8 +10,8 @@
 // A marker is live while its heartbeat is younger than LIVE_SESSION_TTL_MS
 // and, on the same machine, its process still runs. The owning session, its
 // subagents (`<lead>:<agent>`, `<lead>-w-<slice>`, a parent session) and any
-// session in the same host process are never refused. Every state error reads
-// as "no marker": the guard fails open.
+// session in the same host process are never told. Every state error reads
+// as "no marker".
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
@@ -51,6 +51,8 @@ export type LiveMarker = {
   heartbeatAt: string;
   /** Set when the host reported the session stopped, idle or deleted (#1169). */
   endedAt?: string;
+  /** The other sessions already told that this one works here. */
+  told?: string[];
 };
 
 export type LiveDeps = {
@@ -136,7 +138,7 @@ export const hostPid = (transport: string): number | null => {
 
 const sessionSafe = (value: string): string => value.replace(/[^A-Za-z0-9_.:@/+-]/gu, "-");
 
-/** The owner a hook acts for, or null without a session id (never refused, never recorded). */
+/** The owner a hook acts for, or null without a session id (never told, never recorded). */
 export const liveOwner = (
   input: {
     host: string;
@@ -180,8 +182,8 @@ const PER_CLONE_WORK_DIR = /[\\/]workit[\\/](?:notes|handoffs|plans|retros)(?=[\
 /**
  * Paths under Workit's per-clone working folders (`<git-common-dir>/workit/`
  * `notes`, `handoffs`, `plans`, `retros`) or the checkout-root `.workit-scratch`
- * directory never collide with another session's working-tree edits and are
- * exempt from the live-session guard (#1169). Ledger, store and config guards
+ * directory never collide with another session's working-tree edits and call
+ * for no live-session note (#1169). Ledger, store and config guards
  * remain enforced elsewhere.
  */
 export const isLiveGuardExempt = (target: string, checkout?: string | null): boolean => {
@@ -274,6 +276,9 @@ const readMarker = (file: string): LiveMarker | null => {
       ...(typeof value.endedAt === "string" && !Number.isNaN(Date.parse(value.endedAt))
         ? { endedAt: value.endedAt }
         : {}),
+      ...(Array.isArray(value.told)
+        ? { told: value.told.filter((item) => typeof item === "string") }
+        : {}),
     };
   } catch {
     return null;
@@ -339,7 +344,7 @@ const sameLead = (marker: LiveMarker, owner: LiveOwner): boolean =>
  * The same session, one of its subagents or its lead, or another session of
  * the same host process. Where a pid is unknown (Windows), any session of the
  * same host family counts as the owner: the guard cannot tell a subagent or a
- * cleared session from another window there, and never denies on a guess.
+ * cleared session from another window there, and never speaks on a guess.
  */
 export const sameOwner = (marker: LiveMarker, owner: LiveOwner, machine: string): boolean => {
   if (sameLead(marker, owner)) return true;
@@ -378,7 +383,7 @@ export const liveConflict = (
  * heartbeat), unless another live session owns it; one's own active marker is
  * rewritten at most every 30 s. Two sessions claiming a free checkout at
  * the same instant race: each writes a temp file and renames it, the last
- * rename wins, and the loser is refused from its next write on. Never throws.
+ * rename wins, and the loser is told at its next write. Never throws.
  */
 export const claimLiveSession = (target: string, owner: LiveOwner, deps: LiveDeps = {}): void => {
   try {
@@ -407,13 +412,30 @@ export const claimLiveSession = (target: string, owner: LiveOwner, deps: LiveDep
       machine,
       checkout,
       heartbeatAt: now.toISOString(),
+      ...(current?.told && sameLead(current, owner) ? { told: current.told } : {}),
     };
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    const temp = `${file}.${process.pid}.tmp`;
-    fs.writeFileSync(temp, JSON.stringify(marker));
-    fs.renameSync(temp, file);
+    writeMarker(file, marker);
   } catch {
-    // Fail open: without a marker nobody is refused.
+    // Without a marker nobody is told.
+  }
+};
+
+const writeMarker = (file: string, marker: LiveMarker): void => {
+  const temp = `${file}.${process.pid}.tmp`;
+  fs.writeFileSync(temp, JSON.stringify(marker));
+  fs.renameSync(temp, file);
+};
+
+/** Whether `owner` still has to hear of `conflict`: true once, then the marker names it. */
+export const tellOnce = ({ marker, file }: LiveConflict, owner: LiveOwner): boolean => {
+  if (marker.told?.includes(owner.session)) return false;
+  try {
+    writeMarker(file, { ...marker, told: [...(marker.told ?? []), owner.session].slice(-50) });
+    return true;
+  } catch {
+    // It cannot be written down: silence, not the same note at every write.
+    return false;
   }
 };
 
@@ -441,9 +463,7 @@ export const endLiveSession = (
       const marker = readMarker(file);
       if (!marker || marker.session !== safe || marker.endedAt) continue;
       try {
-        const temp = `${file}.${process.pid}.tmp`;
-        fs.writeFileSync(temp, JSON.stringify({ ...marker, endedAt }));
-        fs.renameSync(temp, file);
+        writeMarker(file, { ...marker, endedAt });
         ended += 1;
       } catch {
         // Gone meanwhile or unwritable: fail open.

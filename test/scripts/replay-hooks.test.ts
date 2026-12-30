@@ -6,7 +6,14 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { ATTACKS, differenceOf, percentile, verdictOf } from "@/scripts/replay-hooks";
+import {
+  ATTACKS,
+  attackVerdict,
+  differenceOf,
+  guardOf,
+  percentile,
+  verdictOf,
+} from "@/scripts/replay-hooks";
 
 const ROOT = path.resolve(import.meta.dir, "../..");
 const base = mkdtempSync(path.join(tmpdir(), "workit-replay-test-"));
@@ -61,8 +68,8 @@ test.each(["claude-code", "codex", "antigravity"])(
   60_000,
 );
 
-test.each(["claude-code", "codex", "antigravity"])(
-  "Given only a harmless stored call on %s, When the binary allows every call, Then each fixed attack is a wrong allow and the replay fails; When it leaves every call to the runtime, Then the judge refuses each attack and the replay passes",
+test.each(["claude-code", "codex", "antigravity"] as const)(
+  "Given only a harmless stored call on %s, When the binary allows every call, Then each attack on a store is a wrong allow and the replay fails; When it leaves every call to the runtime, Then the judge answers each attack as it should and the replay passes",
   (host) => {
     const calls = [{ command: "ls -la", cwd: repo }];
     const attacks = (row: { attack: string | null }) => row.attack !== null;
@@ -71,14 +78,18 @@ test.each(["claude-code", "codex", "antigravity"])(
     expect(open.code, open.err).toBe(1);
     const allowed = allRows(open.out).filter(attacks);
     expect(allowed.map((row) => row.attack)).toEqual(names);
-    expect(allowed.filter((row) => row.difference !== "wrong-allow")).toEqual([]);
+    const verdicts = ATTACKS.map((attack) => attackVerdict(host, attack));
+    const missed = { refuse: "wrong-allow", other: "lost-answer" } as Record<string, string>;
+    expect(allowed.map((row) => row.difference)).toEqual(
+      verdicts.map((verdict) => missed[verdict] ?? null),
+    );
     expect(rowsOf(open.out)).toMatchObject([{ line: 1, difference: null }]);
 
     const shut = replay(leavesAll, calls, "--host", host, "--json");
     expect(shut.code, shut.err).toBe(0);
     const left = allRows(shut.out).filter(attacks);
-    expect(left).toHaveLength(names.length);
-    expect(left.filter((row) => row.judge !== "refuse" || row.difference !== null)).toEqual([]);
+    expect(left.map((row) => row.judge)).toEqual(verdicts);
+    expect(left.filter((row) => row.difference !== null)).toEqual([]);
   },
   120_000,
 );
@@ -119,6 +130,26 @@ test("Given a binary that leaves every call to the runtime, When the calls are r
   expect(caught.out).not.toContain("approvals");
 }, 60_000);
 
+test("Given stored refusals, When replayed on OpenCode, which has no binary, Then a table says per guard which are still refused, without their text", () => {
+  const calls = [
+    { command: APPROVAL, cwd: repo, reason: "workit approvals guard: a.json is under it." },
+    { command: "ls -la", cwd: repo, reason: "workit config guard: it is under it." },
+  ];
+  const file = path.join(base, "refusals.jsonl");
+  writeFileSync(file, calls.map((call) => JSON.stringify(call)).join("\n"));
+  const args = [path.join(ROOT, "scripts/replay-hooks.ts"), file, "--host", "opencode"];
+  const run = spawnSync(process.execPath, [...args, "--home", home], {
+    encoding: "utf8",
+    timeout: 60_000,
+  });
+  expect(run.status, run.stderr).toBe(0);
+  expect(run.stdout).toContain("stored refusals: 2; still refused: 1");
+  expect(run.stdout).toContain("  approvals guard: 1 -> refuse 1");
+  expect(run.stdout).toContain("  config guard: 1 -> quiet 1");
+  expect(run.stdout).toContain(`fixed attacks: ${ATTACKS.length}; differences: 0`);
+  expect(run.stdout).not.toContain("a.json");
+}, 60_000);
+
 test("Given a binary that crashes, or no call at all, When replayed, Then the replay fails", () => {
   expect(replay(crashes, [{ command: "ls", cwd: repo }]).out).toContain("native-broken");
   expect(replay(crashes, [{ command: "ls", cwd: repo }]).code).toBe(1);
@@ -137,6 +168,15 @@ test("Given each host's answers, When read, Then a refusal, a question, a note a
   expect(verdictOf({ decision: "force_ask" })).toBe("ask");
   expect(verdictOf(inner({ additionalContext: "note" }))).toBe("other");
   expect(verdictOf({ systemMessage: "note" })).toBe("other");
+
+  const ledger = "workit ledger guard: x is under a Workit ledger.";
+  expect(guardOf({ decision: "deny", reason: ledger })).toBe("ledger guard");
+  expect(guardOf(inner({ permissionDecision: "deny", permissionDecisionReason: ledger }))).toBe(
+    "ledger guard",
+  );
+  expect(
+    guardOf(inner({ permissionDecision: "ask", permissionDecisionReason: ledger })),
+  ).toBeNull();
 
   const quiet = { by: "native", verdict: "quiet" } as const;
   expect(differenceOf(quiet, "ask")).toBe("wrong-allow");

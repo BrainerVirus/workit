@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { stateDir } from "../core/workit-paths.mjs";
+import { unquoted } from "./ytrack-word";
 
 export const stampHash = (text: string): string =>
   createHash("sha256").update(text).digest("hex").slice(0, 32);
@@ -38,7 +39,7 @@ export const dropCallStamps = (
 
 /** Text that may run `workit`: the runtime stamps the call with its calling thread. */
 export const mayRunWorkit = (text: string): boolean =>
-  /(?:^|[\s;&|(])(?:\S*[\\/])?workit(?:\s|$)/u.test(text);
+  [text, unquoted(text)].some((form) => /(?:^|[\s;&|(])(?:\S*[\\/])?workit(?:\s|$)/u.test(form));
 
 /**
  * The Codex and Antigravity launchers' PostToolUse: a finished `workit` call's

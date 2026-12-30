@@ -85,8 +85,8 @@ test("Given the shared hook-prefilter fixture's paths below the state dir, When 
   }
 });
 
-test("Given workit-native's list of guarded stores, When compared with hooks/write-reach.ts, Then both name the same", () => {
-  const source = readFileSync(path.join(ROOT, "crates/workit-native/src/hook_state.rs"), "utf8");
+test("Given the binary's list of guarded stores, When compared with hooks/write-reach.ts, Then both name the same", () => {
+  const source = readFileSync(path.join(ROOT, "crates/wk-core/src/hook/prefilter.rs"), "utf8");
   const block = /const STATE_STORES: &\[&str\] = &\[([\s\S]*?)\];/u.exec(source)?.[1] ?? "";
   expect([...block.matchAll(/"([^"]+)"/gu)].map((match) => match[1])).toEqual([...STATE_STORES]);
 });

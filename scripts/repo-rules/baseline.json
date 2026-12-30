@@ -38,7 +38,7 @@
     "packages/workit-core/src/fanout.ts": 1,
     "packages/workit-core/src/forge/verify.ts": 1,
     "packages/workit-core/src/git/rev.ts": 2,
-    "packages/workit-core/src/hooks/raw-git.ts": 2,
+    "packages/workit-core/src/hooks/raw-git.ts": 1,
     "packages/workit-core/src/hooks/stop.ts": 1,
     "packages/workit-core/src/ledger.ts": 1,
     "packages/workit-core/src/stack.ts": 1,
