@@ -200,6 +200,13 @@ const scripts: Record<string, (() => Response)[]> = {
   ],
 };
 
+/** The input of `workit_secret` that the last message of the user gives, as JSON. */
+const secretInput = (body: any): object => {
+  const text = JSON.stringify(body?.messages?.findLast((m: any) => m?.role === "user") ?? "");
+  const [, encoded] = /secret:([A-Za-z0-9+/=]+)/u.exec(text) ?? [];
+  return JSON.parse(atob(encoded ?? btoa("{}")));
+};
+
 const hasToolResult = (body: any) =>
   Array.isArray(body?.messages) &&
   body.messages.some(
@@ -277,6 +284,16 @@ Bun.serve({
         void log({ aborted: true, model: body?.model });
       });
       if (isCompaction(body)) return scripts.summary[0]();
+      if (script === "secret") {
+        // The whole request: a test looks for a value that must not be in it.
+        await log({ body });
+        return body.messages.at(-1)?.role === "tool"
+          ? sse([textTurn("secret done", null), textTurn("", "stop")])
+          : sse([
+              toolTurn("call_1", "workit_secret", secretInput(body)),
+              textTurn("", "tool_calls"),
+            ]);
+      }
       const continued = continueSessionId(body);
       if (continued)
         return sse([
