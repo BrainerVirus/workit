@@ -183,11 +183,25 @@ function verificationItems(template: PrTemplate): string[] {
   return items;
 }
 
-/** The commands an item names: its backtick spans, leaving out a parenthesised (conditional) aside. */
-const namedCommands = (item: string): string[] =>
-  [...item.replaceAll(/\([^)]*\)/gu, "").matchAll(/`([^`]+)`/gu)].map((match) =>
-    normalize(match[1]),
+/** Parenthesised groups: in a template item, a conditional aside ("and `x` if …"). */
+const ASIDE = /\([^)]*\)/gu;
+
+/** The commands of the backtick spans in `text`, a chained span split into its parts. */
+const spanCommands = (text: string): string[] =>
+  [...text.matchAll(/`([^`]+)`/gu)].flatMap((match) =>
+    match[1]
+      .split(/&&|\|\||[;,|]/u)
+      .map(normalize)
+      .filter(Boolean),
   );
+
+/** Whether prose (backtick spans left out) names `command`, two words or more, as whole words. */
+const proseNames = (text: string, command: string): boolean =>
+  command.includes(" ") &&
+  new RegExp(
+    `(?<![\\w./:-])${command.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}(?![\\w/:-]|\\.\\w)`,
+    "u",
+  ).test(normalize(text.replaceAll(/`[^`]*`/gu, " ` ")));
 
 /** The configured check a command runs: `workit check <name>`, or one of the argv the check accepts. */
 const checkFor = (checks: readonly NamedCheck[], command: string): string | null =>
@@ -204,29 +218,38 @@ export type CheckboxEvidence = {
 };
 
 /**
- * The body with each ticked verification checkbox the head's checks do not
- * back turned back to `- [ ]`. An item of the template's verification section
- * that names commands keeps its tick only when every command it names (outside
- * a parenthesised aside) is a configured check with a fresh pass on the head.
- * Items naming no command, and every other section, keep what the body says.
+ * The body with each ticked checkbox the head's checks do not back turned back
+ * to `- [ ]`. A box is held to every command it names, however its text is
+ * worded and wherever it sits: a configured check, or a command of the
+ * template's verification items (their parenthesised asides, copied as they
+ * are, do not count). Each needs a fresh pass on the head. A box that names
+ * none of them keeps what the body says.
  */
 export function uncheckUnbacked(
   body: string,
   template: PrTemplate,
   evidence: CheckboxEvidence,
 ): { body: string; unchecked: string[] } {
-  const gated = verificationItems(template)
-    .map((item) => ({ key: normalize(item), commands: namedCommands(item) }))
-    .filter((item) => item.commands.length > 0);
-  if (!gated.length) return { body, unchecked: [] };
+  const items = verificationItems(template);
+  const asides = items.flatMap((item) => (item.match(ASIDE) ?? []).map(normalize));
+  const known = new Set([
+    ...items.flatMap((item) => spanCommands(item.replaceAll(ASIDE, ""))),
+    ...evidence.checks.flatMap((check) => [
+      `workit check ${check.name.toLowerCase()}`,
+      ...check.accepts.map((argv) => normalize(argv.join(" "))),
+    ]),
+  ]);
+  const claimed = (text: string): string[] => {
+    const own = asides.reduce((rest, aside) => rest.replaceAll(aside, " "), normalize(text));
+    const spans = new Set(spanCommands(own));
+    return [...known].filter((command) => spans.has(command) || proseNames(own, command));
+  };
   const unchecked: string[] = [];
   const fenced = withoutFences(body);
   const lines = body.split(/\r?\n/u).map((line, index) => {
     const box = fenced[index] === "" ? null : CHECKBOX.exec(line);
     if (!box || box[2] === " ") return line;
-    const item = gated.find((candidate) => normalize(box[4]).startsWith(candidate.key));
-    if (!item) return line;
-    const backed = item.commands.every((command) => {
+    const backed = claimed(box[4]).every((command) => {
       const name = checkFor(evidence.checks, command);
       return name !== null && evidence.fresh.has(name);
     });

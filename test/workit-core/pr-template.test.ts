@@ -216,6 +216,28 @@ test("Given a command no configured check runs, When its box is ticked, Then not
   expect(gated.body).toContain("- [ ] `bun run lint`, `bun run typecheck`");
 });
 
+test("Given a ticked box reworded around a named command, When its check never passed on the head, Then it is unticked wherever it sits; a different command, prose and the template's own aside stay", () => {
+  const boxes = (...items: string[]) => `## Verification\n\n${items.join("\n")}\n`;
+  const gate = (body: string, fresh: string[] = []) =>
+    uncheckUnbacked(body, repoTemplate(), { checks: CHECKS, fresh: new Set(fresh) });
+  const reworded = [
+    "- [x] Affected tests only: `bun run test`",
+    "- [x] bun run test passes",
+    "- [x] Lint is clean (`bun run lint`)",
+    "- [x] `bun run lint && bun run typecheck`",
+    "- [x] `workit check typecheck`.",
+  ];
+  expect(gate(boxes(...reworded)).unchecked).toHaveLength(5);
+  expect(gate(`## Checklist\n\n${reworded[0]}\n`).body).toContain("- [ ] Affected tests only");
+  expect(gate(boxes(...reworded), ["lint", "typecheck", "test"]).unchecked).toEqual([]);
+  const honest = boxes(
+    "- [x] `bun test test/one.test.ts`",
+    "- [x] Added a test for the empty case",
+    "- [x] `bun run test` (and `bun run test:packaging` if packaging changed)",
+  );
+  expect(gate(honest, ["test"])).toEqual({ body: honest, unchecked: [] });
+});
+
 test("Given a real repo whose ledger has a clean passing workit check lint on HEAD and a lint pass on an older commit only, When pr create gates the body, Then the lint box keeps its tick and the test box does not", () => {
   const cwd = repoWith({
     ".github/pull_request_template.md": REPO_TEMPLATE,
