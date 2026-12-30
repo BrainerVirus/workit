@@ -96,7 +96,7 @@ export type Screen = {
   kill: (signal?: NodeJS.Signals) => Promise<void>;
 };
 
-/** Opens the terminal app on a session. */
+/** Opens the terminal app on a session; on its home screen for an empty one. */
 export const openTerminal = (h: Harness, session: string, cols = 100, rows = 32): Screen => {
   const chunks: Uint8Array[] = [];
   let from = 0;
@@ -107,7 +107,15 @@ export const openTerminal = (h: Harness, session: string, cols = 100, rows = 32)
   });
   const args = ["exec", "-it", "-e", "TERM=xterm-256color", "-e", "COLORTERM=truecolor"];
   const app = Bun.spawn(
-    ["docker", ...args, "-w", "/workspace/work", h.server, "opencode", "--session", session],
+    [
+      "docker",
+      ...args,
+      "-w",
+      "/workspace/work",
+      h.server,
+      "opencode",
+      ...(session ? ["--session", session] : []),
+    ],
     { terminal, env: { ...process.env, PATH: process.env.PATH } },
   );
   const text = (since: number): string =>
@@ -142,9 +150,10 @@ export const openTerminal = (h: Harness, session: string, cols = 100, rows = 32)
 };
 
 /** A session on the scripted model. */
-export const newSession = async (h: Harness, title: string): Promise<string> => {
+export const newSession = async (h: Harness, title: string, parentID?: string): Promise<string> => {
   const { data } = await h.api("POST", "/api/session", {
     title,
+    parentID,
     location: { directory: "/workspace/work" },
   });
   return data.id as string;

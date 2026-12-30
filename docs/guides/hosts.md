@@ -443,15 +443,21 @@ There is nothing to enable for it: up to 5.0.1 the Desktop app asked for a panel
 
 ### A password for one command
 
-When an agent needs a password, a token or a login code for a command, it opens a hidden field in OpenCode, in place of
-asking in the chat. Its first line is always "An agent asks for a secret". You read who asks, why and the whole command, type the value and press
-**Enter** (Run it), or **Escape** (Decline). While you write a message it waits until you stop for 2 seconds.
+When an agent needs a password, a token or a login code for a command, it asks for it with a hidden field in OpenCode, in place of
+asking in the chat. In the terminal one line above the message box tells you. You can go on writing: every key still goes into your message,
+until you press **Ctrl+Y**, which opens the field.
+
+![The line in the terminal: "An agent asks for a secret. Ctrl+Y opens the field.", above a message box with a half-written message](password-line.png)
+
+You read who asks, what for and why in the agent's words, and the whole command. Type the value and press **Enter** (Run it), or **Escape**
+(Decline). In Desktop the field comes up when you have not written for 2 seconds; click it to type.
+
 The command gets the value once; the agent gets the output with the value masked, and none with a value under 6 characters.
 Workit writes the value nowhere, and the ledger keeps what was asked and how it ended.
 It is one plain command, and your permission rules hold for it as in the shell tool; what needs more goes into a script. After a no the agent
 cannot ask for that command again until you write to it, and it can ask three times at most until then.
 
-![The field in the terminal: "An agent asks for a secret", who asks, "npm login code" and why, the command npm publish --access public, nine dots for the typed code, and "Enter: Run it, Esc: Decline"](password-field.png)
+![The field in the terminal: "An agent asks for a secret", who asks, "npm login code" and why under "in the agent's words", the command npm publish --access public, nine dots for the typed code, and "Enter: Run it, Esc: Decline"](password-field.png)
 
 - **Terminal:** nothing to enable. The arrow and page keys scroll a long command.
 - **Desktop:** the app asks once whether Workit may bring a part for its window: enable it under **Settings > Extensions > Plugins**. That part is

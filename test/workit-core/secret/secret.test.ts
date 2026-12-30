@@ -1,5 +1,5 @@
 // The hidden field's core (docs/specs/secret-field.md). Every value is made up.
-import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, describe, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -240,6 +240,9 @@ describe("the mask", () => {
     ["JSON of plain ASCII", JSON.stringify(RAW).slice(1, -1).replace("é", "\\u00E9")],
     ["a line break in it", `${RAW.slice(0, 5)}\r\n    ${RAW.slice(5)}`],
     ["a colour in it", `${RAW.slice(0, 5)}\u001B[31;1m${RAW.slice(5)}`],
+    ["a line break where it has a blank", RAW.replace(" ", "\n  ")],
+    ["9 colours in it", RAW.replace("s", `s${"\u001B[0m".repeat(9)}`)],
+    ["50,000 colours in it", RAW.replace("s", `s${"\u001B[1m".repeat(50_000)}`)],
     ["hex over two lines", utf8.toString("hex").replace(/^.{9}/u, "$&\n")],
     ["Base64 for a URL", utf8.toString("base64url")],
   ])("hides it in %s", (_form, text) => {
@@ -269,7 +272,7 @@ describe("the mask", () => {
     expect(mask(`x ${Buffer.from(`u:${long}`).toString("base64")} y`, long)).not.toContain("QjMr");
   });
 
-  // With a form that looks through the rest at every place, the first one takes a minute.
+  // A form that looks through the rest at every place takes a minute for the first one.
   test.each(["\\", "P\n", "\u001B[", "%50"])(
     "is through with all the output that is kept, made of %j",
     (text) => {
@@ -277,6 +280,39 @@ describe("the mask", () => {
       expect(mask(output, RAW)).toBe(`[…]${output.slice(-8_000)}`);
     },
   );
+
+  // A search that takes too many steps ends as if nothing was there.
+  test.each(["\u001B[1m", "\u001B[1;1;1;1m"])(
+    "hides it behind a long run of the colour %j",
+    (colour) => {
+      const run = colour.repeat((250 * 1024) / colour.length);
+      for (const value of ["made-up-1", "1234567"])
+        expect(mask(`${run} ${value}`, value)).toEndWith(" [SECRET]");
+    },
+    1_000,
+  );
+
+  test("Given a cut in a value that is full of colours, Then no part of it is left", () => {
+    const text = `de-${"\u001B[1m".repeat(50_000)}up-1 end`;
+    expect(mask(text, "made-up-1", true)).not.toContain("up-1");
+    const next = `de-${"\u001B[1m".repeat(50_000)}up-1 ${"o".repeat(300)}made-up-1 end`;
+    expect(mask(next, "made-up-1", true)).toMatch(/^\[…\]o{100,}\[SECRET\] end$/u);
+  });
+
+  test.each([
+    ["ends early", () => [][Symbol.iterator]()],
+    [
+      "fails",
+      () => {
+        throw new Error("made-up-1");
+      },
+    ],
+  ])("Given a search that %s, Then the agent gets one line and no output", (_how, search) => {
+    const spy = spyOn(String.prototype, "matchAll").mockImplementation(search);
+    const shown = mask("the code is made-up-1", "made-up-1");
+    spy.mockRestore();
+    expect(shown).toBe("[output withheld: it could not be searched for the value]");
+  });
 
   test.each(["12345", " 12345 "])("Given the short value %p, Then nothing is shown", (value) => {
     const shown = mask("the pin 12345 is wrong", value);
@@ -288,7 +324,6 @@ describe("the mask", () => {
 describe("is not asked", () => {
   const asked = { name: "a code", why: "npm asks", command: "npm publish" };
   test.each([
-    ["a variable in the arguments of a program", { command: "x %MY_CODE%", env: "MY_CODE" }],
     ["a variable that loads code", { env: "LD_PRELOAD" }],
     ["a reason with lines like the question's", { why: "npm asks\nOnly this gets it" }],
     ["a command that is turned around", { command: "echo \u202Eabc" }],
@@ -357,14 +392,17 @@ describe("is not asked", () => {
 
 test.each([
   ["linux", null],
-  ["win32", "on Windows a single quote"],
-])("a single quote on %s", (platform, line) => {
+  ["win32", "on Windows the shell reads"],
+])("', ^ and % on %s", (platform, line) => {
   const real = process.platform;
   Object.defineProperty(process, "platform", { value: platform });
   try {
-    const said = refusal({ name: "a code", why: "npm asks", command: "npm publish 'a b'" });
-    if (line === null) expect(said).toBeNull();
-    else expect(said).toStartWith(line);
+    for (const word of ["'a b'", "a^b", "%MY_CODE%"]) {
+      const command = `npm publish ${word}`;
+      const said = refusal({ name: "a code", why: "npm asks", command, env: "MY_CODE" });
+      if (line === null) expect(said).toBeNull();
+      else expect(said).toStartWith(line);
+    }
   } finally {
     Object.defineProperty(process, "platform", { value: real });
   }
@@ -418,8 +456,10 @@ describe("what the person reads", () => {
   test("each language has its own words, and an unknown one is English", () => {
     const texts = (locale: string) => {
       const words = secretWords(QUESTION, locale);
-      const { title, only, placeholder, promise, odd, late, decline, run } = words;
-      return [title, only, placeholder, promise, odd, late, decline, run];
+      const { invite, title, nameLabel, whyLabel, name } = words;
+      const { only, placeholder, promise, odd, late, decline, run } = words;
+      const heads = [invite, title, nameLabel, whyLabel, name];
+      return [...heads, only, placeholder, promise, odd, late, decline, run];
     };
     const [en, es, pt] = ["en", "es", "pt"].map(texts);
     en.forEach((text, at) => {

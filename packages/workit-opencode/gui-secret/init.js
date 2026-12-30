@@ -32,8 +32,8 @@ module.exports = plugin.defineWindow((ctx) => {
   const onTyped = () => {
     typedAt = Date.now();
   };
-  Composer.TextChanged.Connect(onTyped);
-  Composer.Submitted.Connect(onTyped);
+  Composer?.TextChanged?.Connect(onTyped);
+  Composer?.Submitted?.Connect(onTyped);
 
   const call = async (directory, method, input) => {
     const answer = await Server.RpcAsync(RPC, method, input, { directory });
@@ -73,13 +73,15 @@ module.exports = plugin.defineWindow((ctx) => {
       const small = { size: 12, color: "text-base" };
       return view.Memo("field", `${id}:${editor.Version()}:${changed.Version()}`, () =>
         ui.col({ w: "full", pad: 16, gap: 12 }, [
-          // First what is always the same, then who asks: the name and the reason are the agent's words.
+          // First what is always the same, then who asks, then the agent's words, each under a label.
           ui.col({ w: "full", gap: 2 }, [
             ui.text(words.title, { size: 16, weight: "semibold", color: "text-strong" }),
             ui.text(words.asker, small),
           ]),
           ui.col({ w: "full", gap: 2 }, [
+            ui.text(words.nameLabel, small),
             ui.text(words.name, { weight: "semibold", color: "text-strong" }),
+            ui.text(words.whyLabel, small),
             ui.text(words.why, { color: "text-strong" }),
           ]),
           ui.col({ w: "full", gap: 6 }, [
@@ -150,7 +152,7 @@ module.exports = plugin.defineWindow((ctx) => {
       shown = null;
       return;
     }
-    // A field that opens under the hands of a person takes the rest of their sentence.
+    // Not under the hands of a person who writes: the dialog may take the focus from the message box.
     Object.assign(mine, question);
     for (let isAllowed = false; ;) {
       const rest = QUIET - (Date.now() - typedAt) / 1000;
@@ -167,7 +169,7 @@ module.exports = plugin.defineWindow((ctx) => {
     mine.editor = ctx.CreateEditor();
     changed.Fire();
     Dialog.Open(DIALOG);
-    task.defer(() => shown?.editor?.Focus());
+    // The field gets no focus: the person clicks it, so no sentence goes into it by chance.
   });
 
   Server.OnEvent("rpc.workit-secret.over").Connect((event) => {

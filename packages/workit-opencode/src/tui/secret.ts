@@ -1,8 +1,10 @@
 // The hidden field in OpenCode's terminal app (docs/specs/secret-field.md).
 // The app's prompt dialog cannot hide its text, so this one draws a dot for each
-// character and keeps the text to itself. It takes every key while it is open:
-// what is typed must not reach the message box behind it.
-import { hasControl, thisMachine } from "@workit-dev/core/src/core/secret/questions";
+// character and keeps the text to itself. A question first shows one line above
+// the message box, which takes no key: a field that opened by itself would take
+// the rest of a sentence, and its Enter would run the command. Only Ctrl with
+// OPEN_KEY opens it, and from there on it takes every key until it closes.
+import { hasControl, OPEN_KEY, thisMachine } from "@workit-dev/core/src/core/secret/questions";
 import type { SecretWords } from "@workit-dev/core/src/core/secret/words";
 import { SECRET_RPC } from "../secret-rpc";
 import { fieldRows, prose } from "./secret-layout";
@@ -52,6 +54,10 @@ export interface SecretContext {
       set(options: object): void;
       clear(): void;
     };
+    slot(claim: {
+      readonly append: "session.composer.top" | "home.footer";
+      readonly render: () => unknown;
+    }): () => void;
     readonly router: { current(): { readonly sessionID?: string } };
   };
 }
@@ -70,77 +76,47 @@ const PADDING = 3;
 /** Its padding, and the column that the app keeps free at each side. */
 const MARGIN = 8;
 
-/** So long without a key the person has stopped writing in the message box. */
-const QUIET_MS = 2_000;
+/** The one question of this terminal, and what its end does. */
+type Shown = { readonly id: string; over: () => void; close: () => void };
 
-/** Shows the field when a session asks for a secret; until then it only listens. Returns what stops it. */
-export const watchSecrets = (
-  context: SecretContext,
-  load = loadDrawing,
-  quiet = QUIET_MS,
-): (() => void) => {
+/** Shows the line, and then the field, when a session asks for a secret. Returns what stops it. */
+export const watchSecrets = (context: SecretContext, load = loadDrawing): (() => void) => {
   const rpc = context.client.rpc(SECRET_RPC);
   const { keyInput } = context.renderer;
-  let shown: { id: string; over: () => void; close: () => void } | null = null;
+  let shown: Shown | null = null;
 
-  /**
-   * Until no key came for a while: a field that opens under the hands of a person takes the rest of
-   * their sentence, and its Enter runs the command. False when `isWaiting` ended, or `mayOpen` says
-   * no, which is asked only once they have stopped.
-   */
-  const untilQuiet = async (
-    isWaiting: () => boolean,
-    mayOpen: () => Promise<boolean>,
-  ): Promise<boolean> => {
-    let last = Date.now();
-    let isAllowed = false;
-    const onAny = (): void => void (last = Date.now());
-    keyInput.prependListener("keypress", onAny);
-    keyInput.prependListener("paste", onAny);
-    try {
-      while (isWaiting()) {
-        const rest = last + quiet - Date.now();
-        if (rest > 0) await new Promise((resolve) => setTimeout(resolve, rest));
-        else if (isAllowed) return true;
-        else if (!(await mayOpen())) return false;
-        else isAllowed = true;
-      }
-      return false;
-    } finally {
-      keyInput.off("keypress", onAny);
-      keyInput.off("paste", onAny);
-    }
+  /** Shows the line until the person presses the chord, or `drop` is called; every other key is left alone. */
+  const invite = (drawing: Drawing, line: string, opened: () => void): (() => void) => {
+    const onKey = (pressed: Key): void => {
+      if (!pressed.ctrl || pressed.meta || pressed.name !== OPEN_KEY) return;
+      pressed.preventDefault();
+      pressed.stopPropagation();
+      drop();
+      opened();
+    };
+    const release = context.ui.slot({
+      append: context.ui.router.current().sessionID ? "session.composer.top" : "home.footer",
+      render: () =>
+        new drawing.TextRenderable(context.renderer, {
+          content: line,
+          fg: context.theme.text.base,
+        }),
+    });
+    const drop = (): void => {
+      keyInput.off("keypress", onKey);
+      release();
+    };
+    keyInput.prependListener("keypress", onKey);
+    return drop;
   };
 
-  const open = async (id: string, location: unknown): Promise<void> => {
-    const drop = (): void => {
-      shown = null;
-    };
-    const mine = { id, over: drop, close: drop };
-    shown = mine;
-    // Loaded first: a question that is taken and cannot be drawn would wait for nobody.
-    const drawing = await load().catch(() => null);
-    const { key, words } = drawing
-      ? await rpc
-          .take({ id, machine: thisMachine() }, { location })
-          .catch((): { key?: string; words?: SecretWords } => ({}))
-      : {};
-    // It may be over by now.
-    if (shown !== mine) return;
-    if (!drawing || !key || !words) return drop();
-    const reply = (answer?: string): void =>
-      void rpc
-        .answer({ id, key, ...(answer ? { value: answer } : {}) }, { location })
-        .catch(() => {});
-    mine.close = () => {
-      drop();
-      reply();
-    };
-    const mayOpen = async (): Promise<boolean> =>
-      (await rpc.open({ id, key }, { location }).catch(() => ({ open: false }))).open;
-    const isFree = await untilQuiet(() => shown === mine, mayOpen);
-    if (shown !== mine) return;
-    if (!isFree) return drop();
+  /** Draws the field; from here on every key and paste is its own. */
+  const showField = (
+    drawing: Drawing,
+    mine: Shown,
+    words: SecretWords,
+    reply: (answer?: string) => void,
+  ): void => {
     let value = "";
     let note = "";
     let field: Text | null = null;
@@ -204,6 +180,7 @@ export const watchSecrets = (
     mine.close = () => end();
     // Closed at once, the rest of what they type would go into the message box, and to the model.
     mine.over = () => {
+      if (isOver) return;
       isOver = true;
       if (!value) return end();
       value = "";
@@ -224,6 +201,45 @@ export const watchSecrets = (
     );
     // In the middle there is room above and below; the default place is a quarter down.
     context.ui.dialog.set({ size: "large", centered: true });
+  };
+
+  const open = async (id: string, location: unknown): Promise<void> => {
+    const drop = (): void => {
+      shown = null;
+    };
+    const mine: Shown = { id, over: drop, close: drop };
+    shown = mine;
+    // Loaded first: a question that is taken and cannot be drawn would wait for nobody.
+    const drawing = await load().catch(() => null);
+    const { key, words } = drawing
+      ? await rpc
+          .take({ id, machine: thisMachine() }, { location })
+          .catch((): { key?: string; words?: SecretWords } => ({}))
+      : {};
+    // It may be over by now.
+    if (shown !== mine) return;
+    if (!drawing || !key || !words) return drop();
+    const reply = (answer?: string): void =>
+      void rpc
+        .answer({ id, key, ...(answer ? { value: answer } : {}) }, { location })
+        .catch(() => {});
+    const uninvite = invite(drawing, words.invite, () => {
+      const isOpen = rpc.open({ id, key }, { location }).then(
+        (answer) => answer.open,
+        () => false,
+      );
+      // Without a wait for the answer: the first keys of the value would go into the message box.
+      showField(drawing, mine, words, reply);
+      void isOpen.then((is) => is || mine.over());
+    });
+    mine.over = () => {
+      uninvite();
+      drop();
+    };
+    mine.close = () => {
+      mine.over();
+      reply();
+    };
   };
 
   const stop = context.data.listen(({ details }) => {

@@ -77,6 +77,7 @@ type Call = {
   signal: AbortSignal;
 };
 type Session = {
+  /** Of the lead session. */
   title?: string;
   parentID?: string;
   directory: string;

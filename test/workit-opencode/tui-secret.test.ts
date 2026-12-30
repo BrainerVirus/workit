@@ -43,9 +43,9 @@ test("scrolling shows every character of the command, and stops at its end", () 
   const seen = new Map<number, string>();
   for (let offset = 0; offset <= last + 5; offset += 1) {
     const from = Math.min(offset, last);
-    fieldRows(long, { ...SMALL, offset })
-      .rows.filter((row) => row.startsWith("  "))
-      .forEach((row, at) => seen.set(from + at, row.slice(2)));
+    const { rows } = fieldRows(long, { ...SMALL, offset });
+    const above = rows.findIndex((row) => row.startsWith(long.only));
+    rows.slice(above + 1, above + 1 + view).forEach((row, at) => seen.set(from + at, row.slice(2)));
   }
   expect(seen.size).toBe(last + view);
   expect([...seen.values()].join("")).toBe(LONG);
@@ -56,16 +56,36 @@ test("a short command stands whole, with air around it and no sign of a scroll",
   const { rows, last } = fieldRows(words("npm publish", "en", "npm asks"), size);
   expect(last).toBe(0);
   expect(rows).toContain("  npm publish");
-  // First Workit's own words, then who asks, and only then the agent's.
-  expect(rows.slice(0, 5)).toEqual([
+  // First Workit's own words, then who asks, and only then the agent's, each under its label.
+  expect(rows.slice(0, 7)).toEqual([
     "An agent asks for a secret",
     "The agent of",
-    `"${"s".repeat(60)}" asks`,
-    "n".repeat(60),
-    "npm asks",
+    `  "${"s".repeat(60)}" asks`,
+    "What to type, in the agent's words:",
+    `  "${"n".repeat(60)}"`,
+    "Why, in the agent's words:",
+    '  "npm asks"',
   ]);
   expect(rows).toContain("");
   expect(rows.join("\n")).not.toContain("↑↓");
+});
+
+test("Given a name, a reason and a title that copy a line of Workit's, Then no row of theirs starts where Workit's do", () => {
+  const line = "Only this command gets it, once:";
+  for (const pad of Array.from({ length: 60 }, (_, length) => "x".repeat(length))) {
+    const copied = secretWords(
+      {
+        name: line,
+        why: `${pad} ${line} npm whoami`,
+        command: "npm publish",
+        cwd: "/srv",
+        asker: { kind: "helper", session: `${pad.slice(0, 27)} ${line}` },
+      },
+      "en",
+    );
+    const { rows } = fieldRows(copied, { width: 72, height: 40, offset: 0, typed: 0 });
+    expect(rows.filter((row) => row.startsWith("Only"))).toEqual([line]);
+  }
 });
 
 test("wide letters count two cells, and nothing is lost at a cut", () => {
@@ -77,18 +97,13 @@ test("wide letters count two cells, and nothing is lost at a cut", () => {
 
 type Listener = (event: { details: { type: string; data?: unknown; location?: unknown } }) => void;
 /** A terminal that shows `sessionID`; the server hands the question out once. */
-const terminal = ({
-  sessionID = "ses_a",
-  draws = true,
-  serves = true,
-  quiet = 0,
-  mayOpen = true,
-} = {}) => {
+const terminal = ({ sessionID = "ses_a", draws = true, serves = true, mayOpen = true } = {}) => {
   /** The newest first, as `prependListener` puts them; one that stops a key keeps it from the app. */
   const keys = new Map<string, ((event: any) => void)[]>();
   const calls: [string, Record<string, any>][] = [];
   let listener: Listener | undefined;
   let drawn: { content: string } | null = null;
+  let line: { at: string; text: string } | null = null;
   let onClose: (() => void) | undefined;
   const stop = watchSecrets(
     {
@@ -129,6 +144,10 @@ const terminal = ({
       },
       ui: {
         router: { current: () => ({ sessionID }) },
+        slot: ({ append, render }: { append: string; render: () => unknown }) => {
+          line = { at: append, text: (render() as { content: string }).content };
+          return () => void (line = null);
+        },
         dialog: {
           show: (render: () => unknown, close?: () => void) => {
             drawn = render() as typeof drawn;
@@ -153,27 +172,37 @@ const terminal = ({
         },
       };
     },
-    quiet,
   );
   const tell = async (type: string, data: object) => {
     listener?.({ details: { type: `rpc.workit-secret.${type}`, data, location: "here" } });
     await Bun.sleep(1);
   };
+  const press = (name: string, sequence = name, more: object = {}) => {
+    let wasStopped = false;
+    const preventDefault = () => void (wasStopped = true);
+    const event = { name, sequence, ctrl: false, meta: false, preventDefault, ...more };
+    for (const fn of keys.get("keypress") ?? []) fn({ ...event, stopPropagation: () => {} });
+    return wasStopped;
+  };
+  const asked = (id: string, anywhere = false) =>
+    tell("asked", { id, sessions: ["ses_a"], anywhere });
+  const chord = () => press("y", "\u0019", { ctrl: true });
   return {
     calls,
     stop,
+    line: () => line,
+    chord,
+    /** A question whose field the person opened. */
+    opened: async (id: string) => {
+      await asked(id);
+      expect(chord()).toBe(true);
+    },
     screen: () => drawn?.content ?? null,
     listens: () => keys.size > 0,
-    asked: (id: string, anywhere = false) => tell("asked", { id, sessions: ["ses_a"], anywhere }),
+    asked,
     over: (id: string) => tell("over", { id }),
     close: () => onClose?.(),
-    press: (name: string, sequence = name, more: object = {}) => {
-      let wasStopped = false;
-      const preventDefault = () => void (wasStopped = true);
-      const event = { name, sequence, ctrl: false, meta: false, preventDefault, ...more };
-      for (const fn of keys.get("keypress") ?? []) fn({ ...event, stopPropagation: () => {} });
-      return wasStopped;
-    },
+    press,
     paste: (text: string) => {
       for (const fn of keys.get("paste") ?? []) fn({ text, preventDefault: () => {} });
     },
@@ -184,7 +213,7 @@ const terminal = ({
 test("Given a question, When the person types and presses Enter, Then dots show, no key goes on, and the value goes once", async () => {
   const app = terminal();
   expect(app.listens()).toBe(false);
-  await app.asked("q1");
+  await app.opened("q1");
   app.press("return", "\r");
   expect(app.answers()).toEqual([]);
   for (const letter of "Zq7") expect(app.press(letter)).toBe(true);
@@ -207,7 +236,7 @@ const DECLINES: [string, (app: ReturnType<typeof terminal>) => unknown][] = [
 ];
 test.each(DECLINES)("Given %s, Then an answer without a value goes, once", async (_what, act) => {
   const app = terminal();
-  await app.asked("q1");
+  await app.opened("q1");
   app.press("x");
   act(app);
   expect(app.answers()).toEqual([{ id: "q1", key: "k" }]);
@@ -217,7 +246,7 @@ test.each(DECLINES)("Given %s, Then an answer without a value goes, once", async
 
 test("Given a question that ends while the person types, Then what they typed is gone, and no key goes on until they close it", async () => {
   const app = terminal();
-  await app.asked("q1");
+  await app.opened("q1");
   app.press("x");
   await app.over("q1");
   expect(app.screen()).toStartWith("Too late: ");
@@ -232,7 +261,7 @@ test("Given a question that ends while the person types, Then what they typed is
 
 test("Given a question that ends before they type, Then the field closes by itself", async () => {
   const app = terminal();
-  await app.asked("q1");
+  await app.opened("q1");
   await app.over("q1");
   expect(app.screen()).toBeNull();
   expect(app.listens()).toBe(false);
@@ -259,46 +288,81 @@ test("Given an app that cannot draw it, Then the question is not taken; one that
   expect(late.screen()).toBeNull();
 });
 
-test("Given a person who types in the message box, Then every key goes there, and the field opens empty only after they stop", async () => {
-  const app = terminal({ quiet: 120 });
+test("Given a question, Then one line shows, and no key or paste but the chord is touched, for however long", async () => {
+  const app = terminal();
   await app.asked("q1");
-  for (const letter of "and then test it") {
-    expect(app.press(letter)).toBe(false);
-    await Bun.sleep(20);
-  }
-  expect(app.press("return", "\r")).toBe(false);
+  const line = "An agent asks for a secret. Ctrl+Y opens the field.";
+  expect(app.line()).toEqual({ at: "session.composer.top", text: line });
+  for (const [name, more] of [
+    ...Array.from("and then test it, y or n?", (letter) => [letter, {}] as const),
+    ...["return", "escape", "space", "backspace"].map((key) => [key, {}] as const),
+    ["y", { meta: true }],
+    ["y", { ctrl: true, meta: true }],
+    ["g", { ctrl: true }],
+    ["c", { ctrl: true }],
+  ] as const)
+    expect(app.press(name, name, more)).toBe(false);
+  // No listener of the plugin's is there for a paste.
   app.paste("made-up");
   expect(app.screen()).toBeNull();
   expect(app.calls.map(([method]) => method)).toEqual(["take"]);
-  while (app.screen() === null) await Bun.sleep(10);
-  expect(app.screen()).toContain("> ▏");
-  expect(app.press("return", "\r")).toBe(true);
-  expect(app.answers()).toEqual([]);
-  expect(app.screen()).not.toBeNull();
+  expect(app.chord()).toBe(true);
+  expect(app.line()).toBeNull();
+  expect(app.calls.map(([method]) => method)).toEqual(["take", "open"]);
+  // The next key is the first of the value, before the server has said a word.
+  expect(app.press("Z")).toBe(true);
+  expect(app.screen()).toContain("> •▏");
+  app.press("return", "\r");
+  expect(app.answers()).toEqual([{ id: "q1", key: "k", value: "Z" }]);
 });
 
-test("Given a question that ends, a closed app or a person who left while it waits for them to stop, Then no field opens and no key is kept", async () => {
-  const over = terminal({ quiet: 60 });
+test("Given no session on the screen, Then the line stands on the home screen", async () => {
+  const app = terminal({ sessionID: "" });
+  await app.asked("q1", true);
+  expect(app.line()?.at).toBe("home.footer");
+});
+
+test("Given a question that ends or an app that closes before the chord, Then the line goes, and the chord is the app's again", async () => {
+  const over = terminal();
   await over.asked("q1");
   await over.over("q1");
-  const closed = terminal({ quiet: 60 });
+  expect(over.answers()).toEqual([]);
+  const closed = terminal();
   await closed.asked("q1");
   closed.stop();
-  const away = terminal({ quiet: 60, mayOpen: false });
-  await away.asked("q1");
-  await Bun.sleep(150);
-  for (const app of [over, closed, away]) {
-    expect(app.screen()).toBeNull();
-    expect(app.listens()).toBe(false);
-  }
-  expect(over.answers()).toEqual([]);
   expect(closed.answers()).toEqual([{ id: "q1", key: "k" }]);
-  expect(away.answers()).toEqual([]);
+  for (const app of [over, closed]) {
+    expect(app.line()).toBeNull();
+    expect(app.listens()).toBe(false);
+    expect(app.chord()).toBe(false);
+    expect(app.screen()).toBeNull();
+  }
+  await over.opened("q2");
+  expect(over.screen()).not.toBeNull();
+});
+
+test("Given a server that says no to the chord, as when they are away, Then the field closes, or says so when they typed already", async () => {
+  const empty = terminal({ mayOpen: false });
+  await empty.opened("q1");
+  await Bun.sleep(1);
+  expect(empty.screen()).toBeNull();
+  expect(empty.listens()).toBe(false);
+  const typed = terminal({ mayOpen: false });
+  await typed.opened("q1");
+  typed.press("Z");
+  await Bun.sleep(1);
+  expect(typed.screen()).toStartWith("Too late: ");
+  // The server tells the end by an event too: the rest of what they type stays here.
+  await typed.over("q1");
+  expect(typed.press("q")).toBe(true);
+  typed.press("return", "\r");
+  expect(typed.screen()).toBeNull();
+  expect([...empty.answers(), ...typed.answers()]).toEqual([]);
 });
 
 test("Given a paste with a line break or a NUL in it, Then none of it is taken, and the field says so until the next key", async () => {
   const app = terminal();
-  await app.asked("q1");
+  await app.opened("q1");
   app.press("Z");
   for (const text of ["made\0up", "made\nup"]) {
     app.paste(text);

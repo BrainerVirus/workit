@@ -6,11 +6,12 @@ import { spawn, spawnSync } from "node:child_process";
 import { commandLines, workitCheckTail } from "../../hooks/raw-git";
 
 const MASK = "[SECRET]";
+const WITHHELD = "[output withheld: it could not be searched for the value]";
 /** A shorter value stands in any text by chance, so its mask would say what it is: no output then. */
 const MASKABLE = 6;
 /** The agent gets the end of a long output; less of it also gives fewer guesses at a short code. */
 const OUTPUT = 8_000;
-/** A character of the value takes no more than so many in one of its forms, some colours included. */
+/** A character of the value takes no more than so many in one of its forms. */
 const LONGEST_FORM = 20;
 /** So many bytes at the end of the output are kept while the command runs. */
 const KEPT = 256 * 1024;
@@ -80,31 +81,30 @@ export const refusal = ({
     return "the command is too long to read: put it into a script, and name that";
   if (UNSEEN.test(command))
     return "the command has a line break or a character that the person cannot see: put it into a script, and name that";
-  if (process.platform === "win32" && command.includes("'"))
-    return "on Windows a single quote holds no words together: use double quotes, or put it into a script and name that";
+  if (process.platform === "win32" && /['^%]/u.test(command))
+    return "on Windows the shell reads ', ^ and % in its own way: use double quotes, or put it into a script and name that";
   if (!isPlain(command))
     return "only one plain command can get the value, with no chain, pipe, redirection, $, backtick, backslash, & or assignment, and no word of the shell such as cd or eval: put it into a script and name that, or run the other parts with the shell tool";
   if (keepsOutput(command))
     return "workit check, run and lock run write the output into a log before it is masked: name the command itself";
   if (env === undefined) return null;
-  if (!NAME.test(env) || LOADERS.test(env)) return `${env} cannot carry the value`;
-  // Windows would put it into the arguments of a program, which every user can list.
-  return command.toLowerCase().includes(`%${env.toLowerCase()}%`)
-    ? `%${env}% in the command would show the value in the process list: let the program read ${env} itself, or leave env out and read stdin`
-    : null;
+  return !NAME.test(env) || LOADERS.test(env) ? `${env} cannot carry the value` : null;
 };
 
-/** What may stand between two characters of the value: a line break with its indent, or a colour. */
-const GAP = String.raw`(?:\x1B\[[0-?]*[ -/]*[@-~]|[\r\n][ \t]*)*`;
+/** What may stand between two characters of the value: a colour, or a line break with its indent. */
+const GAP = new RegExp(
+  String.raw`\x1B\[[0-?]{0,${KEPT}}[ -/]{0,${KEPT}}[@-~]|[\r\n][ \t]{0,${KEPT}}`,
+  "gu",
+);
 const unit = (code: number): string => String.raw`\u${code.toString(16).padStart(4, "0")}`;
 
-/** One character as typed, also behind backslashes, and as URLs and JSON write it. */
+/** One character as typed, also behind backslashes, and as URLs and JSON write it. A blank can be gone with a line break. */
 const typed = (char: string): string => {
   const units = Array.from({ length: char.length }, (_, at) => char.charCodeAt(at));
   const percent = Buffer.from(char).toString("hex").replace(/../gu, "%$&");
   const json = units.map((code) => String.raw`\\{1,4}${unit(code).slice(1)}`);
   const forms = [String.raw`\\{0,3}` + units.map(unit).join(""), percent, json.join("")];
-  return `(?:${[...forms, ...(char === " " ? [String.raw`\+`] : [])].join("|")})`;
+  return `(?:${[...forms, ...(char === " " ? [String.raw`\+`, ""] : [])].join("|")})`;
 };
 
 /**
@@ -132,16 +132,74 @@ const formsOf = (value: string): RegExp => {
     ...[0, 1, 2].map((before) => base64(bytes, before)),
     Array.from(bytes.toString("hex")),
   ];
-  return new RegExp(forms.map((form) => form.join(GAP)).join("|"), "gi");
+  return new RegExp(forms.map((form) => form.join("")).join("|"), "gi");
 };
+
+/** Stands between the output and the copy of the value behind it: no form of a value has it. */
+const END = "\0";
+
+/**
+ * The text with each form of the value masked, or null. The search runs without the gaps, so any
+ * number of them inside the value does not matter. A search that takes too many steps ends as if
+ * nothing was there, so a copy of the value at the end, with gaps in it, has to be found too.
+ * `skipped`: so many characters at the start are left out, gaps not counted.
+ */
+const masked = (text: string, value: string, skipped: number): string | null => {
+  const [first, ...rest] = Array.from(value);
+  const whole = `${text}${END}${first}\x1B[m\n${rest.join("")}`;
+  let clean = "";
+  let from = 0;
+  /** Where a gap was in `clean`, and how much is gone up to there. */
+  const cuts: { at: number; gone: number }[] = [];
+  for (const { index, 0: gap } of whole.matchAll(GAP)) {
+    clean += whole.slice(from, index);
+    from = index + gap.length;
+    cuts.push({ at: clean.length, gone: from - clean.length });
+  }
+  clean += whole.slice(from);
+  const hits = Array.from(clean.matchAll(formsOf(value)), ({ index, 0: hit }) => ({
+    start: index,
+    end: index + hit.length,
+  }));
+  const end = clean.lastIndexOf(END);
+  const copy = hits.pop();
+  if (copy?.start !== end + 1 || copy.end !== clean.length) return null;
+
+  let next = 0;
+  let gone = 0;
+  /** The place in `text`, behind a gap that is there or before it; asked from the start on. */
+  const placeOf = (at: number, isBehind: boolean): number => {
+    for (; next < cuts.length; next += 1) {
+      if (isBehind ? cuts[next].at > at : cuts[next].at >= at) break;
+      gone = cuts[next].gone;
+    }
+    return at + gone;
+  };
+  const begin = Math.min(skipped, end);
+  from = begin ? placeOf(begin, true) : 0;
+  let shown = "";
+  for (const hit of hits) {
+    if (hit.end <= begin) continue;
+    if (hit.start > begin) shown += text.slice(from, placeOf(hit.start, true));
+    shown += MASK;
+    from = placeOf(hit.end, false);
+  }
+  return shown + text.slice(from);
+};
+
 /** `isCut`: the start of `text` is missing, so a part of the value may stand there. */
 export const mask = (text: string, value: string, isCut = false): string => {
   const inner = value.trim();
   if (inner.length < MASKABLE)
     return text === "" ? "" : "[output withheld: the value is too short to mask]";
-  const whole = text.replace(formsOf(inner), MASK);
+  let shown: string | null = null;
+  try {
+    shown = masked(text, inner, isCut ? LONGEST_FORM * inner.length : 0);
+  } catch {
+    // The same as a search that found too little.
+  }
+  if (shown === null) return WITHHELD;
   // Masked first and cut then: a cut through the value would leave a part of it.
-  const shown = isCut ? whole.slice(LONGEST_FORM * inner.length) : whole;
   return isCut || shown.length > OUTPUT ? `[…]${shown.slice(-OUTPUT)}` : shown;
 };
 

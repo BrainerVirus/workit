@@ -295,8 +295,11 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
         options: { codemode: false },
         execute: async (input: unknown, tool) => {
           const { sessionID, agent, messageID, id, signal } = tool;
-          const { title, parentID, location } = await ctx.session.get({ sessionID });
+          const own = await ctx.session.get({ sessionID });
+          const { parentID, location } = own;
           const { id: lead } = await rootOf(sessionID);
+          // The agent writes the title of a helper's session, the person knows that of the lead's.
+          const { title } = parentID ? await ctx.session.get({ sessionID: lead }) : own;
           return {
             content: await secret.run(
               input as never,

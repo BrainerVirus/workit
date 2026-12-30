@@ -16,7 +16,7 @@ test("Given the part's files, Then they are the ones that people enabled: a chan
     hash.update(`${file}\0${readFileSync(path.join(PART, file), "utf8")}\0`);
   // Changed on purpose? Then take the new hash, and say in the changelog that OpenCode Desktop asks again.
   expect(hash.digest("hex")).toBe(
-    "174234094689b793d6808b452e0c616ca2b924af9e8d95a975f3cab5c68751be",
+    "36d1b11b06d98b212fa53e3f4da4db62b3788e5f34814c74cf16a5f9d52a4d8b",
   );
 });
 
@@ -30,9 +30,12 @@ test("Given the part's source, Then it adds one dialog and nothing else, asks fo
 
 type Node = { kind: string; props: Record<string, any>; children: Node[]; text?: string };
 const WORDS = {
+  invite: "invite",
   title: "title",
+  nameLabel: "what",
   name: "npm login code",
   asker: "who",
+  whyLabel: "because",
   why: "why",
   only: "only",
   scroll: "",
@@ -47,11 +50,18 @@ const WORDS = {
 };
 
 /** A window that shows `routed`, on a server here or elsewhere. */
-const open = ({ routed = "ses_a", local = true } = {}) => {
+const open = ({ routed = "ses_a", local = true, composer = "signals" } = {}) => {
   const listeners: Record<string, (event: object) => unknown> = {};
   const calls: [string, Record<string, unknown>][] = [];
   const editors: { text: string }[] = [];
   const typed: (() => void)[] = [];
+  const signals = Object.fromEntries(
+    ["TextChanged", "Submitted"].map((name) => [
+      name,
+      { Connect: (fn: () => void) => void typed.push(fn) },
+    ]),
+  );
+  let focused = 0;
   let spec: { render: (view: object) => Node | null; onDismiss: () => void };
   let shown = false;
   const services: Record<string, object> = {
@@ -76,12 +86,7 @@ const open = ({ routed = "ses_a", local = true } = {}) => {
       },
     },
     Sessions: { Routed: () => ({ id: routed }) },
-    Composer: Object.fromEntries(
-      ["TextChanged", "Submitted"].map((name) => [
-        name,
-        { Connect: (fn: () => void) => void typed.push(fn) },
-      ]),
-    ),
+    ...(composer === "none" ? {} : { Composer: composer === "signals" ? signals : {} }),
   };
   const node =
     (kind: string) =>
@@ -111,7 +116,7 @@ const open = ({ routed = "ses_a", local = true } = {}) => {
         Text: () => editor.text,
         SetText: (text: string) => void (editor.text = text),
         Version: () => 0,
-        Focus: () => {},
+        Focus: () => void (focused += 1),
       };
     },
     AddDialog: (given: typeof spec) => void (spec = given),
@@ -127,6 +132,7 @@ const open = ({ routed = "ses_a", local = true } = {}) => {
     editors,
     /** A key in the message box. */
     types: () => typed[0](),
+    focused: () => focused,
     nodes,
     dismiss: () => spec.onDismiss(),
     press: (key: string) =>
@@ -145,8 +151,10 @@ test("Given a question of the session on the screen, Then the field is hidden, a
   expect(host.nodes()).toEqual([]);
   await host.asked("q1");
   expect(host.nodes().find(({ kind }) => kind === "field")!.props.secure).toBe(true);
+  // The person clicks it: what they write elsewhere must not go into it.
+  expect(host.focused()).toBe(0);
   expect(host.nodes().flatMap(({ text }) => text ?? [])).toEqual(
-    "title,who,npm login code,why,only,npm publish,place,promise".split(","),
+    "title,who,what,npm login code,because,why,only,npm publish,place,promise".split(","),
   );
   host.press("run");
   expect(host.answers()).toEqual([]);
@@ -249,3 +257,12 @@ test("Given a value with a control character, Then it is not sent, and the field
   expect(host.editors[0].text).toBe("");
   expect(host.nodes().map(({ text }) => text)).toContain("not taken");
 });
+
+test.each(["none", "empty"])(
+  "Given an app whose message box says nothing (%s), Then the part loads and asks",
+  async (composer) => {
+    const host = open({ composer });
+    await host.asked("q1");
+    expect(host.nodes()).not.toEqual([]);
+  },
+);

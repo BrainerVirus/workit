@@ -30,6 +30,9 @@ type Open = {
 /** How long a field may take to come up, and how long the person has once it is up. */
 const SECRET_TIMES = { field: 5_000, answer: 5 * 60_000 };
 
+/** With Ctrl it opens the field in the terminal: OpenCode 2.7.0 binds nothing to it, and no sentence has it. */
+export const OPEN_KEY = "y";
+
 /** A line break or another control character: no program reads it as a part of a password. */
 export const hasControl = (value: string): boolean => /\p{Cc}/u.test(value);
 

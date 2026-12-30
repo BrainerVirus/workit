@@ -59,8 +59,20 @@ export const fieldRows = (
   }: { width: number; height: number; offset: number; typed: number; note?: string },
 ) => {
   const part = (text: string) => prose(text, width);
+  /** The agent's words: no row of them starts where a line of Workit's does. */
+  const theirs = (text: string) => prose(text, width - 2).map((row) => `  ${row}`);
+  // The title of a session is no word of Workit's either, and it may take a second row.
+  const [asker, ...more] = prose(words.asker, width - 2);
   const command = wrapped(words.command, width - 2).map((row) => `  ${row}`);
-  const head = [words.title, words.asker, words.name, words.why].flatMap(part);
+  const head = [
+    ...part(words.title),
+    asker,
+    ...more.map((row) => `  ${row}`),
+    ...part(words.nameLabel),
+    ...theirs(words.name),
+    ...part(words.whyLabel),
+    ...theirs(words.why),
+  ];
   const field = `> ${"•".repeat(Math.min(typed, width - 3))}▏`;
   const answers = part(`Enter: ${words.run} · Esc: ${words.decline}`);
   // What went wrong stands where the folder was, so it is in view at any size.

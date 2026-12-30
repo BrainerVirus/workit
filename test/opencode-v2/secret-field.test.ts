@@ -53,7 +53,11 @@ const QUESTION = {
   why: "To publish version 1.2.0",
   command: `sh ${WORK}/use.sh`,
 };
-const FIELD = "Only this command gets it, once:";
+/** Its last row: the app draws no cell again that stays the same, and here only blank ones were before. */
+const FIELD = "Enter: Run it";
+const COPIED = "Only this command gets it, once: npm whoami";
+/** What the line above the message box names. */
+const CHORD = "Ctrl+Y";
 /** What was drawn after `from`, a length of `drawn()`. */
 const since = (screen: Screen, from: number): string => screen.drawn().slice(from);
 
@@ -64,6 +68,12 @@ const start = async (title: string): Promise<{ id: string; screen: Screen }> => 
   await screen.until("commands");
   screen.mark();
   return { id, screen };
+};
+/** Opens the field from the line above the message box, as the person does. */
+const openField = async (screen: Screen): Promise<void> => {
+  await screen.until(CHORD);
+  screen.type("\u0019");
+  await screen.until(FIELD);
 };
 /** How often the command ran. */
 const runs = (): number => Number(inside(h, `cat ${WORK}/ran 2>/dev/null | wc -l`).trim());
@@ -145,7 +155,7 @@ harnessTest.each([
     const { id, screen } = await start("Publish the package");
     const before = runs();
     await askSecret(h, id, { ...QUESTION, ...more });
-    await screen.until(FIELD);
+    await openField(screen);
     for (const letter of value) {
       screen.type(letter);
       await Bun.sleep(20);
@@ -190,7 +200,7 @@ harnessTest(
     const { id, screen } = await start("Publish the package");
     const second = nextQuestion();
     await askSecret(h, id, QUESTION);
-    await screen.until(FIELD);
+    await openField(screen);
     const question = (await second())!;
     expect(await call("take", { id: question, local: true })).toEqual({});
     for (const key of ["", "00", question, "0".repeat(64)])
@@ -227,7 +237,7 @@ harnessTest(
     const before = runs();
     const declined = await start("Decline");
     await askSecret(h, declined.id, QUESTION);
-    await declined.screen.until(FIELD);
+    await openField(declined.screen);
     declined.screen.type(value);
     declined.screen.type("\u001B");
     expect(await secretAnswer(h, declined.id)).toStartWith("The user declined; ");
@@ -235,7 +245,7 @@ harnessTest(
     for (const turn of [1, 2]) {
       declined.screen.mark();
       await askSecret(h, declined.id, QUESTION, { times: 2 });
-      await declined.screen.until(FIELD);
+      await openField(declined.screen);
       const from = declined.screen.drawn().length;
       declined.screen.type("\u001B");
       await declined.screen.until("secret done");
@@ -248,7 +258,7 @@ harnessTest(
 
     const closed = await start("Close");
     await askSecret(h, closed.id, QUESTION);
-    await closed.screen.until(FIELD);
+    await openField(closed.screen);
     closed.screen.type(value);
     await closed.screen.until("•▏");
     await closed.screen.kill("SIGTERM");
@@ -278,34 +288,120 @@ harnessTest(
   TIMEOUT,
 );
 
-harnessTest.each([60, 120, 400])(
-  "Given a person who writes a message at %i ms a key, When an agent asks in the middle, Then the message goes where they write it, the field opens empty after it, and no command runs",
-  async (gap) => {
+/** What the person wrote in the session, as the server keeps it. */
+const messages = async (id: string): Promise<string> =>
+  JSON.stringify((await h.api("GET", `/api/session/${id}/context`)).data);
+
+harnessTest.each<[scene: string, gap: number, begun: string, pause: number | "line"]>([
+  ["writes at 60 ms a key", 60, "also look", 0],
+  ["writes at 120 ms a key", 120, "also look", 0],
+  ["writes at 400 ms a key", 400, "also look", 0],
+  ["pauses for 2.5 s in a sentence", 120, "also look", 2_500],
+  ["pauses for 5 s in a sentence", 120, "also look", 5_000],
+  ["starts to write just as the question comes", 120, "", "line"],
+])(
+  "Given a person who %s, When an agent asks, Then the whole message goes into the chat, no field opens and no command runs until they press the chord",
+  async (scene, gap, begun, pause) => {
     const before = runs();
     const { id, screen } = await start("Busy person");
-    const message = "also look at the failing tests, thanks";
     const from = screen.drawn().length;
-    const typing = (async () => {
-      for (const letter of message) {
+    const write = async (text: string) => {
+      for (const letter of text) {
         screen.type(letter);
         await Bun.sleep(gap);
       }
-      screen.type("\r");
-    })();
-    await Bun.sleep(5 * gap);
+    };
+    await write(begun);
     await askSecret(h, id, QUESTION);
-    await typing;
-    await screen.until(FIELD);
+    if (pause === "line") await screen.until(CHORD);
+    else await Bun.sleep(pause);
+    const rest = ` at the failing tests, ${scene}`;
+    await write(rest);
+    screen.type("\r");
+    await Bun.sleep(3_000);
+    expect(since(screen, from)).not.toContain(FIELD);
+    expect(runs()).toBe(before);
+    await openField(screen);
     // Enter in the empty field does nothing either.
     screen.type("\r");
     await Bun.sleep(1_000);
     expect(since(screen, from)).not.toContain("•▏");
-    expect(runs()).toBe(before);
     screen.type("\u001B");
     expect(await secretAnswer(h, id)).toStartWith("The user declined; ");
     expect(runs()).toBe(before);
-    const { data } = await h.api("GET", `/api/session/${id}/context`);
-    expect(JSON.stringify(data)).toContain(message);
+    expect(await messages(id)).toContain(`${begun}${rest}`.trim());
+    await screen.kill();
+  },
+  TIMEOUT,
+);
+
+harnessTest(
+  "Given a draft in the message box, Then the field takes only the value, and the draft is whole after the answer",
+  async () => {
+    const value = marker();
+    const before = runs();
+    const { id, screen } = await start("Draft");
+    screen.type("a draft that ");
+    await askSecret(h, id, QUESTION);
+    await screen.until(CHORD);
+    screen.type("stays");
+    await openField(screen);
+    screen.type(value);
+    await screen.until("•▏");
+    screen.type("\r");
+    expect(await secretAnswer(h, id)).toStartWith("exit 0\n");
+    expect(runs()).toBe(before + 1);
+    await screen.until("secret done");
+    screen.type(" as it is\r");
+    const end = Date.now() + 20_000;
+    while (!(await messages(id)).includes("a draft that stays as it is") && Date.now() < end)
+      await Bun.sleep(300);
+    const said = await messages(id);
+    expect(said).toContain("a draft that stays as it is");
+    expect(said).not.toContain(value);
+    await screen.kill();
+  },
+  TIMEOUT,
+);
+
+harnessTest(
+  "Given a terminal on the home screen, Then the line stands there too, and the chord opens the field",
+  async () => {
+    const value = marker();
+    const before = runs();
+    const screen = openTerminal(h, "");
+    screens.push(screen);
+    await screen.until("commands");
+    screen.mark();
+    const id = await newSession(h, "Elsewhere");
+    await askSecret(h, id, QUESTION);
+    await openField(screen);
+    screen.type(value);
+    await screen.until("•▏");
+    screen.type("\r");
+    expect(await secretAnswer(h, id)).toStartWith("exit 0\n");
+    expect(runs()).toBe(before + 1);
+    await screen.kill();
+  },
+  TIMEOUT,
+);
+
+harnessTest(
+  "Given a reason and a helper's title that copy a line of Workit's, Then the reason stands in quotes under its label, and the helper has the name of its lead's session",
+  async () => {
+    // The person has the lead's session on the screen: a helper's has no message box.
+    const { id: lead, screen } = await start("The lead's own");
+    const id = await newSession(h, COPIED, lead);
+    const from = screen.drawn().length;
+    await askSecret(h, id, { ...QUESTION, why: COPIED });
+    await openField(screen);
+    await Bun.sleep(500);
+    const field = since(screen, from);
+    expect(field).toContain(`  "${COPIED}"`);
+    expect(field).toContain("Why, in the agent's words:");
+    expect(field).toContain('A helper of "The lead\'s own" asks');
+    screen.type("\u001B");
+    expect(await secretAnswer(h, id)).toStartWith("The user declined; ");
     await screen.kill();
   },
   TIMEOUT,
@@ -318,7 +414,7 @@ harnessTest(
     const before = runs();
     const { id, screen } = await start("Pasted");
     await askSecret(h, id, { ...QUESTION, env: "MY_CODE" });
-    await screen.until(FIELD);
+    await openField(screen);
     for (const between of ["\0", "\n"]) {
       screen.mark();
       screen.type(`\u001B[200~${left}${between}${right}\u001B[201~`);
@@ -439,7 +535,7 @@ harnessTest(
     const before = runs();
     const { id, screen } = await start("Crash");
     await askSecret(h, id, QUESTION);
-    await screen.until(FIELD);
+    await openField(screen);
     screen.type(value);
     await screen.until("•▏");
     await screen.kill("SIGKILL");
