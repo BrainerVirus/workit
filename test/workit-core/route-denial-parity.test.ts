@@ -20,6 +20,8 @@ const previousEnv = {
   profile: process.env.WORKIT_PROFILE,
   workspace: process.env.WORKIT_WORKSPACE_NAME,
 };
+// Each call is made in a session of its own: a note comes once per session.
+let sessions = 0;
 let configDir: string;
 beforeAll(() => {
   configDir = mkdtempSync(path.join(tmpdir(), "workit-route-policy-config-"));
@@ -78,7 +80,7 @@ const opencodeDenial = async (root: string, command: string): Promise<string | n
 
 const codexResult = (root: string, command: string) => {
   const result = handleCodexHook({
-    session_id: "session-1",
+    session_id: `session-${++sessions}`,
     cwd: root,
     model: "test",
     permission_mode: "default",
@@ -104,7 +106,7 @@ const codexDenies = (root: string, command: string): boolean => {
 const claudeOutput = (root: string, command: string) => {
   const result = dispatchHook(claudeCodeAdapter, {
     hook_event_name: "PreToolUse",
-    session_id: "session-1",
+    session_id: `session-${++sessions}`,
     cwd: root,
     transcript_path: "/tmp/transcript.jsonl",
     permission_mode: "default",
@@ -129,9 +131,10 @@ const denialsByHost = async (root: string, command: string) => ({
 /** The branch policy's note each host shows beside `command`, which runs, by host. */
 const notesByHost = async (root: string, command: string) => {
   expect(await denialsByHost(root, command), command).toEqual(allHosts(false));
-  const shell = { sessionID: "noted", action: "shell", resources: [command], effect: "allow" };
+  const sessionID = `noted-${++sessions}`;
+  const shell = { sessionID, action: "shell", resources: [command], effect: "allow" };
   evaluateShellPermission(root, shell);
-  const done = { sessionID: "noted", status: "completed" as const, result: { content: "" } };
+  const done = { sessionID, status: "completed" as const, result: { content: "" } };
   showNotes(done);
   const texts = {
     opencode: done.result.content,

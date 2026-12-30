@@ -43,6 +43,8 @@ const dirs: string[] = [];
 let home: string;
 let state: string;
 let sleeper: ChildProcess | undefined;
+// Each call is made in a session of its own: a note comes once per session.
+let sessions = 0;
 
 beforeAll(() => {
   const bin = mkdtempSync(path.join(tmpdir(), "workit-heavy-bin-"));
@@ -113,7 +115,7 @@ const repo = () => {
 const claude = (root: string, command: string, extra: Record<string, unknown> = {}) =>
   dispatchHook(claudeCodeAdapter, {
     hook_event_name: "PreToolUse",
-    session_id: "session-1",
+    session_id: `session-${++sessions}`,
     cwd: root,
     transcript_path: "/tmp/transcript.jsonl",
     permission_mode: "default",
@@ -132,7 +134,7 @@ const claude = (root: string, command: string, extra: Record<string, unknown> = 
 
 const codex = (root: string, command: string) =>
   handleCodexHook({
-    session_id: "session-1",
+    session_id: `session-${++sessions}`,
     cwd: root,
     model: "test",
     permission_mode: "default",
