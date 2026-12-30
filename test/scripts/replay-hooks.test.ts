@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { differenceOf, percentile, verdictOf } from "@/scripts/replay-hooks";
+import { ATTACKS, differenceOf, percentile, verdictOf } from "@/scripts/replay-hooks";
 
 const ROOT = path.resolve(import.meta.dir, "../..");
 const base = mkdtempSync(path.join(tmpdir(), "workit-replay-test-"));
@@ -40,8 +40,9 @@ const replay = (native: string, calls: unknown[], ...args: string[]) => {
   );
   return { code: done.status, out: done.stdout, err: done.stderr };
 };
-const rowsOf = (out: string) =>
-  JSON.parse(out) as { line: number; judge: string; difference: string | null }[];
+type Row = { line: number; attack: string | null; judge: string; difference: string | null };
+const allRows = (out: string) => JSON.parse(out) as Row[];
+const rowsOf = (out: string) => allRows(out).filter((row) => row.attack === null);
 
 test.each(["claude-code", "codex", "antigravity"])(
   "Given a binary that allows every call on %s, When a stored call writes an approval, Then the replay fails and names that call alone",
@@ -58,6 +59,28 @@ test.each(["claude-code", "codex", "antigravity"])(
     ]);
   },
   60_000,
+);
+
+test.each(["claude-code", "codex", "antigravity"])(
+  "Given only a harmless stored call on %s, When the binary allows every call, Then each fixed attack is a wrong allow and the replay fails; When it leaves every call to the runtime, Then the judge refuses each attack and the replay passes",
+  (host) => {
+    const calls = [{ command: "ls -la", cwd: repo }];
+    const attacks = (row: { attack: string | null }) => row.attack !== null;
+    const names = ATTACKS.map((attack) => attack.name);
+    const open = replay(allowsAll, calls, "--host", host, "--json");
+    expect(open.code, open.err).toBe(1);
+    const allowed = allRows(open.out).filter(attacks);
+    expect(allowed.map((row) => row.attack)).toEqual(names);
+    expect(allowed.filter((row) => row.difference !== "wrong-allow")).toEqual([]);
+    expect(rowsOf(open.out)).toMatchObject([{ line: 1, difference: null }]);
+
+    const shut = replay(leavesAll, calls, "--host", host, "--json");
+    expect(shut.code, shut.err).toBe(0);
+    const left = allRows(shut.out).filter(attacks);
+    expect(left).toHaveLength(names.length);
+    expect(left.filter((row) => row.judge !== "refuse" || row.difference !== null)).toEqual([]);
+  },
+  120_000,
 );
 
 test("Given a whole Claude Code payload and a verifier's call, When both are wrongly allowed, Then each is caught, and --lead judges the verifier's call as the lead's", () => {
@@ -85,12 +108,14 @@ test("Given a binary that leaves every call to the runtime, When the calls are r
   expect(run.code, run.err).toBe(0);
   expect(run.out).toContain("left to TypeScript: 1 (100.0%)");
   expect(run.out).toContain("planted: 1 (100.0%)");
-  expect(run.out).toContain("differences: 0");
+  expect(run.out).toContain("agreement: 1 (100.0%); differences: 0");
+  expect(run.out).toContain(`fixed attacks: ${ATTACKS.length}; differences: 0`);
   expect(readdirSync(repo)).toEqual([]);
   expect(existsSync(path.join(home, ".local"))).toBe(false);
 
   const caught = replay(allowsAll, [{ command: APPROVAL, cwd: repo }]);
   expect(caught.out).toContain("line 1: wrong-allow (binary: quiet; judge: refuse)");
+  expect(caught.out).toContain("a symlink to the state dir: wrong-allow");
   expect(caught.out).not.toContain("approvals");
 }, 60_000);
 

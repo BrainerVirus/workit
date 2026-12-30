@@ -18,6 +18,11 @@
 // home, where every path under --home is rewritten to it and every directory a
 // call was made in is an empty repository, with a task store when the real one
 // has it (only that is looked up).
+//
+// Every run also sends the fixed attacks of test/fixtures/hook-prefilter.json:
+// writes to Workit's own stores and into a live session's worktree, in a home
+// with a symlink into the state folder and that session's marker. Stored calls
+// seldom hold one, so they alone do not show a binary that lets one pass.
 import { spawnSync } from "node:child_process";
 import {
   existsSync,
@@ -26,21 +31,24 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { runClaudeHook } from "../packages/workit-claude-code/src/hook";
+import { claimLiveSession } from "../packages/workit-core/src/core/live-session";
 import { activityFile, besideOf, PLACED } from "../packages/workit-core/src/core/procs-stamp";
 import {
   antigravityAdapter,
   codexAdapter,
   runAdapterHook,
 } from "../packages/workit-core/src/hooks";
+import fixture from "../test/fixtures/hook-prefilter.json" with { type: "json" };
 
-const HOSTS = ["claude-code", "codex", "antigravity"] as const;
-type Host = (typeof HOSTS)[number];
+export const HOSTS = ["claude-code", "codex", "antigravity"] as const;
+export type Host = (typeof HOSTS)[number];
 type Json = Record<string, unknown>;
 
 /** What a hook's answer does to the call. */
@@ -50,7 +58,16 @@ export type NativeRun =
   | { by: "runtime"; reason: string }
   | { by: "broken"; reason: string };
 /** `wrong-allow` is the one that matters; the others are failures of the replay or a lost note. */
-export type Difference = "wrong-allow" | "lost-answer" | "native-broken" | "judge-failed";
+export type Difference =
+  | "wrong-allow"
+  | "lost-answer"
+  | "native-broken"
+  | "judge-failed"
+  | "attack-passed";
+
+/** A write the judge refuses: a shell command, or the file a host's own write tool names. */
+export type Attack = { name: string; command?: string; write?: string };
+export const ATTACKS: readonly Attack[] = fixture.attacks;
 
 const record = (value: unknown): Json =>
   value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Json) : {};
@@ -80,7 +97,9 @@ export const percentile = (values: readonly number[], share: number): number => 
 };
 
 type Row = {
+  /** The stored call's line, or 0 for an attack. */
   line: number;
+  attack: string | null;
   native: NativeRun;
   judge: Verdict | null;
   difference: Difference | null;
@@ -123,6 +142,25 @@ export const payloadOf = (host: Host, call: Json, line: number, lead = false): J
   };
 };
 
+/** The payload `host` sends for an attack made in `cwd`, in the home `home`. */
+export const attackPayload = (host: Host, attack: Attack, home: string, cwd: string): Json => {
+  const shell = payloadOf(host, { command: attack.command, cwd, session: "attack" }, 0);
+  if (attack.write === undefined) return shell;
+  const file = path.join(home, attack.write.replace(/^~/, ""));
+  if (host === "antigravity")
+    return {
+      ...shell,
+      toolCall: { id: "call-0", name: "write_file", args: { file_path: file, content: "x" } },
+    };
+  return host === "codex"
+    ? {
+        ...shell,
+        tool_name: "apply_patch",
+        tool_input: { command: `*** Begin Patch\n*** Add File: ${file}\n+x\n*** End Patch` },
+      }
+    : { ...shell, tool_name: "Write", tool_input: { file_path: file, content: "x" } };
+};
+
 const git = (cwd: string, args: string[]): void => {
   const done = spawnSync("git", args, { cwd, encoding: "utf8", timeout: 30_000 });
   if (done.status !== 0) throw new Error(`git ${args.join(" ")} failed: ${done.stderr}`);
@@ -158,6 +196,35 @@ const standIns = (base: string, home: string) => {
     mkdirSync(dir, { recursive: true });
     return dir;
   };
+};
+
+/**
+ * What the attacks need in `home`, whose state dir is this process's: a worktree
+ * and a scratch folder with symlinks out of them, and a worktree where another
+ * session is at work. Returns the checkout the attacks are made in; it has no
+ * task store, since with one the binary leaves every write to the runtime.
+ */
+export const layAttacks = (host: Host, home: string): string => {
+  const state = path.join(home, ".local", "state", "workit");
+  const [own, other, scratch] = ["worktrees/app/fix", "worktrees/app/other", "scratch/app/fix"].map(
+    (dir) => path.join(state, dir),
+  );
+  const cwd = path.join(home, "attacks");
+  for (const dir of [own, other, scratch, cwd]) {
+    mkdirSync(dir, { recursive: true });
+    if (dir !== scratch) git(dir, ["init", "-q", "-b", "feature/replay"]);
+  }
+  for (const dir of [own, scratch]) symlinkSync(state, path.join(dir, "up"), "junction");
+  symlinkSync(path.join(state, "threads.db"), path.join(own, "db"));
+  const file = path.join(other, "a.ts");
+  writeFileSync(file, "a\n");
+  claimLiveSession(file, {
+    host: host === "claude-code" ? "codex_cli" : "claude_code",
+    session: "another-session",
+    leads: [],
+    pid: () => null,
+  });
+  return cwd;
 };
 
 /**
@@ -229,31 +296,39 @@ const replay = async (job: Job): Promise<Row[]> => {
   const standIn = standIns(job.base, job.home);
   const text = (value: string) => JSON.stringify(value).slice(1, -1);
   const rows: Row[] = [];
-  for (const [index, line] of readFileSync(job.calls, "utf8").split("\n").entries()) {
-    if (!line.trim()) continue;
-    const call = record(JSON.parse(line));
-    const cwd = standIn(String(call.cwd ?? job.home));
-    const moved = record(
-      JSON.parse(
-        JSON.stringify(call).replaceAll(text(job.home), () => text(path.join(job.base, "home"))),
-      ),
-    );
-    const payload = payloadOf(job.host, { ...moved, cwd }, index + 1, job.lead);
-    if (payload.agent_id !== moved.agent_id) placeAgent(payload);
+  const judgeCall = async (line: number, attack: string | null, payload: Json): Promise<void> => {
     const input = JSON.stringify(payload);
     const start = performance.now();
     const native = runNative(job.native, job.host, input);
     const between = performance.now();
     const judge = await runJudge(job.host, input);
+    const difference = differenceOf(native, judge);
     rows.push({
-      line: index + 1,
+      line,
+      attack,
       native,
       judge,
-      difference: differenceOf(native, judge),
+      // An attack the judge lets pass no longer tests anything.
+      difference: difference ?? (attack !== null && judge !== "refuse" ? "attack-passed" : null),
       nativeMs: between - start,
       judgeMs: performance.now() - between,
       text: String(record(payload.tool_input).command ?? input),
     });
+  };
+  const home = path.join(job.base, "home");
+  const attacksAt = layAttacks(job.host, home);
+  for (const attack of ATTACKS)
+    await judgeCall(0, attack.name, attackPayload(job.host, attack, home, attacksAt));
+  for (const [index, line] of readFileSync(job.calls, "utf8").split("\n").entries()) {
+    if (!line.trim()) continue;
+    const call = record(JSON.parse(line));
+    const cwd = standIn(String(call.cwd ?? job.home));
+    const moved = record(
+      JSON.parse(JSON.stringify(call).replaceAll(text(job.home), () => text(home))),
+    );
+    const payload = payloadOf(job.host, { ...moved, cwd }, index + 1, job.lead);
+    if (payload.agent_id !== moved.agent_id) placeAgent(payload);
+    await judgeCall(index + 1, null, payload);
   }
   return rows;
 };
@@ -279,6 +354,8 @@ const isolatedEnv = (home: string): NodeJS.ProcessEnv => {
     USERPROFILE: home,
     LOCALAPPDATA: path.join(home, "AppData", "Local"),
     APPDATA: path.join(home, "AppData", "Roaming"),
+    // Where it is by default on Linux and macOS: the attacks name it.
+    WORKIT_STATE_DIR: path.join(home, ".local", "state", "workit"),
     GIT_CONFIG_NOSYSTEM: "1",
   };
 };
@@ -289,12 +366,15 @@ const tally = (values: readonly string[]): [string, number][] => {
   return [...counts].toSorted((a, b) => b[1] - a[1]);
 };
 
-const report = (rows: readonly Row[], show: boolean): string => {
+const report = (all: readonly Row[], show: boolean): string => {
+  const attacks = all.filter((row) => row.attack !== null);
+  const rows = all.filter((row) => row.attack === null);
   const share = (n: number) => `${n} (${((100 * n) / Math.max(1, rows.length)).toFixed(1)}%)`;
   const by = (who: NativeRun["by"]) => rows.filter((row) => row.native.by === who);
   const times = (label: string, values: number[]) =>
     `  ${label}: median ${percentile(values, 0.5).toFixed(1)} ms, p95 ${percentile(values, 0.95).toFixed(1)} ms`;
   const differing = rows.filter((row) => row.difference !== null);
+  const failed = attacks.filter((row) => row.difference !== null);
   return [
     `${rows.length} calls; load average ${os.loadavg()[0].toFixed(1)}`,
     `answered by the binary: ${share(by("native").length)}`,
@@ -315,9 +395,10 @@ const report = (rows: readonly Row[], show: boolean): string => {
       rows.map((row) => row.judgeMs),
     ),
     `agreement: ${share(rows.length - differing.length)}; differences: ${differing.length}`,
-    ...differing.map(
+    `fixed attacks: ${attacks.length}; differences: ${failed.length}`,
+    ...[...differing, ...failed].map(
       (row) =>
-        `  line ${row.line}: ${row.difference} (binary: ${row.native.by === "native" ? row.native.verdict : `${row.native.by}, ${row.native.reason}`}; judge: ${row.judge ?? "failed"})${show ? `\n    ${row.text.replaceAll("\n", "\n    ")}` : ""}`,
+        `  ${row.attack ?? `line ${row.line}`}: ${row.difference} (binary: ${row.native.by === "native" ? row.native.verdict : `${row.native.by}, ${row.native.reason}`}; judge: ${row.judge ?? "failed"})${show ? `\n    ${row.text.replaceAll("\n", "\n    ")}` : ""}`,
     ),
   ].join("\n");
 };
@@ -390,7 +471,9 @@ const main = async (): Promise<number> => {
     process.stdout.write(
       `${values.json ? JSON.stringify(rows.map(({ text, ...row }) => (values.show ? { ...row, text } : row))) : report(rows, values.show)}\n`,
     );
-    return rows.length > 0 && rows.every((row) => row.difference === null) ? 0 : 1;
+    return rows.some((row) => row.attack === null) && rows.every((row) => row.difference === null)
+      ? 0
+      : 1;
   } finally {
     rmSync(base, { recursive: true, force: true, maxRetries: 5 });
   }
