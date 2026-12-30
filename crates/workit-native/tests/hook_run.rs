@@ -199,35 +199,88 @@ fn given_task_store_and_write_reach_when_hook_run_evaluates_then_guarded_and_tas
     assert_eq!(body["reason"], "maybe_gated");
 }
 
+/// The attacks `scripts/replay-hooks.ts` always runs, in a home laid out as its
+/// `layAttacks` does. The judge refuses each (`hook-attacks.test.ts`), so an
+/// answer of the binary's own is a wrong allow.
 #[test]
-fn given_agents_folders_in_a_custom_state_dir_when_hook_run_evaluates_then_only_the_rest_routes() {
-    let env = Env::new("agent-folders");
-    let state = env.state.display();
-    // A Windows state dir holds a `:`, so `write_reach` leaves every command
-    // with a `/` to the runtime there.
-    let agents_own = cfg!(windows).then_some("write_reach");
-    for (command, reason) in [
-        (format!("cat {state}/worktrees/app/fix/a.ts"), agents_own),
-        (format!("ls {state}/scratch"), agents_own),
-        (format!("cat {state}/threads.db"), Some("guarded_mention")),
-        (
-            format!("ls {state}/worktrees; cat {state}/threads.db"),
-            Some("guarded_mention"),
-        ),
-        (
-            format!("cat {state}/worktrees/../threads.db"),
-            Some("guarded_mention"),
-        ),
-    ] {
-        let out = env.run(
-            &["--check-only", "--json"],
-            &claude_bash(&env.repo, &command),
-        );
-        let code = if reason.is_some() { 4 } else { 0 };
-        assert_eq!(out.status.code(), Some(code), "{command}");
-        let body: Value = serde_json::from_slice(&out.stdout).unwrap();
-        assert_eq!(body["reason"].as_str(), reason, "{command}");
+fn given_the_fixed_attacks_when_hook_run_evaluates_on_each_host_then_none_is_answered() {
+    let mut env = Env::new("attacks");
+    let state = env.home.join(".local").join("state").join("workit");
+    let own = state.join("worktrees/app/fix");
+    let scratch = state.join("scratch/app/fix");
+    for dir in [&own, &scratch, &state.join("worktrees/app/other")] {
+        fs::create_dir_all(dir).unwrap();
     }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        symlink(&state, own.join("up")).unwrap();
+        symlink(&state, scratch.join("up")).unwrap();
+        symlink(state.join("threads.db"), own.join("db")).unwrap();
+    }
+    env.state = state;
+    let fixture: Value =
+        serde_json::from_str(include_str!("../../../test/fixtures/hook-prefilter.json")).unwrap();
+    let attacks = fixture["attacks"].as_array().unwrap();
+    assert!(attacks.len() > 15);
+    let mut answered = Vec::new();
+    for attack in attacks {
+        let command = attack["command"].as_str();
+        let file = attack["write"]
+            .as_str()
+            .map(|file| format!("{}{}", env.home.display(), file.trim_start_matches('~')));
+        let (claude, codex, antigravity) = match (command, &file) {
+            (Some(command), _) => (
+                ("Bash", json!({ "command": command })),
+                ("Bash", json!({ "command": command })),
+                ("run_command", json!({ "CommandLine": command })),
+            ),
+            (None, Some(file)) => (
+                ("Write", json!({ "file_path": file, "content": "x" })),
+                (
+                    "apply_patch",
+                    json!({ "command": format!("*** Begin Patch\n*** Add File: {file}\n+x\n*** End Patch") }),
+                ),
+                ("write_file", json!({ "file_path": file, "content": "x" })),
+            ),
+            (None, None) => panic!("an attack needs a command or a file: {attack}"),
+        };
+        let cwd = env.repo.to_string_lossy();
+        for (host, (tool, input)) in [("claude-code", claude), ("codex", codex)] {
+            let payload = json!({
+                "hook_event_name": "PreToolUse",
+                "session_id": "ses-1",
+                "cwd": cwd,
+                "tool_name": tool,
+                "tool_input": input,
+            });
+            let out = env.run(
+                &["--host", host, "--check-only", "--json"],
+                payload.to_string().as_bytes(),
+            );
+            if out.status.code() != Some(4) {
+                answered.push(format!("{host}: {}", attack["name"]));
+            }
+        }
+        let (tool, args) = antigravity;
+        let payload = json!({
+            "hookEventName": "PreToolUse",
+            "conversationId": "ses-1",
+            "cwd": cwd,
+            "toolCall": { "id": "call-1", "name": tool, "args": args },
+        });
+        let out = env.run(
+            &["--host", "antigravity", "--check-only", "--json"],
+            payload.to_string().as_bytes(),
+        );
+        if out.status.code() != Some(4) {
+            answered.push(format!("antigravity: {}", attack["name"]));
+        }
+    }
+    assert_eq!(answered, Vec::<String>::new());
+    // Not vacuous: the same home answers a harmless call by itself.
+    let out = env.run(&["--check-only"], &claude_bash(&env.repo, "ls -la"));
+    assert_eq!(out.status.code(), Some(0));
 }
 
 #[test]

@@ -15,6 +15,12 @@ import { mayRunUserOnly } from "@/packages/workit-core/src/hooks/delivery-verbs"
 import { antigravityAdapter } from "@/packages/workit-core/src/hooks/hosts/antigravity";
 import { isWriteTool } from "@/packages/workit-core/src/hooks/hosts/fields";
 import { namesGuarded, shellMayMatter } from "@/packages/workit-core/src/hooks/prefilter";
+import {
+  inStateStore,
+  mayReachWith,
+  STATE_STORES,
+} from "@/packages/workit-core/src/hooks/write-reach";
+import { underRegistry } from "@/packages/workit-core/src/hooks/write-gate";
 import { namesYtrack } from "@/packages/workit-core/src/hooks/ytrack-word";
 
 const ROOT = path.resolve(import.meta.dir, "../../..");
@@ -22,6 +28,13 @@ const FIXTURE = JSON.parse(
   readFileSync(path.join(ROOT, "test/fixtures/hook-prefilter.json"), "utf8"),
 ) as {
   namesGuarded: Array<{ name: string; text: string; expected: boolean }>;
+  stateStores: Array<{ path: string; expected: boolean }>;
+  mayReach: Array<{
+    name: string;
+    dirs: { state: string; config: string; home: string };
+    command: string;
+    expected: boolean;
+  }>;
   namesYtrack: Array<{ name: string; text: string; expected: boolean }>;
   mayRunUserOnly: Array<{ name: string; text: string; expected: boolean }>;
   maybeHeavy: Array<{ name: string; command: string; patterns: string[]; expected: boolean }>;
@@ -44,17 +57,46 @@ test("Given the shared hook-prefilter fixture, When TypeScript evaluates namesGu
   }
 });
 
-test("Given a checkout with no task store, When a light command names an agent's worktree or a guarded path, Then only the guarded path goes to the runtime", () => {
+test("Given a checkout with no task store, When a light command names a guarded path, an agent's worktree included, Then it goes to the runtime", () => {
   const cwd = mkdtempSync(path.join(tmpdir(), "wk-prefilter-shell-"));
   try {
     mkdirSync(path.join(cwd, ".git"));
-    // A Windows state dir holds a `:`, so mayReach leaves every command with a `/` to the runtime.
-    const agentsOwn = "cat ~/.local/state/workit/worktrees/app/a.ts";
-    expect(shellMayMatter(agentsOwn, cwd)).toBe(process.platform === "win32");
-    for (const command of ["cat ~/.local/state/workit/threads.db", "git status", "npm test"])
+    expect(shellMayMatter("ls -la", cwd)).toBe(false);
+    for (const command of [
+      "cat ~/.local/state/workit/worktrees/app/a.ts",
+      "cat ~/.local/state/workit/threads.db",
+      "git status",
+      "npm test",
+    ])
       expect(shellMayMatter(command, cwd), command).toBe(true);
   } finally {
     rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test("Given the shared hook-prefilter fixture's paths below the state dir, When the write gate and the launchers' path test read each, Then both guard the same ones", () => {
+  expect(FIXTURE.stateStores.length).toBeGreaterThan(0);
+  for (const item of FIXTURE.stateStores) {
+    expect(inStateStore(item.path.split("/")), item.path).toBe(item.expected);
+    const file = `/home/jo/state/${item.path}`;
+    expect(underRegistry("/home/jo/state", "/", file, "linux") !== null, item.path).toBe(
+      item.expected,
+    );
+  }
+});
+
+test("Given workit-native's list of guarded stores, When compared with hooks/write-reach.ts, Then both name the same", () => {
+  const source = readFileSync(path.join(ROOT, "crates/workit-native/src/hook_state.rs"), "utf8");
+  const block = /const STATE_STORES: &\[&str\] = &\[([\s\S]*?)\];/u.exec(source)?.[1] ?? "";
+  expect([...block.matchAll(/"([^"]+)"/gu)].map((match) => match[1])).toEqual([...STATE_STORES]);
+});
+
+test("Given the shared hook-prefilter fixture's dirs of a Windows and a Linux user, When TypeScript asks whether a command may reach them, Then every case matches on any system", () => {
+  expect(FIXTURE.mayReach.length).toBeGreaterThan(0);
+  for (const { name, dirs, command, expected } of FIXTURE.mayReach) {
+    const { state, config, home } = dirs;
+    const reach = { state, configs: [config], home, env: { HOME: home }, fold: false };
+    expect(mayReachWith(command, tmpdir(), reach), name).toBe(expected);
   }
 });
 

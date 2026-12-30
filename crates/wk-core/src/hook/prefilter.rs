@@ -347,93 +347,69 @@ pub fn denied_unjudged(kind: CallKind, text: &str, agent_type: Option<&str>) -> 
     }
 }
 
+/// `text` in lower case with `/` between steps and no empty or `.` step.
 #[must_use]
 pub fn normalize_guarded_slashes(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
-    let mut prev_slash = false;
     for ch in text.chars() {
         if ch == '\\' || ch == '/' {
-            if !prev_slash {
+            if out.ends_with("/.") {
+                out.pop();
+            }
+            if !out.ends_with('/') {
                 out.push('/');
-                prev_slash = true;
             }
         } else {
             out.push(ch.to_ascii_lowercase());
-            prev_slash = false;
         }
     }
     out
 }
 
+/// `text` as the mention rules read it (`hooks/write-reach.ts` `guardedForms`):
+/// as written and with quotes and backslashes gone, each also with a line
+/// continued by a backslash joined, in JSON text too.
+#[must_use]
+pub fn guarded_forms(text: &str) -> [String; 4] {
+    let forms = |form: &str| {
+        [
+            normalize_guarded_slashes(form),
+            normalize_guarded_slashes(&strip_quotes_and_backslashes(form)),
+        ]
+    };
+    let [flat, bare] = forms(text);
+    let [joined_flat, joined_bare] = forms(&join_continued_lines(text));
+    [flat, bare, joined_flat, joined_bare]
+}
+
+fn join_continued_lines(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('\\') {
+        let (before, tail) = rest.split_at(at);
+        out.push_str(before);
+        rest = ["\\\n", "\\\r\n", r"\\\n", r"\\\r\n"]
+            .into_iter()
+            .find_map(|continued| tail.strip_prefix(continued))
+            .unwrap_or_else(|| {
+                out.push('\\');
+                tail.get(1..).unwrap_or("")
+            });
+    }
+    out.push_str(rest);
+    out
+}
+
 #[must_use]
 pub fn mentions_guarded_text(text: &str) -> bool {
-    let flat = normalize_guarded_slashes(text);
-    let bare = strip_quotes_and_backslashes(text).to_ascii_lowercase();
-    [flat.as_str(), bare.as_str()].into_iter().any(|all| {
+    guarded_forms(text).iter().any(|all| {
         all.contains("issued")
             || all.contains("approvals")
             || all.contains("agent-stamps")
             || all.contains("workspaces.json")
             || all.contains(".config/workit")
-            || mentions_state_dir(all, "state/workit")
+            || all.contains("state/workit")
             || all.contains("workit_approval")
-    })
-}
-
-/// Whether `text` names the state dir `dir` for anything but the agents' own
-/// folders in it, `worktrees` and `scratch`: they hold no registry, and every
-/// command of an agent at work names one (`hooks/prefilter.ts` `namesStateDir`).
-/// A `..` anywhere may lead back out of them, so then every mention counts.
-/// Both are given in lower case with `/` separators.
-#[must_use]
-pub fn mentions_state_dir(text: &str, dir: &str) -> bool {
-    let mut mentions = text.match_indices(dir).peekable();
-    if mentions.peek().is_none() {
-        return false;
-    }
-    has_parent_step(text)
-        || mentions.any(|(at, _)| {
-            !text
-                .get(at + dir.len()..)
-                .is_some_and(starts_with_agent_folder)
-        })
-}
-
-fn starts_with_agent_folder(after: &str) -> bool {
-    ["/worktrees", "/scratch"].into_iter().any(|folder| {
-        after.strip_prefix(folder).is_some_and(|rest| {
-            rest.chars().next().is_none_or(|c| {
-                is_js_whitespace(c)
-                    || matches!(
-                        c,
-                        '/' | '"'
-                            | '\''
-                            | '`'
-                            | ';'
-                            | '&'
-                            | '|'
-                            | '('
-                            | ')'
-                            | '<'
-                            | '>'
-                            | '='
-                            | ':'
-                            | ','
-                            | '}'
-                    )
-            })
-        })
-    })
-}
-
-/// A `..` that can be a path's parent step: not part of `...` or of `a..b`.
-fn has_parent_step(text: &str) -> bool {
-    let bytes = text.as_bytes();
-    text.match_indices("..").any(|(at, _)| {
-        let next = bytes.get(at + 2);
-        at.checked_sub(1).and_then(|before| bytes.get(before)) != Some(&b'.')
-            && next != Some(&b'.')
-            && !is_ascii_word_byte(next)
     })
 }
 

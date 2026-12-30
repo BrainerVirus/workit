@@ -6,7 +6,7 @@
 // to the same answers. Free of the runtime, so a launcher's quiet path stays small.
 import { maybeHeavy, stateDir } from "../core/heavy-words";
 import { configDir } from "../core/workit-paths.mjs";
-import { hasTaskStore, mayReach } from "./write-reach";
+import { guardedForms, hasTaskStore, mayReach } from "./write-reach";
 
 const RAW_TOOLS = /\b(?:git|gh|glab)\b/;
 /** A writer verb or a redirect. */
@@ -15,39 +15,19 @@ const MAY_WRITE =
 /** Redirects that write no file: an fd duplication (`2>&1`, `>&2`) or a device (`>/dev/null`). */
 const NO_FILE_REDIRECT =
   /\d*>&(?:\d+|-)(?![^\s;&|()<>])|[\d&]*>>?\s*\/dev\/(?:null|stdout|stderr|tty)(?![^\s;&|()<>])/g;
-const REGISTRY = /issued|approvals|agent-stamps|workspaces\.json|\.config\/workit/;
-/** The agents' own folders in the state dir. */
-const AGENT_FOLDER = /^\/(?:worktrees|scratch)(?=[/\s"'`;&|()<>=:,}]|$)/;
-/** A `..` that can be a path's parent step: not part of `...` or of `a..b`. */
-const PARENT_STEP = /(?<!\.)\.\.(?![\w.])/;
-
-const flat = (text: string): string => text.replaceAll("\\", "/").toLowerCase();
-
-/**
- * Whether `text` names the state dir `dir` for anything but its `worktrees`
- * and `scratch` folders: they hold no registry, and every command of an agent
- * at work names one. A `..` anywhere may lead back out of them, so then every
- * mention counts. Both are given in lower case with `/` separators.
- */
-const namesStateDir = (text: string, dir: string): boolean => {
-  const after = text.split(dir).slice(1);
-  if (after.length === 0) return false;
-  return PARENT_STEP.test(text) || after.some((rest) => !AGENT_FOLDER.test(rest));
-};
+const REGISTRY = /issued|approvals|agent-stamps|workspaces\.json|\.config\/workit|state\/workit/;
 
 /**
  * Text that may name a state registry, the config dir or its workspaces.json
  * (the guards in write-gate.ts judge it); `.config/workit` and `state/workit`
- * catch `~` and `$HOME` spellings of the default dirs. Read as written, and
- * with quotes and backslashes gone (`work""spaces.json`).
+ * catch `~` and `$HOME` spellings of the default dirs.
  */
-export const namesGuarded = (text: string, env: NodeJS.ProcessEnv = process.env): boolean =>
-  [flat(text), text.replace(/['"\\]/g, "").toLowerCase()].some(
-    (all) =>
-      REGISTRY.test(all) ||
-      all.includes(flat(configDir(env))) ||
-      ["state/workit", flat(stateDir(env))].some((dir) => namesStateDir(all, dir)),
+export const namesGuarded = (text: string, env: NodeJS.ProcessEnv = process.env): boolean => {
+  const dirs = [stateDir, configDir].map((dir) => guardedForms(dir(env))[0]);
+  return guardedForms(text).some(
+    (all) => REGISTRY.test(all) || dirs.some((dir) => all.includes(dir)),
   );
+};
 
 /**
  * Whether shell `text` run in `cwd` goes to the runtime: it names git, gh,
