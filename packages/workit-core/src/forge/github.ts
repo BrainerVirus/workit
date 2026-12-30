@@ -63,8 +63,9 @@ type RestPr = {
   merged?: boolean;
   draft?: boolean;
   title?: string;
+  body?: string | null;
   base?: { ref?: string; repo?: { full_name?: string } | null };
-  head?: { ref?: string; repo?: { full_name?: string } | null };
+  head?: { ref?: string; sha?: string; repo?: { full_name?: string } | null };
   user?: { login?: string } | null;
 };
 
@@ -739,6 +740,8 @@ export function createGitHubForge(options: {
         title: value.title ?? "",
         base: value.base?.ref ?? "",
         headBranch: value.head?.ref ?? "",
+        headSha: value.head?.sha ?? null,
+        body: value.body ?? "",
         author: value.user?.login ?? null,
         // A deleted fork has no head repo: not ours, so a fork.
         fork:

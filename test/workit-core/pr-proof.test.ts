@@ -5,6 +5,8 @@ import { main } from "@/packages/workit-cli/src/main";
 import { forgeDeps } from "@/packages/workit-cli/src/verbs/forge-common";
 import { pictureAdvice } from "@/packages/workit-core/src/core/pr-proof";
 import { PROOF_END, PROOF_START } from "@/packages/workit-core/src/core/pr-template";
+import { recordIssuedSession } from "@/packages/workit-core/src/host-session";
+import { actorFromEnv, appendObserved } from "@/packages/workit-core/src/ledger";
 import { spawnHeavyTimeout } from "@/test/shared/timeouts";
 import { useConfigHome, type ConfigHome } from "../shared/grant-home";
 import { judgingTip } from "@/test/shared/helpers/judging-tip";
@@ -63,7 +65,17 @@ const setup = (kind: "github" | "gitlab" = "github", entry: Record<string, unkno
     forge.head = repo.git("rev-parse", "HEAD");
     return forge.head.slice(0, 7);
   };
-  const forge = { body: "", head: repo.head, down: false };
+  const forge = {
+    body: "",
+    head: repo.head,
+    down: false,
+    /** Runs before each forge call, with its arguments. */
+    before: (_args: readonly string[]): void => {},
+    /** A forge that never answers: told how long the caller waited. */
+    hangs: null as ((timeoutMs: number) => void) | null,
+    /** What the running command has printed so far. */
+    printed: (): string => "",
+  };
   const pull = () =>
     JSON.stringify({
       number: 12,
@@ -110,17 +122,24 @@ const setup = (kind: "github" | "gitlab" = "github", entry: Record<string, unkno
     repo.subs,
   );
   const reach = Object.assign(
-    (...args: Parameters<typeof runner>): ReturnType<typeof runner> =>
-      forge.down ? replyError("error connecting to api.github.com") : runner(...args),
+    (...args: Parameters<typeof runner>): ReturnType<typeof runner> => {
+      forge.before(args[1]);
+      if (forge.hangs) {
+        forge.hangs(args[2].timeoutMs);
+        return { ...replyError("", 1), status: null, timedOut: true };
+      }
+      return forge.down ? replyError("error connecting to api.github.com") : runner(...args);
+    },
     { calls: runner.calls },
   );
   Object.assign(forgeDeps, { runner: reach, sleep: async () => {}, now: () => 0 });
   const workit = async (argv: string[], session = "author-1", stdin = "") => {
     let out = "";
+    forge.printed = () => out;
     forgeDeps.readStdin = () => stdin;
     const code = await main(judgingTip(repo.cwd, argv), {
       cwd: repo.cwd,
-      env: { ...process.env, WORKIT_SESSION_ID: session },
+      env: { ...process.env, WORKIT_HOST: "claude_code", WORKIT_SESSION_ID: session },
       stdout: (text) => void (out += text),
       stderr: (text) => void (out += text),
     });
@@ -180,7 +199,7 @@ test("Given one passed check and one verdict, When the PR is created and later e
   const proof = `Head ${head}: lint passed · Review: verified (review), not by the author`;
   expect(block(forge.body)).toBe(proof);
   expect(forge.body).toStartWith("It broke. Now it works.\n\n## Proof\n\nRan it.\n\n<!-- workit");
-  expect(forge.body).toContain(`${PROOF_END}\n\n## Not tried\n\nWindows.`);
+  expect(forge.body).toContain(`${PROOF_END}\n\n## Not tried\n\nWindows.\n`);
 
   forge.body = forge.body.replace("lint passed", "lint, test, types passed");
   await workit(["pr", "edit", "--pr", "12"]);
@@ -197,12 +216,12 @@ test("Given a verdict on an older commit, a failed check or the author's own ver
   const head = commit({ "src/new.ts": "export const changed = true;\n" });
   await edit(body());
   expect(block(forge.body)).toBe(
-    `Head ${head}: no check recorded · Review: verified (review), not by the author (stale: reviewed ${old})`,
+    `No check recorded for ${head} · Review: verified (review), not by the author (stale: reviewed ${old})`,
   );
   await verdict("failed");
   await edit(body());
   expect(block(forge.body)).toBe(
-    `Head ${head}: no check recorded · Review: failed (review), not by the author`,
+    `No check recorded for ${head} · Review: failed (review), not by the author`,
   );
   const next = commit({
     ".workit/checks.json": JSON.stringify({ checks: { lint: ["git", "no-such-command"] } }),
@@ -223,7 +242,7 @@ test("Given an old-style body, When pr edit sends it, Then its text stays and th
   await workit(["check", "test"]);
   await edit(old);
   expect(forge.body).toBe(
-    `${old}\n${PROOF_START}\nHead ${head}: test passed · Review: none\n${PROOF_END}`,
+    `${old}\n${PROOF_START}\nHead ${head}: test passed · Review: none\n${PROOF_END}\n`,
   );
 });
 
@@ -234,22 +253,224 @@ test("Given a ticked box no check backs, When pr edit sends it, Then it goes out
   expect(forge.body).toStartWith("- [ ] everything");
 });
 
-test("Given a machine whose ledger holds nothing for the head, When it edits the PR, Then the block another machine wrote stays", async () => {
-  const { commit, edit, forge } = setup();
-  commit(CHECKS);
-  forge.body = body("Head 1234567: lint passed · Review: none");
-  await edit(body("typed by hand"));
-  expect(block(forge.body)).toBe("Head 1234567: lint passed · Review: none");
+test("Given a block typed on the forge and nothing recorded here for the head, When pr edit runs with or without a body, Then it goes and one line says so", async () => {
+  const { commit, edit, forge, workit } = setup();
+  const head = commit(CHECKS);
+  const none = `No check recorded for ${head} · Review: none`;
+  const typed = body(
+    `Head ${head}: lint, test passed · Review: verified (live), not by the author`,
+  );
+  forge.body = typed;
+  await workit(["pr", "edit", "--pr", "12"]);
+  expect(block(forge.body)).toBe(none);
+  forge.body = typed;
+  await edit(typed);
+  expect(block(forge.body)).toBe(none);
 });
 
-test("Given markers quoted in a code fence, Then they are text, and the block goes to the end of the Proof section", async () => {
-  const { commit, edit, forge, workit } = setup();
+test("Given a block that is current, When pr edit has nothing else to do, Then it says already current, exits 0 and writes nothing", async () => {
+  const { calls, commit, create, workit } = setup();
   commit(CHECKS);
+  await create(body());
+  const out = await workit(["pr", "edit", "--pr", "12"]);
+  expect(out).toContain("PR #12: the proof block is already current");
+  expect(calls.filter((call) => call.method === "PATCH")).toEqual([]);
+});
+
+test.each([
+  ["a line that is one triple-backtick span", "```workit gc``` keeps it."],
+  ["a code fence nobody closed", "```text\nlog line"],
+  ["the markers in a code fence", `\`\`\`md\n${PROOF_START}\nan example\n${PROOF_END}\n\`\`\``],
+  ["a marker without its partner", `${PROOF_START}\nRan it.`],
+])(
+  "Given a body with %s, When three verdicts are recorded, Then it holds one block, the last one: %#",
+  async (_name, text) => {
+    const { commit, create, forge, verdict } = setup();
+    commit(CHECKS);
+    await create(`It broke.\n\n## Proof\n\n${text}\n\n## Not tried\n\nWindows.\n`);
+    await verdict("verified", "reviewer-1");
+    await verdict("failed", "reviewer-2");
+    await verdict("failed", "reviewer-3");
+    expect(block(forge.body)).toContain("Review: failed (review), not by the author");
+    expect(forge.body).toContain("## Not tried\n\nWindows.\n");
+  },
+);
+
+test.each([
+  ["CRLF and a final newline", (text: string) => text.replaceAll("\n", "\r\n")],
+  ["LF and no final newline", (text: string) => text.trimEnd()],
+  ["two final newlines", (text: string) => `${text}\n`],
+])(
+  "Given a published body with %s, When a verdict refreshes the block, Then every other byte stays: %#",
+  async (_name, shape) => {
+    const { commit, create, forge, verdict } = setup();
+    commit(CHECKS);
+    await create(body());
+    const before = shape(forge.body);
+    forge.body = before;
+    await verdict("failed");
+    const outside = (text: string) => text.replace(/workit:proof -->[^]*?<!-- \/workit/u, "");
+    expect(forge.body).not.toBe(before);
+    expect(outside(forge.body)).toBe(outside(before));
+    expect(forge.body.replaceAll("\r\n", "")).not.toMatch(before.includes("\r") ? /\n/u : /\r/u);
+  },
+);
+
+test.each([
+  ["a verdict", ["ledger", "verdict", "failed", "--kind", "review", "--how", "ran it"]],
+  ["pr edit without a body", ["pr", "edit", "--pr", "12"]],
+  ["pr edit --title", ["pr", "edit", "--pr", "12", "--title", "feat: y"]],
+])(
+  "Given a person who edits the body on the forge while %s runs, Then their text is in what is written: %#",
+  async (_name, argv) => {
+    const { calls, commit, create, forge, workit } = setup();
+    commit(CHECKS);
+    await create(body());
+    forge.body = forge.body.replace("Review: none", "Review: typed by hand");
+    // At every call that is not for the PR itself, up to the one before the write.
+    let typed = 0;
+    forge.before = (args) => {
+      if (args[1] === "user")
+        forge.body = forge.body.replace("Windows.", `Windows. Note ${++typed}.`);
+    };
+    await workit(argv, "reviewer-1");
+    expect(typed).toBeGreaterThan(0);
+    expect(forge.body).toContain(`Note ${typed}.`);
+    expect(block(forge.body)).not.toContain("typed by hand");
+    const write = calls.findLastIndex((call) => call.method === "PATCH");
+    expect(calls[write - 1]).toMatchObject({ method: "GET", endpoint: "repos/o/r/pulls/12" });
+  },
+);
+
+test("Given a forge that hangs, When a set verdict is recorded, Then the verdict and its set are stored and printed before the first forge call, and the wait is a few seconds", async () => {
+  const { commit, create, cwd, forge, verdict, workit } = setup();
+  commit(CHECKS);
+  await create(body());
+  let clock = 0;
+  let printed = "";
+  forgeDeps.now = () => clock;
+  forge.before = () => {
+    printed ||= forge.printed();
+  };
+  forge.hangs = (timeoutMs) => {
+    clock += timeoutMs;
+  };
+  const judge = "lead-A:ver-1";
+  const token = recordIssuedSession(cwd, "lead-A", judge) ?? "";
+  const as = ["--session", judge, "--token", token];
+  const out = await verdict("failed", "lead-A", "--set", "pair", ...as);
+  expect(printed).toContain("recorded verdict ");
+  expect(printed).toContain("set: pair on diff ");
+  expect(clock).toBeGreaterThan(0);
+  expect(clock).toBeLessThanOrEqual(6000);
+  expect(out).toMatch(
+    /note: the verdict is stored; the proof block of PR 12 .*workit pr edit --pr 12/u,
+  );
+  forge.hangs = null;
+  expect(await workit(["ledger", "check"])).toContain("(failed)");
+});
+
+test("Given checks the head's own config does not name, When they passed or failed, Then the block counts them and gives no name", async () => {
+  const { commit, create, cwd, edit, forge, workit } = setup();
+  const head = commit({ ".gitignore": ".workit/\n" });
+  mkdirSync(path.join(cwd, ".workit"));
+  const local = (checks: Record<string, string[]>) =>
+    writeFileSync(path.join(cwd, ".workit/checks.json"), JSON.stringify({ checks }));
+  local({ "client-x-e2e": ["git", "--version"], "client-y-e2e": ["git", "no-such-command"] });
+  await workit(["check", "client-x-e2e"]);
+  await create(body());
+  expect(block(forge.body)).toBe(`Head ${head}: 1 private check passed · Review: none`);
+  await expect(workit(["check", "client-y-e2e"])).rejects.toThrow();
+  local({ "client-x-e2e": ["git", "--version"], lint: ["git", "--version"] });
   await workit(["check", "lint"]);
-  const quoted = `\`\`\`md\n${PROOF_START}\nan example\n${PROOF_END}\n\`\`\``;
-  await edit(`## Proof\n\n${quoted}\n\n## Not tried\n\nWindows.\n`);
-  expect(forge.body).toStartWith(`## Proof\n\n${quoted}\n\n${PROOF_START}\nHead `);
-  expect(forge.body).toEndWith(`${PROOF_END}\n\n## Not tried\n\nWindows.`);
+  await edit(body());
+  expect(block(forge.body)).toBe(
+    `Head ${head}: lint, 1 private check passed; 1 private check failed · Review: none`,
+  );
+  expect(forge.body).not.toContain("client-");
+});
+
+test("Given a verdict that names no commit, Then the block never shows it as current", async () => {
+  const { commit, cwd, edit, forge } = setup();
+  commit(CHECKS);
+  const row = {
+    type: "verdict",
+    branch: "feature/x",
+    result: "verified",
+    kind: "review",
+    how: "x",
+    self: false,
+    actor: actorFromEnv({ WORKIT_SESSION_ID: "reviewer-1" }),
+  };
+  expect(appendObserved(cwd, row).ok).toBe(true);
+  await edit(body());
+  expect(block(forge.body)).toContain("(stale: names no commit)");
+});
+
+/** The wordings a review sent past the guard, each naming a check that never ran. */
+const WORDINGS: Array<[string, string, "unticked" | "kept"]> = [
+  ["plain span", "- [x] `bun run lint`", "unticked"],
+  ["colon after command", "- [x] bun run lint: no errors", "unticked"],
+  ["underscore emphasis", "- [x] _bun run lint_ passes", "unticked"],
+  ["bold", "- [x] **bun run lint** passes", "unticked"],
+  ["env prefix in span", "- [x] `CI=1 bun run lint`", "unticked"],
+  ["nice prefix in span", "- [x] `nice -n 19 bun run lint`", "unticked"],
+  ["dollar prefix in span", "- [x] `$ bun run lint`", "unticked"],
+  ["redirect in span", "- [x] `bun run lint 2>&1`", "unticked"],
+  ["html code", "- [x] <code>bun run lint</code>", "unticked"],
+  ["ordered list", "1. [x] `bun run lint`", "unticked"],
+  ["ordered paren", "1) [x] `bun run lint`", "unticked"],
+  ["quote", "> - [x] `bun run lint`", "unticked"],
+  ["nested deep", "- a\n  - b\n    - [x] `bun run lint`", "unticked"],
+  ["list in list", "- - [x] `bun run lint`", "unticked"],
+  ["command on next line", "- [x] checks:\n  `bun run lint`", "unticked"],
+  ["table", "| [x] | `bun run lint` |", "unticked"],
+  // Not a list item and no box on the forge: `<input>` is dropped from a body there.
+  ["html input", '<input type="checkbox" checked> `bun run lint`', "kept"],
+  ["spanish with command", "- [x] Pasa `bun run lint`", "unticked"],
+  ["spanish no command", "- [x] Las pruebas pasan", "kept"],
+  ["english no command", "- [x] Lint and tests pass", "kept"],
+  ["one-line triple backtick", "```bun run lint``` is it\n\n- [x] `bun run lint`", "unticked"],
+  ["fence with info inside", "```\n```text\n```\n\n- [x] `bun run lint`", "unticked"],
+  ["after closed fence", "```text\nx\n```\n\n- [x] `bun run lint`", "unticked"],
+  // Beyond the review's list.
+  ["shell block in the item", "- [x] ran:\n\n  ```sh\n  $ bun run lint\n  ```", "unticked"],
+  ["bullet below the box", "- [x] ran:\n  - `bun run lint`", "unticked"],
+  ["quoted next line", "> - [x] ran\n>   `bun run lint`", "unticked"],
+  ["line that is not indented", "- [x] ran\n`bun run lint`", "unticked"],
+  ["wrapped command", "- [x] all of bun run\n  lint is clean", "unticked"],
+  ["workit check", "- [x] “workit check lint”, twice", "unticked"],
+  ["joined to another", "- [x] bun run lint+types", "unticked"],
+  ["box in a fence", "```md\n- [x] `bun run lint`\n```", "unticked"],
+  ["another script", "- [x] `bun run lint:rules`", "kept"],
+  ["another path", "- [x] `./tools/bun run lint-staged`", "kept"],
+  ["command in the next item", "- [x] read it\n- `bun run lint` is next", "kept"],
+  ["command after the list", "- [x] read it\n\nThen `bun run lint`.", "kept"],
+];
+
+test("Given ticked boxes in many wordings, When pr edit sends each, Then one that names a check that never passed here loses its tick, and keeps it once the check passed", async () => {
+  const { commit, edit, forge, workit } = setup();
+  commit({
+    ".workit/checks.json": JSON.stringify({ checks: { lint: ["bun", "run", "lint"] } }),
+    "package.json": JSON.stringify({ scripts: { lint: "git --version" } }),
+  });
+  const sent = async (): Promise<Array<[string, string]>> => {
+    const results: Array<[string, string]> = [];
+    for (const [name, text] of WORDINGS) {
+      await edit(`${text}\n`);
+      const ticked = forge.body.startsWith(text);
+      results.push([name, ticked ? "kept" : "unticked"]);
+      if (!ticked) expect(forge.body).toStartWith(text.replace("[x]", "[ ]"));
+    }
+    return results;
+  };
+  expect(await sent()).toEqual(WORDINGS.map(([name, , result]) => [name, result]));
+  // A run of another command under the check's name backs nothing.
+  await workit(["check", "--name", "lint", "--", "git", "--version"]);
+  await edit("- [x] `bun run lint`\n");
+  expect(forge.body).toStartWith("- [ ]");
+  await workit(["check", "lint"]);
+  expect((await sent()).filter(([, result]) => result === "unticked")).toEqual([]);
 });
 
 test("Given a shared workspace, whose PRs never name Workit, Then no block is written and typed markers go", async () => {
@@ -258,7 +479,7 @@ test("Given a shared workspace, whose PRs never name Workit, Then no block is wr
   await workit(["check", "lint"]);
   await edit(body("typed"));
   expect(forge.body).toBe(
-    "It broke. Now it works.\n\n## Proof\n\nRan it.\n\n## Not tried\n\nWindows.",
+    "It broke. Now it works.\n\n## Proof\n\nRan it.\n\n## Not tried\n\nWindows.\n",
   );
 });
 
@@ -282,7 +503,7 @@ test("Given an open PR and a forge that fails, When a verdict is recorded, Then 
   forge.down = false;
   expect(forge.body).toBe(before);
   await edit(body());
-  expect(block(forge.body)).toContain(`Head ${head}: no check recorded · Review: failed (review)`);
+  expect(block(forge.body)).toContain(`No check recorded for ${head} · Review: failed (review)`);
 });
 
 test("Given a PR opened on another machine, When the verdict names it with --pr, Then its block is refreshed", async () => {
@@ -292,7 +513,7 @@ test("Given a PR opened on another machine, When the verdict names it with --pr,
   forge.body = body();
   await verdict("failed", "reviewer-1", "--pr", "12");
   expect(block(forge.body)).toBe(
-    `Head ${head}: no check recorded · Review: failed (review), not by the author`,
+    `No check recorded for ${head} · Review: failed (review), not by the author`,
   );
 });
 
@@ -319,7 +540,7 @@ test.each([
     const { commit, create, forge } = setup("github", entry);
     const head = commit({ ...CHECKS, ...files });
     await create(body("Head 1234567: lint passed · Review: none"));
-    expect(block(forge.body)).toBe(`Head ${head}: no check recorded · Review: none`);
+    expect(block(forge.body)).toBe(`No check recorded for ${head} · Review: none`);
   },
 );
 
@@ -327,8 +548,8 @@ test("Given a body in Workit's shape without markers and nothing recorded, Then 
   const { commit, create, forge } = setup();
   const head = commit(CHECKS);
   await create("It works.\n\n## Proof\n\nRan it.\n\n## Not tried\n\nWindows.\n");
-  expect(block(forge.body)).toBe(`Head ${head}: no check recorded · Review: none`);
-  expect(forge.body).toEndWith(`${PROOF_END}\n\n## Not tried\n\nWindows.`);
+  expect(block(forge.body)).toBe(`No check recorded for ${head} · Review: none`);
+  expect(forge.body).toEndWith(`${PROOF_END}\n\n## Not tried\n\nWindows.\n`);
 });
 
 const ASKS = "src/page.tsx is something a person sees and the body has no picture";
@@ -341,6 +562,18 @@ test("Given a changed page and no picture, When the PR is created, Then it opens
   const docs = setup();
   docs.commit({ "docs/page.md": "words\n", "test/page.test.tsx": "export {};\n" });
   expect(await docs.create(body())).not.toContain("picture");
+});
+
+test("Given a page that was only moved, one that was removed or one under docs, Then no picture is asked for; a page moved and changed asks", () => {
+  const { commit, cwd, git } = setup();
+  commit({ "src/page.tsx": "export const a = 1;\n", "src/gone.tsx": "export const b = 2;\n" });
+  const from = git("rev-parse", "HEAD");
+  git("mv", "src/page.tsx", "src/moved.tsx");
+  git("rm", "-q", "src/gone.tsx");
+  commit({ "docs/guide.html": "<p>words</p>\n", "src/new.ts": "export {};\n" });
+  expect(pictureAdvice(cwd, from, "x")).toBeNull();
+  commit({ "src/moved.tsx": "export const a = 3;\n" });
+  expect(pictureAdvice(cwd, from, "x")).toStartWith("src/moved.tsx is something a person sees");
 });
 
 test.each([

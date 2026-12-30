@@ -31,6 +31,9 @@ import { askGit } from "../git/run";
 const label = (resolved: ResolvedForge, number: number): string =>
   `${resolved.forge.kind === "github" ? "PR #" : "MR !"}${number}`;
 
+/** A forge `connect` checked the login of, so it need not be asked again. */
+type CheckedForge = ResolvedForge & { identity?: { login: string | null } };
+
 /** `--others-pr --reason`: change a PR someone else authored, for the recorded reason. */
 export type OthersPr = { reason: string } | null;
 
@@ -39,7 +42,7 @@ export type OthersPr = { reason: string } | null;
  * `pr merge` refuses it; a login or author that cannot be read refuses too.
  */
 function othersPrGate(
-  resolved: ResolvedForge,
+  resolved: CheckedForge,
   meta: PrMeta,
   verb: "ready" | "edit" | "close",
   pr: number | null,
@@ -53,7 +56,7 @@ function othersPrGate(
   if (othersPr) return success(undefined);
   const prFlag = pr ? ` --pr ${meta.number}` : "";
   const name = label(resolved, meta.number);
-  const login = forgeLogin(resolved);
+  const login = resolved.identity?.login ?? forgeLogin(resolved);
   const { author } = meta;
   if (!login || !author)
     return failure(
@@ -119,7 +122,7 @@ export type EditOutcome = {
   url: string;
   title: string;
   base: string;
-  /** What was asked for, by field (title, body, base, labels, reviewers). */
+  /** What was sent, by field (title, body, base, labels, reviewers); empty when `rewrite` changed nothing. */
   changed: string[];
 };
 
@@ -193,12 +196,22 @@ function checkBase(cwd: string, meta: PrMeta, base: string): ForgeResult<void> {
   );
 }
 
+/**
+ * Change an open PR. `rewrite` makes the new body from the one the forge holds:
+ * it gets the PR as read right before the write, with no other call between,
+ * so what a person typed there meanwhile is kept.
+ */
 export function editPullRequest(
   cwd: string,
-  resolved: ResolvedForge,
-  input: { pr: number | null; edit: PrEdit; othersPr?: OthersPr },
+  resolved: CheckedForge,
+  input: {
+    pr: number | null;
+    edit: PrEdit;
+    othersPr?: OthersPr;
+    rewrite?: (now: PrMeta) => ForgeResult<string>;
+  },
 ): ForgeResult<EditOutcome> {
-  const { edit } = input;
+  const edit = { ...input.edit };
   const changed = [
     ...(edit.title !== undefined ? ["title"] : []),
     ...(edit.body !== undefined ? ["body"] : []),
@@ -206,7 +219,7 @@ export function editPullRequest(
     ...(edit.addLabels.length || edit.removeLabels.length ? ["labels"] : []),
     ...(edit.addReviewers.length ? ["reviewers"] : []),
   ];
-  if (!changed.length) return failure("invalid_input", "nothing to edit");
+  if (!changed.length && !input.rewrite) return failure("invalid_input", "nothing to edit");
   if (edit.title !== undefined && !edit.title.trim())
     return failure("invalid_input", "--title must not be empty");
   const bad = checkNames(
@@ -226,9 +239,20 @@ export function editPullRequest(
     const allowed = checkBase(cwd, meta.data, edit.base);
     if (!allowed.ok) return allowed;
   }
-  const done = resolved.forge.editPr(number, edit);
-  if (!done.ok) return done;
-  const after = resolved.forge.prMeta(number);
+  if (input.rewrite) {
+    const body = input.rewrite(meta.data);
+    if (!body.ok) return body;
+    if (body.data !== meta.data.body) {
+      edit.body = body.data;
+      changed.push("body");
+    }
+  }
+  if (changed.length) {
+    const done = resolved.forge.editPr(number, edit);
+    if (!done.ok) return done;
+  }
+  // The answer names no body, so an edit of nothing else has nothing to read again.
+  const after = changed.some((field) => field !== "body") ? resolved.forge.prMeta(number) : meta;
   if (!after.ok) return after;
   if (edit.base !== undefined && after.data.base !== edit.base)
     return failure(

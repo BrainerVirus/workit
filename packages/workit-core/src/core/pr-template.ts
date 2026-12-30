@@ -119,7 +119,7 @@ export function resolvePrTemplate(cwd: string, setting: string): PrTemplateResul
 export const withoutFences = (text: string): string[] => {
   let fence: string | null = null;
   return text.split(/\r?\n/u).map((line) => {
-    const marker = /^\s{0,3}(`{3,}|~{3,})/u.exec(line)?.[1];
+    const marker = /^\s{0,3}(`{3,}(?!.*`)|~{3,})/u.exec(line)?.[1];
     if (marker && (fence === null || marker.startsWith(fence))) {
       fence = fence === null ? marker : null;
       return "";
@@ -170,124 +170,85 @@ export function checkPrBody(body: string, template: PrTemplate): PrBodyCheck {
 export const templateLabel = (template: PrTemplate): string =>
   template.path ? `the repo template ${template.path}` : "Workit's template";
 
-/** A heading whose checkboxes claim that something was run. */
-const VERIFICATION_HEADING = /verif|validat|evidence|\btest/iu;
-const CHECKBOX = /^(\s*[-*+]\s+\[)([ xX])(\]\s+)(.*)$/u;
-const HEADING = /^\s{0,3}#{1,6}\s+(.*?)(?:\s+#+)?\s*$/u;
-
-/** The checkbox texts under the template's verification headings. */
-function verificationItems(template: PrTemplate): string[] {
-  let inSection = false;
-  const items: string[] = [];
-  for (const line of stripComments(withoutFences(template.content).join("\n")).split("\n")) {
-    const heading = HEADING.exec(line)?.[1];
-    if (heading !== undefined) inSection = VERIFICATION_HEADING.test(heading);
-    const text = inSection ? CHECKBOX.exec(line)?.[4] : undefined;
-    if (text?.trim()) items.push(text.trim());
-  }
-  return items;
-}
-
-/** Parenthesised groups: in a template item, a conditional aside ("and `x` if …"). */
-const ASIDE = /\([^)]*\)/gu;
-
-/** The commands of the backtick spans in `text`, a chained span split into its parts. */
-const spanCommands = (text: string): string[] =>
-  [...text.matchAll(/`([^`]+)`/gu)].flatMap((match) =>
-    match[1]
-      .split(/&&|\|\||[;,|]/u)
-      .map(normalize)
-      .filter(Boolean),
-  );
-
-/** Whether prose (backtick spans left out) names `command`, two words or more, as whole words. */
-const proseNames = (text: string, command: string): boolean =>
-  command.includes(" ") &&
-  new RegExp(
-    `(?<![\\w./:-])${command.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}(?![\\w/:-]|\\.\\w)`,
-    "u",
-  ).test(normalize(text.replaceAll(/`[^`]*`/gu, " ` ")));
-
-/** The configured check a command runs: `workit check <name>`, or one of the argv the check accepts. */
-const checkFor = (checks: readonly NamedCheck[], command: string): string | null =>
-  checks.find(
-    (check) =>
-      command === `workit check ${check.name.toLowerCase()}` ||
-      check.accepts.some((argv) => normalize(argv.join(" ")) === command),
-  )?.name ?? null;
-
-export type CheckboxEvidence = {
-  checks: readonly NamedCheck[];
-  /** Checks whose newest clean `workit check` run on the head passed. */
-  fresh: ReadonlySet<string>;
-};
+/** A tick box at the start of a line, behind any list, quote or table marks. */
+const BOX = /^((?:[\s>|*+-]|\d+[.)])*\[)[ xX]\](?![([:])/u;
+const TICKED = /\[[xX]\]$/u;
 
 /**
- * The body with each ticked checkbox the head's checks do not back turned back
- * to `- [ ]`. A box is held to every command it names, however its text is
- * worded and wherever it sits: a configured check, or a command of the
- * template's verification items (their parenthesised asides, copied as they
- * are, do not count). Each needs a fresh pass on the head. A box that names
- * none of them keeps what the body says.
+ * The words of `text` with a space on both sides, so one text holds another's
+ * as whole words: markup, quotes, prompt signs and closing punctuation dropped.
+ */
+const wordsOf = (text: string): string =>
+  ` ${text
+    .replaceAll(/<!--[^]*?-->|<\/?\w+>|&#?\w+;/gu, " ")
+    .replaceAll(/[*_~\\\p{Cf}]/gu, "")
+    .toLowerCase()
+    .split(/[^\p{L}\p{N}./:-]+/u)
+    .map((word) => word.replace(/[.:-]+$/u, ""))
+    .filter(Boolean)
+    .join(" ")} `;
+
+/** The list item that starts on `lines[at]`, up to the next box, item, heading or paragraph. */
+function itemAt(lines: readonly string[], at: number): string {
+  const bare = (line: string): string => line.replace(/^(?:\s*>)+ ?/u, "");
+  const indent = (line: string): number => bare(line).search(/\S/u);
+  let blank = false;
+  let end = at + 1;
+  for (; end < lines.length; end += 1) {
+    const line = lines[end];
+    const own = indent(line);
+    const starts = blank || /^\s*(?:[-*+]|\d+[.)]|#+)\s/u.test(bare(line));
+    if (own >= 0 && (BOX.test(line) || (starts && own <= indent(lines[at])))) break;
+    blank = own < 0;
+  }
+  return lines.slice(at, end).join("").replace(BOX, "");
+}
+
+/** The last clean run of each configured check on `head`, by name: whether it passed. */
+export function configuredRuns(cwd: string, head: string): Map<string, boolean> {
+  const runs = checksAt(cwd, [head]);
+  const last = new Map<string, boolean>();
+  for (const row of runs.ok ? localCheckRows(runs.value) : [])
+    if (row.configured && !row.dirty) last.set(row.name, row.passed);
+  return last;
+}
+
+/**
+ * `body` with a ticked box turned back to `[ ]` when its item names a
+ * configured check, by its command or as `workit check <name>`, that is not in
+ * `passed`. Neither the wording around the command nor a code fence matters. A
+ * box that names no check keeps what the body says.
  */
 export function uncheckUnbacked(
   body: string,
-  template: PrTemplate,
-  evidence: CheckboxEvidence,
+  checks: readonly NamedCheck[],
+  passed: ReadonlySet<string>,
 ): { body: string; unchecked: string[] } {
-  const items = verificationItems(template);
-  const asides = items.flatMap((item) => (item.match(ASIDE) ?? []).map(normalize));
-  const known = new Set([
-    ...items.flatMap((item) => spanCommands(item.replaceAll(ASIDE, ""))),
-    ...evidence.checks.flatMap((check) => [
-      `workit check ${check.name.toLowerCase()}`,
-      ...check.accepts.map((argv) => normalize(argv.join(" "))),
-    ]),
-  ]);
-  const claimed = (text: string): string[] => {
-    const own = asides.reduce((rest, aside) => rest.replaceAll(aside, " "), normalize(text));
-    const spans = new Set(spanCommands(own));
-    return [...known].filter((command) => spans.has(command) || proseNames(own, command));
-  };
+  const unbacked = checks
+    .flatMap(({ name, accepts }) =>
+      passed.has(name) ? [] : [["workit", "check", name], ...accepts],
+    )
+    .map((argv) => wordsOf(argv.join(" ")));
   const unchecked: string[] = [];
-  const fenced = withoutFences(body);
-  const lines = body.split(/\r?\n/u).map((line, index) => {
-    const box = fenced[index] === "" ? null : CHECKBOX.exec(line);
-    if (!box || box[2] === " ") return line;
-    const backed = claimed(box[4]).every((command) => {
-      const name = checkFor(evidence.checks, command);
-      return name !== null && evidence.fresh.has(name);
-    });
-    if (backed) return line;
-    unchecked.push(box[4].trim());
-    return `${box[1]} ${box[3]}${box[4]}`;
+  const lines = body.split(/(?<=\n)/u);
+  const honest = lines.map((line, at) => {
+    const box = BOX.exec(line)?.[0];
+    if (!box || !TICKED.test(box)) return line;
+    const item = wordsOf(itemAt(lines, at));
+    if (!unbacked.some((command) => item.includes(command))) return line;
+    unchecked.push(line.slice(box.length).trim());
+    return `${box.slice(0, -2)} ]${line.slice(box.length)}`;
   });
-  return unchecked.length ? { body: lines.join("\n"), unchecked } : { body, unchecked };
+  return { body: honest.join(""), unchecked };
 }
 
-/** The checks with a fresh pass on `head`, read from the ledger and the checks config of `cwd`. */
-function headCheckEvidence(cwd: string, head: string | null): CheckboxEvidence {
-  const config = loadCheckConfig(cwd);
-  const runs = head ? checksAt(cwd, [head]) : null;
-  const rows = runs?.ok ? localCheckRows(runs.value) : [];
-  const fresh = new Set<string>();
-  for (const check of config.error ? [] : config.checks) {
-    const last = rows.findLast((row) => row.name === check.name && row.head === head && !row.dirty);
-    if (head && last?.passed) fresh.add(check.name);
-  }
-  return { checks: config.error ? [] : config.checks, fresh };
-}
-
-/**
- * What `workit pr create` and `pr edit` send for `body` under `template`:
- * ticked checkboxes without a fresh `workit check` on `head` unticked.
- */
-export const honestPrBody = (
+/** What `workit pr create` and `pr edit` send for `body`: no tick a check of `head` does not back. */
+export function honestPrBody(
   cwd: string,
   body: string,
-  template: PrTemplate | null | undefined,
   head: string | null = headSha(cwd),
-): { body: string; unchecked: string[] } =>
-  template
-    ? uncheckUnbacked(body, template, headCheckEvidence(cwd, head))
-    : { body, unchecked: [] };
+): { body: string; unchecked: string[] } {
+  const runs = head ? configuredRuns(cwd, head) : new Map<string, boolean>();
+  const passed = new Set([...runs].filter(([, result]) => result).map(([name]) => name));
+  return uncheckUnbacked(body, loadCheckConfig(cwd).checks, passed);
+}

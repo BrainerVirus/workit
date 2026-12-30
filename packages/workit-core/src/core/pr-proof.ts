@@ -4,26 +4,31 @@
  * write it, so whatever an agent typed between the markers is dropped. The
  * markers are a convention, not a signature.
  */
+import { DEFAULT_CHECK_NAMES } from "../check-config";
 import { diffRaw } from "../git/rev";
-import { checksAt, verdictRows } from "../ledger-queries";
+import { verdictRows } from "../ledger-queries";
 import { checkVerdictsCovered, type CoveredCheck } from "../verdict-cover";
-import { localCheckRows } from "./policy/check-evidence";
-import { PROOF_END, PROOF_START, withoutFences } from "./pr-template";
+import { committedChecks } from "./policy/check-evidence";
+import { PROOF_END, PROOF_START, configuredRuns, withoutFences } from "./pr-template";
 import { workspaceShared } from "./workspaces";
 
 const short = (sha: string): string => sha.slice(0, 7);
 
-/** `lint, typecheck passed; test failed`: the last clean run of each configured check on `head`. */
+/**
+ * `lint, typecheck passed; test failed`: the configured checks run on `head`.
+ * A check that only this machine's config names is counted, never named.
+ */
 function checksText(cwd: string, head: string): string {
-  const runs = checksAt(cwd, [head]);
-  const last = new Map<string, boolean>();
-  for (const row of runs.ok ? localCheckRows(runs.value) : [])
-    if (row.configured && !row.dirty) last.set(row.name, row.passed);
-  const named = (passed: boolean): string[] => {
-    const names = [...last].filter(([, result]) => result === passed).map(([name]) => name);
-    return names.length ? [`${names.join(", ")} ${passed ? "passed" : "failed"}`] : [];
+  const runs = [...configuredRuns(cwd, head)];
+  const open = committedChecks(cwd, head) ?? DEFAULT_CHECK_NAMES;
+  const listed = (passed: boolean): string[] => {
+    const names = runs.filter(([, result]) => result === passed).map(([name]) => name);
+    const named = names.filter((name) => open.has(name));
+    const hidden = names.length - named.length;
+    if (hidden) named.push(`${hidden} private check${hidden === 1 ? "" : "s"}`);
+    return named.length ? [`${named.join(", ")} ${passed ? "passed" : "failed"}`] : [];
   };
-  return [...named(true), ...named(false)].join("; ");
+  return [...listed(true), ...listed(false)].join("; ");
 }
 
 /** `verified (live), not by the author`, and the commit it judged when that is not `head`. */
@@ -39,103 +44,77 @@ function reviewText(check: CoveredCheck, head: string): string {
         ? "by the author"
         : "not accepted";
   const text = `${String(verdict.result)} (${String(verdict.kind)}), ${by}`;
-  if (verdict.head === head || !verdict.head) return text;
+  if (!verdict.head) return `${text} (stale: names no commit)`;
+  if (verdict.head === head) return text;
   const applies = check.head === head && (accepted || entry?.current === true);
   return `${text} (${applies ? "carried from" : "stale: reviewed"} ${short(verdict.head)})`;
 }
 
-/** The block's line for `head` of `branch`; `recorded` is false when the ledger holds neither a check nor a verdict. */
-function proofLine(cwd: string, branch: string, head: string): { line: string; recorded: boolean } {
+/** The block's line, null where none may stand; `recorded` when the ledger holds a check or a verdict. */
+export type Proof = { line: string | null; recorded: boolean };
+
+/**
+ * What this machine's ledger holds for `head` of `branch`. A `shared`
+ * workspace never names Workit, so it gets no block.
+ */
+export function proofOf(cwd: string, pr: { branch: string | null; head: string | null }): Proof {
+  const { branch, head } = pr;
+  if (!branch || !head || workspaceShared(cwd).enabled) return { line: null, recorded: false };
   const checks = checksText(cwd, head);
   const rows = verdictRows(cwd);
   const review = rows.ok ? reviewText(checkVerdictsCovered(cwd, branch, rows.value), head) : "";
-  return {
-    line: `Head ${short(head)}: ${checks || "no check recorded"} · Review: ${review || "none"}`,
-    recorded: Boolean(checks || review),
-  };
+  const ran = checks ? `Head ${short(head)}: ${checks}` : `No check recorded for ${short(head)}`;
+  return { line: `${ran} · Review: ${review || "none"}`, recorded: Boolean(checks || review) };
 }
 
-type Split = { lines: string[]; at: number | null; block: string | null };
-
-/** `body` without its proof blocks and stray markers: where the first one was, and what it held. */
-function splitProof(body: string): Split {
-  const source = body.split(/\r?\n/u);
-  const marks = withoutFences(body).map((line) => line.trim());
-  const split: Split = { lines: [], at: null, block: null };
-  for (let index = 0; index < source.length; index += 1) {
-    if (marks[index] === PROOF_START) {
-      split.at ??= split.lines.length;
-      const next = marks.findIndex(
-        (mark, later) => later > index && (mark === PROOF_START || mark === PROOF_END),
-      );
-      if (next > 0 && marks[next] === PROOF_END) {
-        split.block ??= source
-          .slice(index + 1, next)
-          .join("\n")
-          .trim();
-        index = next;
-      }
-    } else if (marks[index] !== PROOF_END) split.lines.push(source[index]);
-  }
-  return split;
-}
+/** A block with what it holds, or a marker without its partner. */
+const BLOCK = new RegExp(
+  `${PROOF_START}(?:(?!${PROOF_START})[^])*?${PROOF_END}|${PROOF_START}|${PROOF_END}`,
+  "u",
+);
 
 /** Where a body without markers takes the block: the end of its Proof section; null without one. */
-function proofSection(lines: readonly string[]): number | null {
-  const headings = withoutFences(lines.join("\n")).map((line) => /^\s{0,3}#{1,6}\s/u.test(line));
-  const proof = lines.findIndex(
-    (line, index) => headings[index] && /^\s*#+\s+proof\s*#*\s*$/iu.test(line),
-  );
-  if (proof < 0) return null;
-  const next = headings.indexOf(true, proof + 1);
-  return next < 0 ? lines.length : next;
+function proofSection(text: string): number | null {
+  const lines = withoutFences(text);
+  const from = lines.findIndex((line) => /^\s{0,3}#{1,6}\s+proof\s*#*\s*$/iu.test(line));
+  if (from < 0) return null;
+  const next = lines.findIndex((line, at) => at > from && /^\s{0,3}#{1,6}\s/u.test(line));
+  return next < 0
+    ? text.length
+    : text
+        .split(/(?<=\n)/u)
+        .slice(0, next)
+        .join("").length;
 }
 
-const place = ({ lines, at }: Split, block: string | null): string => {
-  const index = at ?? proofSection(lines) ?? lines.length;
-  return [
-    lines.slice(0, index).join("\n").trimEnd(),
-    block === null ? "" : `${PROOF_START}\n${block}\n${PROOF_END}`,
-    lines
-      .slice(index)
-      .join("\n")
-      .replace(/^\s*\n/u, "")
-      .trimEnd(),
-  ]
-    .filter(Boolean)
-    .join("\n\n");
-};
-
 /**
- * `body` with its proof block as the ledger has it now. With nothing recorded
- * here for the head, the block the forge holds (`published`: another machine
- * may have written it) stays, and a body with neither the markers nor a Proof
- * heading is left as it is.
- * A `shared` workspace never names Workit, so it gets no block.
+ * `body` with every block and stray marker taken out and `proof` where the
+ * first one was. A body with neither markers nor a Proof heading gets a block
+ * only when there is something recorded to show.
  */
-export function withProof(
-  cwd: string,
-  body: string,
-  pr: { branch: string | null; head: string | null; published?: string },
-): string {
-  const split = splitProof(body);
-  const marked = split.at !== null;
-  if (workspaceShared(cwd).enabled) return marked ? place(split, null) : body;
-  if (!pr.head || !pr.branch) return body;
-  const { line, recorded } = proofLine(cwd, pr.branch, pr.head);
-  if (recorded) return place(split, line);
-  const published = pr.published === undefined ? null : splitProof(pr.published).block;
-  if (published) return place(split, published);
-  return marked || proofSection(split.lines) !== null ? place(split, line) : body;
+export function withProof(body: string, { line, recorded }: Proof): string {
+  const text = body.trimEnd();
+  const eol = body.includes("\r\n") ? "\r\n" : "\n";
+  let parts = text.split(BLOCK);
+  if (parts.length === 1) {
+    const at = proofSection(text);
+    if (line === null || (at === null && !recorded)) return body;
+    parts = [text.slice(0, at ?? text.length), text.slice(at ?? text.length)];
+  }
+  const [before, ...after] = parts;
+  const block = line === null ? "" : [PROOF_START, line, PROOF_END].join(eol);
+  const rest = after.map((part) => part.replace(/^(?:[ \t]*\r?\n)+/u, ""));
+  const kept = [before, block, ...rest].map((part) => part.trimEnd()).filter(Boolean);
+  return kept.join(eol + eol) + body.slice(text.length);
 }
 
 /** Whether `body` holds a proof block to refresh. */
-export const hasProof = (body: string): boolean => splitProof(body).at !== null;
+export const hasProof = (body: string): boolean => body.includes(PROOF_START);
 
-/** A visible surface, by file name alone: components, pages and styles, tests and stories left out. */
+/** A visible surface, by file name alone: components, pages and styles, docs, tests and stories left out. */
 const VISIBLE = /\.(?:tsx|jsx|vue|svelte|astro|html|css|scss|sass|less)$/iu;
 const NOT_SHIPPED =
-  /(?:^|\/)(?:tests?|__tests__|specs?|fixtures)\/|\.(?:test|spec|stories)\.[^/]+$/iu;
+  /(?:^|\/)(?:docs|tests?|__tests__|specs?|fixtures)\/|\.(?:test|spec|stories)\.[^/]+$/iu;
 /** A Markdown or HTML picture or video, or a file the forge hosts. */
 const PICTURE =
   /!\[[^\]]*\]\([^)\s]|<(?:img|video|picture)\b|https:\/\/github\.com\/user-attachments\/assets\/|\]\(\/uploads\//iu;
@@ -155,7 +134,11 @@ export function pictureAdvice(cwd: string, fork: string | null, body: string): s
     .join("\n")
     .replaceAll(/<!--[\s\S]*?-->/gu, "");
   if (!fork || PICTURE.test(text) || PICTURE_WORD.test(notTried(text))) return null;
-  const files = (diffRaw(cwd, fork, "HEAD") ?? [])
+  const changed = diffRaw(cwd, fork, "HEAD") ?? [];
+  // A removed file has nothing to show, and one whose content was there before only moved.
+  const before = new Set(changed.map((entry) => entry.oldBlob));
+  const files = changed
+    .filter((entry) => entry.newMode !== "000000" && !before.has(entry.newBlob))
     .map((entry) => entry.path)
     .filter((file) => VISIBLE.test(file) && !NOT_SHIPPED.test(file));
   if (!files.length) return null;

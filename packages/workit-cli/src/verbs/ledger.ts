@@ -68,9 +68,9 @@
 // `--branch` is refused while the checkout is on another branch.
 import { randomBytes } from "node:crypto";
 import { parseArgs } from "node:util";
-import { withProof } from "@workit-dev/core/src/core/pr-proof";
-import { readPrText } from "@workit-dev/core/src/forge/pr-body";
+import { proofOf, withProof } from "@workit-dev/core/src/core/pr-proof";
 import { editPullRequest } from "@workit-dev/core/src/forge/pr-edit";
+import { failure, success } from "@workit-dev/core/src/forge/types";
 import { prStatusReport } from "@workit-dev/core/src/forge/report";
 import {
   VERDICT_KINDS,
@@ -777,15 +777,22 @@ function headRequired(io: Io, branch: string, tip: string | null): number {
 
 /** The refs a verdict borrows are given back however the command ends. */
 export async function run(argv: string[], io: Io): Promise<number> {
-  const filing: Held = { recorded: false, done: null };
+  const filing: Held = { recorded: false, done: null, after: null };
   try {
-    return await runLedger(argv, io, filing);
+    const code = await runLedger(argv, io, filing);
+    filing.after?.();
+    return code;
   } finally {
     filing.done?.(filing.recorded);
   }
 }
 
-type Held = { recorded: boolean; done: ((recorded: boolean) => void) | null };
+type Held = {
+  recorded: boolean;
+  done: ((recorded: boolean) => void) | null;
+  /** What waits until the answer is printed. */
+  after: (() => void) | null;
+};
 
 async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number> {
   let io = ioIn;
@@ -1293,7 +1300,7 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
       `warning: no passing \`workit check test\` observed on ${(verdict.value.head ?? "this head").slice(0, 12)}; run it before a --self verdict\n`,
     );
   filing.recorded = verdict.ok;
-  if (verdict.ok) refreshProof(io, verdict.value, pr);
+  if (verdict.ok) filing.after = () => refreshProof(io, verdict.value, pr);
   if (verdict.ok && commit?.ok && commit.note) io.stderr(`workit: ${commit.note}\n`);
   // A set verdict (#891): the same row, shared by its set hash with every repository here.
   const shared =
@@ -1358,43 +1365,44 @@ function knownOpenPr(cwd: string, branch: string): number | null {
   return open ? (last.pr ?? null) : null;
 }
 
-/** All forge calls of one refresh together: a verdict never waits longer for its PR's text. */
-const PROOF_BUDGET_MS = 20_000;
+/** All forge calls of one refresh together: a forge that hangs holds a verdict no longer. */
+const PROOF_BUDGET_MS = 6_000;
 
 /**
  * Write the proof block of the judged head's open PR again, now that the
- * verdict is stored. Whatever goes wrong is one line: the verdict stands.
+ * verdict is stored and printed. Whatever goes wrong is one line: the verdict stands.
  */
 function refreshProof(io: Io, verdict: VerdictRow, named: number | undefined): void {
   const { branch, head } = verdict;
   if (!branch || !head) return;
-  let number: number | null = null;
-  const attempt = (): string | null => {
-    number = named ?? knownOpenPr(io.cwd, branch);
-    if (number === null) return null;
-    const deadline = forgeDeps.now() + PROOF_BUDGET_MS;
-    const connected = connect(io, branch, { deadline });
+  const attempt = (pr: number): string | null => {
+    const proof = proofOf(io.cwd, { branch, head });
+    const connected = connect(io, branch, { deadline: forgeDeps.now() + PROOF_BUDGET_MS });
     if (!connected.ok) return connected.error;
-    const read = readPrText(connected.data, number);
-    if (!read.ok) return read.error;
-    if (read.data.head !== head)
-      return `the PR is at ${(read.data.head ?? "an unknown head").slice(0, 12)}, not ${head.slice(0, 12)}`;
-    const published = read.data.body;
-    const body = withProof(io.cwd, published, { branch, head, published });
-    if (body === published) return null;
-    const edit = { body, addLabels: [], removeLabels: [], addReviewers: [] };
-    const edited = editPullRequest(io.cwd, connected.data, { pr: number, edit });
+    const edited = editPullRequest(io.cwd, connected.data, {
+      pr,
+      edit: { addLabels: [], removeLabels: [], addReviewers: [] },
+      rewrite: (now) =>
+        now.headSha === head
+          ? success(withProof(now.body, proof))
+          : failure(
+              "blocked",
+              `the PR is at ${(now.headSha ?? "an unknown head").slice(0, 12)}, not ${head.slice(0, 12)}`,
+            ),
+    });
     return edited.ok ? null : edited.error;
   };
-  let why: string | null;
+  let number: number | null = null;
+  let why: string | null = null;
   try {
-    why = attempt();
+    number = named ?? knownOpenPr(io.cwd, branch);
+    if (number !== null) why = attempt(number);
   } catch (error) {
     why = error instanceof Error ? error.message : String(error);
   }
   if (why)
     io.stderr(
-      `note: the verdict is stored; the proof block of PR ${number ?? "?"} was not refreshed: ${why.split("\n")[0]}\n`,
+      `note: the verdict is stored; the proof block of PR ${number ?? "?"} may be out of date: ${why.split("\n")[0]} (once that is solved: workit pr edit --pr ${number ?? "<n>"})\n`,
     );
 }
 

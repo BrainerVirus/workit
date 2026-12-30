@@ -4,9 +4,6 @@
 // instead of environment variables.
 import { vcsConfig } from "../core/vcs-config";
 import { PROJECT_IN_TEXT } from "../core/youtrack-id";
-import { apiJson } from "./exec";
-import type { ResolvedForge } from "./resolve";
-import { success, type ForgeResult } from "./types";
 
 export function parseGhRepo(remote: string): string | null {
   remote = (remote || "").trim().replace(/\/+$/, "");
@@ -100,36 +97,4 @@ export function prBodyFor(
     "closes",
     input.repo,
   );
-}
-
-/** A PR's text and head as the forge holds them now. */
-export type PrText = { body: string; branch: string; head: string | null };
-
-export function readPrText(
-  resolved: Pick<ResolvedForge, "forge" | "runner">,
-  number: number,
-): ForgeResult<PrText> {
-  const { kind, repo, apiHost } = resolved.forge;
-  if (kind === "github") {
-    const pr = apiJson<{ body?: string | null; head?: { ref?: string; sha?: string } }>(
-      resolved.runner,
-      "gh",
-      apiHost,
-      ["api", `repos/${repo}/pulls/${number}`],
-      `pull request #${number}`,
-    );
-    if (!pr.ok) return pr;
-    const { body, head } = pr.data;
-    return success({ body: body ?? "", branch: head?.ref ?? "", head: head?.sha ?? null });
-  }
-  const mr = apiJson<{ description?: string | null; source_branch?: string; sha?: string | null }>(
-    resolved.runner,
-    "glab",
-    apiHost,
-    ["api", `projects/${encodeURIComponent(repo)}/merge_requests/${number}`],
-    `merge request !${number}`,
-  );
-  if (!mr.ok) return mr;
-  const { description, source_branch: branch, sha } = mr.data;
-  return success({ body: description ?? "", branch: branch ?? "", head: sha ?? null });
 }

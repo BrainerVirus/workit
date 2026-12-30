@@ -152,106 +152,54 @@ test("This repository's template is the one Workit ships", () => {
   expect(readFileSync(".github/PULL_REQUEST_TEMPLATE.md", "utf8")).toBe(WORKIT_PR_TEMPLATE);
 });
 
-const REPO_TEMPLATE = `## What and why
-
-## Verification
-
-<!-- Evidence, not claims. -->
-
-- [ ] \`bun run lint\`, \`bun run typecheck\`
-- [ ] \`bun run test\` (and \`bun run test:packaging\` if packaging changed)
-- [ ] Exercised on the affected host(s) or CLI:
-
-## Checklist
-
-- [ ] README updated
-`;
-
 const named = (name: string, ...argv: string[]): NamedCheck => ({ name, argv, accepts: [argv] });
 const CHECKS = [
   named("lint", "bun", "run", "lint"),
   named("typecheck", "bun", "run", "typecheck"),
   named("test", "bun", "run", "test"),
 ];
-const repoTemplate = (): PrTemplate => {
-  const cwd = repoWith({ ".github/pull_request_template.md": REPO_TEMPLATE });
-  return picked(cwd, "auto");
-};
-const TICKED = `## What and why
+const TICKED_BODY = `## What and why
 
 x
 
 ## Verification
 
 - [x] \`bun run lint\`, \`bun run typecheck\`
-- [x] \`bun run test\` (and \`bun run test:packaging\` if packaging changed)
+- [x] \`bun run test\` on the affected files
+- [x] \`bun run test:e2e\`, which no check here runs
 - [x] Exercised on the affected host(s) or CLI:
-
-\`\`\`text
-- [x] \`bun run test\` quoted in a fence stays as written
-\`\`\`
 
 ## Checklist
 
 - [x] README updated`;
 
-test("Given Verification checkboxes the body ticks and no fresh workit check on the head, When the body is gated, Then they go back to - [ ]; a box naming no command and other sections stay as the agent wrote them", () => {
-  const gated = uncheckUnbacked(TICKED, repoTemplate(), { checks: CHECKS, fresh: new Set() });
-  expect(gated.body).toContain("- [ ] `bun run lint`, `bun run typecheck`");
-  expect(gated.body).toContain("- [ ] `bun run test` (and");
-  expect(gated.body).toContain("- [x] Exercised on the affected host(s) or CLI:");
-  expect(gated.body).toContain("- [x] `bun run test` quoted in a fence stays as written");
-  expect(gated.body).toContain("- [x] README updated");
-  expect(gated.unchecked).toHaveLength(2);
-});
-
-test("Given fresh passes for some named checks, When gated, Then a box keeps its tick only when every command it names (outside the parenthesised aside) passed on the head", () => {
-  const partial = uncheckUnbacked(TICKED, repoTemplate(), {
-    checks: CHECKS,
-    fresh: new Set(["lint", "test"]),
-  });
-  expect(partial.body).toContain("- [ ] `bun run lint`, `bun run typecheck`");
-  expect(partial.body).toContain("- [x] `bun run test` (and");
-  const all = uncheckUnbacked(TICKED, repoTemplate(), {
-    checks: CHECKS,
-    fresh: new Set(["lint", "typecheck", "test"]),
-  });
-  expect(all).toEqual({ body: TICKED, unchecked: [] });
-});
-
-test("Given a command no configured check runs, When its box is ticked, Then nothing backs it and it is unticked", () => {
-  const gated = uncheckUnbacked(TICKED, repoTemplate(), {
-    checks: [named("lint", "bun", "run", "lint")],
-    fresh: new Set(["lint"]),
-  });
-  expect(gated.body).toContain("- [ ] `bun run lint`, `bun run typecheck`");
-});
-
-test("Given a ticked box reworded around a named command, When its check never passed on the head, Then it is unticked wherever it sits; a different command, prose and the template's own aside stay", () => {
-  const boxes = (...items: string[]) => `## Verification\n\n${items.join("\n")}\n`;
-  const gate = (body: string, fresh: string[] = []) =>
-    uncheckUnbacked(body, repoTemplate(), { checks: CHECKS, fresh: new Set(fresh) });
-  const reworded = [
-    "- [x] Affected tests only: `bun run test`",
-    "- [x] bun run test passes",
-    "- [x] Lint is clean (`bun run lint`)",
-    "- [x] `bun run lint && bun run typecheck`",
-    "- [x] `workit check typecheck`.",
-  ];
-  expect(gate(boxes(...reworded)).unchecked).toHaveLength(5);
-  expect(gate(`## Checklist\n\n${reworded[0]}\n`).body).toContain("- [ ] Affected tests only");
-  expect(gate(boxes(...reworded), ["lint", "typecheck", "test"]).unchecked).toEqual([]);
-  const honest = boxes(
-    "- [x] `bun test test/one.test.ts`",
-    "- [x] Added a test for the empty case",
-    "- [x] `bun run test` (and `bun run test:packaging` if packaging changed)",
+test("Given ticked boxes and some checks that passed, When gated, Then a box keeps its tick only when every configured check it names passed; one that names none stays as written", () => {
+  const none = uncheckUnbacked(TICKED_BODY, CHECKS, new Set());
+  expect(none.unchecked).toEqual([
+    "`bun run lint`, `bun run typecheck`",
+    "`bun run test` on the affected files",
+  ]);
+  expect(none.body).toBe(
+    TICKED_BODY.replace("- [x] `bun run lint`", "- [ ] `bun run lint`").replace(
+      "- [x] `bun run test` on",
+      "- [ ] `bun run test` on",
+    ),
   );
-  expect(gate(honest, ["test"])).toEqual({ body: honest, unchecked: [] });
+  const some = uncheckUnbacked(TICKED_BODY, CHECKS, new Set(["lint", "test"]));
+  expect(some.unchecked).toEqual(["`bun run lint`, `bun run typecheck`"]);
+  const all = new Set(["lint", "typecheck", "test"]);
+  expect(uncheckUnbacked(TICKED_BODY, CHECKS, all)).toEqual({ body: TICKED_BODY, unchecked: [] });
 });
 
-test("Given a real repo whose ledger has a clean passing workit check lint on HEAD and a lint pass on an older commit only, When pr create gates the body, Then the lint box keeps its tick and the test box does not", () => {
+test("Given a parent box over boxes of its own, a CRLF body and no final newline, Then each box answers for itself and only the ticks change", () => {
+  const body = "- [x] all green\r\n  - [x] `bun run lint`\r\n  - [x] `bun run test`";
+  expect(uncheckUnbacked(body, CHECKS, new Set(["lint"])).body).toBe(
+    "- [x] all green\r\n  - [x] `bun run lint`\r\n  - [ ] `bun run test`",
+  );
+});
+
+test("Given a real repo whose ledger has a clean passing workit check lint on HEAD and a test pass on an older commit or of another command only, When pr create gates the body, Then the lint box keeps its tick and the test box does not", () => {
   const cwd = repoWith({
-    ".github/pull_request_template.md": REPO_TEMPLATE,
     ".workit/checks.json": JSON.stringify({
       checks: {
         lint: ["bun", "run", "lint"],
@@ -274,10 +222,10 @@ test("Given a real repo whose ledger has a clean passing workit check lint on HE
   const actor = actorFromEnv({});
   const row = (fields: Record<string, unknown>) =>
     expect(appendObserved(cwd, { type: "check", actor, dirty: false, ...fields }).ok).toBe(true);
-  for (const name of ["lint", "typecheck"]) row({ name, head, result: "passed" });
-  row({ name: "test", head: old, result: "passed" });
-  const gated = honestPrBody(cwd, TICKED, picked(cwd, "auto"));
+  for (const name of ["lint", "typecheck"]) row({ name, head, result: "passed", configured: true });
+  row({ name: "test", head: old, result: "passed", configured: true });
+  row({ name: "test", head, result: "passed", configured: false });
+  const gated = honestPrBody(cwd, TICKED_BODY);
   expect(gated.body).toContain("- [x] `bun run lint`, `bun run typecheck`");
-  expect(gated.body).toContain("- [ ] `bun run test` (and");
-  expect(honestPrBody(cwd, TICKED, null)).toEqual({ body: TICKED, unchecked: [] });
+  expect(gated.body).toContain("- [ ] `bun run test` on");
 });

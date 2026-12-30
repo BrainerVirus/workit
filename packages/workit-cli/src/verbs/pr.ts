@@ -74,8 +74,7 @@ import {
 import { agentMarker } from "../upgrade/agent-marker";
 import { PR_MERGE_FLAGS, prArgs } from "@workit-dev/core/src/forge/pr-args";
 import { landedBaseGuard } from "@workit-dev/core/src/forge/merge-gate-merged-base";
-import type { ResolvedForge } from "@workit-dev/core/src/forge/resolve";
-import type { ForgeResult, MergeMethod } from "@workit-dev/core/src/forge/types";
+import type { MergeMethod } from "@workit-dev/core/src/forge/types";
 import { presentBase } from "@workit-dev/core/src/git/ops";
 import { currentBranch, GIT_TIMEOUTS, headSha } from "@workit-dev/core/src/git/rev";
 import { configDir } from "@workit-dev/core/src/core/config";
@@ -103,8 +102,7 @@ import {
   templateLabel,
   type PrTemplate,
 } from "@workit-dev/core/src/core/pr-template";
-import { hasProof, pictureAdvice, withProof } from "@workit-dev/core/src/core/pr-proof";
-import { readPrText } from "@workit-dev/core/src/forge/pr-body";
+import { hasProof, pictureAdvice, proofOf, withProof } from "@workit-dev/core/src/core/pr-proof";
 import {
   changelogGate,
   resolveForkPoint,
@@ -1380,11 +1378,7 @@ async function create(argv: string[], io: Io, internal: CreateInternal = {}): Pr
   if (!planned.ok) return usage(io, planned.error, CREATE_USAGE);
   const links = planned.data.links;
   planned.data.warnings.push(...umbrellaWarnings(io.cwd, connected.data, links));
-  const honest = honestPrBody(io.cwd, body ?? "", prTemplate?.template);
-  noteUnticked(io, honest.unchecked);
-  const proven = internal.releasePr
-    ? honest.body
-    : withProof(io.cwd, honest.body, { branch, head: headSha(io.cwd) });
+  const proven = internal.releasePr ? (body ?? "") : provenBody(io, body ?? "", branch);
   const pointNow = forkPoint();
   const actor = actorFromEnv(io.env);
   const secretScan = scanDiffSecrets(io.cwd, pointNow.fork, pointNow.baseRev);
@@ -1679,10 +1673,13 @@ function umbrellaWarnings(
   return warnings;
 }
 
-const noteUnticked = (io: Io, items: readonly string[]): void => {
-  for (const item of items)
+/** `body` as it goes out: no tick the checks of `head` do not back, and the proof block of `branch`. */
+function provenBody(io: Io, body: string, branch: string | null, head = headSha(io.cwd)): string {
+  const honest = honestPrBody(io.cwd, body, head);
+  for (const item of honest.unchecked)
     io.stderr(`note: unticked "${item}": no fresh workit check on the head backs it\n`);
-};
+  return withProof(honest.body, proofOf(io.cwd, { branch, head }));
+}
 
 /** The refusal for a body that leaves the template's headings out or keeps its placeholder comments. */
 function unfilledTemplate(
@@ -2283,34 +2280,6 @@ async function ready(argv: string[], io: Io): Promise<number> {
   ]);
 }
 
-/**
- * The body `pr edit` sends: the given one, else the PR's own when its proof
- * block is out of date, with the block and the ticks held to the ledger.
- * Undefined leaves the PR's body alone.
- */
-function editedBody(
-  io: Io,
-  resolved: ResolvedForge,
-  pr: number | null,
-  given: string | undefined,
-): ForgeResult<string | undefined> {
-  const number = selectPr(io.cwd, resolved, { pr });
-  const read = number.ok ? readPrText(resolved, number.data) : number;
-  // With no body to send, the edit itself reports what the forge refused.
-  if (!read.ok) return given === undefined ? { ok: true, data: undefined } : read;
-  const { body: published, branch, head } = read.data;
-  if (given === undefined) {
-    const fresh = hasProof(published)
-      ? withProof(io.cwd, published, { branch, head, published })
-      : published;
-    return { ok: true, data: fresh === published ? undefined : fresh };
-  }
-  const chosen = resolvePrTemplate(io.cwd, workspacePrTemplate(io.cwd).setting);
-  const honest = honestPrBody(io.cwd, given, chosen.ok ? chosen.template : null, head);
-  noteUnticked(io, honest.unchecked);
-  return { ok: true, data: withProof(io.cwd, honest.body, { branch, head, published }) };
-}
-
 async function edit(argv: string[], io: Io): Promise<number> {
   const flags = parsePrFlags(argv, {
     title: "value",
@@ -2340,12 +2309,22 @@ async function edit(argv: string[], io: Io): Promise<number> {
   }
   const connected = connect(io);
   if (!connected.ok) return forgeFail(io, connected);
-  const proven = editedBody(io, connected.data, pr, body);
-  if (!proven.ok) return forgeFail(io, proven);
-  body = proven.data;
+  const number = selectPr(io.cwd, connected.data, { pr });
+  const now = number.ok ? connected.data.forge.prMeta(number.data) : number;
+  let rewrite: Parameters<typeof editPullRequest>[2]["rewrite"];
+  if (now.ok) {
+    const { headBranch: branch, headSha: head } = now.data;
+    if (body !== undefined) body = provenBody(io, body, branch, head);
+    else if (hasProof(now.data.body)) {
+      const proof = proofOf(io.cwd, { branch, head });
+      rewrite = (latest) => ({ ok: true, data: withProof(latest.body, proof) });
+    }
+    // With no body to send, the edit itself reports what the forge refused.
+  } else if (body !== undefined) return forgeFail(io, now);
   const result = editPullRequest(io.cwd, connected.data, {
     pr,
     othersPr,
+    ...(rewrite ? { rewrite } : {}),
     edit: {
       ...(flags.values.title !== undefined ? { title: flags.values.title } : {}),
       ...(body !== undefined ? { body } : {}),
@@ -2375,7 +2354,9 @@ async function edit(argv: string[], io: Io): Promise<number> {
       ...(sharedWarnings.length ? { sharedWarnings } : {}),
     }),
     (data: EditOutcome) => [
-      `edited ${prLabel(kind, data.number)} (${data.changed.join(", ")}): ${data.title} -> ${data.base}  ${data.url}`,
+      data.changed.length
+        ? `edited ${prLabel(kind, data.number)} (${data.changed.join(", ")}): ${data.title} -> ${data.base}  ${data.url}`
+        : `${prLabel(kind, data.number)}: the proof block is already current  ${data.url}`,
       ...backlinkLines(backlinks),
     ],
   );
