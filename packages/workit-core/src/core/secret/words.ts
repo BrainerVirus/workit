@@ -16,6 +16,8 @@ type Phrases = {
   env: (folder: string, name: string) => string;
   placeholder: string;
   promise: string;
+  /** The question ended while the person typed. */
+  late: string;
   decline: string;
   run: string;
 };
@@ -29,6 +31,7 @@ const EN: Phrases = {
   env: (folder, name) => `In ${folder}, in the variable ${name}`,
   placeholder: "Type it here",
   promise: "Workit shows it neither to the agent nor in the chat, and keeps it in no log.",
+  late: "Too late: the command did not run, and what you typed is gone. Enter closes this.",
   decline: "Decline",
   run: "Run it",
 };
@@ -42,6 +45,7 @@ const ES: Phrases = {
   env: (folder, name) => `En ${folder}, en la variable ${name}`,
   placeholder: "Escríbelo aquí",
   promise: "Workit no se lo muestra al agente ni lo deja en el chat o en los registros.",
+  late: "Se acabó el tiempo: el comando no se ejecutó y lo que escribiste se borró. Cierra con Enter.",
   decline: "Rechazar",
   run: "Ejecutar",
 };
@@ -55,6 +59,7 @@ const PT: Phrases = {
   env: (folder, name) => `Em ${folder}, na variável ${name}`,
   placeholder: "Digite aqui",
   promise: "O Workit não mostra isso ao agente nem deixa no chat ou nos registros.",
+  late: "O tempo acabou: o comando não foi executado e o que você digitou foi apagado. Feche com Enter.",
   decline: "Recusar",
   run: "Executar",
 };
@@ -70,7 +75,7 @@ export const secretWords = (
   locale: string,
 ) => {
   const words = PHRASES.get(locale.toLowerCase().split(/[-_]/u)[0]) ?? EN;
-  const { only, placeholder, promise, decline, run } = words;
+  const { only, placeholder, promise, late, decline, run } = words;
   const lines = command.split("\n");
   return {
     name,
@@ -82,6 +87,7 @@ export const secretWords = (
     place: env ? words.env(cwd, env) : words.stdin(cwd),
     placeholder,
     promise,
+    late,
     decline,
     run,
   };

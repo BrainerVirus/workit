@@ -39,12 +39,13 @@ module.exports = plugin.defineWindow((ctx) => {
   };
   const settle = (value) => {
     if (!shown?.key) return;
-    const { directory, id, key } = close();
+    const { directory, id, key, isOver } = close();
+    if (isOver) return;
     void call(directory, "answer", { id, key, ...(value ? { value } : {}) }).catch(() => null);
   };
   const run = () => {
     const value = shown?.editor?.Text();
-    if (value) settle(value);
+    if (value || shown?.isOver) settle(value);
   };
 
   ctx.AddDialog({
@@ -52,7 +53,7 @@ module.exports = plugin.defineWindow((ctx) => {
     onDismiss: () => settle(),
     render: (view) => {
       if (!shown?.key) return null;
-      const { id, words, editor } = shown;
+      const { id, words, editor, isOver } = shown;
       const small = { size: 12, color: "text-base" };
       return view.Memo("field", `${id}:${editor.Version()}:${changed.Version()}`, () =>
         ui.col({ w: "full", pad: 16, gap: 12 }, [
@@ -94,7 +95,7 @@ module.exports = plugin.defineWindow((ctx) => {
             placeholder: words.placeholder,
             onSubmit: view.Handler(run),
           }),
-          ui.text(words.promise, small),
+          isOver ? ui.text(words.late, { color: "text-strong" }) : ui.text(words.promise, small),
           ui.row({ w: "full", gap: 8 }, [
             ui.button({
               key: "decline",
@@ -140,6 +141,11 @@ module.exports = plugin.defineWindow((ctx) => {
   });
 
   Server.OnEvent("rpc.workit-secret.over").Connect((event) => {
-    if (shown && event.data?.id === shown.id) close();
+    if (!shown || event.data?.id !== shown.id) return;
+    if (!shown.editor?.Text()) return void close();
+    // Closed at once, the rest of what they type would go into the message box, and to the model.
+    shown.isOver = true;
+    shown.editor.SetText("");
+    changed.Fire();
   });
 });

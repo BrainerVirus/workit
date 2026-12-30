@@ -16,7 +16,7 @@ test("Given the part's files, Then they are the ones that people enabled: a chan
     hash.update(`${file}\0${readFileSync(path.join(PART, file), "utf8")}\0`);
   // Changed on purpose? Then take the new hash, and say in the changelog that OpenCode Desktop asks again.
   expect(hash.digest("hex")).toBe(
-    "9efdc1f6f047265cef0557fb689586593e161299277a885274f873ce290a5fb4",
+    "27b1a18fc9a150d416ae9008f67a6e224793bafe5f4133ce24f26483e13fe231",
   );
 });
 
@@ -39,6 +39,7 @@ const WORDS = {
   place: "place",
   placeholder: "type",
   promise: "promise",
+  late: "too late",
   decline: "No",
   run: "Yes",
 };
@@ -168,13 +169,28 @@ test("Given a question of another session, or a second one, Then this window lea
   expect(host.calls).toEqual([["take", { id: "q1", local: true }]]);
 });
 
-test("Given a question that is over, Then the field closes and what was typed is gone; another one's end changes nothing", async () => {
+test("Given a question that is over, Then the field closes; another one's end changes nothing", async () => {
   const host = open();
   await host.asked("q1");
-  host.editors[0].text = "made-up";
   host.over("q0");
   expect(host.nodes()).not.toEqual([]);
   host.over("q1");
+  expect(host.nodes()).toEqual([]);
+  expect(host.answers()).toEqual([]);
+});
+
+test("Given a question that ends while the person types, Then what they typed is gone, and the field stays for the rest until they close it", async () => {
+  const host = open();
+  await host.asked("q1");
+  host.editors[0].text = "made";
+  host.over("q1");
+  expect(host.editors[0].text).toBe("");
+  expect(host.nodes().map(({ text }) => text)).toContain("too late");
+  host.editors[0].text = "-up";
+  host
+    .nodes()
+    .find(({ kind }) => kind === "field")!
+    .props.onSubmit();
   expect(host.nodes()).toEqual([]);
   expect(host.editors[0].text).toBe("");
   expect(host.answers()).toEqual([]);

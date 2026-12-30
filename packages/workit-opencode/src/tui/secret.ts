@@ -5,7 +5,7 @@
 import { thisMachine } from "@workit-dev/core/src/core/secret/questions";
 import type { SecretWords } from "@workit-dev/core/src/core/secret/words";
 import { SECRET_RPC } from "../secret-rpc";
-import { fieldRows } from "./secret-layout";
+import { fieldRows, prose } from "./secret-layout";
 
 type Key = {
   readonly name: string;
@@ -55,9 +55,13 @@ export interface SecretContext {
   };
 }
 
-/** Not a dependency: the app puts its own copy in the place of this name, and another one would draw into nothing. */
-const DRAWING = "@opentui/core";
-const loadDrawing = (): Promise<Drawing> => import(DRAWING) as Promise<Drawing>;
+/**
+ * The name of the app's drawing library, which scripts/build.ts writes here: the app hands its own
+ * copy to a plugin that imports it by name. Another copy would draw into nothing, so it is no
+ * dependency.
+ */
+declare const HOST_DRAWING: string;
+const loadDrawing = (): Promise<Drawing> => import(HOST_DRAWING) as Promise<Drawing>;
 
 /** The cells of a row in the app's large dialog, and those beside it. */
 const WIDTH = 72;
@@ -69,15 +73,13 @@ const MARGIN = 8;
 export const watchSecrets = (context: SecretContext, load = loadDrawing): (() => void) => {
   const rpc = context.client.rpc(SECRET_RPC);
   const { keyInput } = context.renderer;
-  let shown: { id: string; close: () => void } | null = null;
+  let shown: { id: string; over: () => void; close: () => void } | null = null;
 
   const open = async (id: string, location: unknown): Promise<void> => {
-    const mine = {
-      id,
-      close: (): void => {
-        shown = null;
-      },
+    const drop = (): void => {
+      shown = null;
     };
+    const mine = { id, over: drop, close: drop };
     shown = mine;
     // Loaded first: a question that is taken and cannot be drawn would wait for nobody.
     const drawing = await load().catch(() => null);
@@ -88,19 +90,21 @@ export const watchSecrets = (context: SecretContext, load = loadDrawing): (() =>
       : {};
     // It may be over by now.
     if (shown !== mine) return;
-    if (!drawing || !key || !words) return mine.close();
+    if (!drawing || !key || !words) return drop();
     let value = "";
     let field: Text | null = null;
     let offset = 0;
+    let isOver = false;
+    const width = (): number => Math.min(WIDTH, context.renderer.width - MARGIN);
     const layout = () =>
       fieldRows(words, {
-        width: Math.min(WIDTH, context.renderer.width - MARGIN),
+        width: width(),
         height: context.renderer.height,
         offset,
         typed: Array.from(value).length,
       });
     const draw = (): void => {
-      if (field) field.content = layout().rows.join("\n");
+      if (field) field.content = (isOver ? prose(words.late, width()) : layout().rows).join("\n");
     };
     const scroll = (by: number): void => {
       offset = Math.max(0, Math.min(layout().last, offset + by));
@@ -113,6 +117,7 @@ export const watchSecrets = (context: SecretContext, load = loadDrawing): (() =>
       context.renderer.off("resize", draw);
       value = "";
       context.ui.dialog.clear();
+      if (isOver) return;
       void rpc
         .answer({ id, key, ...(answer ? { value: answer } : {}) }, { location })
         .catch(() => {});
@@ -123,9 +128,10 @@ export const watchSecrets = (context: SecretContext, load = loadDrawing): (() =>
       const { name, sequence, ctrl, meta } = pressed;
       if (name === "escape" || (ctrl && name === "c")) return end();
       if (name === "return" || name === "enter") {
-        if (value) end(value);
+        if (value || isOver) end(value);
         return;
       }
+      if (isOver) return;
       if (name === "up" || name === "down") scroll(name === "up" ? -1 : 1);
       else if (name === "pageup" || name === "pagedown")
         scroll((name === "pageup" ? -1 : 1) * layout().view);
@@ -136,6 +142,7 @@ export const watchSecrets = (context: SecretContext, load = loadDrawing): (() =>
     };
     const onPaste = (paste: Paste): void => {
       paste.preventDefault();
+      if (isOver) return;
       value += (paste.text ?? new TextDecoder().decode(paste.bytes)).replace(/[\r\n]+$/u, "");
       draw();
     };
@@ -143,6 +150,13 @@ export const watchSecrets = (context: SecretContext, load = loadDrawing): (() =>
     keyInput.prependListener("paste", onPaste);
     context.renderer.on("resize", draw);
     mine.close = () => end();
+    // Closed at once, the rest of what they type would go into the message box, and to the model.
+    mine.over = () => {
+      isOver = true;
+      if (!value) return end();
+      value = "";
+      draw();
+    };
     context.ui.dialog.show(
       () => {
         field = new drawing.TextRenderable(context.renderer, {
@@ -162,7 +176,7 @@ export const watchSecrets = (context: SecretContext, load = loadDrawing): (() =>
 
   const stop = context.data.listen(({ details }) => {
     const data = details.data as { id: string; sessions?: string[]; anywhere?: boolean };
-    if (details.type === "rpc.workit-secret.over" && data.id === shown?.id) shown.close();
+    if (details.type === "rpc.workit-secret.over" && data.id === shown?.id) shown.over();
     if (details.type !== "rpc.workit-secret.asked" || shown) return;
     const { sessionID } = context.ui.router.current();
     if (data.anywhere || (sessionID && data.sessions?.includes(sessionID)))

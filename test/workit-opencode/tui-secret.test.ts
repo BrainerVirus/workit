@@ -137,7 +137,6 @@ const terminal = ({ sessionID = "ses_a", draws = true, serves = true } = {}) => 
   return {
     calls,
     stop,
-    hears: () => listener !== undefined,
     screen: () => drawn?.content ?? null,
     listens: () => keys.size > 0,
     asked: (id: string, anywhere = false) => tell("asked", { id, sessions: ["ses_a"], anywhere }),
@@ -184,7 +183,6 @@ const DECLINES: [string, (app: ReturnType<typeof terminal>) => unknown][] = [
   ["Escape", (app) => app.press("escape", "\u001B")],
   ["Ctrl+C", (app) => app.press("c", "\u0003", { ctrl: true })],
   ["a dialog that the app closes", (app) => app.close()],
-  ["the question's end", (app) => app.over("q1")],
   ["the app's end", (app) => app.stop()],
 ];
 test.each(DECLINES)("Given %s, Then an answer without a value goes, once", async (_what, act) => {
@@ -195,6 +193,30 @@ test.each(DECLINES)("Given %s, Then an answer without a value goes, once", async
   expect(app.answers()).toEqual([{ id: "q1", key: "k" }]);
   expect(app.screen()).toBeNull();
   expect(app.listens()).toBe(false);
+});
+
+test("Given a question that ends while the person types, Then what they typed is gone, and no key goes on until they close it", async () => {
+  const app = terminal();
+  await app.asked("q1");
+  app.press("x");
+  await app.over("q1");
+  expect(app.screen()).toStartWith("Too late: ");
+  expect(app.press("y")).toBe(true);
+  app.paste("made-up");
+  expect(app.screen()).toStartWith("Too late: ");
+  expect(app.press("return", "\r")).toBe(true);
+  expect(app.screen()).toBeNull();
+  expect(app.listens()).toBe(false);
+  expect(app.answers()).toEqual([]);
+});
+
+test("Given a question that ends before they type, Then the field closes by itself", async () => {
+  const app = terminal();
+  await app.asked("q1");
+  await app.over("q1");
+  expect(app.screen()).toBeNull();
+  expect(app.listens()).toBe(false);
+  expect(app.answers()).toEqual([]);
 });
 
 test("Given a question of another session, or a second one, Then this terminal leaves it, until any may take it", async () => {

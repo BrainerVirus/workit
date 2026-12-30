@@ -24,7 +24,7 @@ export const wrapped = (text: string, width: number): string[] => {
 };
 
 /** Prose breaks between words, and within one only where it is longer than a row. */
-const prose = (text: string, width: number): string[] => {
+export const prose = (text: string, width: number): string[] => {
   const rows: string[] = [];
   let row = "";
   for (const word of text.split(/\s+/u)) {
