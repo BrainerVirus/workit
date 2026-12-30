@@ -41,11 +41,11 @@ const agreedNow = (input: HookInput, metadata: unknown): OpenAsk[] => {
   const cards = cardsIn(metadata);
   const rows = cards.length ? askRows(input.cwd) : null;
   if (!rows?.ok) return [];
-  const { open, expired } = asksIn(rows.value);
+  const { open, left } = asksIn(rows.value);
   const found = cards.flatMap(({ title, comment }) => {
     const ids = new Set([...comment.matchAll(/\[([0-9a-f]{6})\]$/gmu)].map(([, id]) => id));
     const isNamed = (ask: OpenAsk): boolean => ids.has(shortId(ask));
-    const waiting = [...open, ...expired.filter(isNamed)];
+    const waiting = [...open, ...left.filter(isNamed)];
     const session = waiting.find(isNamed)?.session;
     const own = waiting.flatMap((ask) =>
       ask.session === session
@@ -100,7 +100,7 @@ export function reopenAgreed(input: HookInput, ids: readonly string[]): void {
     for (const [nth, row] of rows.entries()) {
       if (!isUndone(row) || open.has(String(row.item))) continue;
       const before = asksIn(rows.slice(0, nth));
-      const ask = [...before.open, ...before.expired].find(({ item }) => item === row.item);
+      const ask = [...before.open, ...before.left].find(({ item }) => item === row.item);
       // Something else settled it since.
       const isOver = rows.slice(nth + 1).some((each) => each.item === row.item && !isUndone(each));
       if (!ask || isOver) continue;

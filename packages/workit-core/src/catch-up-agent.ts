@@ -357,7 +357,7 @@ const sections = (
       () =>
         lastAskedFirst(state.needsYou).map(
           (ask) =>
-            `${shortId(ask)} ${ask.via === "text" ? "? " : ""}"${cut(ask.text)}"${ask.recommend ? ` (you recommended: "${cut(ask.recommend)}")` : ""}${ask.piece ? ` (blocks: ${cut(ask.piece)})` : ""}`,
+            `${shortId(ask)} "${cut(ask.text)}"${ask.recommend ? ` (you recommended: "${cut(ask.recommend)}")` : ""}${ask.piece ? ` (blocks: ${cut(ask.piece)})` : ""}`,
         ),
       all,
       use === "compacted" ? MOST_ASKS : undefined,

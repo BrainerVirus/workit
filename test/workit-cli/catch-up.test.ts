@@ -29,7 +29,7 @@ const repo = (): string => {
   dirs.push(root);
   spawnSync("git", ["init", "-q", "-b", "main"], { cwd: root, timeout: 30_000 });
   ask(root, "s-a", "a1b2c3d4e5f6", { text: "Blue or green?", recommend: "blue" });
-  ask(root, "s-b", "b1b2c3d4e5f6", { text: "Post it?", via: "text" });
+  ask(root, "s-b", "b1b2c3d4e5f6", { text: "Post it?" });
   ask(root, "s-a", "a2b2c3d4e5f6", { text: "Change the lab password" });
   return root;
 };
@@ -87,10 +87,10 @@ test("Given a rule that a compaction saved, When --done takes its id, Then the r
   expect((await run(root, "s-a", ["--agent"])).out).not.toContain("Friday");
 });
 
-test("Given asks of two sessions, When catch-up runs, Then a terminal shows them all and a session its own, an unsure one marked", async () => {
+test("Given asks of two sessions, When catch-up runs, Then a terminal shows them all and a session its own", async () => {
   const root = repo();
   expect((await run(root, null, [])).out).toBe(
-    "Needs you\n  1. Blue or green?   I recommend: blue\n  2. ? Post it?\n  3. Change the lab password\nDone       nothing\nRunning    nothing\n",
+    "Needs you\n  1. Blue or green?   I recommend: blue\n  2. Post it?\n  3. Change the lab password\nDone       nothing\nRunning    nothing\n",
   );
   const own =
     "Needs you\n  1. Blue or green?   I recommend: blue\n  2. Change the lab password\nDone       nothing\nRunning    nothing\n";
@@ -187,64 +187,45 @@ test("Given an id, When --done names it, Then that one is closed, from a termina
   expect(data.needsYou).toMatchObject([{ id: "a1b2c3", session: "s-a", text: "Blue or green?" }]);
 });
 
-test("Given a guess that expired, When catch-up runs, Then one line counts it, --expired lists it as expired and --done takes its id", async () => {
-  const root = repo();
-  for (let message = 0; message < 3; message++)
-    appendHookObserved(root, {
-      type: "person.seen",
-      actor: { host: "claude_code", session: "s-b", agentId: null },
-    });
-  expect((await run(root, "s-b", [])).out).toBe(
-    "Needs you  nothing\n  1 older guess hidden: workit catch-up --expired\nDone       nothing\nRunning    nothing\n",
-  );
-  expect((await run(root, "s-b", ["--expired"])).out).toBe(
-    "Needs you  nothing\nDone       nothing\nRunning    nothing\nHidden: a line in the agent's next list or --reopen <id> opens one again, --done <id> closes it\n  b1b2c3  ? Post it?  (expired guess)\n",
-  );
-  expect(JSON.parse((await run(root, null, ["--json"])).out).data).toMatchObject({ expired: 1 });
-  expect((await run(root, null, ["--done", "b1b2c3"])).out).toBe("closed: Post it?\n");
-  expect((await run(root, "s-b", [])).out).toStartWith("Needs you  nothing\nDone");
-});
-
-test("Given an item that a list left out after the person wrote, When catch-up runs, Then it waits nowhere, one line counts it, --expired lists it and --done closes it", async () => {
+test("Given an item that fell out of the list, When catch-up runs, Then it is nowhere, and --done and --reopen take its id", async () => {
   const root = repo();
   const actor = { host: "claude_code", session: "s-a", agentId: null };
-  appendHookObserved(root, { type: "person.seen", actor });
-  appendHookObserved(root, {
-    type: "needs.settled",
-    actor,
-    item: "a1b2c3d4e5f6",
-    how: "left",
-  });
-  const line = "1 probably answered hidden: workit catch-up --expired";
-  const { out } = await run(root, "s-a", []);
-  expect(out).toContain("1. Change the lab password");
-  expect(out).toContain(line);
-  expect(out).not.toContain("Blue or green");
-  expect((await run(root, "s-a", ["--agent"])).out).not.toContain("Blue or green");
-  expect((await run(root, "s-a", ["--expired"])).out).toContain(
-    "  a1b2c3  Blue or green?  (recommended: blue)  (probably answered)\n",
-  );
-  const { data } = JSON.parse((await run(root, "s-a", ["--json", "--expired"])).out);
-  expect(data).toMatchObject({ expired: 1, expiredGuesses: [{ id: "a1b2c3", answered: true }] });
+  const left = { type: "needs.settled", actor, item: "a1b2c3d4e5f6", how: "left" };
+  appendHookObserved(root, left);
+  for (const args of [[], ["--noted"], ["--agent"], ["--json", "--noted"]]) {
+    const { code, out } = await run(root, "s-a", args);
+    expect(code, args.join(" ")).toBe(0);
+    expect(out, args.join(" ")).not.toContain("Blue or green");
+  }
+  expect((await run(root, "s-a", ["--reopen", "a1b2c3"])).out).toBe("open again: Blue or green?\n");
+  expect((await run(root, "s-a", [])).out).toContain("Blue or green?");
+  appendHookObserved(root, left);
   expect((await run(root, null, ["--done", "a1b2c3"])).out).toBe("closed: Blue or green?\n");
-  expect((await run(root, "s-a", [])).out).not.toContain("hidden");
 });
 
-test("Given an item that a click in the panel closed, When --expired runs, Then it is there with its id, and --reopen opens it again; one that --done closed is not", async () => {
+test("Given --expired, which is gone, When it runs, Then one line says what to use, and nothing fails", async () => {
+  const gone = await run(repo(), "s-a", ["--expired"]);
+  expect(gone.code).toBe(0);
+  expect(gone.out).toBe(
+    "--expired is gone, nothing is hidden any more; what was settled or is yours: workit catch-up --noted\n",
+  );
+});
+
+test("Given an item that a click in the panel closed, When --noted runs, Then it is there with its id, and --reopen opens it again; one that --done closed is not", async () => {
   const root = repo();
   const actor = { host: "opencode", session: "s-a", agentId: null };
   const closed = { type: "needs.settled", actor, session: "s-a", how: "done" };
   appendHookObserved(root, { ...closed, item: "a1b2c3d4e5f6", by: "click" });
-  const { out } = await run(root, "s-a", ["--expired"]);
+  const { out } = await run(root, "s-a", ["--noted"]);
   expect(out).toContain(
     "Closed with a click in the panel: --reopen <id> if one still waits\n  a1b2c3  Blue or green?",
   );
   expect((await run(root, null, ["--reopen", "a1b2c3"])).out).toBe("open again: Blue or green?\n");
   expect((await run(root, null, ["--done", "a1b2c3"])).out).toBe("closed: Blue or green?\n");
-  expect((await run(root, "s-a", ["--expired"])).out).not.toContain("a click");
+  expect((await run(root, "s-a", ["--noted"])).out).not.toContain("a click");
 });
 
-test("Given an item that an agent's answer settled, When --expired runs, Then it is there with the closing words, one line counts it, and --reopen opens it again", async () => {
+test("Given an item that an agent's answer settled, When --noted runs, Then it is there with the closing words, one line counts it, and --reopen opens it again", async () => {
   const root = repo();
   const actor = { host: "claude_code", session: "s-a", agentId: null };
   appendHookObserved(root, { type: "person.seen", actor });
@@ -257,12 +238,12 @@ test("Given an item that an agent's answer settled, When --expired runs, Then it
     answer: "none, all still open",
   });
   expect((await run(root, "s-a", [])).out).toContain(
-    "1 probably answered hidden: workit catch-up --expired",
+    "1 settled by the agent: workit catch-up --noted",
   );
-  expect((await run(root, "s-a", ["--expired"])).out).toContain(
+  expect((await run(root, "s-a", ["--noted"])).out).toContain(
     "Settled, says the agent: --reopen <id> if one still waits, --done <id> if it does not\n  a1b2c3  Blue or green?  (recommended: blue)  (settled: none, all still open)\n",
   );
-  const { data } = JSON.parse((await run(root, "s-a", ["--json", "--expired"])).out);
+  const { data } = JSON.parse((await run(root, "s-a", ["--json", "--noted"])).out);
   expect(data).toMatchObject({
     settled: 1,
     settledAsks: [{ id: "a1b2c3", settled: "none, all still open" }],
@@ -272,43 +253,25 @@ test("Given an item that an agent's answer settled, When --expired runs, Then it
   expect((await run(root, "s-a", [])).out).toContain("Blue or green?");
 });
 
-test("Given two questions under one title, When catch-up runs, Then they stand in one row with every id and wording; the person's --done closes the row, an agent's one id", async () => {
+test("Given two questions under one title, When catch-up runs, Then each has its own line, and the person's --done closes the one it names", async () => {
   const root = repo();
   ask(root, "s-a", "c1b2c3d4e5f6", { text: "License: for the CLI?", recommend: "MIT" });
   ask(root, "s-a", "d1b2c3d4e5f6", { text: "License: for the server?" });
   const { out } = await run(root, "s-a", []);
-  expect(out).toContain(
-    "  3. License: for the server?\n     [d1b2c3] · [c1b2c3] License: for the CLI? I recommend: MIT\n",
-  );
-  expect(out).not.toContain("4. ");
-  const { data } = JSON.parse((await run(root, "s-a", ["--json"])).out);
-  expect(data.needsYou).toHaveLength(4);
-  expect(data.needsYouRows).toEqual([["a1b2c3"], ["a2b2c3"], ["d1b2c3", "c1b2c3"]]);
-  expect((await run(root, "s-a", ["--done", "d1b2c3"])).out).toBe(
-    "closed: License: for the server?\n",
-  );
-  expect((await run(root, "s-a", [])).out).toContain("3. License: for the CLI?");
-  expect((await run(root, "s-a", ["--reopen", "d1b2c3"])).out).toBe(
-    "open again: License: for the server?\n",
-  );
+  expect(out).toContain("  3. License: for the CLI?   I recommend: MIT\n");
+  expect(out).toContain("  4. License: for the server?\n");
   const typed = spyOn(terminalDeps, "interactive").mockReturnValue(true);
   try {
     expect((await run(root, null, ["--done", "c1b2c3"])).out).toBe(
-      "closed: [c1b2c3] License: for the CLI?\nclosed: [d1b2c3] License: for the server?\n" +
-        "Does one still wait? Open it again:\n  workit catch-up --reopen c1b2c3\n  workit catch-up --reopen d1b2c3\n",
+      "closed: License: for the CLI?\n",
     );
   } finally {
     typed.mockRestore();
   }
-  expect((await run(root, "s-a", [])).out).not.toContain("License");
-  // The line that it printed does what it says.
-  await run(root, null, ["--reopen", "c1b2c3"]);
-  const after = (await run(root, "s-a", [])).out;
-  expect(after).toContain("License: for the CLI?");
-  expect(after).not.toContain("server");
+  expect((await run(root, "s-a", [])).out).toContain("3. License: for the server?");
 });
 
-test("Given items that an agent's answers settled, When catch-up runs, Then it counts those of its own time and an older one whose words say that it is open, and --expired has all", async () => {
+test("Given items that an agent's answers settled, When catch-up runs, Then it counts those of its own time and an older one whose words say that it is open, and --noted has all", async () => {
   const actor = { host: "claude_code", session: "s-a", agentId: null };
   const at = (days: number) => setSystemTime(new Date(Date.now() - days * 86_400_000));
   const root = (() => {
@@ -331,7 +294,8 @@ test("Given items that an agent's answers settled, When catch-up runs, Then it c
       answer,
     });
   const seen = () => appendHookObserved(root, { type: "person.seen", actor });
-  const count = async () => /(\d+) probably answered/.exec((await run(root, "s-a", [])).out)?.[1];
+  const count = async () =>
+    /(\d+) settled by the agent/.exec((await run(root, "s-a", [])).out)?.[1];
   try {
     seen();
     settle("a1b2c3d4e5f6", "it is blue, in an open source font");
@@ -347,7 +311,7 @@ test("Given items that an agent's answers settled, When catch-up runs, Then it c
     settle("d1b2c3d4e5f6", "none, all open");
     setSystemTime();
     expect(await count()).toBe("2");
-    const { out } = await run(root, "s-a", ["--expired"]);
+    const { out } = await run(root, "s-a", ["--noted"]);
     for (const text of ["Blue or green?", "Which license?", "Which name?"])
       expect(out).toContain(text);
     await run(root, "s-a", ["--done", "d1b2c3"]);
@@ -359,23 +323,6 @@ test("Given items that an agent's answers settled, When catch-up runs, Then it c
   } finally {
     setSystemTime();
   }
-});
-
-test("Given items that changed their words, When --expired lists them, Then each has its earlier words under it, an open one too", async () => {
-  const root = repo();
-  const actor = { host: "claude_code", session: "s-a", agentId: null };
-  ask(root, "s-a", "a1b2c3d4e5f6", { text: "Blue, or dark green?" });
-  ask(root, "s-a", "a2b2c3d4e5f6", { text: "Set a new lab password" });
-  appendHookObserved(root, { type: "person.seen", actor });
-  appendHookObserved(root, { type: "needs.settled", actor, item: "a2b2c3d4e5f6", how: "left" });
-  const { out } = await run(root, "s-a", ["--expired"]);
-  expect(out).toContain(
-    "  a2b2c3  Set a new lab password  (probably answered)\n          before: Change the lab password\n",
-  );
-  expect(out).toContain(
-    "Open, in new words:\n  a1b2c3  Blue, or dark green?\n          before: Blue or green?\n",
-  );
-  expect((await run(root, "s-a", [])).out).not.toContain("before:");
 });
 
 test("Given a ledger with only such rows, When `ledger list` runs, Then it says that rows are hidden and how to see them", async () => {
@@ -416,7 +363,7 @@ test("Given --set, Then config.json has it beside what was there, and a word it 
   }
 });
 
-test("Given a thing to do, When --user-does takes its id, Then it no longer needs the person, --expired lists it with its day, and --done and --reopen find it", async () => {
+test("Given a thing to do, When --user-does takes its id, Then it no longer needs the person, --noted lists it with its day, and --done and --reopen find it", async () => {
   const root = repo();
   const day = new Date(Date.now() + 5 * 86_400_000);
   const due = [day.getFullYear(), day.getMonth() + 1, day.getDate()]
@@ -427,7 +374,7 @@ test("Given a thing to do, When --user-does takes its id, Then it no longer need
   const seen = (await run(root, "s-a", [])).out;
   expect(seen).not.toContain("password");
   expect(seen).not.toContain("hidden");
-  expect((await run(root, "s-a", ["--expired"])).out).toContain(
+  expect((await run(root, "s-a", ["--noted"])).out).toContain(
     `  a2b2c3  Change the lab password  (due ${due})`,
   );
   const { data } = JSON.parse((await run(root, "s-a", ["--json"])).out);
@@ -436,7 +383,7 @@ test("Given a thing to do, When --user-does takes its id, Then it no longer need
   expect((await run(root, "s-a", [])).out).toContain("Change the lab password");
   await run(root, "s-a", ["--user-does", "a2b2c3"]);
   expect((await run(root, "s-a", ["--done", "a2b2c3"])).out).toContain("closed: Change the lab");
-  expect((await run(root, "s-a", ["--expired"])).out).not.toContain("password");
+  expect((await run(root, "s-a", ["--noted"])).out).not.toContain("password");
 });
 
 test("Given --user-does without an item of that id, or --due with a day that is over or without an item, Then it changes nothing and says so", async () => {
@@ -486,31 +433,6 @@ test("Given --due as a day, in days, a weekday, a time or hours, Then the item i
   } finally {
     setSystemTime();
   }
-});
-
-test("Given two items that stand in one row, When the person says --user-does, Then both are theirs, as with --done; an agent leaves only the one it names", async () => {
-  const both = (root: string) => {
-    ask(root, "s-a", "d1b2c3d4e5f6", { text: "Boat name: what name do you want?" });
-    ask(root, "s-a", "d2b2c3d4e5f6", { text: "Boat name: which name do you want?" });
-  };
-  const theirs = async (root: string) =>
-    JSON.parse((await run(root, "s-a", ["--json"])).out)
-      .data.userDoes.map(({ id }: { id: string }) => id)
-      .toSorted();
-  const agent = repo();
-  both(agent);
-  await run(agent, "s-a", ["--user-does", "d1b2c3"]);
-  expect(await theirs(agent)).toEqual(["d1b2c3"]);
-  const person = repo();
-  both(person);
-  const typed = spyOn(terminalDeps, "interactive").mockReturnValue(true);
-  try {
-    const { out } = await run(person, null, ["--user-does", "d1b2c3"]);
-    expect(out).toContain("the user does it: [d2b2c3] Boat name: which name");
-  } finally {
-    typed.mockRestore();
-  }
-  expect(await theirs(person)).toEqual(["d1b2c3", "d2b2c3"]);
 });
 
 test("Given a finished branch with a commit and an untouched old branch, When catch-up runs in CLI plain and --agent modes, Then only the finished branch appears under Not landed and disappears when deleted", async () => {
