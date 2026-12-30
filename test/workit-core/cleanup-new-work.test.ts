@@ -343,7 +343,8 @@ test("Given a worktree the automatic cleanup took, Then its line names one comma
   expect(existsSync(dir)).toBe(false);
   expect(existsSync(scratch)).toBe(false);
   expect(summary).toContain("trashed 1 merged worktree (undo: ");
-  expect(summary).toContain("workit gc --restore x)");
+  // On Windows PowerShell's form of the two steps ends in a brace.
+  expect(summary).toMatch(/workit gc --restore x(?: \})?\)/u);
   expect(summary).toContain(path.basename(world.main));
 
   expect(restoreTrash(world.main, "x")).toMatchObject({ path: dir, branch: "feature/x" });
