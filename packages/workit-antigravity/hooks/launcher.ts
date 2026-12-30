@@ -56,32 +56,17 @@ if (tooOld) {
   } catch {
     // No home directory: the runtime below fails open.
   }
-  const { maybeHeavy, stateDir } = await import("@workit-dev/core/src/core/heavy-words");
-  const { configDir } = await import("@workit-dev/core/src/core/workit-paths.mjs");
+  const { mayRunUserOnly } = await import("@workit-dev/core/src/hooks/delivery-verbs");
+  const { shellMayMatter } = await import("@workit-dev/core/src/hooks/prefilter");
   const { standingPending } = await import("@workit-dev/core/src/hooks/standing-signal");
   const { procNoticeFile } = await import("@workit-dev/core/src/hooks/server-gate");
   const { stampedIdle } = await import("@workit-dev/core/src/core/procs-stamp");
   const { recordHookRun } = await import("@workit-dev/core/src/hooks/hook-runs");
-  const { hasTaskStore, hasYouTrackConfig, mayReach } =
-    await import("@workit-dev/core/src/hooks/write-reach");
+  const { hasYouTrackConfig } = await import("@workit-dev/core/src/hooks/write-reach");
+  const { namesYtrack } = await import("@workit-dev/core/src/hooks/ytrack-word");
   const { dropPostToolStamps, mayRunWorkit } =
     await import("@workit-dev/core/src/hooks/stamp-hint");
   const { readLauncherStdin } = await import("@workit-dev/core/src/hooks/launcher-stdin");
-
-  const YTRACK_WORD = /ytrack(?![\w/-]|\.(?!exe|cmd))/i;
-  const namesYtrack = (text: string): boolean => {
-    const bare = text.replace(/['"\\]/g, "");
-    return YTRACK_WORD.test(bare) || YTRACK_WORD.test(bare.replace(/`/g, ""));
-  };
-  const USER_ONLY_WORD =
-    /\b(?:release|grant|ledger|approve|setup|uninstall|install|workspace|feedback)\b/;
-  const mayRunUserOnly = (text: string): boolean => {
-    const joined = text.replace(/\\\r?\n/g, "");
-    const bare = joined.replace(/['"\\]/g, "");
-    return [bare, bare.replace(/`/g, "")].some(
-      (all) => /\bworkit\b/.test(all) && (USER_ONLY_WORD.test(all) || /\$['"]/.test(joined)),
-    );
-  };
 
   // Bound stdin below the shortest host timeout (Stop: 20 s; deadline 16 s) so a stalled pipe fails open first.
   const rawPayload = await readLauncherStdin(process.stdin, {
@@ -98,15 +83,6 @@ if (tooOld) {
     "mcp_t3-code_delegate_task",
     "delegate_task",
   ]);
-
-  const guarded = (text: string): boolean => {
-    const flat = (s: string) => s.replaceAll("\\", "/").toLowerCase();
-    return [flat(text), text.replace(/['"\\]/g, "").toLowerCase()].some(
-      (all) =>
-        /issued|approvals|agent-stamps|workspaces\.json|\.config\/workit|state\/workit/.test(all) ||
-        [stateDir, configDir].some((dir) => all.includes(flat(dir(process.env)))),
-    );
-  };
 
   const quietEvent = (): string | null => {
     try {
@@ -161,20 +137,9 @@ if (tooOld) {
       if (agentId !== null || isT3Subagent) return null;
       if (mayRunWorkit(text)) return null;
 
-      const writes =
-        /\b(?:git|gh|glab)\b|>|\b(?:tee|sponge|touch|mkdir|rm|rmdir|mv|cp|truncate|install|ln|patch|dd|sed|perl|set-content|add-content|out-file|new-item|ni|remove-item|del|copy-item|move-item)\b/i.test(
-          text.replace(
-            /\d*>&(?:\d+|-)(?![^\s;&|()<>])|[\d&]*>>?\s*\/dev\/(?:null|stdout|stderr|tty)(?![^\s;&|()<>])/g,
-            " ",
-          ),
-        );
-      return /\b(?:git|gh|glab)\b/.test(text) ||
-        guarded(text) ||
-        (namesYtrack(text) && hasYouTrackConfig()) ||
+      return (namesYtrack(text) && hasYouTrackConfig()) ||
         mayRunUserOnly(text) ||
-        (writes && (process.platform === "win32" || hasTaskStore(cwd))) ||
-        mayReach(text, cwd) ||
-        maybeHeavy(text, cwd)
+        shellMayMatter(text, cwd)
         ? null
         : event;
     } catch {

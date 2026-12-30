@@ -191,7 +191,6 @@ export interface NativeCheckRunReport {
   code: string;
   error?: string;
   data: {
-    ledgerRowId: string | null;
     checkout: string;
     pid: number;
     name: string | null;
@@ -204,9 +203,6 @@ export interface NativeCheckRunReport {
     branch: string | null;
     dirty: boolean;
     modifiedWorktree: boolean;
-    logDigest: string | null;
-    logRef: string | null;
-    logPath: string | null;
     logTail: string[];
     outputBytes: number;
     logTruncated: boolean;
@@ -445,6 +441,10 @@ export const nativeCiWait = (
   );
 };
 
+/**
+ * Nothing in the product calls it: only the runtime writes the ledger, under
+ * its lock, so the binary answers `needsRuntime` without `--no-record`.
+ */
 export const nativeCheckRun = (
   args: readonly string[],
   options: NativeOpsOptions = {},

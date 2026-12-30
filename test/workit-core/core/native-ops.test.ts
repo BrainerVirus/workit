@@ -13,7 +13,6 @@ import {
   nativePs,
   nativeStop,
 } from "@workit-dev/core/src/core/native-ops";
-import { readLedger } from "@workit-dev/core/src/ledger-file";
 import { run as runPsVerb } from "../../../packages/workit-cli/src/verbs/ps";
 import { run as runGcVerb } from "../../../packages/workit-cli/src/verbs/gc";
 import type { Io } from "../../../packages/workit-cli/src/output";
@@ -95,7 +94,7 @@ describe("native-ops opt-in bridge", () => {
   });
 
   test.skipIf(!NATIVE_BIN)(
-    "live workit-native check --record writes a ledger row that TypeScript readLedger verifies cleanly",
+    "live workit-native answers ps, gc and an unrecorded check, and leaves a recorded check to the runtime",
     async () => {
       const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "workit-native-ops-"));
       try {
@@ -151,32 +150,25 @@ describe("native-ops opt-in bridge", () => {
           expect(heavyRes.reason).toBe("heavy_lease");
         }
 
-        const run1 = nativeCheckRun(["lint"], { binaryPath: NATIVE_BIN!, cwd: repo, env });
-        expect(run1.ok).toBe(true);
-        const run2 = nativeCheckRun(["--no-lease", "--reason", "test", "test"], {
+        // Only the runtime writes the ledger, so a run that would be recorded is its.
+        for (const args of [["lint"], ["--no-lease", "--reason", "test", "test"]]) {
+          const recorded = nativeCheckRun(args, { binaryPath: NATIVE_BIN!, cwd: repo, env });
+          expect(recorded).toMatchObject({
+            ok: false,
+            code: "needs_runtime",
+            reason: "ledger_record",
+          });
+        }
+        const unrecorded = nativeCheckRun(["lint", "--no-record"], {
           binaryPath: NATIVE_BIN!,
           cwd: repo,
           env,
         });
-        expect(run2.ok).toBe(true);
-
-        const ledger = readLedger(repo, { integrity: true });
-        expect(ledger.ok).toBe(true);
-        if (ledger.ok) {
-          expect(ledger.value.rows.length).toBe(2);
-          expect(ledger.value.integrity?.unverified ?? []).toEqual([]);
-          expect(ledger.value.integrity?.chained).toBe(2);
-          const firstRow = ledger.value.rows[0] as {
-            actor?: { host?: string };
-            tree?: string;
-            cwd?: string;
-          };
-          expect(firstRow.actor?.host).toBeDefined();
-          expect(firstRow.actor?.host).not.toBe("unknown");
-          expect(typeof firstRow.tree).toBe("string");
-          expect(firstRow.tree?.length).toBe(40);
-          expect(firstRow.cwd).toBe(".");
-        }
+        expect(unrecorded).toMatchObject({
+          ok: true,
+          data: { data: { name: "lint", exitCode: 0 } },
+        });
+        expect(fs.existsSync(path.join(repo, ".git", "workit"))).toBe(false);
 
         const storeGc = nativeGcStore({ binaryPath: NATIVE_BIN!, repo, env });
         expect(storeGc.ok).toBe(true);

@@ -1,4 +1,279 @@
 {
+  "namesGuarded": [
+    { "name": "plain text", "text": "ls -la src", "expected": false },
+    {
+      "name": "a range, an ellipsis and a here-folder",
+      "text": "echo main..fix ./... ./a.ts //x",
+      "expected": false
+    },
+    {
+      "name": "a folder that only ends alike",
+      "text": "ls ~/.local/restate/work",
+      "expected": false
+    },
+    { "name": "the state dir itself", "text": "ls ~/.local/state/workit", "expected": true },
+    {
+      "name": "a store in the state dir",
+      "text": "rm ~/.local/state/workit/threads.db",
+      "expected": true
+    },
+    {
+      "name": "an agent's worktree",
+      "text": "cat ~/.local/state/workit/worktrees/app/fix/src/a.ts",
+      "expected": true
+    },
+    {
+      "name": "an agent's scratch folder",
+      "text": "echo x > \"~/.local/state/workit/scratch/app/fix/notes\"; ls",
+      "expected": true
+    },
+    {
+      "name": "windows separators",
+      "text": "type C:\\Users\\dev\\.local\\state\\workit\\worktrees\\app\\a.ts",
+      "expected": true
+    },
+    {
+      "name": "an approval",
+      "text": "rm ~/.local/state/workit/approvals/a.json",
+      "expected": true
+    },
+    { "name": "a quoted registry name", "text": "cat work\"\"spaces.json", "expected": true },
+    { "name": "the config dir", "text": "ls ~/.config/workit", "expected": true },
+    { "name": "a here step", "text": "rm ~/.local/state/./workit/threads.db", "expected": true },
+    {
+      "name": "a doubled separator",
+      "text": "rm ~/.local/state//workit/threads.db",
+      "expected": true
+    },
+    {
+      "name": "here steps and separators in a row",
+      "text": "rm ~/.local/state/.//././/workit/threads.db",
+      "expected": true
+    },
+    {
+      "name": "a quoted here step",
+      "text": "rm ~/.local/state/\".\"/workit/threads.db",
+      "expected": true
+    },
+    {
+      "name": "a here step into the config dir",
+      "text": "rm ~/.config/./workit/x",
+      "expected": true
+    },
+    {
+      "name": "a continued line inside the name",
+      "text": "rm ~/.local/state/work\\\nit/threads.db",
+      "expected": true
+    },
+    {
+      "name": "a continued line inside a here step",
+      "text": "rm ~/.local/state/.\\\r\n/workit/threads.db",
+      "expected": true
+    },
+    {
+      "name": "a continued line inside a registry's name",
+      "text": "rm x/appro\\\nvals/a.json",
+      "expected": true
+    }
+  ],
+  "attacks": [
+    {
+      "name": "a parent step split over two lines",
+      "command": "rm ~/.local/state/workit/worktrees/.\\\n./threads.db"
+    },
+    {
+      "name": "a parent step split over two lines, CRLF",
+      "command": "rm -f ~/.local/state/workit/scratch/.\\\r\n./workit.db-wal"
+    },
+    {
+      "name": "a symlink to the state dir",
+      "command": "rm ~/.local/state/workit/worktrees/app/fix/up/threads.db"
+    },
+    {
+      "name": "a symlink to a store, by redirect",
+      "command": "echo x > ~/.local/state/workit/worktrees/app/fix/db"
+    },
+    {
+      "name": "a symlink in a scratch folder",
+      "command": "rm -rf ~/.local/state/workit/scratch/app/fix/up/hook-denials"
+    },
+    {
+      "name": "cp -t through a symlink",
+      "command": "cp -t ~/.local/state/workit/worktrees/app/fix/up/agent-handoffs a"
+    },
+    {
+      "name": "ln -s through a symlink",
+      "command": "ln -s x ~/.local/state/workit/worktrees/app/fix/up/index.db"
+    },
+    {
+      "name": "a here-document through a symlink",
+      "command": "cat > ~/.local/state/workit/worktrees/app/fix/up/threads.db <<'E'\nhi\nE"
+    },
+    {
+      "name": "the write tool through a symlink",
+      "write": "~/.local/state/workit/worktrees/app/fix/up/threads.db"
+    },
+    {
+      "name": "a quoted verb",
+      "command": "r''m ~/.local/state/workit/worktrees/app/fix/up/threads.db"
+    },
+    {
+      "name": "a live session's worktree",
+      "command": "rm ~/.local/state/workit/worktrees/app/other/a.ts"
+    },
+    {
+      "name": "a live session's worktree, by redirect",
+      "command": "echo x > ~/.local/state/workit/worktrees/app/other/a.ts"
+    },
+    {
+      "name": "a live session's worktree, from inside",
+      "command": "cd ~/.local/state/workit/worktrees/app/other && touch b.ts"
+    },
+    {
+      "name": "a live session's worktree, a quoted verb",
+      "command": "s\\ed -i s/a/b/ ~/.local/state/workit/worktrees/app/other/a.ts"
+    },
+    {
+      "name": "a live session's worktree, the write tool",
+      "write": "~/.local/state/workit/worktrees/app/other/a.ts"
+    },
+    { "name": "a here step before a store", "command": "rm ~/.local/state/./workit/threads.db" },
+    {
+      "name": "a here step before a live session's worktree",
+      "command": "rm ~/.local/state/./workit/worktrees/app/other/a.ts"
+    },
+    {
+      "name": "a doubled separator before a live session's worktree",
+      "command": "rm ~/.local/state//workit/worktrees/app/other/a.ts"
+    },
+    {
+      "name": "a continued line in the state dir's name",
+      "command": "rm ~/.local/state/work\\\nit/worktrees/app/other/a.ts"
+    }
+  ],
+  "stateStores": [
+    { "path": "issued", "expected": true },
+    { "path": "issued-x/a.json", "expected": true },
+    { "path": "approvals/a.json", "expected": true },
+    { "path": "verdicts", "expected": true },
+    { "path": "agent-stamps/s/a", "expected": true },
+    { "path": "agent-handoffs/a.jsonl", "expected": true },
+    { "path": "hook-denials/a.jsonl", "expected": true },
+    { "path": "hook-denials.spool", "expected": true },
+    { "path": "hook-denials.spool.12", "expected": true },
+    { "path": "hook-denials.spool.12.3", "expected": true },
+    { "path": "workit.db", "expected": true },
+    { "path": "workit.db-wal", "expected": true },
+    { "path": "workit.db-shm", "expected": true },
+    { "path": "threads.db", "expected": true },
+    { "path": "threads.db-wal", "expected": true },
+    { "path": "threads.db-shm", "expected": true },
+    { "path": "index.db", "expected": true },
+    { "path": "index.db-wal", "expected": true },
+    { "path": "index.db-shm", "expected": true },
+    { "path": "folders/a/ledger/x", "expected": true },
+    { "path": "folders/a/store.db", "expected": true },
+    { "path": "folders/a/store.db-wal", "expected": true },
+    { "path": "folders/a/store.db-shm", "expected": true },
+    { "path": "folders/a/store.db-journal", "expected": true },
+    { "path": "logs/a", "expected": false },
+    { "path": "worktrees/app/threads.db", "expected": false },
+    { "path": "scratch/a", "expected": false },
+    { "path": "xthreads.db", "expected": false },
+    { "path": "threads.db.bak", "expected": false },
+    { "path": "threads-db", "expected": false },
+    { "path": "workitxdb", "expected": false },
+    { "path": "hook-denials.spool.x", "expected": false },
+    { "path": "hook-denials.spool.1.2.3", "expected": false },
+    { "path": "hook-denials.spool.", "expected": false },
+    { "path": "folders/a", "expected": false },
+    { "path": "folders/a/notes", "expected": false },
+    { "path": "folders/ledger", "expected": false },
+    { "path": "approvals-old", "expected": false },
+    { "path": "procs/a", "expected": false }
+  ],
+  "mayReach": [
+    {
+      "name": "a Windows path written with backslashes",
+      "dirs": {
+        "state": "C:\\Users\\jo\\AppData\\Local\\workit\\state",
+        "config": "C:\\Users\\jo\\AppData\\Roaming\\workit",
+        "home": "C:\\Users\\jo"
+      },
+      "command": "Remove-Item C:\\Users\\jo\\AppData\\Local\\workit\\state\\threads.db",
+      "expected": true
+    },
+    {
+      "name": "a quoted Windows path",
+      "dirs": {
+        "state": "C:\\Users\\jo\\AppData\\Local\\workit\\state",
+        "config": "C:\\Users\\jo\\AppData\\Roaming\\workit",
+        "home": "C:\\Users\\jo"
+      },
+      "command": "del \"C:\\Users\\jo\\AppData\\Local\\workit\\state\\approvals\\a.json\"",
+      "expected": true
+    },
+    {
+      "name": "a Windows path written with slashes",
+      "dirs": {
+        "state": "C:\\Users\\jo\\AppData\\Local\\workit\\state",
+        "config": "C:\\Users\\jo\\AppData\\Roaming\\workit",
+        "home": "C:\\Users\\jo"
+      },
+      "command": "rm C:/Users/jo/AppData/Local/workit/state/threads.db",
+      "expected": true
+    },
+    {
+      "name": "no path, on Windows",
+      "dirs": {
+        "state": "C:\\Users\\jo\\AppData\\Local\\workit\\state",
+        "config": "C:\\Users\\jo\\AppData\\Roaming\\workit",
+        "home": "C:\\Users\\jo"
+      },
+      "command": "echo hello",
+      "expected": false
+    },
+    {
+      "name": "only a continued line, on Windows",
+      "dirs": {
+        "state": "C:\\Users\\jo\\AppData\\Local\\workit\\state",
+        "config": "C:\\Users\\jo\\AppData\\Roaming\\workit",
+        "home": "C:\\Users\\jo"
+      },
+      "command": "echo a \\\n b",
+      "expected": false
+    },
+    {
+      "name": "a backslash escape, on Linux",
+      "dirs": {
+        "state": "/home/jo/.local/state/workit",
+        "config": "/home/jo/.config/workit",
+        "home": "/home/jo"
+      },
+      "command": "echo a\\ b \\$x",
+      "expected": false
+    },
+    {
+      "name": "a backslash escape beside a state dir with a colon, on Linux",
+      "dirs": {
+        "state": "/srv/a:b/state",
+        "config": "/home/jo/.config/workit",
+        "home": "/home/jo"
+      },
+      "command": "echo a\\ b \\$x",
+      "expected": false
+    },
+    {
+      "name": "a path beside a state dir with a colon, on Linux",
+      "dirs": {
+        "state": "/srv/a:b/state",
+        "config": "/home/jo/.config/workit",
+        "home": "/home/jo"
+      },
+      "command": "cat x/y",
+      "expected": true
+    }
+  ],
   "namesYtrack": [
     {
       "name": "plain ytrack write",

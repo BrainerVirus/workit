@@ -401,14 +401,8 @@ pub fn stale_unannounced(
 
 /// Whether `text` names any resolved state/config directory (full path or its
 /// last two path segments), matching `mentionsGuarded` in `workit-hook.mjs` and
-/// `guarded` in `codex/hooks/launcher.ts`.
+/// `namesGuarded` in `hooks/prefilter.ts`.
 pub fn mentions_guarded_dirs(text: &str, dirs: &HookDirs) -> bool {
-    let flat = wk_core::hook::prefilter::normalize_guarded_slashes(text);
-    let bare: String = text
-        .chars()
-        .filter(|c| !matches!(c, '\'' | '"' | '\\'))
-        .collect::<String>()
-        .to_ascii_lowercase();
     let needles: Vec<String> = [dirs.state.as_path(), dirs.state_canon.as_path()]
         .into_iter()
         .chain(dirs.configs.iter().map(PathBuf::as_path))
@@ -432,8 +426,8 @@ pub fn mentions_guarded_dirs(text: &str, dirs: &HookDirs) -> bool {
         })
         .filter(|s| !s.is_empty())
         .collect();
-    [flat.as_str(), bare.as_str()]
-        .into_iter()
+    wk_core::hook::prefilter::guarded_forms(text)
+        .iter()
         .any(|hay| needles.iter().any(|needle| hay.contains(needle.as_str())))
 }
 
@@ -450,15 +444,21 @@ pub fn may_reach_shell(command: &str, cwd: &Path, dirs: &HookDirs) -> bool {
         .chars()
         .filter(|c| !matches!(c, '\'' | '"' | '\\'))
         .collect();
+    // Beside a guarded dir that the split below would cut, or a Windows one,
+    // whose separators `bare` has lost, any path is left to the runtime.
+    let unsplit = |dir: &PathBuf| {
+        let dir = dir.to_string_lossy();
+        if is_windows_path(&dir) {
+            joined.contains(['\\', '/', '~'])
+        } else {
+            dir.contains(is_reach_break) && bare.contains(['/', '~'])
+        }
+    };
     if command.contains("$'")
         || command.contains("$\"")
         || has_brace_list(&bare)
-        || (dirs
-            .configs
-            .iter()
-            .chain(std::iter::once(&dirs.state))
-            .any(|dir| dir.to_string_lossy().contains(is_reach_break))
-            && bare.contains(['/', '~']))
+        || dirs.configs.iter().any(unsplit)
+        || unsplit(&dirs.state)
     {
         return true;
     }
@@ -488,6 +488,14 @@ pub fn may_reach_shell(command: &str, cwd: &Path, dirs: &HookDirs) -> bool {
         }
         false
     })
+}
+
+fn is_windows_path(dir: &str) -> bool {
+    match dir.as_bytes() {
+        [b'\\', ..] => true,
+        [drive, b':', ..] => drive.is_ascii_alphabetic(),
+        _ => false,
+    }
 }
 
 /// Canonicalizes `file` by resolving the nearest existing ancestor and following
@@ -550,29 +558,61 @@ fn is_guarded_canonical(file: &Path, state_canon: &Path, configs_canon: &[PathBu
     if configs_canon.iter().any(|dir| within(dir, file)) {
         return true;
     }
-    if within(state_canon, file)
-        && let Ok(rel) = file.strip_prefix(state_canon)
-    {
-        let mut parts = rel.components().filter_map(|c| match c {
-            Component::Normal(s) => s.to_str(),
-            _ => None,
-        });
-        if let Some(first) = parts.next() {
-            if first.starts_with("issued")
-                || matches!(first, "approvals" | "verdicts" | "agent-stamps")
-            {
-                return true;
-            }
-            if first == "folders"
-                && parts.next().is_some()
-                && let Some(third) = parts.next()
-                && is_ledger_or_store_db(third)
-            {
-                return true;
-            }
-        }
+    file.strip_prefix(state_canon).is_ok_and(in_state_store) || in_repo_ledger(file)
+}
+
+/// What only Workit writes in its state dir: a copy of `STATE_STORES` in
+/// `hooks/write-reach.ts` (`hook-prefilter-fixture.test.ts` compares them).
+const STATE_STORES: &[&str] = &[
+    "issued*",
+    "approvals",
+    "verdicts",
+    "agent-stamps",
+    "agent-handoffs",
+    "hook-denials",
+    "hook-denials.spool",
+    "hook-denials.spool.#",
+    "hook-denials.spool.#.#",
+    "workit.db",
+    "workit.db-wal",
+    "workit.db-shm",
+    "threads.db",
+    "threads.db-wal",
+    "threads.db-shm",
+    "index.db",
+    "index.db-wal",
+    "index.db-shm",
+    "folders/*/ledger",
+    "folders/*/store.db",
+    "folders/*/store.db-wal",
+    "folders/*/store.db-shm",
+    "folders/*/store.db-journal",
+];
+
+/// Whether `rel`, a path below the state dir, leads to one of `STATE_STORES` or into it.
+fn in_state_store(rel: &Path) -> bool {
+    STATE_STORES.iter().any(|store| {
+        let mut steps = rel.components();
+        store.split('/').all(|want| {
+            steps
+                .next()
+                .is_some_and(|step| is_store_name(want, &step.as_os_str().to_string_lossy()))
+        })
+    })
+}
+
+/// One step of a `STATE_STORES` path: `*` ends a name with anything, `#` is a number.
+fn is_store_name(want: &str, name: &str) -> bool {
+    if let Some(start) = want.strip_suffix('*') {
+        return name.starts_with(start);
     }
-    in_repo_ledger(file)
+    let mut parts = name.split('.');
+    want.split('.').all(|want| {
+        parts.next().is_some_and(|part| {
+            part == want
+                || (want == "#" && !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit()))
+        })
+    }) && parts.next().is_none()
 }
 
 fn within(parent: &Path, child: &Path) -> bool {
@@ -1211,7 +1251,53 @@ fn write_stamp_file(path: &Path, contents: &str) {
 
 #[cfg(test)]
 mod tests {
+    #![allow(clippy::indexing_slicing, clippy::unwrap_used)]
+
     use super::*;
+
+    fn fixture() -> Value {
+        serde_json::from_str(include_str!("../../../test/fixtures/hook-prefilter.json")).unwrap()
+    }
+
+    #[test]
+    fn given_the_shared_paths_below_the_state_dir_when_checked_then_the_stores_are_guarded() {
+        let data = fixture();
+        let cases = data["stateStores"].as_array().unwrap();
+        assert!(!cases.is_empty());
+        for case in cases {
+            let rel = case["path"].as_str().unwrap();
+            assert_eq!(
+                Some(in_state_store(Path::new(rel))),
+                case["expected"].as_bool(),
+                "{rel}"
+            );
+        }
+    }
+
+    #[test]
+    fn given_a_windows_or_linux_users_dirs_when_a_command_is_read_then_every_shared_case_matches() {
+        let data = fixture();
+        let cases = data["mayReach"].as_array().unwrap();
+        assert!(!cases.is_empty());
+        for case in cases {
+            let dir = |key: &str| PathBuf::from(case["dirs"][key].as_str().unwrap());
+            let dirs = HookDirs {
+                state: dir("state"),
+                config: dir("config"),
+                configs: vec![dir("config")],
+                home: dir("home"),
+                state_canon: canon(&dir("state")),
+                configs_canon: vec![canon(&dir("config"))],
+            };
+            let command = case["command"].as_str().unwrap();
+            assert_eq!(
+                Some(may_reach_shell(command, &env::temp_dir(), &dirs)),
+                case["expected"].as_bool(),
+                "{}",
+                case["name"]
+            );
+        }
+    }
 
     #[test]
     fn given_json_escaped_windows_custom_state_dir_when_checked_then_mentions_guarded_dirs_matches()
