@@ -58,17 +58,16 @@ const timeoutFlag = (args: readonly string[]): string[] =>
   args.some((arg) => arg.startsWith("--timeout")) ? [] : [`--timeout=${LOADED_TIMEOUT_MS}`];
 
 // Each CI leg's tests, and whether its shard's files run across workers
-// (`bun test --parallel`). Ubuntu and macOS do: on Bun 1.4.4 they finish in
-// about half the time. Windows stays serial: in parallel its spawn-heavy
-// tests timed out at 15 s for a small gain. (On Bun 1.4.1 workers could spin
-// forever with an unreaped child, #415.)
+// (`bun test --parallel`). All do. Windows was serial until Bun 1.5, which
+// starts and reads child processes there without libuv; before, its
+// spawn-heavy tests timed out in parallel for a small gain (#415).
 const LEGS = {
   ubuntu: {
     select: PACKAGING.map((pattern) => `--path-ignore-patterns=${pattern}`),
     parallel: true,
   },
   macos: { select: ["./test/workit-core", "./test/artifacts"], parallel: true },
-  windows: { select: ["./test/workit-core", "./test/artifacts"], parallel: false },
+  windows: { select: ["./test/workit-core", "./test/artifacts"], parallel: true },
 } as const;
 
 /**
