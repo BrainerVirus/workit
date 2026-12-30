@@ -29,7 +29,6 @@ const ENTRIES = [
   "packages/workit-antigravity/scripts/launch-mcp.ts",
   "packages/workit-claude-code/src/hook.ts", // Claude Code dist/workit-hook.js
   "packages/workit-claude-code/src/catch-up.ts", // Claude Code dist/catch-up.js
-  "packages/workit-claude-code/src/requests.ts", // Claude Code dist/requests.js
   "packages/workit-claude-code/src/run.ts", // Claude Code local-pin hook process
   "packages/workit-cli/src/main.ts", // workit-cli dist/index.js (wizards via dynamic import)
   "packages/workit-cli/scripts/doctor-check.ts", // install-*.sh post-install doctor

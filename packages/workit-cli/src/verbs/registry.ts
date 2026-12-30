@@ -655,45 +655,22 @@ export const VERBS: readonly VerbEntry[] = [
           "List the sessions whose id, cwd, branch or model contains the query (case-insensitive), newest first",
       },
       {
-        name: "resume",
-        usage: "workit sessions resume <id|prefix> [--print]",
-        summary:
-          "Resume the session in its own host (claude --resume, codex resume, opencode --session) from its cwd; --print prints the command instead",
-      },
-      {
         name: "continue-in",
         usage: "workit sessions continue-in <id|prefix> --host <host> [--print]",
         summary:
           "Start a new session in another host from the session's cwd, its first prompt a resume brief (<= 4 KB) naming the source host, id and transcript path plus the cwd's git and ledger state",
-      },
-      {
-        name: "ask",
-        usage: "workit sessions ask <id|prefix> <question> [--host <host>] [--print]",
-        summary:
-          "Ask a host run headless (claude -p, codex exec, opencode run; default the session's own host) a question about the session from its cwd, the prompt the question plus the resume brief and transcript path; --print prints the command instead",
-      },
-      {
-        name: "loop",
-        usage:
-          "workit sessions loop [<brief>] [--prompt <text> | --brief <text> | --file <path>] [--check <name>…] [--host <host>] [--model <model>] [--max-rounds <n>] [--tail <lines>] [--timeout <s>]",
-        summary:
-          "Run a headless host in a linked worktree for up to --max-rounds (default 3), running configured checks after each round and feeding the failing check's bounded log tail into the next round until checks pass",
       },
     ],
     examples: [
       "workit sessions list --json",
       "workit sessions show 3f2a --json",
       "workit sessions search feature/login --host claude-code --since 2026-12-01",
-      "workit sessions resume 3f2a --print",
       "workit sessions continue-in 3f2a --host codex",
-      'workit sessions ask 3f2a "what failed?" --print',
-      'workit sessions loop "fix failing parser tests" --check test --max-rounds 3',
     ],
     notes: [
       "index.db keeps numbers plus the native id, cwd, branch and model; never a title, prompt or tool input.",
-      "resume, continue-in and ask refuse a subagent (name its lead) and a session whose cwd no longer exists. continue-in and ask never write a host's session format: the brief points at the source transcript instead.",
-      "ask sends the question and the brief (never the transcript itself) to the host it runs, which uses its own configured model; nothing else leaves the machine.",
-      "--host is claude-code, codex or opencode (continue-in and ask: the host to start); --repo keeps sessions whose cwd is that directory or under it; --since keeps sessions updated from that UTC day on. A host whose store cannot be read is a warning; the others still list.",
+      "continue-in refuses a subagent (name its lead) and a session whose cwd no longer exists. It never writes a host's session format: the brief points at the source transcript instead.",
+      "--host is claude-code, codex or opencode (continue-in: the host to start); --repo keeps sessions whose cwd is that directory or under it; --since keeps sessions updated from that UTC day on. A host whose store cannot be read is a warning; the others still list.",
     ],
     load: () => import("./sessions"),
   }),
@@ -1511,15 +1488,6 @@ export const VERBS: readonly VerbEntry[] = [
       "Whether a long OpenCode session tidies up by itself at a good moment: auto (default) compacts it, ask shows one line, off does nothing; --workspace sets it for this workspace alone",
     examples: ["workit breaks", "workit breaks --set ask", "workit breaks --set off --workspace"],
     load: () => import("./breaks"),
-  },
-  {
-    name: "requests",
-    group: "delivery",
-    usage: "workit requests [--all] | --review | --drop <id> | --forget [<id>]",
-    summary:
-      "What the user asked for in their own words, taken down by a small model beside the session (off by default: `requests` in config.json); --all adds what was dropped, --review lists the last 7 days' messages beside what was taken down, to count by hand, --forget erases the words, of one request or all on this machine",
-    examples: ["workit requests", "workit requests --review", "workit requests --drop a1b2c3"],
-    load: () => import("./requests"),
   },
   {
     name: "away",

@@ -98,11 +98,9 @@ import {
   type PressureReading,
 } from "@workit-dev/core/src/core/pressure";
 import { repoDir } from "@workit-dev/core/src/core/repo-paths";
-import { whyNotRead } from "@workit-dev/core/src/requests";
-import { endOld as endOldWords } from "@workit-dev/core/src/requests-texts";
 import { strayEntries } from "@workit-dev/core/src/store/folder-store";
 import { CHECKOUT_LEFTOVERS } from "@workit-dev/core/src/core/checkout-leftovers";
-import { REMOVED_FILES, REMOVED_NAMES } from "../removed-names";
+import { REMOVED_FILES, REMOVED_NAMES, REMOVED_SETTINGS } from "../removed-names";
 import { OPENCODE_NPM_PIN, isCurrentWorkitPlugin } from "./registration";
 import {
   readWorkspacesResult,
@@ -281,7 +279,6 @@ type DoctorCheckId =
   | "workit_notes"
   | "removed_settings"
   | "stray_workit"
-  | "requests"
   | "config_schema"
   | "release_packages"
   | "changelog_released"
@@ -1778,6 +1775,8 @@ const checkConfigSchema = (res: Resolved): DoctorCheck => {
     const parsed = existsSync(file) ? readJson(file) : null;
     if (!parsed) continue;
     for (const issue of configSchemaIssues(name, parsed)) {
+      // checkRemovedSettings names these.
+      if (name === "config.json" && Object.hasOwn(REMOVED_SETTINGS, issue.path)) continue;
       const why = OBSOLETE_CONFIG_KEYS[name]?.[issue.path];
       if (why && issue.message.startsWith("unknown key")) {
         problems.push(`${file} ${issue.path}: obsolete key (${why})`);
@@ -3048,10 +3047,15 @@ const checkWorkitNotes = (res: Resolved): DoctorCheck => {
 /** Settings of a removed feature (removed-names.ts): ignored, and named here; silent without any. */
 const checkRemovedSettings = (res: Resolved): DoctorCheck | null => {
   const shown = askGit(res.cwd, ["rev-parse", "--show-toplevel"]);
-  if (!shown.ok) return null;
-  const left = Object.entries(REMOVED_FILES).filter(([file]) =>
-    existsSync(path.join(shown.stdout.trim(), file)),
+  const files = Object.entries(REMOVED_FILES).filter(
+    ([file]) => shown.ok && existsSync(path.join(shown.stdout.trim(), file)),
   );
+  const config = path.join(res.configDir, "config.json");
+  const own = (existsSync(config) && readJson(config)) || {};
+  const settings = Object.entries(REMOVED_SETTINGS)
+    .filter(([key]) => Object.hasOwn(own, key))
+    .map(([key, name]) => [`"${key}" in ${config}`, name]);
+  const left = [...files, ...settings];
   if (left.length === 0) return null;
   return {
     id: "removed_settings",
@@ -3104,15 +3108,6 @@ const checkStrayWorkit = (res: Resolved): DoctorCheck => {
       found.map((row) => workitWords(path.dirname(row.dir), "dir notes")),
     )}`,
   };
-};
-
-/** Why `workit requests` takes nothing down here, when it does not. */
-const checkRequests = (res: Resolved): DoctorCheck => {
-  endOldWords(res.env);
-  const why = whyNotRead(res.cwd, { configDir: res.configDir, env: res.env });
-  return why.length
-    ? { id: "requests", status: "info", detail: why.join("; ") }
-    : { id: "requests", status: "pass", detail: "what the user asks for is taken down" };
 };
 
 export type WorkitNotesFix = {
@@ -4419,7 +4414,6 @@ const RUN_CHECKS: Array<(res: Resolved) => DoctorCheck | null> = [
   checkWorkitNotes,
   checkRemovedSettings,
   checkStrayWorkit,
-  checkRequests,
   checkUpdates,
   checkNativeDeny,
   checkUnstagedBackups,

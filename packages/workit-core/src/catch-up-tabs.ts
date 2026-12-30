@@ -1,5 +1,5 @@
 // The catch-up as data with tabs, for a host that draws it itself (Claude Code's
-// band, docs/specs/catch-up.md): what needs the person, what they asked for, what
+// band, docs/specs/catch-up.md): what needs the person, what
 // goes on now and what is new. From the same state as the text, in whole
 // sentences of the person's language, so that the files that draw it hold no words.
 import type { CatchUp } from "./catch-up";
@@ -17,9 +17,7 @@ import {
   wordingsOf,
 } from "./catch-up-person";
 import { clockOf, timeOf, wordsFor, type Words } from "./catch-up-words";
-import { youTrackTarget } from "./core/youtrack";
 import type { KeptNote } from "./catch-up-notes";
-import { redactProse } from "./forge/redact";
 import { shortId, type OpenAsk } from "./needs-you";
 
 type PanelLink = { label: string; url: string; help: string };
@@ -37,8 +35,6 @@ export type PanelItem = {
   note?: string;
   /** Beside it: a time or a state. */
   meta?: string;
-  /** Over: its words are struck through. */
-  struck?: true;
   /** It only says something: no reply, not counted, and it does not roll. */
   quiet?: true;
   link?: PanelLink;
@@ -51,7 +47,7 @@ export type PanelItem = {
   quote?: string;
 };
 export type PanelTab = {
-  id: "needs" | "requests" | "now" | "news";
+  id: "needs" | "now" | "news";
   name: string;
   count: string;
   /** What stands there when it has no items. */
@@ -68,30 +64,17 @@ export type PersonTabs = {
   title: string;
   /** At the end of the bar, in a few letters: that they are just back. Often there is nothing to say. */
   away: string;
-  /** What a link must start with: the forge of the origin, and the issue tracker that the configuration names. */
+  /** What a link must start with: the forge of the origin. */
   hosts: string[];
   tabs: PanelTab[];
 };
 
-/** Something the person asked for (issue #1367), and how far it is by what Workit recorded. */
-export type PersonRequest = {
-  id: string;
-  words: string;
-  state: "asked" | "planned" | "work" | "review" | "main" | "released";
-  /** A line under the words. */
-  note?: string;
-  link?: PanelLink;
-  acts?: PanelAct[];
-};
-
 const EN = {
-  requests: "Your requests",
   now: "Now",
   back: (time: string) => `Back after ${time}`,
   stand: "Where things stand",
   none: {
     needs: "Nothing needs you",
-    requests: "Nothing you asked for is open",
     now: "Nothing is running",
     news: "Nothing new",
   },
@@ -113,14 +96,6 @@ const EN = {
   dropIt: (command: string) => `Drop this note: \`${command}\``,
   more: (count: number) => `Show ${count} more`,
   notes: (count: number) => `${count} ${count === 1 ? "note" : "notes"} from this conversation`,
-  state: {
-    asked: "Not started",
-    planned: "Planned",
-    work: "In work",
-    review: "In review",
-    main: "Merged",
-    released: "Released",
-  } satisfies Record<PersonRequest["state"], string>,
   pr: (pr: number, state: string) => `Pull request ${pr}: ${state}. Opens in the browser`,
   release: (version: string, pr: number | null) =>
     `Release ${version}${pr === null ? "" : `, with pull request ${pr}`}. Opens in the browser`,
@@ -136,13 +111,11 @@ const EN = {
 type TabWords = typeof EN;
 const WORDS: Readonly<Record<string, TabWords>> = {
   es: {
-    requests: "Tus pedidos",
     now: "Ahora",
     back: (time) => `De vuelta tras ${time}`,
     stand: "Cómo van las cosas",
     none: {
       needs: "Nada te espera",
-      requests: "No queda nada abierto de lo que pediste",
       now: "No hay nada en curso",
       news: "Nada nuevo",
     },
@@ -166,14 +139,6 @@ const WORDS: Readonly<Record<string, TabWords>> = {
     dropIt: (command) => `Descarta esta nota: \`${command}\``,
     more: (count) => `Mostrar ${count} más`,
     notes: (count) => `${count} ${count === 1 ? "nota" : "notas"} de esta conversación`,
-    state: {
-      asked: "Sin empezar",
-      planned: "Planeado",
-      work: "En curso",
-      review: "En revisión",
-      main: "Integrado",
-      released: "Publicado",
-    },
     pr: (pr, state) => `Pull request ${pr}: ${state}. Se abre en el navegador`,
     release: (version, pr) =>
       `Versión ${version}${pr === null ? "" : `, con el pull request ${pr}`}. Se abre en el navegador`,
@@ -187,13 +152,11 @@ const WORDS: Readonly<Record<string, TabWords>> = {
     },
   },
   pt: {
-    requests: "Seus pedidos",
     now: "Agora",
     back: (time) => `De volta após ${time}`,
     stand: "Como estão as coisas",
     none: {
       needs: "Nada espera por você",
-      requests: "Nada do que você pediu está em aberto",
       now: "Não há nada em curso",
       news: "Nada novo",
     },
@@ -217,14 +180,6 @@ const WORDS: Readonly<Record<string, TabWords>> = {
     dropIt: (command) => `Descarte esta nota: \`${command}\``,
     more: (count) => `Mostrar mais ${count}`,
     notes: (count) => `${count} ${count === 1 ? "nota" : "notas"} desta conversa`,
-    state: {
-      asked: "Não iniciado",
-      planned: "Planejado",
-      work: "Em curso",
-      review: "Em revisão",
-      main: "Integrado",
-      released: "Publicado",
-    },
     pr: (pr, state) => `Pull request ${pr}: ${state}. Abre no navegador`,
     release: (version, pr) =>
       `Versão ${version}${pr === null ? "" : `, com o pull request ${pr}`}. Abre no navegador`,
@@ -252,19 +207,8 @@ const ROOMS = [
 /** So many texts of a tab roll through the small bar, of so many letters. */
 const MAX_ROLL = { needs: 5, now: 3, news: 3 } as const;
 const ROLL_LETTERS = 200;
-/** Of what is over, so many requests stand there at first. */
-const OVER_AT_FIRST = 2;
 /** With nothing new, so many of the things done before stand there at first. */
 const DONE_AT_FIRST = 4;
-
-const SIGNS = {
-  asked: "open",
-  planned: "open",
-  work: "work",
-  review: "work",
-  main: "done",
-  released: "done",
-} as const satisfies Record<PersonRequest["state"], PanelItem["sign"]>;
 
 type Context = {
   state: CatchUp;
@@ -532,53 +476,6 @@ const rolled = (items: readonly PanelItem[]): PanelTab["roll"] =>
     return { item: id, text: plain([text, ...more].filter(Boolean).join(""), ROLL_LETTERS) };
   });
 
-const requestsTab = (
-  requests: readonly PersonRequest[],
-  max: number,
-  hosts: readonly string[],
-  { words, own, letters }: Context,
-): PanelTab => {
-  const linkOf = ({ link }: PersonRequest) =>
-    hosts.some((host) => link?.url.startsWith(host)) ? link : undefined;
-  const isOver = ({ state }: PersonRequest): boolean => SIGNS[state] === "done";
-  const open = requests.filter((each) => !isOver(each));
-  const sorted = [...open, ...requests.filter(isOver)];
-  const items = sorted.map((each): PanelItem => ({
-    id: each.id,
-    sign: SIGNS[each.state],
-    text: plain(redactProse(each.words), letters),
-    ...(each.note ? { note: plain(redactProse(each.note), letters) } : {}),
-    ...(isOver(each) ? { struck: true } : {}),
-    // Of what is over the link says it all.
-    ...(isOver(each) && linkOf(each) ? {} : { meta: own.state[each.state] }),
-    ...(linkOf(each) ? { link: linkOf(each) } : {}),
-    ...(each.acts?.length ? { acts: each.acts } : {}),
-  }));
-  const shown = upTo(items, max, words);
-  const first = open.length + OVER_AT_FIRST;
-  const counts = (["work", "review", "planned", "asked"] as const).flatMap((state) => {
-    const count = open.filter((each) => each.state === state).length;
-    return count ? [`${count} ${own.state[state].toLowerCase()}`] : [];
-  });
-  return {
-    id: "requests",
-    name: own.requests,
-    count: requests.length ? `${requests.length - open.length}/${requests.length}` : "",
-    none: own.none.requests,
-    items: shown,
-    ...(shown.length > first ? { first, more: own.more(shown.length - first) } : {}),
-    roll: counts.length ? [{ text: counts.join(", ") }] : [],
-  };
-};
-
-/** The issue tracker of this checkout, as the person configured it; null for none. */
-const trackerOf = (cwd: string): string | null => {
-  const url = youTrackTarget(cwd);
-  return url && URL.canParse(url) && /^https?:$/u.test(new URL(url).protocol)
-    ? `${new URL(url).origin}/`
-    : null;
-};
-
 /** The message with which the person is back, and its row, are no further apart than this. */
 const SAME_MS = 5000;
 
@@ -588,24 +485,15 @@ const awayWords = ({ away, typedAt }: CatchUp, words: Words, own: TabWords): str
     ? ""
     : own.back(timeOf(Date.parse(away.to) - Date.parse(away.from), words));
 
-type Options = {
-  locale: string;
-  /** Left out: there is no list of them, and no tab. */
-  requests?: readonly PersonRequest[];
-};
-
 /** The catch-up in tabs; null when it cannot be made small enough. */
 export const personTabs = (
   cwd: string,
   state: CatchUp,
-  { locale, requests }: Options,
+  { locale }: { locale: string },
 ): PersonTabs | null => {
   const words = wordsFor(locale);
   const own = WORDS[locale.toLowerCase().split(/[-_]/u)[0]] ?? EN;
   const links = readLinks(cwd, state);
-  const hosts = [...new Set([links.forge, requests && trackerOf(cwd)])].filter(
-    (host) => typeof host === "string",
-  );
   // What was done before gives way first: a question is never cut for it.
   const rooms = ROOMS.flatMap(([max, letters]) =>
     [max, DONE_AT_FIRST].map((old) => [max, letters, Math.min(max, old)] as const),
@@ -651,14 +539,13 @@ export const personTabs = (
     const data: PersonTabs = {
       title: headLine(state, words) ?? own.stand,
       away: awayWords(state, words, own),
-      hosts,
+      hosts: links.forge ? [links.forge] : [],
       tabs: [
         tab("needs", words.labels.needs, needs, [
           ...orNothing(needs, beside, own.none.needs),
           ...upTo(needs, max, words),
           ...beside,
         ]),
-        ...(requests ? [requestsTab(requests, max, hosts, context)] : []),
         tab("now", own.now, now),
         newsRows.length > first
           ? { ...newsTab, first, more: own.more(newsRows.length - first) }

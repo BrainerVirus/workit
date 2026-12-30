@@ -9,6 +9,7 @@ import { runDoctor } from "@/packages/workit-cli/src/admin/doctor";
 import { main } from "@/packages/workit-cli/src/main";
 import { REMOVED_NAMES } from "@/packages/workit-cli/src/removed-names";
 import { findVerb } from "@/packages/workit-cli/src/verbs/registry";
+import { readConfigFromDir } from "@/packages/workit-core/src/core/config";
 import { REPO_ROOT } from "@/test/shared/helpers/packages";
 import { spawnHeavyTimeout } from "@/test/shared/timeouts";
 
@@ -45,13 +46,35 @@ test.each([
 );
 
 test("Given each row of the table, When its name runs, Then one line names the version and what to use", async () => {
-  expect(Object.keys(REMOVED_NAMES)).toEqual(["machine", "evidence", "policy", "state"]);
+  expect(Object.keys(REMOVED_NAMES)).toEqual([
+    "machine",
+    "requests",
+    "sessions ask",
+    "sessions loop",
+    "sessions resume",
+    "evidence",
+    "policy",
+    "state",
+  ]);
   for (const [name, { since, instead }] of Object.entries(REMOVED_NAMES)) {
-    expect(findVerb(name), name).toBeUndefined();
-    const { code, stderr } = await run(name);
-    expect(code, name).toBe(2);
-    expect(stderr.trim().split("\n"), name).toHaveLength(1);
-    expect(stderr).toContain(`workit ${name} is gone since ${since}: ${instead}`);
+    const [verb, sub] = name.split(" ");
+    const subs = findVerb(verb)?.subcommands?.map((each) => each.name);
+    expect(sub === undefined ? subs : subs?.includes(sub), name).toBe(
+      sub === undefined ? undefined : false,
+    );
+    // With what 5.0.1 took behind it, asked for help, and without anything.
+    for (const argv of [
+      [verb, sub],
+      [verb, sub, "x", "--check", "test"],
+      [verb, sub, "--help"],
+      ["help", verb, sub],
+    ]) {
+      const { code, stdout, stderr } = await run(...argv.filter((word) => word !== undefined));
+      expect(code, argv.join(" ")).toBe(2);
+      expect(stdout).toBe("");
+      expect(stderr.trim().split("\n"), argv.join(" ")).toHaveLength(1);
+      expect(stderr).toContain(`workit ${name} is gone since ${since}: ${instead}`);
+    }
   }
 });
 
@@ -80,6 +103,39 @@ test("Given a repo with an old .workit/machines.json, When doctor runs in a fold
     detail:
       ".workit/machines.json is ignored since 5.1 (workit machine is gone); you can delete it",
   });
+});
+
+test("Given a config.json with settings of a removed part, When doctor runs outside a repo, Then one info row names them, no row calls them wrong, and the other settings still count", () => {
+  const configDir = path.join(scratch, "old-config");
+  mkdirSync(configDir, { recursive: true });
+  const file = path.join(configDir, "config.json");
+  const old = {
+    locale: "es",
+    catchUp: "off",
+    requests: "silent",
+    requestsModels: { openai: "small" },
+  };
+  writeFileSync(file, JSON.stringify(old));
+  const { checks } = runDoctor({
+    host: "cli",
+    cwd: scratch,
+    home: scratch,
+    configDir,
+    stateDir: path.join(scratch, "state"),
+    env: { PATH: process.env.PATH ?? "", WORKIT_CONFIG: configDir },
+  });
+  expect(checks.find(({ id }) => id === "removed_settings")).toEqual({
+    id: "removed_settings",
+    status: "info",
+    detail: ["requests", "requestsModels"]
+      .map(
+        (key) =>
+          `"${key}" in ${file} is ignored since 5.1 (workit requests is gone); you can delete it`,
+      )
+      .join("; "),
+  });
+  expect(checks.find(({ id }) => id === "config_schema")?.status).toBe("pass");
+  expect(readConfigFromDir(configDir)).toMatchObject({ locale: "es", catchUp: "off" });
 });
 
 test("Given a title with `!`, When this repo's commit lint reads it, Then it fails and links the rule; the same title without it passes", () => {

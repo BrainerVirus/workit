@@ -27,6 +27,8 @@ export const MARKER_RETENTION_MS = {
   "drafts-shown": 30 * DAY_MS,
   // Only versions up to 5.0.1 wrote these.
   "said-once": 30 * DAY_MS,
+  // One dir per repository with the person's own words (`workit requests`).
+  requests: 14 * DAY_MS,
 } as const;
 
 export const ISSUED_RETENTION_MS = 30 * DAY_MS;

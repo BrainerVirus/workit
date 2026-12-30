@@ -18,6 +18,7 @@ import { stampActivity } from "@/packages/workit-core/src/core/procs-activity";
 import { activityFile } from "@/packages/workit-core/src/core/procs-stamp";
 import { leaseDir, processStart } from "@/packages/workit-core/src/core/resources";
 import { upsertProc } from "@/packages/workit-core/src/store/threads/procs";
+import { readLedger, summarizeRow } from "@/packages/workit-core/src/ledger";
 import { SLOW_TEST_TIMEOUT_MS } from "@/test/shared/helpers/packages";
 
 // Each makes repositories, and on a busy machine git takes its time, in the hooks too.
@@ -1754,17 +1755,59 @@ test("Given a token in each kind of row, also an old one, When the catch-up is m
     "fix: check".slice(5),
   ])
     expect(words, kind).toContain(kind);
-  const panel = JSON.stringify(
-    personTabs(place.root, state, {
-      locale: "en",
-      requests: [{ id: "q", words: say("A wish"), note: say("line"), state: "asked" }],
-    }),
-  );
-  expect(panel).toContain("A wish");
+  const panel = JSON.stringify(personTabs(place.root, state, { locale: "en" }));
+  expect(panel).toContain("Deploy");
   const shown = { words, panel, text: person(state), recap: recapLines(state).join("\n") };
   for (const [name, text] of Object.entries(shown)) expect(text, name).not.toMatch(/ghp|Ab1Ab1/u);
   // A title says "token" without having one.
   expect(person(stateOf(repo([merge(HOUR, 1, "fix(auth): token refresh")])))).toContain(
     "token refresh",
   );
+});
+
+test("Given a ledger and a state folder with what the removed `workit requests` and `sessions loop` left, When the catch-up and the newest rows are read, Then nothing fails, the rest reads as without them, and each old row still has its line", () => {
+  const work = [
+    seen(9 * HOUR),
+    ...steps(8 * HOUR, 6 * HOUR),
+    merge(5 * HOUR, 7, "feat: export the list"),
+    ask(4 * HOUR, "color", "Which color for the door?", "blue"),
+  ];
+  const old: Row[] = [
+    { type: "request.message", ago: 8.5 * HOUR, message: "m1" },
+    { type: "request.read", ago: 8.4 * HOUR, message: "m1", how: "read" },
+    { type: "request.asked", ago: 8.4 * HOUR, item: "abcdef123456", message: "m1" },
+    { type: "request.changed", ago: 8.3 * HOUR, item: "abcdef123456", message: "m2" },
+    { type: "request.dropped", ago: 8.2 * HOUR, item: "abcdef123456", how: "cli" },
+    { type: "request.undone", ago: 8.1 * HOUR, message: "m2" },
+  ];
+  const looped: Row = {
+    type: "sessions.loop.round",
+    ago: 7 * HOUR,
+    loopId: "loop-1",
+    round: 1,
+    maxRounds: 3,
+    host: "codex",
+    status: "failed",
+    failingCheck: "test",
+    failingExitCode: 1,
+  };
+  const left = repo([...work, ...old, looped]);
+  const words = path.join(left.root, "state", "requests", "app-0123456789ab");
+  mkdirSync(words, { recursive: true });
+  writeFileSync(path.join(words, "m1.txt"), "please add an export");
+  const told = person(stateOf(left));
+  expect(told).toBe(person(stateOf(repo(work))));
+  expect(told).toContain("Which color for the door?");
+  const rows = readLedger(left.root);
+  if (!rows.ok) throw new Error(rows.error);
+  const lines = rows.value.rows.map((row) => {
+    const { type, summary } = summarizeRow(row);
+    return `${type}: ${summary}`;
+  });
+  for (const type of [...old, looped].map((row) => row.type))
+    expect(
+      lines.filter((line) => line.startsWith(`${type}: `)),
+      type,
+    ).toHaveLength(1);
+  expect(lines.join("\n")).toContain("loop loop-1 round 1/3 [codex]: failed (test exit 1)");
 });

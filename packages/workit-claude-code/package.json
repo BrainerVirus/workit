@@ -32,7 +32,6 @@
     "hooks/catch-up-view.ts",
     "hooks/hooks.json",
     "hooks/register.tsx",
-    "hooks/requests-flow.ts",
     "hooks/sessions-view.ts",
     "types/",
     "bin/",

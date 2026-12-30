@@ -271,8 +271,6 @@ test("Given every key the config.json schema knows, When a setting is written, T
         locale: "en",
         idleServers: "off",
         catchUp: "off",
-        requests: "silent",
-        requestsModels: { openai: "small" },
         delegation: { maxDepth: 2 },
         telemetry: { dir: "/tmp/workit-stats" },
       }),
@@ -283,8 +281,6 @@ test("Given every key the config.json schema knows, When a setting is written, T
       locale: "es-CL",
       idleServers: "off",
       catchUp: "off",
-      requests: "silent",
-      requestsModels: { openai: "small" },
       delegation: { maxDepth: 2 },
       telemetry: { dir: "/tmp/workit-stats" },
     });

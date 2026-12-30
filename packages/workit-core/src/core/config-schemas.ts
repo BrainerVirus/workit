@@ -10,14 +10,7 @@
 import { z } from "zod";
 import { DEFAULT_ENDPOINTS } from "../autonomy";
 import { BREAK_MODES } from "../breaks";
-import {
-  CATCH_UP_MODES,
-  COMMIT_PRESETS,
-  LOCALE_RE,
-  PRESETS,
-  REQUESTS_MODES,
-  UPDATES_MODES,
-} from "./config";
+import { CATCH_UP_MODES, COMMIT_PRESETS, LOCALE_RE, PRESETS, UPDATES_MODES } from "./config";
 import { IDLE_MODES } from "./procs-idle";
 import { MODEL_ROLES, MODEL_TIERS, REVIEW_TIERS, WHEN_USED_UP } from "./role-models";
 import {
@@ -392,18 +385,6 @@ const configFileSchema = z
       .optional()
       .describe(
         "When `workit breaks --set` last ran; it writes this. A session where Workit stopped after two failed compactions tries again after it.",
-      ),
-    requests: z
-      .enum(REQUESTS_MODES)
-      .optional()
-      .describe(
-        "Whether what you ask an agent for is taken down for `workit requests`: off (default) or silent, where a small model of the session's own provider reads each message you type, masked, and nothing is shown.",
-      ),
-    requestsModels: z
-      .record(z.string(), nonBlank)
-      .optional()
-      .describe(
-        "The small model that reads for `requests`, by the id of its provider. Anthropic has a default; a provider that is not named here and has none is not used.",
       ),
     idleServers: z
       .enum(IDLE_MODES)

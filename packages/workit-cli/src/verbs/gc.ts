@@ -99,7 +99,6 @@ import { isNativeOpsEnabled, nativeGcStore } from "@workit-dev/core/src/core/nat
 import { announceResolution, forgeDeps, forgeFail, pushAuth } from "./forge-common";
 import { KEEP_DAYS, KEEP_NEWEST, sweepConfigBackups, type BackupSweep } from "../upgrade/backups";
 import { reapOrphans, type OrphanReport } from "@workit-dev/core/src/core/procs";
-import { endOld } from "@workit-dev/core/src/requests-texts";
 import { pruneMarkers, type MarkerPrune } from "@workit-dev/core/src/core/markers";
 import { stateDir } from "@workit-dev/core/src/core/workit-paths.mjs";
 import { sweepScratch, type ScratchSweep } from "@workit-dev/core/src/core/cleanup-scratch";
@@ -782,7 +781,6 @@ export async function run(argv: string[], io: Io): Promise<number> {
     dryRun,
     storeDir: location.ok ? location.data.dir : undefined,
   });
-  const requestWords = endOld(io.env, { dryRun });
   const logs = location.ok ? pruneCheckLogs(location.data.dir, { dryRun }) : null;
   const captures = location.ok ? pruneCaptures(location.data.dir, { dryRun }) : null;
   const ledgerPrune = pruneLedgerChecks(io.cwd, { dryRun });
@@ -811,7 +809,6 @@ export async function run(argv: string[], io: Io): Promise<number> {
       ledgerChecks,
       ...(ledgerChecksError ? { ledgerChecksError } : {}),
       markers,
-      requestWords,
       configBackups,
     }),
     (data) => {
@@ -823,11 +820,6 @@ export async function run(argv: string[], io: Io): Promise<number> {
         `candidate blobs: ${verb} remove ${blobs.removed} (${megabytes(blobs.removedBytes)} MB), kept ${blobs.kept}`,
         `temporary files: ${verb} remove ${data.temporary.removed}`,
         markerLine(data.markers),
-        ...(data.requestWords
-          ? [
-              `words of requests: ${dryRun ? "would" : "did"} remove ${data.requestWords} past their end`,
-            ]
-          : []),
         ...backupLines(data.configBackups),
         ...(legacyRecovery
           ? [

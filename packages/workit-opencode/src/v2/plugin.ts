@@ -86,9 +86,7 @@ import { NEXT_COMMAND } from "@workit-dev/core/src/breaks-limit";
 import { createNextModel } from "./model-next";
 import { codexFrame, codexHeaders } from "./model-usage";
 import { registerCommands, registerSkills } from "./registry";
-import { createRequests, generateIn } from "./requests";
 import { pluginSourceFiles } from "../stale-sources";
-import { endOld as endOldWords } from "@workit-dev/core/src/requests-texts";
 import { opencodeShellEnv, useOwnedCliInOpencode } from "../cli-path";
 import { GitStopped, limitGitPerTurn } from "@workit-dev/core/src/git/run";
 import { PLUGIN_GIT_MS } from "@workit-dev/core/src/hooks/git-stopped";
@@ -116,8 +114,6 @@ type V2Session = {
   busy?: number;
   idle?: number;
   updated?: number;
-  /** When somebody last looked at it on a screen. */
-  viewed?: number;
   /** The first message that an undo takes back, which the next prompt will commit; it also deletes messages sent before that. */
   undoStaged?: string;
 };
@@ -146,7 +142,6 @@ const sessionFacts = async (ctx: Context, sessionID: string): Promise<V2Session 
       busy: session.time?.busy,
       idle: session.time?.idle,
       updated: session.time?.updated,
-      viewed: session.time?.viewed,
       undoStaged: session.revert?.messageID,
     };
   } catch {
@@ -459,14 +454,13 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
       );
     return Promise.race([sent, pause(2_000).then(() => false)]);
   };
-  /** What the person takes back closed nothing and asked for nothing, and the agent lost what it was told there. */
+  /** What the person takes back closed nothing, and the agent lost what it was told there. */
   const undo = createUndoWatch(
     async (sessionID) => await ctx.session.context({ sessionID }),
     async (sessionID, undone) => {
       const session = await sessionFacts(ctx, sessionID);
       if (!session || !sameWorkspace(root, session.directory)) return;
       observeUndo(root, session, undone);
-      void requests.undone(sessionID, undone.ids);
     },
   );
   /** At a user prompt or after a tool: note the person, then what a claude-agent session has not seen yet. */
@@ -781,37 +775,6 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
   await ctx.permission.hook("evaluate", (event) => {
     evaluateShellPermission(root, event, shellWorkdirs, approvalAsks);
   });
-  const generate = generateIn(ctx);
-  /** A session on the default model names none: that of its last answer, before one the host's default. */
-  const modelInUse = async (sessionID: string, gone: AbortSignal) => {
-    if (gone.aborted) return undefined;
-    const messages = await ctx.session.context({ sessionID });
-    const answer = messages.findLast((message) => message.type === "assistant");
-    if (!answer?.model && gone.aborted) return undefined;
-    const model = answer?.model ?? (await ctx.model.default()).data;
-    return model ? { id: model.id, providerID: model.providerID } : undefined;
-  };
-  const requests = createRequests(root, {
-    session: async (sessionID, gone) => {
-      const session = await sessionFacts(ctx, sessionID);
-      if (!session) throw new Error("the host does not tell about the session");
-      if (!sameWorkspace(root, session.directory)) return null;
-      return { ...session, model: session.model ?? (await modelInUse(sessionID, gone)) };
-    },
-    models: async () => (await ctx.model.list()).data,
-    answerBefore: async (sessionID, messageID) => {
-      const [{ revert }, messages] = await Promise.all([
-        ctx.session.get({ sessionID }),
-        ctx.session.context({ sessionID }),
-      ]);
-      // A staged undo takes back what came from its message on; the next prompt commits it.
-      const end = messages.findIndex(({ id }) => id === messageID || id === revert?.messageID);
-      return lastAssistantText(end < 0 ? messages : messages.slice(0, end));
-    },
-    generate:
-      generate &&
-      (async (prompt, model, signal) => (await generate.text({ prompt, model }, { signal })).text),
-  });
   await ctx.session.hook("prompt", async (event) => {
     const sessionID = String(event.sessionID);
     breaks.typed(sessionID);
@@ -820,8 +783,6 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
       delivery: event.delivery,
       messageID: String(event.messageID),
     });
-    // After what an undo took back, which the look above tells.
-    await requests.typed(sessionID, event.prompt.text, String(event.messageID));
   });
   await ctx.session.hook("context", async (event) => {
     nextModel.asks(String(event.sessionID), false);
@@ -991,8 +952,6 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
           }
           void stopControl.onEvent(event);
           undo.onEvent(event);
-          if (event.type === "session.created") endOldWords();
-          if (event.type === "session.viewed") void requests.viewed(event.data.sessionID);
           if (event.type === "session.compaction.ended")
             void observeSummary(
               event.data.sessionID,
@@ -1013,16 +972,13 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
   })();
   void breaks.resume();
   void nextModel.resume();
-  requests.resume();
   void lookAtResumed().catch(() => undefined);
   return async () => {
     subscription.abort();
     asked.stop();
     breaks.stop();
     nextModel.stop();
-    const kept = requests.stop();
     stopRoleAgents();
-    await kept;
   };
 };
 

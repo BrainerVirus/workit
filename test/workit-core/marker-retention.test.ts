@@ -76,6 +76,11 @@ test("Given hook-read markers older than their retention and fresh ones, When gc
     marker(path.join(state, "drafts-shown", "old.json"), MARKER_RETENTION_MS["drafts-shown"] + DAY),
     marker(path.join(state, "said-once", "old"), MARKER_RETENTION_MS["said-once"] + DAY),
   ];
+  // What the removed `workit requests` kept: the words of the person, a folder per repository.
+  const words = path.join(state, "requests", "app-0123456789ab");
+  marker(path.join(words, "m1.open"), 15 * DAY);
+  age(words, 15 * DAY);
+  old.push(words);
   const stamps = path.join(state, "agent-stamps", "old-session");
   marker(path.join(stamps, "argv.agent.nonce"), week + DAY);
   age(stamps, week + DAY);
@@ -86,13 +91,14 @@ test("Given hook-read markers older than their retention and fresh ones, When gc
     marker(path.join(state, "said-once", "fresh"), week + DAY),
     marker(path.join(state, "drafts-shown", "fresh.json"), week + DAY),
     marker(path.join(state, "agent-stamps", "fresh-session", "argv.agent.nonce"), 60_000),
+    marker(path.join(state, "requests", "web-0123456789ab", "m2.txt"), 13 * DAY),
   ];
 
   const report = pruneMarkers(state, { now: NOW });
 
   for (const file of [...old, stamps]) expect(existsSync(file)).toBe(false);
   for (const file of fresh) expect(existsSync(file)).toBe(true);
-  expect(report.removed).toBe(6);
+  expect(report.removed).toBe(7);
   expect(report.dirs["live-sessions"]).toEqual({ removed: 1, kept: 2 });
   expect(report.dirs["agent-stamps"]).toEqual({ removed: 1, kept: 1 });
 });
