@@ -73,6 +73,16 @@ jobs:
           node "$RUNNER_TEMP/delivery.mjs" "$EXE"
           if [[ "$RUNNER_OS" == macOS ]]; then codesign -dvv "$EXE" 2>&1 || true; codesign --verify --strict "$EXE" 2>&1 || true; fi
 
+      - name: Defender
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        shell: pwsh
+        run: |
+          Get-MpComputerStatus | Select-Object AMServiceEnabled, RealTimeProtectionEnabled, AntivirusSignatureLastUpdated | Format-List
+          $exe = (Resolve-Path $env:EXE).Path
+          & "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" -Scan -ScanType 3 -File $exe -DisableRemediation
+          "scan exit $LASTEXITCODE (0 clean, 2 a finding or an error)"
+          exit 0
+
       - name: Without Node, on other distributions
         if: ${{ !cancelled() && runner.os == 'Linux' }}
         run: |
