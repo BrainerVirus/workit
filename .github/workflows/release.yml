@@ -194,7 +194,8 @@ jobs:
           WORKIT_WASM_SOURCE: ${{ github.workspace }}/.native-release/native-wk-wasm/wk_wasm.wasm
 
       # semantic-release is the pinned devDependency from bun.lock, not a
-      # version resolved from the registry at run time.
+      # version resolved from the registry at run time. It runs on Node (its
+      # shebang), not Bun: its writes to GitHub are not proven on Bun (#1535).
       - name: Release
         run: bun run release
         env:

@@ -30,7 +30,7 @@
   "scripts": {
     "build": "bun packages/workit-mcp/scripts/build.ts && bun packages/workit-opencode/scripts/build.ts && bun packages/workit-codex/scripts/build.ts && bun packages/workit-antigravity/scripts/build.ts && bun packages/workit-cli/scripts/build.ts && bun packages/workit-claude-code/scripts/build.ts",
     "verify:release-candidate": "bun scripts/verify-release-candidate.ts",
-    "release": "bun node_modules/semantic-release/bin/semantic-release.js",
+    "release": "semantic-release",
     "after-release": "bun scripts/after-release.ts",
     "test:acceptance": "bun test test/acceptance/deterministic.test.ts",
     "write:capabilities": "bun scripts/write-capabilities.ts",
