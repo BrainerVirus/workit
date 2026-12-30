@@ -1,7 +1,7 @@
 // Role models (#395): the model and effort a role runs on, per host.
 //
 // `models.roles` in workspaces.json (top level = global default, per
-// workspace = override, nested workspaces inherit like `fanout.tierModels`):
+// workspace = override, a nested workspace inherits each role it leaves unset):
 //
 //   { "decider": { "claude_code": { "model": "fable", "effort": "high" } },
 //     "implementer": { "hard": { "claude_code": "opus" }, "standard": … },
@@ -11,10 +11,9 @@
 // default; cursor and pi, retired hosts, are read and ignored) whose values
 // are a model name or `{ model, effort? }`.
 // A bare model name or `{ model, effort? }` applies to every host. The
-// implementer takes one such value per fanout tier. `fanout.tierModels` is
-// read as the implementer tiers (a model name per tier and host, no effort);
-// within one workspace `models.roles` wins over it. Any value may be an
-// ordered list (`["opus", "openai/gpt-5"]`, or a list per host): the first
+// implementer takes one such value per fanout tier. OpenCode has no effort of
+// its own: there `{ model, effort }` is `provider/model#effort`, its variant.
+// Any value may be an ordered list (`["opus", "openai/gpt-5"]`, or a list per host): the first
 // model whose provider is not exhausted by a usage limit runs
 // (core/model-fallback.ts, #655); `models.limitWindow` sets how long a limit
 // with no reset time lasts (default 5h). Everything is read
@@ -28,9 +27,7 @@
 // lets an OpenCode session go on with the next one (docs/specs/smart-breaks.md).
 // A role's model lives in the host's own agent definition (Claude Code's
 // plugin agents, OpenCode's registered agents, Codex agent files),
-// and a model the lead names on a spawn always wins. Only `models.enforce:
-// "strict"` holds a spawn to a configured role model (unless
-// `models.allowLeadOverride` is true).
+// and a model the lead names on a spawn always wins.
 import {
   claimTry,
   exhaustionFor,
@@ -167,6 +164,15 @@ const forHostList = (value: unknown, host: string | null): Leaf[] => {
   return [];
 };
 
+/**
+ * `one` as `host` takes it: OpenCode knows an effort only as the model's
+ * variant, `provider/model#effort`. A variant in the model's name wins.
+ */
+const asHostTakes = (one: Leaf, host: string | null): Leaf =>
+  one.effort && host && hostFamily(host) === "opencode" && one.model.includes("/")
+    ? { model: one.model.includes("#") ? one.model : `${one.model}#${one.effort}`, effort: null }
+    : one;
+
 const rolesOf = (models: unknown): Record<string, unknown> | null =>
   isObject(models) && isObject(models.roles) ? models.roles : null;
 
@@ -202,8 +208,7 @@ const forJudgeRole = (
 /**
  * The model and effort for a role on a host now (the first of its list whose
  * provider is not exhausted), or null (the host's own default applies). Order: the selected workspace, each enclosing workspace, the
- * global default (each: `models.roles`, then `fanout.tierModels` for an
- * implementer tier), then Claude Code's built-in defaults.
+ * global default, then Claude Code's built-in defaults.
  */
 export const resolveRoleModel = (
   cwd: string,
@@ -237,20 +242,9 @@ export const resolveRoleModels = (
           : forHostList(configured, host);
     if (fromRoles.length)
       return fromRoles.map((one) => ({
-        ...one,
+        ...asHostTakes(one, host),
         source: `models.roles in ${where}`,
       }));
-    if (role === "implementer" && tier && isObject(source.tierModels)) {
-      const fromTiers = Object.hasOwn(source.tierModels, tier)
-        ? forHostList(source.tierModels[tier], host)
-        : [];
-      if (fromTiers.length)
-        return fromTiers.map((one) => ({
-          model: one.model,
-          effort: null,
-          source: `fanout.tierModels in ${where}`,
-        }));
-    }
   }
   if (host && hostFamily(host) === "claude_code") {
     const key =
@@ -335,7 +329,7 @@ export const resolveLeadModels = (cwd: string, host: string | null, dir?: string
     const found = forHostList(source.models.lead, host);
     if (found.length)
       return found.map((one) => ({
-        ...one,
+        ...asHostTakes(one, host),
         source: `models.lead in ${source.global ? "the global default" : `workspace ${source.name}`}`,
       }));
   }
@@ -384,14 +378,6 @@ const modelsKey = (cwd: string, key: string, dir?: string): unknown => {
     if (isObject(source.models) && Object.hasOwn(source.models, key)) return source.models[key];
   return undefined;
 };
-
-/** `models.allowLeadOverride`: true lets a spawn's own model win under `strict`. */
-export const leadOverrideAllowed = (cwd: string, dir?: string): boolean =>
-  modelsKey(cwd, "allowLeadOverride", dir) === true;
-
-/** `models.enforce`: `strict` holds a spawn to its configured role model; `advise` (the default) only says so. */
-export const enforceMode = (cwd: string, dir?: string): "advise" | "strict" =>
-  modelsKey(cwd, "enforce", dir) === "strict" ? "strict" : "advise";
 
 export const WHEN_USED_UP = ["ask", "auto", "off"] as const;
 export type WhenUsedUp = (typeof WHEN_USED_UP)[number];
@@ -446,10 +432,6 @@ export const roleEnforcement = (
     return !want || /^[^\s/#]+\/[^\s#]+(?:#\S+)?$/u.test(want.model) ? "agent file" : "advisory";
   }
   if (family === "codex") return FILE_ROLES.has(role) || uniform ? "agent file" : "advisory";
-  if (family === "antigravity") {
-    const want = resolveRoleModel(cwd, selector, host, dir);
-    return want && want.source !== "built-in" ? "spawn fill" : "advisory";
-  }
   return "advisory";
 };
 
@@ -546,9 +528,7 @@ const limitUnsaid = (who: string, label: string, { skipped }: AvailableRoleModel
 
 /**
  * The model and effort a spawn for `selector` runs on: a spawn that names no
- * model gets the role's; one that names another model keeps it, except under
- * `models.enforce: "strict"` with a configured role model and no
- * `models.allowLeadOverride`.
+ * model gets the role's; one that names a model keeps it.
  * `accept` maps a configured value to what the host's spawn takes (null: it
  * cannot take it, and the spawn runs as written with a note naming the fix).
  * The usage limit behind a fallback is named once per lead session (per
@@ -569,25 +549,18 @@ export const chooseSpawnModel = (
     note: null,
     basis: null,
   };
-  const givenModel = name(given.model);
-  const yields = enforceMode(cwd, dir) === "advise" || leadOverrideAllowed(cwd, dir);
-  if (selector.unknownTier && !(givenModel && yields))
+  if (name(given.model)) return none;
+  if (selector.unknownTier)
     return { ...none, refusal: unknownTierText(selector.unknownTier, selector.role) };
-  let all = resolveRoleModels(cwd, selector, host, dir);
-  // A mapped word (`TIER: high`) must not free a spawn that `standard` would hold.
-  if (selector.tierWord && !yields && !all.some((one) => one.source !== "built-in")) {
-    const standard = resolveRoleModels(cwd, { role: selector.role, tier: "standard" }, host, dir);
-    if (standard.some((one) => one.source !== "built-in")) all = standard;
-  }
+  const all = resolveRoleModels(cwd, selector, host, dir);
   // A lead on that provider shows by its own answers whether the limit is over.
   const lead = providerOf(sessionModels.get(session ?? "") ?? "", host);
   const mayTry = (mark: Mark, model: string): boolean =>
-    !quiet && !givenModel && !!lead && providerOf(model, host) !== lead && claimTry(mark);
+    !quiet && !!lead && providerOf(model, host) !== lead && claimTry(mark);
   const resolved = firstAvailable(takenBy(all, accept), host, new Date(), mayTry);
   if (!resolved) return none;
   const label = roleLabel(selector);
   const configured = resolved.source !== "built-in";
-  if (givenModel && (!configured || yields)) return none;
   const model = accept(resolved.model);
   const effort = resolved.effort && !name(given.effort) ? resolved.effort : null;
   const limits = fallbackText(resolved, whenUsedUp(cwd, dir));
@@ -600,24 +573,13 @@ export const chooseSpawnModel = (
       model: null,
       effort,
       basis,
-      note: `Workit could not apply ${resolved.model} (role ${label}, ${resolved.source}): this host's spawn does not take that model name, so the spawn runs on ${givenModel ?? "its default model"}.${why} Fix the value in workspaces.json, then run \`workit models show --role ${selector.role}\`.`,
+      note: `Workit could not apply ${resolved.model} (role ${label}, ${resolved.source}): this host's spawn does not take that model name, so the spawn runs on its default model.${why} Fix the value in workspaces.json, then run \`workit models show --role ${selector.role}\`.`,
     };
-  if (givenModel && accept(givenModel) === model)
-    return {
-      ...none,
-      effort,
-      basis,
-      note: fallback ? `Workit kept ${model} on this spawn.${why}` : null,
-    };
-  // The exact spawn to write next time, so the lead's next call needs no rewrite.
-  const next = `pass model: ${model}${resolved.effort ? `, effort: ${resolved.effort}` : ""}`;
   return {
     model,
     effort,
     basis,
-    note: givenModel
-      ? `Workit replaced model ${givenModel} with ${model} on this spawn: role ${label} is set in ${resolved.source}.${why} Next time ${next} on the spawn, or set models.enforce "advise" so a named model wins.`
-      : `Workit set ${model}${effort ? ` (effort ${effort})` : ""} on this spawn: role ${label}, ${resolved.source}.${why}${configured ? "" : " Name a model to choose another."}`,
+    note: `Workit set ${model}${effort ? ` (effort ${effort})` : ""} on this spawn: role ${label}, ${resolved.source}.${why}${configured ? "" : " Name a model to choose another."}`,
   };
 };
 
@@ -692,8 +654,7 @@ export const antigravitySpawnTable = (cwd: string, host: string, dir?: string): 
     return [`${label} ${want.model}${want.effort ? `/${want.effort}` : ""}`];
   });
   if (!rows.length) return null;
-  const mode = enforceMode(cwd, dir);
-  return `Configured role models (${mode}; \`workit models show --role <role>\`): ${rows.join(", ")}. Pass matching \`target.model\` and \`target.options\` on \`delegate_task\` (or \`Model\` on \`invoke_subagent\`).`;
+  return `Configured role models (\`workit models show --role <role>\`): ${rows.join(", ")}. Pass matching \`target.model\` and \`target.options\` on \`delegate_task\` (or \`Model\` on \`invoke_subagent\`).`;
 };
 
 /**
@@ -714,6 +675,24 @@ export const uniformImplementerModel = (
     ? first
     : null;
 };
+
+/**
+ * Those of `hosts` where the implementer (every tier) and both judges run on
+ * the lead's model: they have none of their own, or the one of `models.lead`.
+ */
+export const sharedModelHosts = (hosts: readonly string[], cwd: string, dir?: string): string[] =>
+  hosts.filter((host) => {
+    const lead = resolveLeadModel(cwd, host, dir)?.model ?? null;
+    const onLeads = (selector: RoleSelector): boolean => {
+      const own = resolveRoleModel(cwd, selector, host, dir)?.model ?? null;
+      return own === null || own === lead;
+    };
+    return (
+      MODEL_TIERS.every((tier) => onLeads({ role: "implementer", tier })) &&
+      onLeads({ role: "verifier" }) &&
+      onLeads({ role: "reviewer" })
+    );
+  });
 
 /** Every selector `models show` lists, in role order. */
 export const ROLE_SELECTORS: RoleSelector[] = MODEL_ROLES.flatMap((role): RoleSelector[] =>
@@ -769,13 +748,6 @@ export const roleModelIssues = (cwd: string, dir?: string): string[] => {
     if (source.models.lead !== undefined) valueIssues(`${owner}.lead`, source.models.lead, issues);
     if (source.models.limitWindow !== undefined && !parseWindow(source.models.limitWindow))
       issues.push(`${owner}.limitWindow: not a duration such as "5h" or "1d 12h"; read as 5h`);
-    if (
-      source.models.allowLeadOverride !== undefined &&
-      typeof source.models.allowLeadOverride !== "boolean"
-    )
-      issues.push(`${owner}.allowLeadOverride: not true or false; read as false`);
-    if (![undefined, "advise", "strict"].includes(source.models.enforce as string))
-      issues.push(`${owner}.enforce: not "advise" or "strict"; read as advise`);
     if (![undefined, ...WHEN_USED_UP].includes(source.models.whenUsedUp as WhenUsedUp))
       issues.push(`${owner}.whenUsedUp: not "ask", "auto" or "off"; read as ask`);
     for (const [role, value] of Object.entries(rolesOf(source.models) ?? {})) {
@@ -813,8 +785,7 @@ const TIER_LINE =
   /^[ \t]*TIER:[ \t]*[*_`"']*([\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*?)[*_`"']*(?=[ \t]*$|[;,:.](?:[ \t]|$)|[ \t]{2}|[ \t]+[-–—][ \t]|[ \t]*\()/gmu;
 /**
  * A tier's own name after `TIER:`, in any case and with any text behind it.
- * Read first, and what it matches is final: under `models.enforce: "strict"` a
- * prompt held to a tier's model must not escape it by its spelling.
+ * Read first, and what it matches is final.
  */
 const TIER_NAME = /^[ \t]*TIER:[ \t]*(mundane|standard|hard)\b/imu;
 /** Words agents write for a tier, read as the tier they mean (as policy/judgment.ts reads risk). */

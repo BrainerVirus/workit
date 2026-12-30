@@ -77,7 +77,7 @@ export type StatusOutcome = {
   landingOrder: string[];
   /** Not started; every dependency landed (or, stacked, its parent has an accepted verdict). */
   spawnable: string[];
-  /** The model `models.roles` (or `fanout.tierModels`) names for each spawnable slice's TIER on this host. */
+  /** The model `models.roles` names for each spawnable slice's TIER on this host. */
   spawnModels: Record<string, string>;
   stuck: string[];
   /** Stacked slices (W2.37): recorded stacks, then planned chains not recorded yet, bottom first. */
@@ -92,7 +92,7 @@ export type StatusOptions = {
   forgeError?: string | null;
   stuckAfterMs?: number | null;
   now?: Date;
-  /** The lead's host, for `fanout.tierModels`; default: the environment's (WORKIT_HOST…). */
+  /** The lead's host, for `models.roles`; default: the environment's (WORKIT_HOST…). */
   host?: string | null;
 };
 

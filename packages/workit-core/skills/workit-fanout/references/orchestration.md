@@ -30,9 +30,8 @@ A role
 configured in `models.roles` to another model is listed in your session
 contract (Claude Code) or set on the host's agent (OpenCode, Codex); `workit
 models show [--role r] [--host h]` prints per host whether it comes from the
-`agent file`, a `spawn fill` or is `advisory` (pass it yourself), and the
-`models.enforce` mode. Under `strict` a configured role model beats a named
-one and Claude Code's auto mode denies a spawn that lacks it. A role with no
+`agent file`, a `spawn fill` or is `advisory` (pass it yourself).
+A model named on a spawn always wins. A role with no
 model runs on the host's model, and TIER only decides
 whether to race. `models.lead` (your own model) is advisory.
 

@@ -58,3 +58,56 @@ test("Given a config.json with the timezone key older wizards wrote, When doctor
   expect(check.detail).not.toContain("unknown key");
   expect(check.fix).toBe(`delete "timezone" from ${file}`);
 });
+
+test("Given the model settings that 5.1 took out, When doctor runs, Then one line per file says that they are ignored, wherever they stand", () => {
+  const check = row({
+    "config.json": { locale: "en", requestsModels: { openai: "small" } },
+    "workspaces.json": {
+      models: { enforce: "strict" },
+      workspaces: ["one", "two"].map((name) => ({
+        name,
+        glob: `/home/u/${name}/**`,
+        models: { allowLeadOverride: true },
+        fanout: { tierModels: { hard: "opus" } },
+      })),
+    },
+  });
+  const dir = path.join(scratch, `config-${count - 1}`);
+  expect(check.status).toBe("warn");
+  expect(check.detail).not.toContain("unknown key");
+  const lines = check.detail.split("; ").filter((line) => line.includes("workspaces.json"));
+  expect(lines).toHaveLength(1);
+  for (const key of [
+    "models.enforce",
+    "workspaces[0].models.allowLeadOverride",
+    "workspaces[1].fanout.tierModels",
+  ])
+    expect(lines[0]).toContain(key);
+  expect(check.detail).toContain(`${path.join(dir, "config.json")} requestsModels: obsolete key`);
+});
+
+test("Given OpenCode, When builder and judge both run on the lead's model, Then doctor says it once, and not once one of them has its own", () => {
+  const helpers = (models: unknown) => {
+    const dir = path.join(scratch, `models-${count++}`);
+    mkdirSync(path.join(dir, ".config", "opencode"), { recursive: true });
+    writeFileSync(path.join(dir, ".config", "opencode", "opencode.json"), "{}\n");
+    writeFileSync(path.join(dir, "workspaces.json"), JSON.stringify({ models }));
+    return runDoctor({
+      host: "cli",
+      cwd: scratch,
+      home: dir,
+      configDir: dir,
+      stateDir: path.join(scratch, "state"),
+      env: { PATH: process.env.PATH ?? "", WORKIT_CONFIG: dir },
+    }).checks.filter((check) => check.id === "helper_models");
+  };
+  const none = helpers({});
+  expect(none).toHaveLength(1);
+  expect(none[0].status).toBe("info");
+  expect(none[0].detail).toContain(
+    "on opencode the implementer and its judge both run on the lead",
+  );
+  expect(helpers({ lead: "a/big", roles: { verifier: "a/big" } })).toHaveLength(1);
+  expect(helpers({ roles: { reviewer: { opencode: "a/other" } } })).toEqual([]);
+  expect(helpers({ roles: { implementer: { standard: "a/small" } } })).toEqual([]);
+});

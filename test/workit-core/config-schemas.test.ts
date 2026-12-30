@@ -51,7 +51,7 @@ const VALID = {
       changelogPath: ["packages/*/CHANGELOG.md", "CHANGELOG.md"],
       prTemplate: ".github/pull_request_template.md",
       releaseNotes: "review",
-      fanout: { tierModels: { hard: { claude_code: "opus" }, mundane: "haiku" } },
+      fanout: { deps: "link" },
       resources: { slots: 2, scope: false, memoryMax: "40%" },
       releaseTracks: {
         main: {
@@ -272,7 +272,6 @@ test("Given every key the config.json schema knows, When a setting is written, T
         idleServers: "off",
         catchUp: "off",
         requests: "silent",
-        requestsModels: { openai: "small" },
         delegation: { maxDepth: 2 },
         telemetry: { dir: "/tmp/workit-stats" },
       }),
@@ -284,7 +283,6 @@ test("Given every key the config.json schema knows, When a setting is written, T
       idleServers: "off",
       catchUp: "off",
       requests: "silent",
-      requestsModels: { openai: "small" },
       delegation: { maxDepth: 2 },
       telemetry: { dir: "/tmp/workit-stats" },
     });

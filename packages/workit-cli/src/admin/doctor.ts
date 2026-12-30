@@ -118,7 +118,11 @@ import {
   inOwnWords,
 } from "@workit-dev/core/src/core/model-fallback";
 import { gitDirs, sourceCheckoutOf } from "@workit-dev/core/src/git/facts";
-import { roleModelIssues, whenUsedUp } from "@workit-dev/core/src/core/role-models";
+import {
+  roleModelIssues,
+  sharedModelHosts,
+  whenUsedUp,
+} from "@workit-dev/core/src/core/role-models";
 import {
   CLAUDE_MARKETPLACE_NAME,
   claudeConfigDir,
@@ -284,6 +288,7 @@ type DoctorCheckId =
   | "release_packages"
   | "changelog_released"
   | "model_limits"
+  | "helper_models"
   | "updates"
   | "claude_permissions"
   | "codex_permissions"
@@ -1755,8 +1760,15 @@ const OBSOLETE_CONFIG_KEYS: Partial<Record<ConfigSchemaFile, Record<string, stri
   "config.json": {
     timezone:
       'the setup wizard wrote it through Workit 2.1.2 and nothing reads it since 2.1.3; a work item\'s day comes from youtrack.json "timezone", else TZ',
+    requestsModels: "`requests` reads with the small model that Workit knows for the provider",
   },
 };
+
+/** Settings of workspaces.json that nothing reads any more, wherever they stand in it. */
+const OBSOLETE_WORKSPACE_KEYS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/\bmodels\.(?:enforce|allowLeadOverride)$/u, "a model named on a spawn always wins"],
+  [/\bfanout\.tierModels$/u, "models.roles.implementer.<tier> names a tier's model"],
+];
 
 /**
  * Each config file checked against its published JSON Schema (#614), naming
@@ -1775,12 +1787,26 @@ const checkConfigSchema = (res: Resolved): DoctorCheck => {
   for (const [name, file] of Object.entries(files) as Array<[ConfigSchemaFile, string]>) {
     const parsed = existsSync(file) ? readJson(file) : null;
     if (!parsed) continue;
+    const old = new Map<string, string[]>();
     for (const issue of configSchemaIssues(name, parsed)) {
+      const gone =
+        name === "workspaces.json" && issue.message.startsWith("unknown key")
+          ? OBSOLETE_WORKSPACE_KEYS.find(([key]) => key.test(issue.path))
+          : undefined;
+      if (gone) {
+        old.set(gone[1], [...(old.get(gone[1]) ?? []), issue.path]);
+        continue;
+      }
       const why = OBSOLETE_CONFIG_KEYS[name]?.[issue.path];
       if (why && issue.message.startsWith("unknown key")) {
         problems.push(`${file} ${issue.path}: obsolete key (${why})`);
         obsolete.push(`delete "${issue.path}" from ${file}`);
       } else problems.push(`${file} ${issue.path}: ${issue.message}`);
+    }
+    if (old.size) {
+      const said = [...old].map(([why, paths]) => `${paths.join(", ")} (${why})`).join(", ");
+      problems.push(`${file}: no longer read, ignored: ${said}`);
+      obsolete.push(`delete ${[...old.values()].flat().join(", ")} from ${file}`);
     }
   }
   if (problems.length === 0)
@@ -1965,6 +1991,22 @@ const checkModelLimits = (res: Resolved): DoctorCheck | null => {
     detail: `no work goes to: ${detail}`,
     fix: `If a limit is over already: ${long.map((mark) => `workit models clear ${mark.provider}`).join(" ; ")}`,
   };
+};
+
+/** Nobody but the lead's own model builds and judges: said once, a fact and no fault. */
+const checkHelperModels = (res: Resolved): DoctorCheck | null => {
+  const here = [
+    ...(existsSync(res.opencodeConfig) ? ["opencode"] : []),
+    ...(codexWorkitInstalls(res).length ? ["codex"] : []),
+  ];
+  const hosts = sharedModelHosts(here, res.cwd, res.configDir);
+  return hosts.length
+    ? {
+        id: "helper_models",
+        status: "info",
+        detail: `on ${hosts.join(" and ")} the implementer and its judge both run on the lead's model; models.roles gives one of them another (docs/guides/configuration.md)`,
+      }
+    : null;
 };
 
 /** The configured workspace this directory belongs to, or null (none, or unreadable config). */
@@ -4377,6 +4419,7 @@ const RUN_CHECKS: Array<(res: Resolved) => DoctorCheck | null> = [
   checkReleasePackages,
   checkChangelogReleased,
   checkModelLimits,
+  checkHelperModels,
   checkWorkspaceLock,
   checkSessionHook,
   checkYouTrack,

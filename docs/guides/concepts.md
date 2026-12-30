@@ -301,8 +301,8 @@ was taken down, so that you can count what is missing or too much. When nothing 
 Undoing a message in OpenCode, or `/rewind` in Claude Code, takes its requests back. It needs a Claude Code newer than 2.1.288. Codex has no way to do this yet.
 
 - **What is sent, and to whom.** Your message without pasted text, code blocks and lines that start with `>`, the open requests of the repository, and the last
-  600 characters of the agent's answer before it. Only to the provider your session sends the same message to anyway, with the same login: Haiku for Anthropic,
-  for another one the model you name in `requestsModels`. OpenCode does not mark pasted text, so there a paste without `>` is sent.
+  600 characters of the agent's answer before it. Only to the provider your session sends the same message to anyway, with the same login: Haiku for Anthropic;
+  with another provider nothing is read. OpenCode does not mark pasted text, so there a paste without `>` is sent.
 - **What each message costs.** About 900 tokens: some $0.0001 with Haiku 5.5, on your plan or your key. A paid model never reads for a free session.
 - **What is kept, and where.** On this machine, in Workit's state folder (`requests/`), in files that only you can read: each message for 14 days, and the words of a request
   while it is open and 14 days after it is closed. What has ended is deleted when a session starts, at your next message, and by `workit gc`, `workit requests` and

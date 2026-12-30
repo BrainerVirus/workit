@@ -72,8 +72,7 @@ export const smallModelFor = (
   if (!model) return { why: "the session names no model yet" };
   const { providerID } = model;
   const id = requestModel(providerID);
-  if (!id)
-    return { why: `no small model is known for ${providerID}; name one in "requestsModels"` };
+  if (!id) return { why: `no small model is known for ${providerID}` };
   const listed = (wanted: string) =>
     models.find((each) => each.providerID === providerID && each.id === wanted);
   const [own, small] = [listed(model.id), listed(id)];

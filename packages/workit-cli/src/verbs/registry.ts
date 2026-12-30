@@ -606,7 +606,7 @@ export const VERBS: readonly VerbEntry[] = [
     name: "models",
     group: "delivery",
     summary:
-      "The model and effort each role (decider, implementer tiers, verifier, reviewer, explore, babysit) runs on for a host, from models.roles, fanout.tierModels and the built-in defaults",
+      "The model and effort each role (decider, implementer tiers, verifier, reviewer, explore, babysit) runs on for a host, from models.roles and the built-in defaults",
     subcommands: [
       {
         name: "show",

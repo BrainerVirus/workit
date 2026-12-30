@@ -19,7 +19,6 @@ import type { Io } from "@/packages/workit-cli/src/output";
 import { runGrant, type GrantDeps } from "@/packages/workit-cli/src/verbs/grant";
 import { run as runModels } from "@/packages/workit-cli/src/verbs/models";
 import { runWorkspace } from "@/packages/workit-cli/src/verbs/workspace";
-import { enforceMode, leadOverrideAllowed } from "@/packages/workit-core/src/core/role-models";
 import { useConfigHome, type ConfigHome } from "../shared/grant-home";
 
 // `workit workspace` (#444): edit workspaces.json without the wizard, never
@@ -171,28 +170,21 @@ test("set changes non-grant keys by dotted path and keeps the rest", async () =>
 });
 
 test("set with two nested keys under one parent persists both, read back by models show (#1044)", async () => {
-  // The issue's starting state: enforce already "advise", allowLeadOverride unset.
-  const start = { ...WORK(), models: { roles: { verifier: "sonnet" }, enforce: "advise" } };
+  // The issue's starting state: one key already set, the other unset.
+  const start = { ...WORK(), models: { roles: { verifier: "sonnet" }, whenUsedUp: "ask" } };
   writeFileSync(file(), `${JSON.stringify({ workspaces: [start] }, null, 2)}\n`);
-  const result = await run([
-    "set",
-    "work",
-    "models.enforce=strict",
-    "models.allowLeadOverride=true",
-  ]);
+  const result = await run(["set", "work", "models.whenUsedUp=off", "models.limitWindow=2h"]);
   expect(result.code).toBe(0);
   expect(result.json().data.changes).toEqual([
-    { key: "models.enforce", from: "advise", to: "strict" },
-    { key: "models.allowLeadOverride", to: true },
+    { key: "models.whenUsedUp", from: "ask", to: "off" },
+    { key: "models.limitWindow", to: "2h" },
   ]);
   expect(byName("work").models).toEqual({
     roles: { verifier: "sonnet" },
-    enforce: "strict",
-    allowLeadOverride: true,
+    whenUsedUp: "off",
+    limitWindow: "2h",
   });
   const cwd = path.join(root, "work", "libs", "kit");
-  expect(enforceMode(cwd)).toBe("strict");
-  expect(leadOverrideAllowed(cwd)).toBe(true);
   let stdout = "";
   const shown = await runModels(["show", "--host", "opencode", "--json"], {
     json: true,
@@ -202,14 +194,12 @@ test("set with two nested keys under one parent persists both, read back by mode
     stderr: () => {},
   });
   expect(shown).toBe(0);
-  expect(JSON.parse(stdout).data.enforce).toBe("strict");
+  expect(JSON.parse(stdout).data.whenUsedUp).toBe("off");
   // The issue's step 3: the second key is already there, so it is no longer unset.
-  const again = await run(["set", "work", "models.allowLeadOverride=true"]);
+  const again = await run(["set", "work", "models.limitWindow=2h"]);
   expect(again.code).toBe(0);
-  expect(again.json().data.changes).toEqual([
-    { key: "models.allowLeadOverride", from: true, to: true },
-  ]);
-  expect(byName("work").models.enforce).toBe("strict");
+  expect(again.json().data.changes).toEqual([{ key: "models.limitWindow", from: "2h", to: "2h" }]);
+  expect(byName("work").models.whenUsedUp).toBe("off");
 });
 
 test("set deleteBranch=false is a non-grant key; a non-boolean is refused (#384)", async () => {

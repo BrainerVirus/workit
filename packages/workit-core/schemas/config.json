@@ -115,17 +115,6 @@
       "type": "string",
       "enum": ["off", "silent"]
     },
-    "requestsModels": {
-      "description": "The small model that reads for `requests`, by the id of its provider. Anthropic has a default; a provider that is not named here and has none is not used.",
-      "type": "object",
-      "propertyNames": {
-        "type": "string"
-      },
-      "additionalProperties": {
-        "type": "string",
-        "pattern": "\\S"
-      }
-    },
     "idleServers": {
       "description": "What happens to a server or stack of an agent's session that nobody used for 2 hours, its session idle too: report (default) names it, on stops it, off does not look.",
       "type": "string",

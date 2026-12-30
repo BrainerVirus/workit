@@ -116,7 +116,7 @@ const DEFINITIONS: Record<string, JsonSchema> = {
       closed(
         {
           model: string("The model name."),
-          effort: string("The reasoning effort."),
+          effort: string("The reasoning effort; on OpenCode the model's variant."),
         },
         ["model"],
       ),
@@ -143,14 +143,13 @@ const DEFINITIONS: Record<string, JsonSchema> = {
       },
     ],
   },
-  tierModel: { anyOf: [nonBlankString, perHost(nonBlankString)] },
 };
 
 // The workspaces schemas with their editor descriptions (core/workspace-descriptions.ts).
 const workspacesFileSchema = describedWorkspacesFileSchema();
 const entry = workspacesFileSchema.shape.workspaces._zod.def.innerType._zod.def.element.shape;
 
-/** `models`: the roles (from `modelRoles`), the lead's own model and the override switch. */
+/** `models`: the roles (from `modelRoles`), the lead's own model and what a usage limit does. */
 const ROLES_EDITOR = closed(
   Object.fromEntries(
     MODEL_ROLES.map((role) => [
@@ -174,16 +173,6 @@ const MODELS_EDITOR = closed({
     enum: [...WHEN_USED_UP],
     description:
       "OpenCode, when the session's subscription is nearly used up or at its limit: ask (default) shows one line; auto tidies the session up while it still can, goes on with the next model of `lead` that has room and comes back after the reset. The whole conversation then goes to that model's provider, and a model that is paid per use costs money: name only those you want for both. off does nothing, and on every host Workit's notes, `workit models show` and `workit doctor` then advise no other model.",
-  },
-  enforce: {
-    enum: ["advise", "strict"],
-    description:
-      "advise (default): a role's model lives in each host's agent definition, a model named on a spawn wins and no spawn is denied over its model; strict: a configured role model beats a named one (unless allowLeadOverride) and Claude Code's auto mode denies a spawn that lacks it.",
-  },
-  allowLeadOverride: {
-    type: "boolean",
-    description:
-      "Under enforce strict, true lets a model the lead names on a spawn win over the configured role model (default false).",
   },
   limitWindow: {
     anyOf: [
@@ -271,7 +260,6 @@ const EDITOR_DEFINITIONS = new Map<unknown, JsonSchema>([
   [entry.issues._zod.def.innerType.shape.relation, enumOf(["closes", "refs"])],
   [entry.issues._zod.def.innerType.shape.repo, string("owner/name")],
   [entry.issues._zod.def.innerType.shape.host, nonBlankString],
-  [entry.fanout._zod.def.innerType.shape.tierModels, perTier(ref("tierModel"))],
   [entry.fanout._zod.def.innerType.shape.deps, enumOf(FANOUT_DEPS_MODES)],
   [
     entry.fanout._zod.def.innerType.shape.installTimeout,
@@ -398,12 +386,6 @@ const configFileSchema = z
       .optional()
       .describe(
         "Whether what you ask an agent for is taken down for `workit requests`: off (default) or silent, where a small model of the session's own provider reads each message you type, masked, and nothing is shown.",
-      ),
-    requestsModels: z
-      .record(z.string(), nonBlank)
-      .optional()
-      .describe(
-        "The small model that reads for `requests`, by the id of its provider. Anthropic has a default; a provider that is not named here and has none is not used.",
       ),
     idleServers: z
       .enum(IDLE_MODES)
