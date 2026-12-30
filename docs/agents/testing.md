@@ -288,11 +288,10 @@ keyed by OS, Bun version and the `bun.lock` hash with no fallback key (a cold
 `bun install` took 70-75 s; the bun download cache restored slower than that).
 `bun install --frozen-lockfile` still runs after the restore.
 
-The Windows test steps set `TEMP` and `TMP` to a folder on `D:`, the faster disk. Its
-name, `RUNNER~1`, keeps the `~` of the runner's default path. That default temp dir is
-on `C:` under a real short 8.3 name, so
-`test/workit-core/short-temp-path.test.ts` makes its own there: it keeps a short
-path, and a temp dir on another drive than the checkout, covered.
+The Windows test steps set `TEMP` and `TMP` to a folder on `D:`, the faster disk. It is
+`runneradmin` under its short 8.3 name `RUNNER~1`, as in the runner's default path on `C:`.
+`test/workit-core/short-temp-path.test.ts` makes its own temp dir in that default one: it
+keeps a temp dir on another drive than the checkout, and its short path, covered.
 
 Every shard uploads the durations it measured (`timings-<leg>-<i>` artifacts).
 `bun scripts/refresh-timings.ts` writes the median of the last three green main
