@@ -102,6 +102,7 @@ import { whyNotRead } from "@workit-dev/core/src/requests";
 import { endOld as endOldWords } from "@workit-dev/core/src/requests-texts";
 import { strayEntries } from "@workit-dev/core/src/store/folder-store";
 import { CHECKOUT_LEFTOVERS } from "@workit-dev/core/src/core/checkout-leftovers";
+import { REMOVED_FILES, REMOVED_NAMES } from "../removed-names";
 import { OPENCODE_NPM_PIN, isCurrentWorkitPlugin } from "./registration";
 import {
   readWorkspacesResult,
@@ -278,6 +279,7 @@ type DoctorCheckId =
   | "codex_grant_rules"
   | "checks_config"
   | "workit_notes"
+  | "removed_settings"
   | "stray_workit"
   | "requests"
   | "config_schema"
@@ -3043,6 +3045,26 @@ const checkWorkitNotes = (res: Resolved): DoctorCheck => {
   };
 };
 
+/** Settings of a removed feature (removed-names.ts): ignored, and named here; silent without any. */
+const checkRemovedSettings = (res: Resolved): DoctorCheck | null => {
+  const shown = askGit(res.cwd, ["rev-parse", "--show-toplevel"]);
+  if (!shown.ok) return null;
+  const left = Object.entries(REMOVED_FILES).filter(([file]) =>
+    existsSync(path.join(shown.stdout.trim(), file)),
+  );
+  if (left.length === 0) return null;
+  return {
+    id: "removed_settings",
+    status: "info",
+    detail: left
+      .map(
+        ([file, name]) =>
+          `${file} is ignored since ${REMOVED_NAMES[name].since} (workit ${name} is gone); you can delete it`,
+      )
+      .join("; "),
+  };
+};
+
 // Outside every git repository Workit keeps a folder's store in the state dir
 // (`<state>/folders/<slug>`); an older Workit wrote it into `<folder>/.workit`
 // (#892). Any Workit call in that folder moves it once; until then this row
@@ -4395,6 +4417,7 @@ const RUN_CHECKS: Array<(res: Resolved) => DoctorCheck | null> = [
   checkHookRuns,
   checkChecksConfig,
   checkWorkitNotes,
+  checkRemovedSettings,
   checkStrayWorkit,
   checkRequests,
   checkUpdates,

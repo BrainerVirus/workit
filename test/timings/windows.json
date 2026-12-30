@@ -286,7 +286,6 @@
     "test/workit-core/lineage.test.ts": 9188,
     "test/workit-core/live-session.test.ts": 924,
     "test/workit-core/logger.test.ts": 1940,
-    "test/workit-core/machine.test.ts": 11068,
     "test/workit-core/marker-retention.test.ts": 138,
     "test/workit-core/merge-gate-base-red.test.ts": 67,
     "test/workit-core/merge-gate-merged-base.test.ts": 161,

@@ -16,7 +16,6 @@
 // dependency names of package.json, go.mod, Cargo.toml, pyproject.toml and
 // requirements files. Any other file is `unread`.
 import { lexComments } from "../../deslop/lex";
-import { scanSourceForMachines, type MachineFamily, type MachineHit } from "../../machine/scan";
 import { changedLines } from "./line-diff";
 
 type SignalKind = "auth" | "sql" | "exec" | "filesystem" | "crypto" | "ci" | "dependency";
@@ -688,36 +687,4 @@ export function riskSignals(file: string, before: string, after: string): Signal
       })),
     );
   return { signals, unread: false };
-}
-
-export type ConcurrencyDiffReading = {
-  score: number;
-  families: MachineFamily[];
-  hits: MachineHit[];
-  unread: boolean;
-};
-
-/**
- * Concurrency and state-machine signals on the added/changed lines of `file`
- * (using deslop/lex.ts so comments never fire). Returns score 0 when no lines
- * were added or no family triggered.
- */
-export function concurrencyDiffSignals(
-  file: string,
-  before: string,
-  after: string,
-): ConcurrencyDiffReading {
-  const language = languageOf(file);
-  if (!language || language === "sql" || language === "yaml" || language === "docker")
-    return { score: 0, families: [], hits: [], unread: true };
-  if (oversize(before) || oversize(after))
-    return { score: 0, families: [], hits: [], unread: true };
-  const name = basename(file);
-  const old = viewOf(name, before);
-  const now = viewOf(name, after);
-  const changed = changedLines(comparable(old, language), comparable(now, language));
-  if (changed.added.length === 0) return { score: 0, families: [], hits: [], unread: false };
-  const addedLines = new Set(changed.added);
-  const scan = scanSourceForMachines(file, after, addedLines);
-  return { score: scan.score, families: scan.families, hits: scan.hits, unread: false };
 }

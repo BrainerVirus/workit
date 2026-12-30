@@ -88,7 +88,6 @@ import {
   sharedWorkspaceWarnings,
   type SharedHit,
 } from "@workit-dev/core/src/core/workspace-shared";
-import { prMachineAdvisory } from "@workit-dev/core/src/machine/pr-gate";
 import { formatPrDeslopRefusal, scanPrDeslop } from "@workit-dev/core/src/deslop/pr-gate";
 import {
   formatSecretDiffRefusal,
@@ -1428,7 +1427,6 @@ async function create(argv: string[], io: Io, internal: CreateInternal = {}): Pr
   }
   const securitySignals = scanPrSecuritySignals(io.cwd, pointNow.fork);
   const sharedWarnings = warnShared(io, { title, body: body ?? "", fork: () => pointNow.fork });
-  const machineAdvisory = prMachineAdvisory(io.cwd, pointNow.fork);
   const picture = internal.releasePr ? null : pictureAdvice(io.cwd, pointNow.fork, proven);
   const testGuidance = prTestGuidance(io.cwd, { fork: pointNow.fork, title, branch });
   const result = await progressFor(io).run(
@@ -1485,7 +1483,6 @@ async function create(argv: string[], io: Io, internal: CreateInternal = {}): Pr
     ...((planned.data.backlink && links.length) || backlinks.length ? { backlinks } : {}),
     ...(planned.data.warnings.length ? { warnings: planned.data.warnings } : {}),
     ...(sharedWarnings.length ? { sharedWarnings } : {}),
-    ...(machineAdvisory ? { machineAdvisory } : {}),
     ...(testGuidance ? { testGuidance } : {}),
     ...(picture && result.data.created ? { pictureAdvice: picture } : {}),
     deslop: {
@@ -1515,7 +1512,6 @@ async function create(argv: string[], io: Io, internal: CreateInternal = {}): Pr
     `head ${data.head.slice(0, 12)} verified on the forge`,
     ...issueLines(links, opened, linked, backlinks, data.number),
     ...planned.data.warnings.map((warning) => `note: ${warning}`),
-    ...(machineAdvisory ? machineAdvisory.lines.map((line) => `note: ${line}`) : []),
     ...(picture && opened ? [`note: ${picture}`] : []),
     ...(testGuidance ? testGuidance.notes.map((line) => `note: ${line}`) : []),
     ...(testGuidance ? testGuidance.warnings.map((line) => `warning: ${line}`) : []),

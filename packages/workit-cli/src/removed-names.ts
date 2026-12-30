@@ -1,0 +1,31 @@
+import { REMOVED_FAMILIES } from "@workit-dev/core/src/core/task-removed";
+
+type Removed = { since: string; instead: string };
+
+/**
+ * Names this CLI had and has no more. Each answers with one line until the next
+ * major version (docs/agents/release.md#when-a-version-is-major).
+ */
+export const REMOVED_NAMES: Readonly<Record<string, Removed>> = {
+  machine: {
+    since: "5.1",
+    instead:
+      "nothing replaces it; for a race or an order of steps, write a test that calls the real function",
+  },
+  // `workit_<family>` tools answer with these too (workit-mcp).
+  ...Object.fromEntries(
+    Object.entries(REMOVED_FAMILIES).map(([name, instead]) => [name, { since: "4.0", instead }]),
+  ),
+};
+
+/** Files a repository may still hold for a removed name; `workit doctor` names them, nothing reads them. */
+export const REMOVED_FILES: Readonly<Record<string, string>> = {
+  ".workit/machines.json": "machine",
+};
+
+/** The one line for a removed name, or null. */
+export const removedLine = (name: string): string | null => {
+  if (!Object.hasOwn(REMOVED_NAMES, name)) return null;
+  const { since, instead } = REMOVED_NAMES[name];
+  return `workit ${name} is gone since ${since}: ${instead}`;
+};
