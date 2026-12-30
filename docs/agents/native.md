@@ -86,17 +86,25 @@ JSON nesting depth before parsing. `test/fixtures/hook-prefilter.json` holds
 Rust (`cargo test`) and TypeScript to the same answers: `cargo test` runs
 `namesYtrack` and `deniedUnjudged` under Node 24+ in `rust.yml`, and `bun test`
 in `ci.yml` additionally checks `mayRunUserOnly`, `maybeHeavy`,
-`namesGuarded` and `HEAVY_WORDS` parity.
+`HEAVY_WORDS` and the rest of the fixture.
 
-A command that names the state directory goes to the runtime, except when every
-mention is of the agents' own folders in it, `worktrees` and `scratch`: they hold
-no registry. A `..` anywhere in the text may lead back out of them, so then every
-mention counts (`mentions_state_dir`, and `namesGuarded` in
-`packages/workit-core/src/hooks/prefilter.ts`). That file is the one TypeScript
-pre-filter of the Codex and Antigravity launchers. Claude Code's
-`bin/workit-hook.mjs` runs unbuilt and cannot import it, so it keeps a copy with
-the older, wider rule: it loads the runtime for such a command when the binary
-is absent.
+A command that names the state or config directory goes to the runtime, whatever
+it names there (`mentions_guarded_text`, `namesGuarded`). The text is brought to
+one spelling before the rule looks (`guarded_forms`, `guardedForms`). Do not narrow it for the agents' own `worktrees` and `scratch`
+folders alone: a symlink or a parent step leads out of them, and a live session's
+worktree is guarded too. Narrow it together with the rules behind it, on one
+shared path test.
+
+The path test behind it (`may_reach_shell`, `mayReachWith`) resolves each word and
+knows what only Workit writes in the state directory. That list is `STATE_STORES`
+in `packages/workit-core/src/hooks/write-reach.ts`; the write gate refuses by the
+same one. `hook_state.rs` and Claude Code's `bin/workit-hook.mjs` hold literal
+copies, since neither can import TypeScript, and `bun test` compares both with it.
+Beside a guarded directory with a Windows path, any command with a `\`, `/` or `~`
+goes to the runtime.
+
+`packages/workit-core/src/hooks/prefilter.ts` is the one TypeScript pre-filter of
+the Codex and Antigravity launchers.
 
 `hook/shell_words.rs` and `hook/shell_wrappers.rs` mirror `shell-words.ts` and
 `shell-wrappers.ts` with the same `MAX_NESTING` (64), step budget
@@ -215,61 +223,80 @@ One call a line, `{"command","cwd","agent"?,"session"?}` or a whole hook payload
 `--host`, `--home`, `--lead`, `--show` and `--json` are described at the top of
 the script. The file holds what people typed: keep it out of the repository, and
 do not paste the output of `--show`. No call is run. The judge works in a
-throwaway home, where empty repositories stand in for the real ones, so an
-answer that depends on a repository's own content or on a task is not covered.
+throwaway home, where empty repositories stand in for the real ones.
+
+Stored calls are what agents did, not what gets around a rule, so agreement on
+them alone proves little. Every run therefore also sends the `attacks` of
+`test/fixtures/hook-prefilter.json`: writes to Workit's own stores and into a live
+session's worktree, by a symlink, a split parent step, a quoted verb and others.
+The throwaway home has that symlink and that session's marker. Each attack must be
+refused by the judge and left to it by the binary. `cargo test` and `bun test`
+hold the binary and the launchers to the same list; add a new way around a rule
+there.
+
+What a replay cannot see:
+
+- an answer that depends on a repository's own content, on its symlinks, on a task
+  or on another live session, beyond what the attacks set up;
+- a spelling that is in neither the stored calls nor the attacks;
+- a write that the judge itself lets pass;
+- what the host does with the answer, and the launcher around the binary;
+- another system: it runs with the paths of the one it is started on.
 
 It prints who answered, why the binary left a call to TypeScript, the times, and
 each difference by line number. It exits 1 on any difference: `wrong-allow` (the
 judge refuses or asks), `lost-answer` (the judge had something else to say),
-`native-broken` or `judge-failed`.
+`native-broken`, `judge-failed`, or `attack-passed` (the judge no longer refuses an
+attack, so it tests nothing).
 
 **Measured** on 2026-12-30 with 4,011 stored shell commands of one week, on a
-shared Linux laptop at a load average of 20 to 26, before and after the
-`worktrees` and `scratch` rule. "As made" keeps each call's agent role; "as the
-lead" judges every call as the lead's.
+shared Linux laptop at a load average of 24 to 39. "As made" keeps each call's
+agent role; "as the lead" judges every call as the lead's. "Before" is `main`
+without the stores in the path test. The share is the same: no stored command was
+spelled in a way that the fix now leaves to TypeScript.
 
-| Run | Answered by the binary | Left for a guarded mention | Differences |
-| --- | --- | --- | --- |
-| As made, before | 210 (5.2%) | 1,605 (40.0%) | 0 |
-| As made, after | 221 (5.5%) | 249 (6.2%) | 0 |
-| As the lead, before | 304 (7.6%) | 1,605 (40.0%) | 0 |
-| As the lead, after | 388 (9.7%) | 249 (6.2%) | 0 |
-
-On Windows the rule frees almost nothing: a guarded directory's own path holds a
-`:`, so `write_reach` leaves every command with a `/` or `~` to TypeScript.
+| Run | Answered by the binary | Left for a guarded mention | Differences | Of 19 attacks, wrongly allowed |
+| --- | --- | --- | --- | --- |
+| As made, before | 210 (5.2%) | 1,605 (40.0%) | 0 | 3 |
+| As made, after | 210 (5.2%) | 1,605 (40.0%) | 0 | 0 |
+| As the lead, before | 304 (7.6%) | 1,605 (40.0%) | 0 | 3 |
+| As the lead, after | 304 (7.6%) | 1,605 (40.0%) | 0 | 0 |
 
 ### What stops a command
 
 The binary reports only the first rule that stops a command, and most commands
-meet several. Counted by every rule each of the 4,011 commands meets, as made,
-after the change (the first of them equals the binary's reason for all 4,011):
+meet several. Counted by every rule each of the 4,011 commands meets, as made
+(the first of them equals the binary's reason for all 4,011):
 
 | Rule | Commands it stops | Rise if ported alone | Rise if ported with every other rule its commands meet |
 | --- | --- | --- | --- |
-| `maybe_gated`, may write in a checkout with a task store | 3,268 (81.5%) | +3.6 | +81.5 |
-| `confined`, an agent role bound to its worktree | 2,593 (64.6%) | +3.3 | +64.6 |
+| `maybe_gated`, may write in a checkout with a task store | 3,268 (81.5%) | +3.1 | +81.5 |
+| `confined`, an agent role bound to its worktree | 2,593 (64.6%) | +1.8 | +64.6 |
 | `raw_tools`, names `git`, `gh` or `glab` | 1,946 (48.5%) | 0 | +48.5 |
-| `heavy`, a heavy word | 1,864 (46.5%) | +0.9 | +46.5 |
+| `heavy`, a heavy word | 1,864 (46.5%) | +0.8 | +46.5 |
 | `write_reach`, may reach a guarded path | 1,798 (44.8%) | +0.7 | +44.8 |
+| `guarded_mention`, names the state or config directory | 1,605 (40.0%) | +0.4 | +40.0 |
 | `workit_call`, by an agent | 875 (21.8%) | 0 | +21.8 |
 | `user_only`, a verb only the user may run | 838 (20.9%) | 0 | +20.9 |
-| `guarded_mention` | 249 (6.2%) | +0.1 | +6.2 |
 | `bypass_flag` | 163 (4.1%) | 0 | +4.1 |
 | `ytrack` | 140 (3.5%) | +0.6 | +3.5 |
-| `workit_delivery` | 76 (1.9%) | +0.2 | +1.9 |
+| `workit_delivery` | 76 (1.9%) | +0.1 | +1.9 |
 | `workit_inline_ask`, `workit_reorder`, `unreported_ok` | 31, 5, 3 | 0 each | +0.8, +0.1, +0.1 |
 
-Rises are in points of all commands, from 5.5%. They overlap, so they do not add
-up. The best set of each size:
+Rises are in points of all commands, from 5.2%. They overlap, so they do not add
+up. Adding one rule at a time:
 
 | Rules ported | Native share |
 | --- | --- |
-| `maybe_gated`, `confined`, `raw_tools` | 31.3% |
-| and `heavy` | 39.4% |
-| and `write_reach`: **the smallest set above half** | 60.2% |
-| and `workit_call` | 71.0% |
-| and `user_only` | 84.7% |
-| and `guarded_mention`: **the smallest set above 90%** | 90.5% |
+| `maybe_gated`, `confined`, `raw_tools` | 23.5% |
+| and `guarded_mention` | 32.0% |
+| and `heavy` | 40.3% |
+| and `write_reach`: **the smallest set above half** | 62.8% |
+| and `workit_call` | 74.5% |
+| and `user_only`: **the smallest set above 90%** | 90.5% |
+
+With five rules, `write_reach` in place of `guarded_mention` gives a little more:
+44.6%.
 
 These are upper bounds: a ported rule must then judge every command it stops,
 the refusals too. `write_reach` looks cheapest to narrow. In the order it tests,
@@ -278,8 +305,8 @@ have more than 64 different words, and only the last 50 are left for the path te
 
 | Time per call, as made, after | Median | p95 |
 | --- | --- | --- |
-| The binary, with its start | 4.1 ms | 11.2 ms |
-| The TypeScript judge, in a warm process | 4.5 ms | 17.2 ms |
+| The binary, with its start | 3.6 ms | 10.9 ms |
+| The TypeScript judge, in a warm process | 4.0 ms | 16.3 ms |
 
 So the judge itself is not slow. The cost of a hook is starting Node and loading
 the runtime, as the next section shows.
