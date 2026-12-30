@@ -39,6 +39,8 @@ const READERS = [
   "packages/workit-core/src/hooks/away.ts",
   "packages/workit-core/src/hooks/handle.ts",
   "packages/workit-core/src/hooks/index.ts",
+  // Keeps the questions of a list: while nobody reads them, a new list only adds (#1510).
+  "packages/workit-core/src/hooks/needs-you.ts",
   "packages/workit-core/src/hooks/person-seen.ts",
   "packages/workit-core/src/hooks/stop.ts",
   "packages/workit-opencode/src/v2/catch-up-away.ts",
