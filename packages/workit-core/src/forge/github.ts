@@ -1,5 +1,6 @@
 // GitHub adapter: `gh api graphql` for PR state, checks and review threads,
 // `gh api` REST for required checks, job logs and reruns (design §2.0).
+import { stripVTControlCharacters } from "node:util";
 import {
   apiJson,
   apiText,
@@ -258,6 +259,10 @@ function refusedFields(stdout: string, sent: Record<string, string>): string {
     return "";
   }
 }
+
+/** A log without terminal escape sequences or any other control character. */
+const plainLog = (text: string): string =>
+  stripVTControlCharacters(text).replace(/(?![\t\n\r])\p{Cc}/gu, "");
 
 const encodeRef = (ref: string): string => ref.split("/").map(encodeURIComponent).join("/");
 
@@ -581,15 +586,24 @@ export function createGitHubForge(options: {
     },
 
     jobLogTail(job, lines) {
-      const text = apiText(
-        runner,
-        "gh",
-        apiHost,
-        ["api", `repos/${repo}/actions/jobs/${job.jobId}/logs`],
-        `job ${job.jobId} log`,
-        FORGE_TIMEOUTS.log,
-      );
-      return text.ok ? success(logTail(text.data, lines)) : text;
+      const read = (...flags: string[]) =>
+        apiText(
+          runner,
+          "gh",
+          apiHost,
+          ["api", `repos/${repo}/actions/jobs/${job.jobId}/logs`, ...flags],
+          `job ${job.jobId} log`,
+          FORGE_TIMEOUTS.log,
+        );
+      let text = read();
+      // A new gh holds such a log back and names this flag; an older one does not know it (#1525).
+      const flag = "--allow-escape-sequences";
+      if (!text.ok && text.error.includes(flag)) text = read(flag);
+      if (text.ok) return success(logTail(plainLog(text.data), lines));
+      const todo =
+        text.unblock ??
+        `open the check's page, or run: gh run view --job ${job.jobId} --log-failed -R ${apiHost}/${repo}`;
+      return { ...text, error: `${text.error}; ${todo}` };
     },
 
     rerun(target) {
