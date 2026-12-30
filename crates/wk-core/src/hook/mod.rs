@@ -7,6 +7,7 @@ pub mod delivery_verbs;
 pub mod limits;
 pub mod prefilter;
 pub mod raw_git;
+pub mod shell_judge;
 pub mod shell_read;
 pub mod shell_words;
 pub mod shell_wrappers;

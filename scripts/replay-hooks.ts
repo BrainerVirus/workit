@@ -317,7 +317,7 @@ const askPlugin = (payload: string): Json => {
 };
 
 /** The judge's answer, or null when it did not judge (it fails open, which would read as an allow). */
-const runJudge = async (host: Replayed, payload: string): Promise<Json | null> => {
+export const runJudge = async (host: Replayed, payload: string): Promise<Json | null> => {
   if (host === "opencode") return askPlugin(payload);
   let out = "";
   let failed = false;

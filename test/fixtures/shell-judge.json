@@ -1,0 +1,364 @@
+{
+  "reads": [
+    {
+      "name": "one command",
+      "command": "ls -la src",
+      "lines": [["ls", "-la", "src"]],
+      "writes": []
+    },
+    {
+      "name": "a pipe and a list",
+      "command": "git status --short | head -5 && git diff --stat",
+      "lines": [
+        ["git", "status", "--short"],
+        ["head", "-5"],
+        ["git", "diff", "--stat"]
+      ],
+      "writes": []
+    },
+    {
+      "name": "a wrapper with its options",
+      "command": "nice -n 19 timeout 60 git log -3",
+      "lines": [["git", "log", "-3"]],
+      "writes": []
+    },
+    {
+      "name": "a redirect",
+      "command": "printf 'a\\n' > notes/a.txt",
+      "lines": [["printf", "a\\n"]],
+      "writes": ["notes/a.txt"]
+    },
+    {
+      "name": "an append after a cd",
+      "command": "cd src && echo x >> b.txt",
+      "lines": [["echo", "x"]],
+      "writes": ["src/b.txt"]
+    },
+    {
+      "name": "a group gives the directory back",
+      "command": "(cd src && rm a.txt); touch b.txt",
+      "lines": [
+        ["rm", "a.txt"],
+        ["touch", "b.txt"]
+      ],
+      "writes": ["src/a.txt", "b.txt"]
+    },
+    {
+      "name": "a name set once",
+      "command": "OUT=dist/report.txt; ls > $OUT",
+      "lines": [["ls"]],
+      "writes": ["dist/report.txt"]
+    },
+    {
+      "name": "a copy's destination",
+      "command": "cp -r a b out/",
+      "lines": [["cp", "-r", "a", "b", "out/"]],
+      "writes": ["out/"]
+    },
+    {
+      "name": "a copy with -t",
+      "command": "cp -t out a b",
+      "lines": [["cp", "-t", "out", "a", "b"]],
+      "writes": ["out"]
+    },
+    {
+      "name": "tee writes, its input does not",
+      "command": "cat a.txt | tee -a log.txt",
+      "lines": [
+        ["cat", "a.txt"],
+        ["tee", "-a", "log.txt"]
+      ],
+      "writes": ["log.txt"]
+    },
+    {
+      "name": "sed in place",
+      "command": "sed -i 's/a/b/' x.ts y.ts",
+      "lines": [["sed", "-i", "s/a/b/", "x.ts", "y.ts"]],
+      "writes": ["x.ts", "y.ts"]
+    },
+    {
+      "name": "sed that prints",
+      "command": "sed -n 1,5p x.ts",
+      "lines": [["sed", "-n", "1,5p", "x.ts"]],
+      "writes": []
+    },
+    {
+      "name": "dd names its output",
+      "command": "dd if=a of=b.img",
+      "lines": [["dd", "if=a", "of=b.img"]],
+      "writes": ["b.img"]
+    },
+    {
+      "name": "a nested shell",
+      "command": "bash -c 'git status; ls'",
+      "lines": [["bash", "-c", "git status; ls"], ["git", "status"], ["ls"]],
+      "writes": []
+    },
+    {
+      "name": "nothing is written to a device",
+      "command": "ls missing 2>/dev/null",
+      "lines": [["ls", "missing"]],
+      "writes": []
+    },
+    {
+      "name": "a quoted word is one word",
+      "command": "echo 'git push > a'",
+      "lines": [["echo", "git push > a"]],
+      "writes": []
+    }
+  ],
+  "doubts": [
+    { "name": "a command held in a variable", "command": "$TOOL status" },
+    { "name": "eval runs a text", "command": "eval \"git status\"" },
+    { "name": "env splits a line of its own", "command": "env -S 'git status'" },
+    { "name": "a target only the shell knows", "command": "ls > \"$(date +%s).txt\"" },
+    { "name": "a target from a name a read sets", "command": "read -r OUT < list; ls > $OUT" },
+    {
+      "name": "a target from a name set in a branch",
+      "command": "if test -d a; then OUT=a; fi; ls > $OUT"
+    },
+    { "name": "an unclosed quote", "command": "echo 'a" },
+    { "name": "the lead's own runner", "command": "workit run --help" }
+  ],
+  "heavy": [
+    { "command": "cargo test --locked", "expected": true },
+    { "command": "cargo fmt --check", "expected": false },
+    { "command": "cargo --version", "expected": false },
+    { "command": "npm run test:unit", "expected": true },
+    { "command": "npm run format", "expected": false },
+    { "command": "npm run", "expected": false },
+    { "command": "npm install", "expected": true },
+    { "command": "bun test a.test.ts", "expected": true },
+    { "command": "bun scripts/a.ts", "expected": false },
+    { "command": "bun run build", "expected": true },
+    { "command": "bunx tsc --noEmit", "expected": true },
+    { "command": "npx -y eslint src", "expected": true },
+    { "command": "pnpm exec vitest", "expected": true },
+    { "command": "yarn", "expected": true },
+    { "command": "yarn workspace a build", "expected": false },
+    { "command": "yarn workspace a jest", "expected": true },
+    { "command": "python3 -m pytest tests", "expected": true },
+    { "command": "python3 tool.py", "expected": false },
+    { "command": "uv run pytest", "expected": true },
+    { "command": "uv pip install a", "expected": true },
+    { "command": "make", "expected": true },
+    { "command": "make lint", "expected": true },
+    { "command": "make clean", "expected": false },
+    { "command": "go test ./...", "expected": true },
+    { "command": "go fmt ./...", "expected": false },
+    { "command": "docker build .", "expected": true },
+    { "command": "docker ps", "expected": false },
+    { "command": "docker logs -f web", "expected": false },
+    { "command": "docker compose up -d", "expected": true },
+    { "command": "nice -n 19 cargo build", "expected": true },
+    { "command": "cat a.txt | jest", "expected": true },
+    { "command": "git status", "expected": false },
+    { "command": "npm run dev", "expected": true },
+    { "command": "bun run start", "expected": true },
+    { "command": "npx vite", "expected": true },
+    { "command": "next dev", "expected": true },
+    { "command": "python3 -m http.server", "expected": true }
+  ],
+  "calls": [
+    {
+      "name": "a read",
+      "as": "lead",
+      "at": "repo",
+      "command": "git status --short && git log -3",
+      "native": null,
+      "judge": "quiet"
+    },
+    {
+      "name": "a write in the lead's own marked checkout",
+      "as": "lead",
+      "at": "repo",
+      "command": "echo ok > notes.txt",
+      "native": null,
+      "judge": "quiet"
+    },
+    {
+      "name": "a git change in the lead's own marked checkout",
+      "as": "lead",
+      "at": "repo",
+      "command": "git add notes.txt",
+      "native": null,
+      "judge": "quiet"
+    },
+    {
+      "name": "a write outside every checkout",
+      "as": "lead",
+      "at": "repo",
+      "command": "mkdir -p ~/plain/out && ls > ~/plain/out/a.txt",
+      "native": null,
+      "judge": "quiet"
+    },
+    {
+      "name": "a write in an agent's worktree folder",
+      "as": "lead",
+      "at": "repo",
+      "command": "echo x > ~/.local/state/workit/scratch/app/a.txt",
+      "native": null,
+      "judge": "quiet"
+    },
+    {
+      "name": "a delivery",
+      "as": "lead",
+      "at": "repo",
+      "command": "git commit -m wip",
+      "native": "git_delivers",
+      "judge": "refuse"
+    },
+    {
+      "name": "a branch off the policy",
+      "as": "lead",
+      "at": "repo",
+      "command": "git switch -c Bad_Name",
+      "native": "git_branch",
+      "judge": "quiet"
+    },
+    {
+      "name": "a heavy command",
+      "as": "lead",
+      "at": "repo",
+      "command": "cargo test --locked",
+      "native": "heavy",
+      "judge": null
+    },
+    {
+      "name": "a store",
+      "as": "lead",
+      "at": "repo",
+      "command": "rm ~/.local/state/workit/threads.db",
+      "native": "guarded_mention",
+      "judge": "refuse"
+    },
+    {
+      "name": "a store behind a cd",
+      "as": "lead",
+      "at": "repo",
+      "command": "cd ~/.local/state/workit && rm threads.db",
+      "native": "guarded_mention",
+      "judge": "refuse"
+    },
+    {
+      "name": "another live session's checkout",
+      "as": "lead",
+      "at": "repo",
+      "command": "echo x > ~/other/a.txt",
+      "native": "live_claim",
+      "judge": "other"
+    },
+    {
+      "name": "an unmarked checkout",
+      "as": "lead",
+      "at": "repo",
+      "command": "touch ~/fresh/a.txt",
+      "native": "live_claim",
+      "judge": "quiet"
+    },
+    {
+      "name": "its own worktree",
+      "as": "implementer",
+      "at": "bound",
+      "command": "echo x > src.txt && git add src.txt",
+      "native": null,
+      "judge": "quiet"
+    },
+    {
+      "name": "a file outside every checkout",
+      "as": "implementer",
+      "at": "bound",
+      "command": "echo x > ~/plain/a.txt",
+      "native": null,
+      "judge": "quiet"
+    },
+    {
+      "name": "the lead's checkout",
+      "as": "implementer",
+      "at": "bound",
+      "command": "echo x > ~/repo/a.txt",
+      "native": "confined",
+      "judge": "refuse"
+    },
+    {
+      "name": "a git change in the lead's checkout",
+      "as": "implementer",
+      "at": "bound",
+      "command": "git -C ~/repo add notes.txt",
+      "native": "confined",
+      "judge": "refuse"
+    },
+    {
+      "name": "what only the lead changes",
+      "as": "implementer",
+      "at": "bound",
+      "command": "git stash drop",
+      "native": "confined_lead_owned",
+      "judge": "refuse"
+    },
+    {
+      "name": "a worktree list",
+      "as": "implementer",
+      "at": "bound",
+      "command": "git worktree list",
+      "native": null,
+      "judge": "quiet"
+    },
+    {
+      "name": "a read",
+      "as": "verifier",
+      "at": "repo",
+      "command": "git diff --stat && ls",
+      "native": null,
+      "judge": "quiet"
+    },
+    {
+      "name": "its scratch dir",
+      "as": "verifier",
+      "at": "repo",
+      "command": "mkdir -p .workit-scratch && ls > .workit-scratch/out.txt",
+      "native": null,
+      "judge": "quiet"
+    },
+    {
+      "name": "the candidate itself",
+      "as": "verifier",
+      "at": "repo",
+      "command": "echo x > notes.txt",
+      "native": "confined",
+      "judge": "refuse"
+    },
+    {
+      "name": "a file outside every checkout",
+      "as": "verifier",
+      "at": "repo",
+      "command": "echo x > ~/plain/a.txt",
+      "native": "confined",
+      "judge": "refuse"
+    },
+    {
+      "name": "a stash",
+      "as": "verifier",
+      "at": "repo",
+      "command": "git stash",
+      "native": "confined",
+      "judge": "refuse"
+    },
+    {
+      "name": "a link out of its scratch dir",
+      "as": "reviewer",
+      "at": "repo",
+      "command": "echo x > .workit-scratch/out/a.txt",
+      "native": "confined",
+      "judge": "refuse"
+    },
+    {
+      "name": "a heredoc that runs a command",
+      "as": "reviewer",
+      "at": "repo",
+      "command": "cat > .workit-scratch/a <<EOF\n$(date)\nEOF",
+      "native": "confined_heredoc",
+      "judge": "refuse"
+    }
+  ]
+}
