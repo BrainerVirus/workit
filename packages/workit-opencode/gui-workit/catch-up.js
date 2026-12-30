@@ -1,0 +1,198 @@
+// The catch-up right above the message box of OpenCode Desktop (docs/specs/catch-up.md): one
+// line, or all of it. init.js loads this with the first one that comes. Its place in the window
+// stands only while there is one, so the rest of the time the app has nothing of it to draw or ask.
+// The words come ready from the server part. The card is the app's own question box in its measures.
+const ui = require("@opencode/ui");
+
+const RPC = "workit-catch-up";
+/** The list scrolls from this height on, or from a lower one in a low window: the message box with
+ * a row of quotes and the head of the window need the rest of it. */
+const MOST = 320;
+const LEAST = 60;
+const REST = 330;
+/** The app's sizes: a heading, a text of the conversation's box, a description. */
+const HEAD = { size: 13, weight: 530, lineHeight: 20, color: "text-strong" };
+const BODY = { size: 13, lineHeight: 20 };
+const SMALL = { size: 12, lineHeight: 18 };
+
+module.exports = (ctx) => {
+  const Server = ctx.GetService("Server");
+  const Sessions = ctx.GetService("Sessions");
+  const Composer = ctx.GetService("Composer");
+  const Windows = ctx.GetService("Windows");
+  const changed = ctx.CreateSignal();
+  /** By session: what stands above its message box. */
+  const shown = new Map();
+  let place = null;
+
+  const remove = (session) => {
+    if (!shown.delete(session)) return;
+    if (shown.size === 0) {
+      place?.Withdraw();
+      place = null;
+    } else changed.Fire();
+  };
+  /** The person sends it away: the message box takes the keyboard back, as after the app's question. */
+  const dismiss = (item) => {
+    remove(item.session);
+    Composer.Focus();
+  };
+  const turn = (item) => {
+    item.isOpen = !item.isOpen;
+    changed.Fire();
+  };
+  /** The app's own card of a quote: a click on it opens its field for a comment. */
+  const quote = (text) => {
+    if (Composer.Quotable()) Composer.AttachQuote({ text });
+  };
+
+  const header = (view, item) =>
+    ui.row({ key: "head", w: "full", gap: 8, align: "center" }, [
+      ui.row(
+        {
+          key: "line",
+          grow: 1,
+          shrink: true,
+          minW: 0,
+          gap: 8,
+          align: "center",
+          pl: 8,
+          pr: 4,
+          py: 4,
+          radius: 6,
+          hover: "surface-hover",
+          press: "surface-press",
+          role: "button",
+          label: item.name,
+          focusable: true,
+          onPress: view.Handler(() => turn(item)),
+        },
+        [
+          ui.text(item.title, { ...HEAD, noWrap: true }),
+          item.isOpen
+            ? ui.spacer({ grow: 1 })
+            : ui.text(item.line, {
+                ...BODY,
+                grow: 1,
+                shrink: true,
+                minW: 0,
+                truncate: true,
+                color: "text-weak",
+              }),
+          ui.box({ rotate: item.isOpen ? 0 : 180 }, [
+            ui.icon("chevron-down", { size: 16, color: "icon-weak" }),
+          ]),
+        ],
+      ),
+      ui.iconButton({
+        key: "dismiss",
+        icon: "close",
+        variant: "ghost-muted",
+        label: item.close,
+        help: item.close,
+        helpSide: "top",
+        onPress: view.Handler(() => dismiss(item)),
+      }),
+    ]);
+
+  const question = (view, item, ask, at) =>
+    ui.row({ key: `ask-${at}`, align: "start", w: "full", gap: 8, hoverGroup: true }, [
+      ui.text(`${at + 1}.`, {
+        ...BODY,
+        w: item.digits,
+        tabular: true,
+        textAlign: "end",
+        color: "text-weak",
+      }),
+      ui.col({ grow: 1, shrink: true, minW: 0, gap: 2 }, [
+        ui.markdown({ source: ask.text, size: 13, lineHeight: 20, color: "text-strong" }),
+        ...(ask.advice
+          ? [ui.markdown({ source: ask.advice, size: 13, lineHeight: 20, color: "text-weak" })]
+          : []),
+      ]),
+      ui.box({ revealOnHover: true }, [
+        ui.iconButton({
+          key: `quote-${at}`,
+          icon: "outline-quote",
+          variant: "ghost-muted",
+          size: "small",
+          label: item.quote,
+          help: item.quote,
+          helpSide: "top",
+          onPress: view.Handler(() => quote(ask.quote)),
+        }),
+      ]),
+    ]);
+
+  const quiet = ({ label, text }, at) =>
+    ui.row({ key: `row-${at}`, w: "full", gap: 8, align: "start" }, [
+      ui.text(label, { ...SMALL, w: 72, color: "text-weaker" }),
+      ui.text(text, {
+        ...SMALL,
+        grow: 1,
+        shrink: true,
+        minW: 0,
+        wrap: true,
+        selectable: true,
+        color: "text-weak",
+      }),
+    ]);
+
+  const body = (view, item, height) =>
+    ui.col({ key: "body", w: "full", maxH: height, scrollY: true, gap: 10, pl: 8, pr: 4, pb: 6 }, [
+      ...item.asks.map((ask, at) => question(view, item, ask, at)),
+      ...(item.asks.length && item.rows.length ? [ui.divider({ color: "border-weak" })] : []),
+      ui.col(
+        { key: "rows", w: "full", gap: 4 },
+        item.rows.map((row, at) => quiet(row, at)),
+      ),
+    ]);
+
+  const card = (view, item, height) =>
+    ui.frame(
+      {
+        key: "card",
+        direction: "col",
+        w: "full",
+        gap: 6,
+        pad: 6,
+        radius: 10,
+        fill: "bg-base",
+        shadow: "raised",
+        role: "region",
+        label: item.name,
+        focusable: false,
+        keys: ["Escape"],
+        onKey: view.Handler(() => (item.isOpen ? turn(item) : dismiss(item))),
+      },
+      [header(view, item), ...(item.isOpen ? [body(view, item, height)] : [])],
+    );
+
+  return async ({ data }) => {
+    const { id, session, eventLocation } = data ?? {};
+    if (!id) return remove(session);
+    // A helper's session has no message box to stand above.
+    const routed = Sessions.Routed();
+    if (routed?.id !== session || routed.parentId) return;
+    const directory = eventLocation?.directory;
+    const answer = await Server.RpcAsync(RPC, "take", { id }, { directory }).catch(() => null);
+    const item = answer?.ok ? (answer.json?.output ?? answer.json) : null;
+    // Too late: the line in the conversation has it.
+    if (!item?.title) return;
+    shown.set(session, { ...item, session });
+    place ??= ctx.AddSlot({
+      id: "catch-up",
+      at: "composer.before",
+      render: (view, props) => {
+        const own = shown.get(props.sessionId);
+        if (!own) return null;
+        const window = Windows.ParentBounds()?.height ?? 0;
+        const height = window ? Math.min(MOST, Math.max(LEAST, window - REST)) : MOST;
+        return view.Memo("catch-up", `${own.id}:${height}:${changed.Version()}`, () =>
+          card(view, own, height),
+        );
+      },
+    });
+    changed.Fire();
+  };
+};
