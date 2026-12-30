@@ -109,7 +109,7 @@ test(
       if (typeof cleanup === "function") cleanup();
       expect(skills).toHaveLength(WORKIT_METHOD_SKILLS.length);
       expect(commands.map(({ name }) => name).toSorted()).toEqual(
-        [...Object.keys(WORKIT_SKILL_ALIASES), "workit-next-model"].toSorted(),
+        [...Object.keys(WORKIT_SKILL_ALIASES), "workit-catch-up", "workit-next-model"].toSorted(),
       );
       for (const skill of skills) {
         expect(existsSync(skill.path), skill.id).toBe(true);

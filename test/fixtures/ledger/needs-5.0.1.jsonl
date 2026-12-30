@@ -1,0 +1,25 @@
+{"v":1,"id":"mya823pt-c2301f93ebe1","at":"2026-12-30T14:20:06.353Z","type":"person.seen","actor":{"host":"opencode","session":"left-out","agentId":null},"observer":"host_hook"}
+{"v":1,"id":"mya823sa-8a9f809958c4","at":"2026-12-30T14:20:06.442Z","type":"needs.asked","item":"77979c5a6342","text":"Which license, MIT or Apache?","via":"list","by":"list","actor":{"host":"opencode","session":"left-out","agentId":null},"observer":"host_hook"}
+{"v":1,"id":"mya823sa-bcaf39dbbe81","at":"2026-12-30T14:20:06.442Z","type":"needs.asked","item":"dadaf5dd97a2","text":"Change the lab password","via":"list","by":"list","actor":{"host":"opencode","session":"left-out","agentId":null},"observer":"host_hook"}
+{"v":1,"id":"mya823sr-c8f96e043cd0","at":"2026-12-30T14:20:06.459Z","type":"person.seen","actor":{"host":"opencode","session":"left-out","agentId":null},"observer":"host_hook"}
+{"v":1,"id":"mya823wk-971da5eb4c7a","at":"2026-12-30T14:20:06.596Z","type":"needs.settled","item":"77979c5a6342","session":"left-out","how":"left","actor":{"host":"opencode","session":"left-out","agentId":null},"observer":"host_hook"}
+{"v":1,"id":"mya823wk-795e97a69902","at":"2026-12-30T14:20:06.596Z","type":"needs.asked","item":"da282a73bc3b","text":"Pick a layout","via":"list","by":"list","actor":{"host":"opencode","session":"left-out","agentId":null},"observer":"host_hook"}
+{"v":1,"id":"mya823xl-26225539b9c7","at":"2026-12-30T14:20:06.633Z","type":"person.seen","actor":{"host":"opencode","session":"said-once","agentId":null},"observer":"host_hook"}
+{"v":1,"id":"mya823y2-7df2a12563bf","at":"2026-12-30T14:20:06.650Z","type":"needs.asked","item":"ea4bc51a3dd7","text":"Blue or green button?","via":"list","by":"list","once":true,"actor":{"host":"opencode","session":"said-once","agentId":null},"observer":"host_hook"}
+{"v":1,"id":"mya823yj-82d0a76b4f12","at":"2026-12-30T14:20:06.667Z","type":"person.seen","actor":{"host":"opencode","session":"said-once","agentId":null},"observer":"host_hook"}
+{"v":1,"id":"mya8240p-13cf01c770ee","at":"2026-12-30T14:20:06.745Z","type":"person.seen","actor":{"host":"opencode","session":"said-once","agentId":null},"observer":"host_hook"}
+{"v":1,"id":"mya8240r-e1907673811d","at":"2026-12-30T14:20:06.748Z","type":"person.seen","actor":{"host":"opencode","session":"said-once","agentId":null},"observer":"host_hook"}
+{"v":1,"id":"mya8241c-fdc7cfad0f24","at":"2026-12-30T14:20:06.768Z","type":"person.seen","actor":{"host":"opencode","session":"said-once","agentId":null},"observer":"host_hook"}
+{"v":1,"id":"mya8241d-f5150e4de5a9","at":"2026-12-30T14:20:06.769Z","type":"person.seen","actor":{"host":"opencode","session":"said-once","agentId":null},"observer":"host_hook"}
+{"v":1,"id":"mya82427-5cf5f7d29eef","at":"2026-12-30T14:20:06.799Z","type":"needs.asked","item":"bb2b314d5a89","text":"Which font?","via":"list","by":"list","once":true,"actor":{"host":"opencode","session":"said-once","agentId":null},"observer":"host_hook"}
+{"v":1,"id":"mya8242r-9b7051763f47","at":"2026-12-30T14:20:06.819Z","type":"person.seen","actor":{"host":"opencode","session":"said-once","agentId":null},"observer":"host_hook"}
+{"v":1,"id":"mya8243g-2ebe3e59b64d","at":"2026-12-30T14:20:06.844Z","type":"needs.asked","item":"fc03d68ff936","text":"Should I post the draft?","via":"text","by":"text","actor":{"host":"opencode","session":"guessed","agentId":null},"observer":"host_hook"}
+{"v":1,"id":"mya8243n-840bc83ffff6","at":"2026-12-30T14:20:06.851Z","type":"needs.asked","item":"ab3a3d3c311c","text":"Should I translate the page?","via":"text","by":"text","actor":{"host":"opencode","session":"guess-expired","agentId":null},"observer":"host_hook"}
+{"v":1,"id":"mya8243p-6429ffbe08b0","at":"2026-12-30T14:20:06.853Z","type":"person.seen","actor":{"host":"opencode","session":"guess-expired","agentId":null},"observer":"host_hook"}
+{"v":1,"id":"mya8244k-befa6c32e8f3","at":"2026-12-30T14:20:06.884Z","type":"person.seen","actor":{"host":"opencode","session":"guess-expired","agentId":null},"observer":"host_hook"}
+{"v":1,"id":"mya8244u-035f3fb671b3","at":"2026-12-30T14:20:06.894Z","type":"person.seen","actor":{"host":"opencode","session":"guess-expired","agentId":null},"observer":"host_hook"}
+{"v":1,"observer":"host_hook","actor":{"host":"opencode","session":"before-4.2","agentId":null},"id":"old-0","at":"2026-12-30T14:21:00.000Z","type":"needs.asked","item":"111111111111","text":"Rename the page?","via":"list"}
+{"v":1,"observer":"host_hook","actor":{"host":"opencode","session":"before-4.2","agentId":null},"id":"old-1","at":"2026-12-30T14:21:01.000Z","type":"person.seen"}
+{"v":1,"observer":"host_hook","actor":{"host":"opencode","session":"before-4.2","agentId":null},"id":"old-2","at":"2026-12-30T14:21:02.000Z","type":"person.seen"}
+{"v":1,"observer":"host_hook","actor":{"host":"opencode","session":"before-4.2","agentId":null},"id":"old-3","at":"2026-12-30T14:21:03.000Z","type":"needs.asked","item":"222222222222","text":"Draw the logo?","via":"list"}
+{"v":1,"observer":"host_hook","actor":{"host":"opencode","session":"before-4.2","agentId":null},"id":"old-4","at":"2026-12-30T14:21:04.000Z","type":"person.seen"}

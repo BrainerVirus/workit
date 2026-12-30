@@ -1,5 +1,5 @@
 // What the band above the prompt in Claude Code shows (docs/specs/catch-up.md): the
-// tabs of the panel, for the plugin's own process. Apart from catch-up-band.ts, since
+// tabs of catch-up-tabs.ts, for the plugin's own process. Apart from catch-up-band.ts, since
 // the tabs load what no prompt hook may load.
 import { readCatchUp } from "./catch-up";
 import type { BandAbsence } from "./catch-up-band";

@@ -1,7 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { childSessionId, judgeBranch, verdictCommand } from "@workit-dev/core/src/host-session";
 import type { HookInput } from "@workit-dev/core/hooks";
-import { saidOnce } from "@workit-dev/core/src/hooks/said-once";
 import { standingSinceStart } from "@workit-dev/core/src/hooks/standing";
 import {
   NESTED_DELEGATION_ORDER,
@@ -55,9 +54,7 @@ export const injectAgentContext = (
 ): void => {
   if (!session || !sameWorkspace(root, session.directory)) return;
   const bootstrap =
-    session.parentID === undefined
-      ? getWorkitBootstrap(session.directory ?? root, saidOnce(inputOf(root, session)))
-      : null;
+    session.parentID === undefined ? getWorkitBootstrap(session.directory ?? root) : null;
   const taskContext = compactContextFor(root, session.id);
   const workerContext = session.parentID
     ? workerContextFor(root, session.id, session.parentID, directChildren)
@@ -137,7 +134,7 @@ export const injectModelSwitch = (
   if (!session || !sameWorkspace(root, session.directory)) return;
   const contract = session.parentID
     ? workerContextFor(root, session.id, session.parentID, directChildren)
-    : getWorkitBootstrap(session.directory ?? root, saidOnce(inputOf(root, session)));
+    : getWorkitBootstrap(session.directory ?? root);
   const taskContext = compactContextFor(root, session.id);
   const parts = [
     contract,
@@ -267,6 +264,8 @@ type Pending = {
   key: string;
   notes: SystemPart[];
   blocks: Blocks;
+  /** The person's text that it carries: the note about it, and what to call when it did not arrive. */
+  shown?: { note: string; lost: () => void };
   /** The host accepted the send; before that no request can show it. */
   settled: boolean;
   /** Requests since then whose history did not show it. */
@@ -317,7 +316,9 @@ export const createClaudeDelivery = (
   const undelivered = (record: Delivery, update: Pending): void => {
     if (!record.pending.includes(update)) return;
     record.pending = record.pending.filter((other) => other !== update);
-    record.held.unshift(...update.notes);
+    // What was not on the screen is no news for the model either.
+    record.held.unshift(...update.notes.filter(({ text }) => text !== update.shown?.note));
+    update.shown?.lost();
   };
   /** The state blocks that differ from what the model last got: frozen copy, history, then sent. */
   const changedBlocks = (
@@ -399,8 +400,10 @@ export const createClaudeDelivery = (
       notes: SystemPart[],
       point: UpdatePoint,
       description = "Workit context",
+      /** What of it the person sees, its note among `notes`; `lost` when it did not arrive. */
+      shown?: Pending["shown"],
     ): Promise<void> => {
-      if (!sameWorkspace(root, session.directory)) return;
+      if (!sameWorkspace(root, session.directory)) return shown?.lost();
       const record = recordOf(session.id);
       record.held.push(...notes);
       if (point === "hold") return;
@@ -421,6 +424,7 @@ export const createClaudeDelivery = (
         key: randomUUID(),
         notes: waiting,
         blocks,
+        shown,
         settled: false,
         missed: 0,
       };

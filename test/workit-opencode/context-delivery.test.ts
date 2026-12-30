@@ -3,10 +3,11 @@
 // conversation. These suites drive the registered plugin's own hooks with the
 // payload shape opencode 2.6.6 sent (captured from an isolated instance).
 import { afterEach, expect, setDefaultTimeout, setSystemTime, spyOn, test } from "bun:test";
-import { appendFileSync, mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import definition from "@/packages/workit-opencode/src/v2/plugin";
+import { readCatchUp } from "@/packages/workit-core/src/catch-up";
 import { endAway, readAway, setAway } from "@/packages/workit-core/src/catch-up-away";
 import { readLedger } from "@/packages/workit-core/src/ledger";
 import { roomIn } from "@/packages/workit-opencode/src/v2/catch-up-compaction";
@@ -617,29 +618,49 @@ test("Given an open question, When the person writes, Then every provider's mode
   }
 });
 
-test("Given a session that begins now and one that ran before, When their requests are built, Then the first says once what waits, to its end, and the other repeats it", async () => {
+test("Given a question that the newest list lacks, When nobody writes in that session again, Then the first message of a new session tells its agent, once, and the person sees it as left out", async () => {
   for (const model of [CLAUDE, OTHER]) {
     const { root } = standingRepo();
-    const contract = async (host: Awaited<ReturnType<typeof boot>>) => {
-      const event = await host.context(LEAD);
-      return `${event.options.claudeCodeInstructions ?? ""}${systemText(event)}`;
-    };
-    // The session has the same id under both models.
-    rmSync(path.join(process.env.WORKIT_STATE_DIR!, "said-once"), { recursive: true, force: true });
-    const old = await boot(root, model);
-    old.current.time = IDLE;
-    await old.prompt(LEAD);
-    expect(await contract(old)).toContain("repeating all still open");
-
     const host = await boot(root, model);
-    await host.prompt(LEAD);
-    expect(await contract(host)).toContain("Workit keeps it");
-    // After a run, a restart and a compaction it is the same session.
-    const later = await boot(root, model);
-    later.current.time = IDLE;
-    await later.prompt(LEAD, "again");
-    await later.compaction(LEAD);
-    expect(await contract(later)).toContain("Workit keeps it");
+    const stored: Record<string, unknown>[] = [];
+    host.current.stored = stored;
+    for (const [nth, items] of [
+      ["Approve the release text?", "Change the lab password"],
+      ["Change the lab password"],
+    ].entries()) {
+      const created = Date.now();
+      // The second run answers a helper's report, which no person wrote.
+      stored.push({
+        type: "assistant",
+        id: `msg_${nth}`,
+        time: { created, completed: created },
+        finish: "stop",
+        content: [
+          { type: "text", text: `**Needs you**\n${items.map((item) => `- ${item}`).join("\n")}` },
+        ],
+      });
+      host.current.time = { busy: created, idle: created + 1 };
+      host.current.outcome = "succeeded";
+      await host.emit({
+        type: "session.execution.succeeded",
+        data: { sessionID: LEAD },
+        durable: { seq: nth + 1 },
+      });
+    }
+    const read = readCatchUp(root, { session: "ses_new", env: process.env, running: () => [] });
+    if (!read.ok) throw new Error(read.error);
+    expect(read.value).toMatchObject({
+      needsYou: [],
+      leftOut: [{ text: "Approve the release text?", session: LEAD }],
+    });
+    const told = () => host.sent.filter(({ text }) => text.includes("Approve the release text?"));
+    await host.prompt("ses_new", "hello", "steer", "msg_a");
+    await host.prompt("ses_new", "and now?", "steer", "msg_b");
+    expect(told()).toHaveLength(1);
+    expect(told()[0]).toMatchObject({ sessionID: "ses_new", resume: false });
+    expect(told()[0].text).toMatch(
+      /left out of the newest list \(1\): \[[0-9a-f]{6}\] "Approve the release text\?"/u,
+    );
   }
 });
 
@@ -829,7 +850,7 @@ test("Given an undo that the next message commits, When the commit's event comes
   expect(texts()).toEqual([]);
 });
 
-/** The person left 100 minutes ago; since then the agent committed every five minutes and asked one thing. */
+/** The person left five hours ago; since then the agent committed every five minutes and asked one thing. */
 const leftAlone = (root: string): void => {
   // The clock stands: a slow runner must not reach the time limit of the overview.
   setSystemTime(new Date());
@@ -853,19 +874,22 @@ const leftAlone = (root: string): void => {
       observer: "workit_cli",
       ...rest,
     })}\n`;
-  const commits = Array.from({ length: 20 }, (_, nth) => row(99 - nth * 5, "commit.recorded"));
+  const commits = Array.from({ length: 60 }, (_, nth) => row(299 - nth * 5, "commit.recorded"));
   const ask = { item: "a1b2c3d4e5f6", text: "Pick a color", via: "list" };
   mkdirSync(path.join(store, "ledger"), { recursive: true });
   mkdirSync(path.join(store, "hooks"), { recursive: true });
   appendFileSync(
     path.join(store, "ledger", "ledger.jsonl"),
-    [row(100, "person.seen"), ...commits, row(2, "needs.asked", ask)].join(""),
+    [row(300, "person.seen"), ...commits, row(2, "needs.asked", ask)].join(""),
   );
-  const stamp = path.join(store, "hooks", "person.seen");
-  writeFileSync(stamp, "");
-  utimesSync(stamp, at(100), at(100));
+  mkdirSync(process.env.WORKIT_STATE_DIR!, { recursive: true });
+  for (const dir of [path.join(store, "hooks"), process.env.WORKIT_STATE_DIR!]) {
+    const stamp = path.join(dir, "person.seen");
+    writeFileSync(stamp, "");
+    utimesSync(stamp, at(300), at(300));
+  }
 };
-const overviews = (sent: Sent[]) => sent.filter(({ description }) => description.includes("away"));
+const overviews = (sent: Sent[]) => sent.filter(({ description }) => /away/iu.test(description));
 
 test("Given a person who is back, When they type, Then one message before the prompt shows the overview and tells any model one line; a child's prompt and the next one show nothing", async () => {
   for (const model of [CLAUDE, OTHER]) {
@@ -881,26 +905,13 @@ test("Given a person who is back, When they type, Then one message before the pr
     expect(host.sent.filter(({ sessionID }) => sessionID === LEAD)).toHaveLength(1);
     const [message] = overviews(host.sent);
     expect(message).toMatchObject({ sessionID: LEAD, delivery: "steer", resume: false });
-    // The host started after the work.
-    expect(message.description).toMatch(
-      /^You were away 1 h 40 min\. Needs you: Pick a color\nThe agent stopped .* and waits for you\.\n\nNeeds you\n {2}1\. Pick a color\n/u,
+    expect(message.description).toMatch(/^Needs you \(1\) {2}1\. Pick a color\nAway {11}5 h$/u);
+    expect(message.text).toContain(
+      "the user was away 5 h; a summary of 2 lines, the first question on top, is on their",
     );
-    expect(message.text).toContain("the user was away 1 h 40 min.");
-    expect(message.text).not.toContain("Needs you");
-    // What the panel in OpenCode Desktop draws; the model does not get it.
-    expect(message.metadata).toMatchObject({
-      workitCatchUp: {
-        version: 2,
-        title: expect.stringContaining("You were away 1 h 40 min."),
-        words: { reply: "Reply" },
-        tabs: expect.arrayContaining([
-          expect.objectContaining({
-            name: "Needs you",
-            items: [expect.objectContaining({ text: "Pick a color" })],
-          }),
-        ]),
-      },
-    });
+    // The person's text is not the model's: that one gets the question as its own note.
+    expect(message.text).not.toContain("1. Pick a color");
+    expect(JSON.stringify(message.metadata ?? {})).not.toContain("Pick a color");
   }
 });
 

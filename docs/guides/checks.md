@@ -207,7 +207,7 @@ workit test-affected --dry-run --json        # print the selection plan without 
   config files:
   - **Vitest** → `vitest related <changed files…> --run --passWithNoTests`
   - **Jest** → `jest --findRelatedTests <changed files…> --passWithNoTests`
-  - **Bun** → `bun test --changed=<base> --pass-with-no-tests`
+  - **Bun** → `bun test --pass-with-no-tests`, limited to the files changed since `<base>`
 - **Fail-safe full fallback.** Any change that cannot be mapped through static
   module imports runs the full test suite (the configured `test` check, else the
   runner's full command) and names the culprit: `package.json`, lockfiles,

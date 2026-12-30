@@ -29,9 +29,9 @@ at 1.0.0. semantic-release reads only tags that match `tagFormat`, so the old
 comes from its own branch with its own config, never from `main`.
 
 Never edit versions or tags by hand. Because PRs are squash-merged, the PR
-title is the commit semantic-release reads. A breaking change needs `!` in the
-PR title (`fix!: …`); a `BREAKING CHANGE:` footer only counts if it lands in
-the squash body.
+title is the commit semantic-release reads. `!` in the PR title (`fix!: …`), or
+a `BREAKING CHANGE:` footer that lands in the squash body, makes a major
+version, so neither goes in without [the rule below](#when-a-version-is-major).
 
 Release notes have a section for every type that can trigger a release (feat,
 fix, perf, revert, refactor, docs, test, build, ci, chore), so a refactor-only
@@ -152,6 +152,34 @@ Adapter bundles inline workit-core (and the CLI/MCP sources) at build time.
 bundle inlined a registry copy from `packages/*/node_modules/@workit-dev`
 instead of the tagged source; the release job sets
 `NPM_CONFIG_WORKSPACES_UPDATE=false` so `npm version` never installs one.
+
+## When a version is major
+
+A major version tells a person "you have to do something" (#1516). Semantic
+Versioning asks a project to say what its public API is. Workit's is:
+
+- the documented settings and data that a person writes or keeps;
+- `init`, `upgrade`, `doctor`, `check`, `pr`, `ci`, `git`, `release`,
+  `handoff`, `catch-up` and `youtrack`;
+- the exit codes.
+
+| Version | When |
+| --- | --- |
+| Major | Only when an upgrade makes a person change something by hand, or loses data. At most a few a year, collected |
+| Minor | A new feature, and also the end of a part that is named experimental or that only agents call |
+| Patch | A fix, or any other change to a package |
+
+- A removed name answers for the rest of that major version with one line that
+  says what to use, and exits 2. Add its row to
+  `packages/workit-cli/src/removed-names.ts`.
+- An old setting is ignored, with one line in `workit doctor`, never an error.
+- Workit stays on 5.x while parts are removed (#1511) and while it is ported to
+  Rust (#1254). It never goes back to 0.x: npm and `workit upgrade` compare
+  versions, so a lower one would reach nobody.
+
+The commit lint refuses a title with `!` (`subject-exclamation-mark`) and links
+here. The PR title check is not a required one, so the owner can still merge a
+major that this rule asks for; an agent never does.
 
 ## After a release
 

@@ -235,8 +235,7 @@ test("G a judge's SubagentStart on Claude Code and Codex, T the id the hook issu
 
 test("G a Codex thread, W its model changes between prompts, T the contract is added once; the first model only records", () => {
   const root = repo();
-  // The thread started before Workit marked it, so its rule is the older one.
-  const contract = invariantBootstrap({ cwd: root, host: "codex_cli", once: false });
+  const contract = invariantBootstrap({ cwd: root, host: "codex_cli" });
   const prompt = (model: string) => turn(root, "what changed?", { model })?.additionalContext ?? "";
   expect(prompt("gpt-5")).not.toContain(contract);
   expect(prompt("gpt-5")).not.toContain(contract);

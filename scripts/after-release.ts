@@ -113,26 +113,18 @@ export function ownRemoteTip(root: string, branch: string, subject: string): str
   return tip;
 }
 
-const BODY = (version: string): string => `## What and why
+/** The text of the PR; `pr create` holds it to this repository's template. */
+export const bodyOf = (
+  version: string,
+): string => `Release ${version} is out, and a release writes nothing back to \`main\`: its changelog entries still stood under \`[Unreleased]\` or its manifests had an older version. This moves the entries to \`[${version}]\` and gives the manifests that version.
 
-Release ${version} is out, and a release writes nothing back to \`main\`. This moves its changelog entries out of \`[Unreleased]\` into \`[${version}]\` and gives the manifests its version. Made by \`${COMMAND}\`; run it again when \`main\` moved on.
+## Proof
 
-## Scenarios covered
+\`${COMMAND}\` made this change on a fresh \`main\`. Before the commit it ran the changelog check against the release tags, which found nothing wrong, then \`bun install\` and \`bun run write:budget\`.
 
-- Given the entries that ${version} shipped, when \`main\` is rolled, then they stand under \`[${version}]\` and newer ones under \`[Unreleased]\` (\`test/scripts/after-release.test.ts\`)
+## Not tried
 
-## Verification
-
-- [x] \`workit changelog check\` passes on the result, against the release tags
-- [ ] CI
-
-## Breaking changes
-
-None.
-
-## Checklist
-
-- [x] No user-facing change
+The command runs no test, build or package; CI does. Nobody read the moved entries one by one. If \`main\` moved on, run the command again.
 `;
 
 /** This checkout's own CLI on the worktree, so grants, hooks and the lease check apply. */
@@ -174,7 +166,7 @@ function openPr(dryRun: boolean): void {
       ? ["git", "push", "--force-with-lease", "--expect", tip]
       : ["git", "push", "--set-upstream"],
   );
-  workit(dir, ["pr", "create", "--title", subject, "--body-file", "-"], BODY(version));
+  workit(dir, ["pr", "create", "--title", subject, "--body-file", "-"], bodyOf(version));
   console.log(
     `next: workit ci wait --cwd ${dir}, then workit pr merge --cwd ${dir}. If main moved on before that: ${COMMAND}`,
   );

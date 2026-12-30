@@ -230,21 +230,21 @@ test("k) Given an Actions run on the head and checks that register late, When ci
       polls += 1;
       return polls <= 6 ? emptyPr() : fixture("github/pr-passing.json");
     },
-    { runs: runsReply([{ name: "CI", status: "in_progress" }]) },
+    { runs: () => runsReply([{ name: "CI", status: polls <= 6 ? "in_progress" : "completed" }]) },
   );
   const result = await run(["ci", "wait", "--json"], repo.cwd);
   expect(result.code).toBe(0);
   expect(result.json().data).toMatchObject({ state: "ready", reason: "passing", polls: 7 });
 });
 
-test("k) Given checks present and passing, When ci wait and pr status, Then both are unchanged (ready) and the runs are not asked for presence", async () => {
+test("k) Given checks present and passing, When ci wait and pr status, Then both are ready, and only the wait asks the runs, once, whether a new one is going (#1525)", async () => {
   const { repo, runsCalls } = setup(fixture("github/pr-passing.json"));
   const wait = await run(["ci", "wait", "--json"], repo.cwd);
   expect(wait.code).toBe(0);
   expect(wait.json().data).toMatchObject({ state: "ready", reason: "passing", polls: 1 });
   const status = await run(["pr", "status", "--json"], repo.cwd);
   expect(status.json().data).toMatchObject({ checks: { state: "passing" }, next: "READY" });
-  expect(runsCalls()).toBe(0);
+  expect(runsCalls()).toBe(1);
 });
 
 // j) ci wait --branch <b> with no PR: the branch's push runs (#912).
@@ -297,9 +297,10 @@ test("j) Given an Actions run on the branch tip and no check past the grace, Whe
 });
 
 test("j) Given an Actions run on the tip and checks that register late, When ci wait --branch, Then it passes on them", async () => {
-  const { repo } = setupBranch(
-    [[], [], [], [], [], [passingRun]],
-    runsReply([{ name: "CI", status: "queued" }]),
+  let reads = 0;
+  // Read once per poll past the grace: the run ends as its check registers.
+  const { repo } = setupBranch([[], [], [], [], [], [passingRun]], () =>
+    runsReply([{ name: "CI", status: (reads += 1) < 3 ? "queued" : "completed" }]),
   );
   const result = await run(["ci", "wait", "--branch", "ci", "--json"], repo.cwd);
   expect(result.code, result.stdout + result.stderr).toBe(0);

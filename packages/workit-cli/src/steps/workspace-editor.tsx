@@ -46,7 +46,7 @@ const STEPS: Record<StepKey, { label: string; choices: { label: string; value: s
         value: "auto",
       },
       { label: "The repo's template (refuse without one)", value: "repo" },
-      { label: "Workit's Summary / Evidence / Merge danger", value: "workit" },
+      { label: "Workit's Proof / Not tried", value: "workit" },
     ],
   },
   releaseNotes: {

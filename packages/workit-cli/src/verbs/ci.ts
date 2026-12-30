@@ -26,6 +26,7 @@ import {
   executeBranchRerun,
   executeRerun,
   executeRunRerun,
+  gatingChecks,
   pollDelay,
   PUSH_LAG_MS,
   pushLags,
@@ -37,9 +38,13 @@ import {
   type WaitVerdict,
 } from "@workit-dev/core/src/forge/report";
 import { actorFromEnv } from "@workit-dev/core/src/ledger";
-import type { ForgePrStatus, ForgeResult } from "@workit-dev/core/src/forge/types";
-import { apiJson } from "@workit-dev/core/src/forge/exec";
-import type { CiPresence } from "@workit-dev/core/src/forge/ci-presence";
+import type { ForgePrStatus } from "@workit-dev/core/src/forge/types";
+import {
+  actionsRuns,
+  type ActionsRun,
+  type CiPresence,
+} from "@workit-dev/core/src/forge/ci-presence";
+import { awaitedPush, PASSED_RUN, runToCome } from "@workit-dev/core/src/forge/ci-new-run";
 import type { ResolvedForge } from "@workit-dev/core/src/forge/resolve";
 import { requireGrant } from "@workit-dev/core/src/autonomy";
 import { forgeTarget } from "@workit-dev/core/src/core/remotes";
@@ -81,8 +86,6 @@ const seconds = (ms: number): string => `${Math.round(ms / 1000)}s`;
 
 type HeadRun = { id: number; name: string; conclusion: string; url: string | null };
 
-const PASSED_RUN = new Set(["success", "skipped", "neutral"]);
-
 /**
  * The Actions runs API's word on the PR head, asked when the check rollup
  * still lists checks pending (#646): the rollup can lag, or describe another
@@ -101,45 +104,19 @@ function headRunsPassed(
   const pending = status.checks.filter((check) => check.state === "pending");
   if (!pending.length || pending.some((check) => check.runId === null)) return null;
   if (status.checks.some((check) => check.state === "failing")) return null;
-  type Runs = {
-    workflow_runs?: Array<{
-      id: number;
-      name?: string | null;
-      workflow_id?: number;
-      head_sha?: string;
-      status?: string | null;
-      conclusion?: string | null;
-      html_url?: string | null;
-    }>;
-  };
-  let read: ForgeResult<Runs>;
-  try {
-    read = apiJson<Runs>(
-      resolved.runner,
-      "gh",
-      resolved.forge.apiHost,
-      ["api", `repos/${resolved.forge.repo}/actions/runs?head_sha=${status.head.sha}&per_page=100`],
-      `actions runs for head ${status.head.sha.slice(0, 12)}`,
-    );
-  } catch {
-    // Advisory: a runner that throws leaves the rollup's verdict in place.
-    return null;
-  }
-  if (!read.ok) return null;
-  const passed = (headRun: { status?: string | null; conclusion?: string | null }) =>
-    headRun.status === "completed" && PASSED_RUN.has(headRun.conclusion ?? "");
-  const onHead = (read.data.workflow_runs ?? []).filter(
-    (headRun) => !headRun.head_sha || headRun.head_sha === status.head.sha,
-  );
+  const onHead = actionsRuns(resolved, status.head.sha);
+  if (!onHead) return null;
+  const passed = (headRun: ActionsRun) =>
+    headRun.status === "completed" && PASSED_RUN.has(headRun.conclusion);
   // Each pending check's own run (a workflow can run twice on one head: push and pull_request).
   const byId = new Map(onHead.map((headRun) => [headRun.id, headRun]));
   for (const check of pending) {
     const own = check.runId === null ? undefined : byId.get(check.runId);
     if (!own || !passed(own)) return null;
   }
-  const newest = new Map<number, NonNullable<Runs["workflow_runs"]>[number]>();
+  const newest = new Map<number, ActionsRun>();
   for (const headRun of onHead) {
-    const key = headRun.workflow_id ?? headRun.id;
+    const key = headRun.workflowId ?? headRun.id;
     if ((newest.get(key)?.id ?? -1) < headRun.id) newest.set(key, headRun);
   }
   const runs = [...newest.values()];
@@ -149,7 +126,7 @@ function headRunsPassed(
     id: headRun.id,
     name: headRun.name ?? `run ${headRun.id}`,
     conclusion: headRun.conclusion ?? "",
-    url: headRun.html_url ?? null,
+    url: headRun.url,
   }));
 }
 
@@ -304,6 +281,8 @@ async function pollChecks(
   // The last poll's CI presence for `status` (#1003): the final document
   // reuses it, since a read past the deadline would come back unknown.
   let presence: CiPresence | undefined;
+  // The run still to come while the forge shows the one before it (#1525).
+  let toCome: string | null = null;
   // The forge may only be late with this checkout's push.
   let lags = false;
   const waiting = progressFor(io).start("Waiting for CI");
@@ -348,6 +327,31 @@ async function pollChecks(
           verdict = { state: "ready", reason: "runs_passed" };
         }
       }
+      toCome = null;
+      if (verdict.state !== "waiting" && status.state === "open") {
+        const pushed = head
+          ? null
+          : awaitedPush(io.cwd, {
+              remote: resolved.remote,
+              branch: status.head.branch,
+              now: status.head.sha,
+              elapsedMs,
+            });
+        if (pushed) toCome = `the forge does not show the pushed head ${pushed.slice(0, 12)} yet`;
+        else if (verdict.state !== "blocked")
+          toCome = runToCome(io.cwd, resolved, {
+            sha: status.head.sha,
+            failing:
+              verdict.state === "failed"
+                ? gatingChecks(status).checks.filter((check) => check.state === "failing")
+                : [],
+            now: forgeDeps.now(),
+          });
+        if (toCome) {
+          verdict = { state: "waiting", reason: "new_run_pending" };
+          headRuns = null;
+        }
+      }
       if (verdict.state !== "waiting") break;
       if (head && verdict.reason === "head_mismatch") {
         const now = status.head.sha;
@@ -371,6 +375,7 @@ async function pollChecks(
       const pending = doc.data.checks.pending;
       if (verdict.reason === "forge_settling")
         waiting.label(`Waiting for the forge: ${settling(doc.data)}`);
+      else if (toCome) waiting.label(`Waiting for CI: ${toCome}`);
       else
         waiting.label(
           `Waiting for CI: ${pending.length} check${pending.length === 1 ? "" : "s"} pending${pending.length ? ` (${pending.slice(0, 3).join(", ")}${pending.length > 3 ? ", …" : ""})` : ""}`,
@@ -415,6 +420,7 @@ async function pollChecks(
     reason: verdict.reason,
     ...(verdict.reason === "head_mismatch" ? { waitedHead: head, head: doc.head.sha } : {}),
     ...(expectedMissing.length > 0 ? { expectedMissing } : {}),
+    ...(toCome ? { toCome } : {}),
     ...(headRuns ? { runs: headRuns, rollupPending } : {}),
     polls,
     elapsedMs,
@@ -472,6 +478,15 @@ async function pollChecks(
       fail(
         "pending",
         `CI passed, but the forge is still settling after ${seconds(elapsedMs)} (wait-forge: ${settling(doc)})`,
+        { data, unblock: `Retry as: ${retry}` },
+      ),
+    );
+  if (toCome)
+    return emit(
+      io,
+      fail(
+        "pending",
+        `CI still waits for the new run after ${seconds(elapsedMs)}: ${toCome}; the checks above are of the run before`,
         { data, unblock: `Retry as: ${retry}` },
       ),
     );

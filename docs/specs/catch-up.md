@@ -48,52 +48,27 @@ What leaves the views stays in the history and can be searched. A kind shows at 
 
 ### Questions: in and out
 
-Since 2026-12-24 a session that starts says each item once, and its lists hide nothing: [said once](say-once.md). What is below about repeating all, "nothing needs you" and
-**probably answered** holds for the sessions that began before that, and where Workit keeps nothing.
+The rule, since 2026-12-30 (#1510), is in [say-once.md](say-once.md#the-rule): only a **Needs you** list or the host's question tool asks, the newest list of a session replaces its older one, and what falls out is told to the agent once and stays in sight of the person until it is settled. What follows is why, and the details of the reader.
 
 | Way in | On 41 real asks in 180 answers read by hand | Verdict |
 | --- | --- | --- |
 | The host's question tool, seen by a hook | exact; 144 calls beside about 800 answers with an ask in the text | take it |
-| A **Needs you** list at the end of an answer | 7 without any rule, 0 false; with the rule a weak model did 8 of 8 short turns right | **main way** |
-| Asking sentences found in the text | 34, 2 false (fresh sample: 10 of 14, 0 false) | fallback, marked `?` |
+| A **Needs you** list at the end of an answer | 7 without any rule, 0 false; with the rule a weak model did 8 of 8 short turns right | **the way** |
+| Asking sentences found in the text | 34, 2 false on that sample; in daily use most were no question | removed (#1510) |
 | A verb the agent calls | one tool call each, and easily forgotten | only to close or correct |
 
-**What counts as an asking sentence.** A direct question near the end, or an order or a wait in the main clause ("tell me which", "I need your approval", "once you approve it, I publish it").
-Not: a relative or conditional clause, quoted words, a sentence about the list itself, "as you decided"; and in an answer that says of the whole that nothing needs the person, only a direct question or a plain order ("I need your approval to …", "tell me which").
-Measured on 6,110 answers without a list (one machine, read by the author of the change): 1,231 guesses before, 1,270 after. 117 went, of them about 24 real asks, most in a relative clause ("the next step, which needs you to …")
-or a wait in other words ("when you say so, it goes up"); 156 came, nearly all real ("once it's done, tell me"). Wrong among 80 statements drawn at random: 13 before, 6 after.
+**Why nothing is hidden any more.** Until #1510 what a list left out after the person wrote counted as probably answered and was hidden. In daily use most of what was hidden was the same question in other words, and a real one could be lost: any later message, then a list without it.
 
-The rule (about 60 tokens of standing text): when something waits for the person, end with **Needs you**, one numbered line each with
-`(I recommend: …)`, and repeat all that is still open. The heading stays English, the items do not.
-
-Out: the question tool returned an answer; a fact settles it (merged, released); the person does it themselves (`--user-does <id>`, [say-once.md](say-once.md#the-rule)); or `--done <id>`. An id, not a position: another answer may have moved it.
-In between: **probably answered**, below. Without a message of the person since it was last asked, what a newer list leaves out stays open, since a missed line would close a real question.
-A line that starts with an item's id is that item, in whatever words: reworded without it, one to-do became two (five in one evening). The note asks for the id; without it only nearly the same words count, below.
+Out: the question tool returned an answer; a fact settles it (merged, released); the agent's `Settled:` or `Yours:` line; the person does it themselves (`--user-does <id>`); `--done <id>`; or a newer list lacks it. An id, not a position: another answer may have moved it.
+A line that starts with an item's id is that item, in whatever words. Without the id the same words are the same item, but for case, Markdown and small words ("Should I merge the fix" is "merge fix").
 On OpenCode every answer of the run is read, not only the last. An item with a command in a code block below it keeps the first line of that block.
 
-**The note.** When the person writes, the agent gets the open items with their ids, quoted as its own earlier words (at most 10 lines and 200 tokens, 4,000 tokens in a session): close what is done, the rest stays open.
-Only when the open set changed since the last note, a `?` item is about to expire, or the agent lost the note (a compaction, a resume, an undo).
+**The note.** When the person writes, the agent gets the open items with their ids, quoted as its own earlier words (at most 10 lines and 250 tokens, 4,000 tokens in a session), and once those that fell out of its newest list, four at a time.
+Only when the open set changed since the last note, or the agent lost it (a compaction, a resume, an undo), and at the first message of a session, which also brings what other sessions left out (one line, three by name). When the session's 4,000 tokens are used up, only what fell out is told, in one short line.
 
-**Expiry.** A `?` item that no answer repeats during two messages of the person is hidden at the next one, never lost: `workit catch-up` counts those,
-`--expired` lists them, `--done` takes their ids.
-
-**Probably answered.** Agents rarely close what was answered in the chat: in one real panel 8 of 9 items were. The rule asks them to repeat all that is open, so what a list leaves out **after the person wrote** is hidden too (`needs.settled`, `how: "left"`):
-
-- One message, then a list without the item: hidden. "Nothing needs you" is weaker proof and needs two messages: it often came while the person only said "I am busy". An answer with neither changes nothing.
-- Without a message in between nothing changes (in real lists 4 of 6 items vanished so, at least one still open). A background result, a relayed message and a pasted text alone are none; the first message after `workit away` parked an item is none either: it was not read yet.
-- Hidden means: not under Needs you in the panel, the terminal, the notes and recaps to the agent and away's list. One line counts it, `--expired` lists it, `--done` closes it. The agent hears of it once, also when the session's 4,000 tokens of notes are used up (then one line with the ids); a line with its words or its id opens it again, with its old recommendation.
-- Only a whole list under the agent's own heading hides: "Needs you", also in Spanish or Portuguese. One under "Decisions for you" or "Questions" adds and hides nothing.
-- An answer that was cut off (OpenCode: `finish: "length"`, an error, an abort) adds and hides nothing; with the message that goes on it is one list, also with OpenCode's own message about the limit between them; any other one keeps them two. An item that was cut and is written anew counts once. One of which nobody can tell how it goes on (the rest starts with "Continuing:"; a line break there means that it had ended) is dropped, and that list hides nothing. Claude Code sends no `Stop` for a turn that an API error or the output limit ended (`StopFailure`, not read), and its `Stop` does not say whether an earlier message of the turn was cut. Codex's `Stop` has the last message and no word on how it ended: a cut list there counts as whole.
-- **One question in new words is one item**, with or without a message in between: when a whole "Needs you" list leaves an open item out and brings a new one that says nearly the same, the new words take its place under the same id (`needs-likeness.ts`).
-  Nearly the same is strict, since a wrong match melts two questions: what is asked must be the same word for word, but for how it begins ("Should I", "ok to"), articles, "now" (also "as soon as it passes review", "without waiting for" for "ahead of") and a last "s". A sentence that explains ("It's shared, …") may go, but not come: a new one may say another place or thing.
-  The new words are compared with the item's first ones too, so that one id cannot go from question to question. Other words bring their own recommendation or none, also behind the id. `--expired` lists the earlier words under the item (`before: …`). Items side by side in one list stay apart, and each new one takes one old one at most.
-  Measured on 913 real lists of one machine: of 466 pairs of an item that went and one that came, 1 counts as one, rightly; none of 303 pairs that stood side by side, nor any of 680 made from 245 real items with a word changed or a condition added. So most rewordings still show twice, until the person writes or the agent uses the id.
-- A list that only repeats writes no ledger row: the session's small file beside its marker has when that was. A stop on a ledger of 43 MB takes 2 to 7% longer.
-- **Items of 4.0 and 4.1.** A repeated item left no trace there, so the proof is weaker: hidden when a later list of the session and two messages came after it, or four messages. What is first asked in the last answer stays; one that the last answers only repeated may be hidden by mistake (7 of 1,598 in the replay below). The agent hears of these once too, at its next message, so it can list them again.
-
-Measured on past sessions of one machine (read by the author of the change), before other headings and cut answers stopped hiding, which can only hide less. Of all hidden items a random 60 were read in full, then in the sessions whose agents know the rule each hidden one that was neither reworded nor quoted by the person (106 of 228).
-5 of the 228 were still open when hidden and 2 are unclear (2 to 3%); 4 of the 5 were listed again an answer or two later. With "nothing needs you" believed after one message there were 3 more.
-For old rows, in 188 moments of those sessions: 0.7% hidden by mistake, 90% of the stale ones gone. In three real ledgers, without what was closed by hand: 83 open before, 9 after, and all 74 hidden ones had later been closed by hand.
+- Only a list under the agent's own heading counts: "Needs you", in English as the contract asks; the Spanish and Portuguese forms are read too. In bold it stands alone on its line or has a colon; with other words behind it, it counts only when numbered or bulleted lines, or a table, stand right below it (two empty lines at most), and those words are never an item. The cost taken: a sentence with a list right below by chance makes a false list, until the next list replaces it. One under "Decisions for you" or "Questions" is prose.
+- An answer that was cut off (OpenCode: `finish: "length"`, an error, an abort) only adds; with the message that goes on it is one list, also with OpenCode's own message about the limit between them; any other one keeps them two. An item that was cut and is written anew counts once. One of which nobody can tell how it goes on (the rest starts with "Continuing:"; a line break there means that it had ended) is dropped, and that list only adds. Claude Code sends no `Stop` for a turn that an API error or the output limit ended (`StopFailure`, not read), and its `Stop` does not say whether an earlier message of the turn was cut. Codex's `Stop` has the last message and no word on how it ended: a cut list there counts as whole.
+- A list that only repeats writes no ledger row.
 
 ### What only the model knows: the compaction asks
 
@@ -115,7 +90,7 @@ but costs a call and must be thought of; a session that never compacts has only 
 
 ## The verb
 
-`workit catch-up [--session <id> | --repo | --all] [--agent] [--since <time>] [--expired] [--done <id>] [--user-does <id> [--due <day>]] [--reopen <id>] [--json]`
+`workit catch-up [--session <id> | --repo | --all] [--agent] [--since <time>] [--noted] [--done <id>] [--user-does <id> [--due <day>]] [--reopen <id>] [--json]`
 
 **One verb, two outputs** from one builder, so they cannot disagree. `--agent` prints the recap; hooks, `resume` and `handoff` print the same text. No verb is called `recap`: two hosts own that word. Default: this session inside a host, the repository in a terminal.
 
@@ -144,7 +119,7 @@ came after the last `person.seen` before the absence and stands first; the older
 | Detail | plain words, at most a PR number | ids, paths, commands, commits |
 | Size | 25 lines, 300 tokens | 4 KB (1,200 tokens) in a new session or host; 4.4 KB (1,500 tokens) after a compaction |
 | Language | labels in the configured locale, items as written | as recorded |
-| By itself | first typed message after 30 min with 20 min of work or news (below); a session opens | after a compaction, a switch of agent or model, in a new session |
+| By itself | first typed message after 4 h or on a new day, with 20 min of work or news (below) | after a compaction, a switch of agent or model, in a new session |
 
 **After a compaction** the summary is there, and it forgets: of 37 running helpers it named 22, 10 with their id ([smart-breaks.md](smart-breaks.md)). So the recap has, each from the host or the ledger as of then, never retold:
 helpers at work and background commands (OpenCode; ids, agent, what for; secrets masked), all open questions with their ids, the next step and the free slices of the plan, open PRs and worktrees, then rules, decisions and notes word for word, helpers that are done and can go on, and facts newer than the summary.
@@ -164,18 +139,36 @@ Over 25 lines Done shrinks first. Budget: 200 ms to build, 5 ms for a hook to wr
 | --- | --- |
 | Claude Code | `systemMessage` of `UserPromptSubmit` and `SessionStart`: tried, shown at once; from 2.1.326 on [a band above the prompt](#the-band-in-claude-code), with one line left in the conversation |
 | OpenCode TUI | `session.synthetic` with `resume: false`: tried, all lines of the `description` show at once |
-| OpenCode Desktop (2.6.7) | the same message: tried, **one line shows**; a click and then pointing at it shows the rest, or [the panel](#the-panel-in-opencode-desktop) all of it. So the first line has the absence, the first thing that waits and the number of new results. Two notices side by side, such as OpenCode's own "Instructions updated" after a restart, fold into "2 Notices" |
+| OpenCode Desktop (2.6.7) | the same message: tried, **one line shows**; a click and then pointing at it shows the rest. So the first line is the first question with its recommendation, and "(3)" says how many wait. L: not seen in the app since it became that, nor whether the app cuts a long one. Two notices side by side, such as OpenCode's own "Instructions updated" after a restart, fold into "2 Notices" |
 | Codex | `systemMessage`: documented, not tried |
 
-**When it shows (slice 4).** At the first typed message after 30 min without one in any session of the repository, when the agent worked 20 min of them, or a PR merged, a release came out or a question was added in them (a guess alone is not enough, nor a question within 10 min of the person's last message: it was probably read): the session's own view, or the
-repository's when only others have such news. The model gets one line that says so. One file per absence makes it show once, whichever session, plugin instance or restarted host comes first.
-Work is the time from step to step with at most 30 min between, and the time a check ran; a longer gap is none. It ends where the machine or, on OpenCode, the server started again. A message that waits behind a run, or arrives during one, gets it after the next tool: sent at once it could cost a model call; after ten minutes of waiting it is dropped.
+**When it shows** (since 2026-12-30, #1508). At the first typed message after 4 h without one in any session of this machine, or after 30 min over midnight, or at the end of an absence that the person announced; when the agent worked 20 min of them, or a PR merged, a release came out, a newer list left a question out or a question was added in them (not a question within 10 min of the person's last message: it was probably read, so it shows only as below, under "No question gets lost"): the session's own view, or the
+repository's when only others have such news. At most 8 lines (`briefLines`), a long one of which may wrap:
+
+```
+Needs you (3)  1. Show times in the harbor's own time zone?   I recommend: yes
+               2. Publish 1.8.0 tonight?   I recommend: after the tide fix
+               3. Keep the old map view?   I recommend: no
+Done           1.7.2 released; 3 fixes
+Running        harbor clock · 1 min
+Next           write the guide for the tide table
+Away           5 h 2 min, 4 things are new
+1 more waits in another session: “Which color for the door?”
+```
+
+The first line is the first question, whole and with its recommendation, since a host may show that line alone. The number is all that wait, also when only three stand there. Without a question it is "You were away 5 h 2 min. 4 things are new." and there is no row Away. When "You were away 5 h." is all there is to say, nothing shows, except after an announced absence. Trouble stands after the questions, Decided for you after Next.
+When it is too much Next goes first, then Running. What the newest list left out has one row after Trouble only when there is room; else its count stands at the end of the last line, so it is never dropped in silence. In the other rows `(+2)` counts what only the whole text has. Claude Code keeps one line with the absence, the first question and the count beside its band. The model gets one line that says what is on the screen, never that all of it was read. Until then it came after 30 min and in up to 25 lines: in a week of real use that was too often and too long.
+**On demand.** `/workit-catch-up` in OpenCode puts the text of the verb into the conversation without a model turn, under the head of the short one (`askedLines`), and counts as shown when it goes to the screen (`settleAsked`). From the moment they give it (`noteAsked`) the short one comes in no window, nor one that still waits behind a run: `person.back` names the process that holds it. When the server refuses the text, or that process is gone, the short one is owed again. A message that waits in the inbox when a run ends would start another turn, so during a run it comes after the next tool or at the end. L: `workit catch-up` in a terminal and the command of Claude Code do not count as shown.
+**No word of the person.** The command and a `!` line in OpenCode say that they are here, so either may end an absence, but neither answers anything: their `person.seen` row has `answers: false`. So no `Settled:` line can come from it, the next message has its own row also within that minute, and `workit away` by an agent still needs a message.
+**A program is not the person.** The prompts of `claude -p` and the SDKs, and of `codex exec` (the last `task_started` of the transcript has `turn_trigger: "exec"`, tried on 0.180.0-alpha.5.1; it is per turn, so the person may go on with such a session). L: `codex exec --ephemeral` has no transcript, and nothing in the event of `opencode run` tells it from a typed prompt: both count as the person.
+One file per absence makes it show once, whichever session, plugin instance or restarted host comes first.
+Work is the time from step to step with at most 30 min between, and the time a check ran; a longer gap is none. It ends where the machine or, on OpenCode, the server started again. A message that waits behind a run, or arrives during one, gets it after the next tool: sent at once it could cost a model call; after ten minutes of waiting its times are old, so it is dropped and the next message brings a new one.
 Running has only the checks and helpers there, not the background commands: those are in SQLite, and a prompt waits for no database.
 Running has one line a piece (branch): the check that runs in it, else its helper; the agent's recap has all of them. The trunk is no piece.
 Trouble ends with a newer pass of the same check, or with a review of the same kind that comes after it in the way the merge gate orders them (the same function: not by the session that failed it on that commit or wrote it), with its merge, a closed PR or a deleted branch, whichever session did it. A result for another commit than the branch's last one changes nothing.
 No trouble does not mean that the gate lets it merge. It reads more than a prompt can wait for: a failed review still counts there after a rebase, an amended message or an empty commit, and a pass by a session that Workit did not issue does not.
 <a id="a-helper-that-died"></a>
-**A helper that died** (#1387). A helper whose run an error ended stands under Trouble, and so in the panel's **Now**, with the title that its lead gave it and the host's reason: one row a helper, however often it fails.
+**A helper that died** (#1387). A helper whose run an error ended stands under Trouble, and so in **Now** of the band, with the title that its lead gave it and the host's reason: one row a helper, however often it fails.
 It goes when the same session runs again, when a new helper starts on the same branch, whichever lead sent it (one that was at work beside it does not count), or when its branch is merged, closed or gone. A failure without a branch has only its title: a new helper of the same lead with that title takes up one of them, the newest.
 What takes it up is recorded under the lead whose helper failed, so that lead's own view has it too. Its piece is no longer under Running, until somebody has a step there.
 Nothing red stands for ever: a helper without a branch never lands, and the lead may do its work itself, so it goes after 3 days, which last over a weekend; while the person is here, as other trouble, when the rows are no longer read (the day before).
@@ -196,25 +189,25 @@ At work is also a helper that is idle itself while a command in the background, 
 Until then, and for one that has no such line, nobody knows where it works: while one like that is at work in any live session of the checkout, finished pieces show as before, for 30 min after their last step. An end that Workit 4.3.0 or older stamped (`idle - -`, now `idle - whole`) says nothing of what goes on beside it, so it gets the old rule too.
 `catch-up-helpers.test.ts` has a table of the ways in which a helper starts: in none does a piece that somebody works in show for less time than before.
 Between `helper.started` and the first `busy` stamp the start is the newer word, so it shows. With no stamp, or one that cannot be read, it shows for 30 min after its last step. A helper that a usage limit ended is over too, and the limit is told on its own.
-**Other sessions.** One window shows the catch-up, so its last line says what waits in the others: "2 more wait in another session: “Which color for the door?”". A session is named by the first words of its first question, since Workit knows no title of it; two are named, the rest counted. It counts questions: one that two of them ask with the same recommendation, or that stands above already with it, is one (`isSameAsk`; "merge it?" is another thing in each). Only questions that are no guess, of sessions that the person typed in within 14 days, so none of a helper. It does not count into Needs you, and has a row without buttons in the panel and the last line of the band.
-At the person's next message in such a session it shows its own open questions, once, also right after the other window: nobody told them there. So each question stands in full in one window: also a window that shows the view of the whole repository, having no news of its own, has only the line for it, and the line goes once the person typed in that session since they are back. What is asked there later is named again. A session that never asked, or asks only a `?`, shows nothing, and so does one where they typed since.
-Past 300 ms it shows nothing, and it does not come back for that absence. `workit catch-up --set off` turns it off. Measured on a ledger of 43 MB at load 11 to 15: 60 of 60 shown, about 120 ms more on Node;
-nothing to show costs 0 to 4 ms.
+**Other sessions.** One window shows the catch-up, so its last line says what waits in the others: "2 more wait in another session: “Which color for the door?”". A session is named by the first words of its first question, since Workit knows no title of it; two are named, the rest counted. It counts questions: one that two of them ask with the same recommendation, or that stands above already with it, is one (the same words; "merge it?" is another thing in each). Only questions of sessions that the person typed in within 14 days, so none of a helper. It does not count into Needs you, and is the last line of the band.
+**No question gets lost.** Four hours are counted over the whole machine, so only the first session that the person types in shows the catch-up, and it knows nothing of other repositories. So each other session that asked something shows its own open questions, once, at their first message there since they came back (`person.back` in the state dir against the session's `.typed`): up to seven, with the full count in the first line, and one row for those that its newest list left out. So does the session that they come back to first, when there is no news for a catch-up. It does so also when another window named them, when that one had nothing to show, or when they came back to a folder where Workit keeps nothing. The line of another session goes once the person typed there; what is asked there later is named again. A session that never asked shows nothing.
+**Told means on the screen.** `person.back` has words in it as long as the return is owed, and a session's `.typed` is older than it as long as its own questions are. Only the moment it goes to the screen settles that (`overviewOwed`, `take`). So what took longer than 1 s, was refused by the server or waited too long comes at the next message in any session, for the same absence; after three tries in all for a session it stops, so a ledger that is always too slow does not hold every message. The last one that fails says so in one line, once per absence: "The catch-up could not be shown: `/workit-catch-up` shows it." (`workit catch-up` on other hosts); when it was the message itself that did not arrive, the agent is asked to say it. L: a host that crashes right after the stamp and before the screen loses it.
+`workit catch-up --set off` turns it off. Measured on a ledger of 37 MB, all within 7 days, on two cores at load 11 to 18, 20 times each: the return 195 to 616 ms on Node 22 and 24 and 225 to 376 ms on Bun, a session's own questions 133 to 214 ms, all shown; the next message under 2 ms.
 
 ### The band in Claude Code
 
-The plugin's mod draws the catch-up above the prompt, from the tabs of [the panel](catch-up-panel.md) (`personTabs`): the sentence on the absence, Needs you first, then the others as far as the rows reach, then how many are left, a button and `/workit-catch-up`.
+The plugin's mod draws the catch-up above the prompt, from the tabs of `catch-up-tabs.ts` (`personTabs`): the sentence on the absence, Needs you first, then the others as far as the rows reach, then how many are left, a button and `/workit-catch-up`.
 Both open all of it in the host's pane, as of now, which scrolls and which Escape closes. No model call.
 
 - **Big** at the return: at most 14 rows, two less than the host gives, and half of the screen. **Small** is one row with the absence and the counts: by its button and by the person's next message. "Open" makes it big again. The buttons: a click, or Ctrl+X, Tab, Enter.
-- **No close**, as in OpenCode: the small row stays in that session, since it costs one row, and goes by itself when nothing is left, with `/clear`, with the session, or at the end of the next turn once `catchUp` is `off`. The host's `[-]` hides the band of all plugins.
+- **No close**: the small row stays in that session, since it costs one row, and goes by itself when nothing is left, with `/clear`, with the session, or at the end of the next turn once `catchUp` is `off`. The host's `[-]` hides the band of all plugins.
 - **Newest.** After each turn, and only while there is a band, a process of the plugin's own reads the same absence anew. Small stays small. Of two reads the one asked for last stands, whichever ends first.
 - **Said once.** When the band can be seen, the `systemMessage` is one line: the absence, the first thing that waits, how much is new (the number of What's new). Else it is all of it, as before.
 - **Nothing gets lost.** A hook cannot ask the host whether a band shows. So the mod says it at each message (`shows`, the host's process, the time), and the prompt hook believes only a word of the same process and of the last 30 s. No word, `shows: false` or a damaged file: the whole text.
   The mod takes what the hook left in any case. With nothing to draw (an absence with commits alone), no data, or a band that went out of sight meanwhile, it prints the whole text into the conversation: in doubt twice, never nowhere.
   A message from the phone (Remote Control) is read there, so the mod says `shows: false` for it. The prompt does not wait for the mod: a word that comes too late shows the whole text.
 - **The way of the data.** Two small files in the plugin's data folder ([file-locations.md](../agents/file-locations.md#state-markers)). The hook leaves the absence and the text; the mod empties that file and asks `bin/workit-hook.mjs` (event `WorkitCatchUp`) for the tabs, which can cost a `git` call, so the prompt does not pay for it.
-- **Not taken over from the panel**: Agree, Reply, Undo and the other buttons that write into the message.
+- **No buttons that write** into the message (Agree, Reply, Undo).
 
 What the band can do. Tried in a real terminal with a scripted provider (2.1.358, and as named); "docs" means only read in the documentation or the types:
 
@@ -234,17 +227,9 @@ What the band can do. Tried in a real terminal with a scripted provider (2.1.358
 | Desktop app, VS Code | the test kit draws it for `desktop` and `vscode`. Not seen in the apps. VS Code has no hotkeys (docs) |
 | Team and Enterprise logins | a built-in guard may skip some hooks of a mod (docs). Not tried; without the mod's word the whole text shows |
 
-### The panel in OpenCode Desktop
+### OpenCode Desktop had a panel
 
-All of the catch-up, above the message box, as soon as the message is sent: a `./gui-experimental` part of the plugin that the app asks the person to enable, and again after each change of its files.
-How it looks, its tabs, its small bar, its quotes and links, and what the app's window API can do: [catch-up-panel.md](catch-up-panel.md). Here is what it is built on:
-
-- **Data, no words.** The message carries `metadata.workitCatchUp`, which the model does not get: a `version`, the sentence on the absence, the words of its buttons and `tabs` with `items`. They are built from the state of the text (`personTabs`), but not shortened to 25 lines: at most 30 items a tab and 48 KB, the rest counted.
-  The part draws them as text only. New content needs no new file; a test holds the hash of the files, so a change that asks everybody again is a decision.
-- **What it does not know shows nothing.** Another version, damaged data, an app without the part, a part that is off: the line alone.
-- **The line in the conversation stays** beside the panel: a part cannot hide a notice, and the server cannot know whether the part is on.
-- **Who can send one.** Of the messages only a synthetic one brings a panel, not a prompt with the same field. Whoever can call the server's own signed-in API, a plugin too, can send it: the same reach as the one line.
-- **Colors.** Always the app's own; no choice of its own (decided by the user, 2026-12-24). Words have the app's strong text color, notes and states its weaker ones, as in its own todo list.
+Up to 5.0.1 it drew the tabs above the message box, in a part that the app asked the person to enable and again after each change of its files. #1508 removed it: it was a second screen to keep, and the text in the conversation says the same.
 
 ## I am away
 
@@ -256,7 +241,7 @@ How it looks, its tabs, its small bar, its quotes and links, and what the app's 
 - **Park**: a question or an action only the person can do goes to Needs you with the piece it blocks: `(blocks: <piece>)` behind the item, or `workit away --park`. That piece and what depends on it wait. A refused question takes the branch it was asked on; on the trunk nobody can tell, so the refusal asks for the piece.
 - **Next piece**: plan slices that nobody began, with `dependsOn` met (merged, or a stacked one passed by another session) and not parked, then the recorded next step, then issues the person named (the model knows those, Workit does not). Hosts' todo lists: 0 calls in 30 days, not read.
 - **Question tool**: the hook refuses it: "parked with your recommendation, go on with <piece>". Where the question cannot be kept (no git, no store) it is not refused. OpenCode `execute.before` and Claude Code `PreToolUse` on `AskUserQuestion`: both live with a scripted provider. Codex documents none: context line only.
-- **Stops**: with a free piece left, the stop hook continues once per parked item, also in the run that it continued, within two bounds that no words reset: only when a commit was made or a piece begun since the last time, and at most 5 times per session in one absence, in all repositories together (`<state>/away-goes/`). (Without them an agent that worded its item anew went on for ever: 185 model calls in 20 s.) A guessed `?` never continues, nor does a count that cannot be read or written. All parked: say it once, end; no polling, no invented work.
+- **Stops**: with a free piece left, the stop hook continues once per parked item, also in the run that it continued, within two bounds that no words reset: only when a commit was made or a piece begun since the last time, and at most 5 times per session in one absence, in all repositories together (`<state>/away-goes/`). (Without them an agent that worded its item anew went on for ever: 185 model calls in 20 s.) A count that cannot be read or written never continues. All parked: say it once, end; no polling, no invented work.
 - **Decided for you**: a choice that can be undone inside an unpublished branch is taken and listed with its undo command: `workit away --decided "<what>" --undo "<command>"`. Refused on the trunk and on a branch that was pushed. An undo is one of two forms, which cannot drop later work: `git revert --no-edit <full id>` of a commit on the branch, or `git update-ref refs/heads/<branch> <before> <tip>`, which git refuses once the branch moved. No revert of a merge. Both take back only commits whose author and commit dates are since away was set, and the move only while the branch still holds, by its reflog, the tip it had then: so a commit of the person that was amended or rebased meanwhile stays. In doubt (no reflog, the same second) the move is refused and the revert named. A new commit of the person made while away is not told from the agent's. It is listed whole, never cut and never run.
 - **It allows nothing**: no gate, grant or approval reads this state; a test compares them with and without it, and another holds the list of files that can read it.
 - **End**: the first typed message later than 30 min after it was set, or `workit away --end`, which the agent runs when the person says that they are back; its line and the refusal say so. A message at 10 min does not end it (in 6 of 11 cases the person wrote again before leaving). Silence is not asked for: somebody who writes every 20 min is here, and was refused every question. It ends in any folder, also without git. The person sees one line per session that it is on and how to end it. So not any message, not a word (5 of 11 came back without one), not a time (`until` is only shown). Then the catch-up comes first, also when nothing happened, and an answer makes its piece the next one.
@@ -279,6 +264,6 @@ A model-written summary; progress messages; commit ids and check names for the p
 
 ## Decided by the user (2026-12-23)
 
-1. The catch-up shows by itself after 30 min away with 20 min of work; a setting turns it off.
+1. The catch-up shows by itself after 30 min away with 20 min of work (replaced by #1508: 4 h, or 30 min over midnight); a setting turns it off.
 2. "I am away" holds for all sessions on the machine; the return in any of them ends it.
 3. While the person is away the agent takes choices that can be undone, inside an unpublished branch only; the rest is parked.

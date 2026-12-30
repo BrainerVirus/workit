@@ -242,11 +242,11 @@ test("Given one session that works in two repositories, Then it goes on five tim
   expect(readdirSync(process.env.WORKIT_STATE_DIR!)).not.toContain("away-goes");
 });
 
-test("Given only sentences that a hook took for questions, Then the agent does not go on", () => {
+test("Given only a question in a sentence, Then it is not parked and the agent does not go on", () => {
   const cwd = repo(PLAN);
   leave();
   expect(stops(cwd, "Should I use blue for the button?").decision).toBeUndefined();
-  expect(open(cwd)).toMatchObject([{ via: "text" }]);
+  expect(open(cwd)).toEqual([]);
 });
 
 test("Given a count that cannot be read or written, Then the agent does not go on", () => {
@@ -354,7 +354,7 @@ test("Given a message ten minutes after leaving, Then away holds; the first one 
   // Nothing happened meanwhile: it shows all the same.
   const { json, context } = types(cwd, "what is new?");
   expect(readAway()).toBeNull();
-  expect(String(json.systemMessage)).toContain("Needs you");
+  expect(String(json.systemMessage)).toBe("You were away 31 min.");
   expect(context).toContain("the user is back");
 });
 
@@ -542,7 +542,7 @@ test("Given a message with pasted text, Then it ends away by the known rule, and
   later(21);
   const { json, context } = types(cwd, paste("a log"));
   expect(readAway()).toBeNull();
-  expect(String(json.systemMessage)).toContain("You were away");
+  expect(String(json.systemMessage)).toMatch(/away/iu);
   expect(context).toContain("the user is back");
 });
 
@@ -576,11 +576,11 @@ test("Given a choice taken before a message in the middle of the absence, Then t
   later(5);
   types(cwd, "use tabs");
   later(31);
-  const listed = `Decided for you\n  1. kept the old name   undo: ${undo}`;
+  const listed = `Decided for you  kept the old name   undo: ${undo}`;
   expect(String(types(cwd, "hello").json.systemMessage)).toContain(listed);
-  later(60);
+  later(240);
   appendObserved(cwd, { type: "pr.merged", pr: 9, title: "fix: x", branch: "fix/x", actor });
   const next = String(types(cwd, "hello").json.systemMessage);
-  expect(next).toContain("  + x\n");
+  expect(next).toEndWith("Done  x");
   expect(next).not.toContain("kept the old name");
 });

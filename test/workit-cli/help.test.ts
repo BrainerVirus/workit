@@ -80,7 +80,6 @@ const PARSERS: Record<string, string[]> = {
   "test-audit": ["verbs/test-audit.ts"],
   "test-affected": ["verbs/test-affected.ts"],
   deslop: ["verbs/deslop.ts"],
-  machine: ["verbs/machine.ts"],
   knowledge: ["verbs/knowledge.ts"],
   youtrack: ["verbs/youtrack.ts"],
   changelog: ["verbs/changelog.ts", "verbs/changelog-check.ts", "verbs/changelog-roll.ts"],
@@ -96,6 +95,8 @@ PARSERS.finding = [...PARSERS.finding, "task.ts#runFindingList"];
 
 // Flags a parser names but does not accept for this verb.
 const NOT_ACCEPTED: Record<string, string[]> = {
+  // Gone since #1510: it only answers what to use now.
+  "catch-up": ["--expired"],
   // parseTaskArgs reads --status only for `task list`.
   ...Object.fromEntries(
     TASK_FAMILY_NAMES.map((name) => [

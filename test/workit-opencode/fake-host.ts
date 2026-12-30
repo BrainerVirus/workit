@@ -43,7 +43,7 @@ export const fakeHost = async (
   lead: string,
   model: Record<string, unknown>,
   /** What the server knows when the plugin starts. */
-  { rpc, ...known }: { stored?: Stored[]; time?: Child["time"]; rpc?: object } = {},
+  known: { stored?: Stored[]; time?: Child["time"] } = {},
 ) => {
   const hooks = new Map<string, (event: any) => Promise<void> | void>();
   const on = (domain: string) => async (name: string, fn: (event: any) => void) => {
@@ -70,6 +70,8 @@ export const fakeHost = async (
     /** An undo that the next prompt commits. */
     revert: undefined as { messageID: string } | undefined,
     sent: [] as Sent[],
+    /** So many of the next messages does the server refuse. */
+    refuses: 0,
     compacted: [] as { sessionID: string; delivery?: string }[],
     /** The model the session was put on, by anybody; without one it runs on the default. */
     chosen: undefined as Record<string, unknown> | undefined,
@@ -102,7 +104,6 @@ export const fakeHost = async (
   });
   const stop = await definition.setup({
     location: { directory: root },
-    ...(rpc ? { rpc } : {}),
     session: {
       get: async ({ sessionID }: { sessionID: string }) => session(sessionID),
       list: async ({ parentID }: { parentID?: string }) => ({
@@ -110,7 +111,13 @@ export const fakeHost = async (
       }),
       hook: on("session"),
       context: async () => state.stored,
-      synthetic: async (message: Sent) => void state.sent.push(message),
+      synthetic: async (message: Sent) => {
+        if (state.refuses > 0) {
+          state.refuses -= 1;
+          throw new Error("the session is gone");
+        }
+        state.sent.push(message);
+      },
       compact: async (call: { sessionID: string; delivery?: string }) => {
         state.compacted.push(call);
         return { id: `msg_break_${state.compacted.length}` };
@@ -190,13 +197,12 @@ export const fakeHost = async (
       await hooks.get("session.compaction")!(event);
       return event;
     },
-    prompt: async (text: string, messageID: string, delivery = "steer", metadata?: object) =>
+    prompt: async (text: string, messageID: string, delivery = "steer") =>
       hooks.get("session.prompt")!({
         sessionID: lead,
         messageID,
         prompt: { text },
         delivery,
-        metadata,
       }),
     /** A request that the provider refused; the event as the plugin leaves it. */
     refuse: async (
@@ -221,6 +227,16 @@ export const fakeHost = async (
       hooks.get("session.experimental.idle")?.({ sessionID: lead, background }),
     shellCall: async (id: string, input: Record<string, unknown>) =>
       hooks.get("tool.execute.before")!({ tool: "shell", sessionID: lead, id, input }),
+    /** A tool of the agent returned; the model is asked next. */
+    after: async () =>
+      hooks.get("tool.execute.after")!({
+        tool: "read",
+        sessionID: lead,
+        id: "toolu_1",
+        input: { path: "a.txt" },
+        status: "completed",
+        result: { content: "a" },
+      }),
     question: async (question: string) =>
       hooks.get("tool.execute.before")!({
         tool: "question",

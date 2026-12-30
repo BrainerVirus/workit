@@ -1,8 +1,7 @@
 <!doctype html>
 <!-- Workit's illustrated tour, published as the GitHub Pages site by
      .github/workflows/pages.yml. One file with inline CSS and JS, system
-     fonts and no CDN, plus the pictures under assets/, which that workflow
-     copies along. Every `workit …` in a <code> or <pre> is checked
+     fonts and no CDN. Every `workit …` in a <code> or <pre> is checked
      against the CLI registry by test/artifacts/docs-commands.test.ts. -->
 <html lang="en">
   <head>
@@ -28,7 +27,7 @@
     <meta property="og:image:height" content="640" />
     <meta
       property="og:image:alt"
-      content="A ledger page headed Workit, with a violet Verified stamp and a picture pasted in: two questions that wait for you, each with the agent's recommendation."
+      content="A ledger page headed Workit, with a violet Verified stamp and a printout pasted in: two questions that wait for you, each with the agent's recommendation."
     />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:image" content="https://brainervirus.github.io/workit/social-preview.png" />
@@ -516,7 +515,7 @@
         font-weight: 700;
       }
 
-      /* ---------- Away: a picture pasted into the book, held by four photo corners ---------- */
+      /* ---------- Away: a printout pasted into the book, held by four photo corners ---------- */
       .plate {
         --corner: var(--cloth);
         max-width: 760px;
@@ -541,10 +540,13 @@
         background-size: 26px 26px;
         background-repeat: no-repeat;
       }
-      .plate img {
-        display: block;
-        width: 100%;
-        height: auto;
+      .plate .screen {
+        margin: 0;
+        padding: 1rem 1.25rem;
+        background: var(--code-bg);
+        line-height: var(--line);
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
       }
       .plate figcaption {
         padding-top: 0.35rem;
@@ -1277,34 +1279,17 @@ workit pr merge --squash</pre>
             </p>
             <figure class="plate ink" style="--i: 0">
               <div class="mount">
-                <picture>
-                  <source
-                    media="(max-width: 560px) and (prefers-color-scheme: dark)"
-                    srcset="assets/catch-up-panel-narrow-dark.webp"
-                    width="860"
-                    height="994"
-                  />
-                  <source
-                    media="(max-width: 560px)"
-                    srcset="assets/catch-up-panel-narrow.webp"
-                    width="860"
-                    height="994"
-                  />
-                  <source
-                    media="(prefers-color-scheme: dark)"
-                    srcset="assets/catch-up-panel-dark.webp"
-                  />
-                  <img
-                    src="assets/catch-up-panel.webp"
-                    width="1770"
-                    height="1098"
-                    alt="OpenCode Desktop. You wrote that you are going to lunch, and the agent works on. Above the message box a panel lists two questions: show times in the harbor's own time zone or in the reader's, and publish 1.8.0 tonight. Each has the agent's recommendation and the buttons Agree and Reply. Its tabs are Needs you, 2; Now, 3; and What's new, 4."
-                  />
-                </picture>
+                <pre class="screen">
+<b>Needs you (2)</b>  1. Show times in the harbor's own time zone?   I recommend: yes
+               2. Publish 1.8.0 tonight?   I recommend: after the tide fix
+<b>Done</b>           1.7.2 released; 3 fixes
+<b>Running</b>        harbor clock · 40 min
+<b>Next</b>           write the guide
+<b>Away</b>           5 h, 4 things are new</pre>
               </div>
               <figcaption>
-                The panel in OpenCode Desktop, with made-up work. Agree and Reply put your answer
-                into the message box; nothing is sent before you send it.
+                What comes by itself after four hours or on a new day, with made-up work: at most
+                eight lines, and no model turn.
               </figcaption>
             </figure>
             <table class="ledger places" aria-label="Where the catch-up shows">
@@ -1317,7 +1302,7 @@ workit pr merge --squash</pre>
               <tbody>
                 <tr>
                   <td>OpenCode Desktop</td>
-                  <td class="what">the panel, once you enable it</td>
+                  <td class="what">one line in the conversation, the others with a click</td>
                 </tr>
                 <tr>
                   <td>Claude Code</td>

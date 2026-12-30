@@ -2,17 +2,23 @@
 // that the person typed something to a lead session, never what it was, at
 // most once a minute per session, and always after something was asked of them
 // (hooks/needs-you.ts) or an agent ended their absence. Every failure records nothing: hooks fail open.
+import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { AWAY_MS, shownStamp } from "../catch-up";
 import { lastAgentEnd, typedWhileAway, type Away } from "../catch-up-away";
+import { pidAlive } from "../core/proc-tree";
+import { stateDir } from "../core/workit-paths.mjs";
 import { appendHookObserved } from "../ledger";
 import type { HookInput } from "./protocol";
 import { sessionMarkerFile } from "./session-marker";
 import { resolveStore } from "../store/paths";
+import { tail } from "./model-limit";
 import { ownWords, relayedMessage } from "./prompt-text";
 
 const EVERY_MS = 60_000;
+/** So long without the person on this machine, and the catch-up shows by itself. */
+const RETURN_MS = 4 * 60 * 60_000;
 
 /**
  * A block the host writes itself: its tag has two words (`<task-notification>`,
@@ -32,13 +38,38 @@ const WORKIT_LOOP_PROMPT = /^Workit sessions loop [a-z0-9-]+ \(round \d+\/\d+\)\
 /** A slash command (`/review 12`), never a path (`/tmp/x`). */
 const COMMAND = /^\s*\/[\w:-]+(?:\s|$)/;
 
+/** Enough for all that Codex writes between the start of a turn and its prompt hook. */
+const TURN_BYTES = 256 * 1024;
+/**
+ * `codex exec`: its event is that of a typed prompt, but the transcript says who began this turn, also
+ * where the person goes on with such a session. Without one (`--ephemeral`) nobody can tell.
+ */
+const byProgram = ({ host, transcriptPath }: HookInput): boolean => {
+  if (host !== "codex_cli" || !transcriptPath) return false;
+  try {
+    for (const line of tail(transcriptPath, fs.statSync(transcriptPath).size, TURN_BYTES)
+      .split("\n")
+      .toReversed()) {
+      if (!line.includes('"task_started"') || !line.startsWith("{")) continue;
+      const { payload } = JSON.parse(line) as {
+        payload?: { type?: string; turn_attribution?: { turn_trigger?: string } };
+      };
+      if (payload?.type === "task_started")
+        return payload.turn_attribution?.turn_trigger === "exec";
+    }
+  } catch {
+    // Not there, or in another form: a person, as before.
+  }
+  return false;
+};
+
 /**
  * Pasted text was sent by the person, so it counts; what the host wrote itself
  * is looked for outside of it. A slash command counts on OpenCode, whose automations never reach the prompt
  * hook. Claude Code sends `/loop 20m /review` through the same event as a typed
- * `/review`, and Codex an exec prompt, with nothing that tells them apart.
+ * `/review`, with nothing that tells them apart; so does `opencode run` with its prompt.
  */
-const typed = (host: HookInput["host"], prompt: string): boolean => {
+const typed = (input: HookInput, prompt: string): boolean => {
   const own = ownWords(prompt);
   return (
     prompt.trim() !== "" &&
@@ -46,7 +77,8 @@ const typed = (host: HookInput["host"], prompt: string): boolean => {
     !WORKIT_BRIEF.test(prompt) &&
     !WORKIT_LOOP_PROMPT.test(prompt) &&
     !relayedMessage(own) &&
-    (host === "opencode" || !COMMAND.test(prompt))
+    (input.host === "opencode" || !COMMAND.test(prompt)) &&
+    !byProgram(input)
   );
 };
 
@@ -63,9 +95,19 @@ const ageOf = (stamp: string): number | null => {
   return last === null ? null : Math.abs(Date.now() - last);
 };
 
+const dayOf = (at: number): string => new Date(at).toDateString();
+/** Whether the person who was here at `from` and types at `to` (epoch ms) was away for long, or over midnight. */
+export const isReturn = (from: number, to: number): boolean => {
+  const gone = Math.abs(to - from);
+  return gone >= RETURN_MS || (gone >= AWAY_MS && dayOf(from) !== dayOf(to));
+};
+
 const touch = (stamp: string): void => {
   fs.mkdirSync(path.dirname(stamp), { recursive: true });
   fs.writeFileSync(stamp, "");
+  // By the clock that reads it.
+  const now = Date.now() / 1000;
+  fs.utimesSync(stamp, now, now);
 };
 
 /** A lead session a person sits at, and the store its rows go to. */
@@ -73,15 +115,13 @@ export type PersonSession = {
   session: string;
   store: string;
 };
+/** The person is back, or types here for the first time since they came back elsewhere. */
 export type PersonHere = PersonSession & {
-  /** False: they were not away, and only `isUnread` is why they may have something to see. */
-  isBack: boolean;
-  /**
-   * The catch-up showed somewhere since they last typed here, and this session once
-   * asked something: what it still asks stood in no window.
-   */
-  isUnread: boolean;
-  /** When the absence began that the person had announced and this message ended. */
+  /** When they came back to this machine (epoch ms); not there when nobody knows that they were away. */
+  came?: number;
+  /** They came back to another session: this one only has its own to tell. */
+  isLater?: true;
+  /** When the absence began that the person had announced. */
   left?: string;
 };
 
@@ -92,9 +132,7 @@ export const atLead = (input: HookInput): boolean =>
 /** The absence that this message ended, also in a folder where Workit keeps nothing. */
 const endedBy = (input: HookInput, prompt: string | null | undefined): Away | null => {
   try {
-    return prompt && atLead(input) && typed(input.host, prompt)
-      ? typedWhileAway(process.env)
-      : null;
+    return prompt && atLead(input) && typed(input, prompt) ? typedWhileAway(process.env) : null;
   } catch {
     // It cannot be ended: `workit away --end` says why.
     return null;
@@ -113,57 +151,229 @@ export const personSession = (input: HookInput): PersonSession | null => {
 export const typedByPerson = (
   input: HookInput,
   prompt: string | null | undefined,
-): PersonSession | null => (prompt && typed(input.host, prompt) ? personSession(input) : null);
+): PersonSession | null => (prompt && typed(input, prompt) ? personSession(input) : null);
 
+/**
+ * What a return still owes the person. `person.back` in the state dir: its mtime is when they last
+ * came back to this machine, whichever session they typed in, and it is empty once they were told, or
+ * nothing was there to tell. A session's `.typed`: older than that one while the person was not told
+ * what it asks. So what was too slow, or never arrived, is tried again at their next message.
+ */
+const backStamp = (): string => path.join(stateDir(process.env), "person.back");
 const typedStamp = (input: HookInput, { session, store }: PersonSession): string =>
   `${sessionMarkerFile(input, session, store)}.typed`;
+/** So often one is tried: a ledger that is always too slow must not hold every message. */
+const TRIES = 3;
 
-/** The catch-up shows here and now: to this session's person it is told. */
-export const noteShown = (input: HookInput, at: PersonSession): void => {
-  touch(shownStamp(at.store));
-  touch(typedStamp(input, at));
+/** In one step, so nobody reads the new words with the old time. Never throws. */
+const put = (stamp: string, words: string, at: number): void => {
+  const temp = `${stamp}.${randomUUID()}.tmp`;
+  try {
+    fs.mkdirSync(path.dirname(stamp), { recursive: true });
+    fs.writeFileSync(temp, words);
+    fs.utimesSync(temp, at / 1000, at / 1000);
+    fs.renameSync(temp, stamp);
+  } catch {
+    fs.rmSync(temp, { force: true });
+  }
+};
+const cameAt = (): number | null => {
+  const back = writtenAt(backStamp());
+  return back === null ? null : Math.round(back);
 };
 
-/** Whether a catch-up showed since the person last typed in this session, which counts from now on. */
-const isFirstSinceShown = (input: HookInput, at: PersonSession): boolean => {
-  const shown = writtenAt(shownStamp(at.store));
-  if (shown === null) return false;
+type Owed = {
+  came: number;
+  tries: number;
+  left?: string;
+  /** `<pid>:<start>` of the process in which a command for the catch-up waits: nobody else tells it meanwhile. */
+  held?: string;
+  /** They were told that it could not be shown: one line for the whole absence. */
+  isGivenUp?: boolean;
+};
+/** What stands in `person.back`; null when the person was told, or nobody was away. */
+const owedReturn = (): Owed | null => {
+  try {
+    const words = fs.readFileSync(backStamp(), "utf8");
+    const came = cameAt();
+    return words && came !== null ? { ...(JSON.parse(words) as Owed), came } : null;
+  } catch {
+    return null;
+  }
+};
+const owe = ({ came, ...owed }: Owed): void => put(backStamp(), JSON.stringify(owed), came);
+
+const SELF = `${process.pid}:${Math.round(performance.timeOrigin)}`;
+/** One whose process is gone holds nothing any more, also when another has its pid now. */
+const isHeld = ({ held }: Owed): boolean => {
+  if (!held || held === SELF) return held === SELF;
+  const pid = Number(held.split(":")[0]);
+  return pid !== process.pid && pidAlive(pid);
+};
+const isOpen = (owed: Owed): boolean => !owed.isGivenUp && !isHeld(owed);
+
+/** While a command for the catch-up waits here: no short one comes in its place. What ends that. */
+export const holdReturn = (): (() => void) => {
+  const owed = owedReturn();
+  if (owed) owe({ ...owed, held: SELF });
+  return () => {
+    const now = owedReturn();
+    if (now?.held === SELF) owe({ ...now, held: undefined });
+  };
+};
+
+/**
+ * How often this session tried to tell something since the person came back, the return or its own
+ * questions; null when it told them.
+ */
+const triesOf = (input: HookInput, at: PersonSession, came: number): number | null => {
   const stamp = typedStamp(input, at);
-  const last = writtenAt(stamp);
-  if (last !== null && last >= shown) return false;
-  touch(stamp);
-  // Without that file the session never asked anything (hooks/needs-you.ts).
-  return fs.existsSync(`${sessionMarkerFile(input, at.session, at.store)}.asks`);
+  const last = Math.round(writtenAt(stamp) ?? 0);
+  if (last >= came) return null;
+  return last === came - 1 ? Number(fs.readFileSync(stamp, "utf8")) : 0;
+};
+const oweOwn = (input: HookInput, at: PersonSession, came: number, tries: number): void =>
+  put(typedStamp(input, at), String(tries), came - 1);
+
+/** When the person came back elsewhere, and this session asks something that they were not told since. Never throws. */
+const ownOwed = (input: HookInput, at: PersonSession): number | null => {
+  try {
+    const came = cameAt();
+    const tries = came === null ? null : triesOf(input, at, came);
+    if (tries === null) return null;
+    // Without that file, or with an empty one (`{}`), the session never asked anything (hooks/needs-you.ts).
+    const asks = `${sessionMarkerFile(input, at.session, at.store)}.asks`;
+    if (tries < TRIES && (fs.statSync(asks, { throwIfNoEntry: false })?.size ?? 0) > 2) return came;
+    put(typedStamp(input, at), "", Date.now());
+    return null;
+  } catch {
+    return null;
+  }
 };
 
-const stampOf = (input: HookInput, { session, store }: PersonSession): string =>
-  `${sessionMarkerFile(input, session, store)}.seen`;
+/** One more try begins: what was read may still be too late, or never arrive. Whether it is the last. */
+export const tryToTell = (input: HookInput, at: PersonHere): boolean => {
+  const { came, isLater } = at;
+  if (came === undefined) return false;
+  const owed = isLater ? null : owedReturn();
+  if (owed) owe({ ...owed, tries: owed.tries + 1 });
+  const own = triesOf(input, at, came);
+  if (own !== null) oweOwn(input, at, came, own + 1);
+  return Math.max(owed?.tries ?? 0, own ?? 0) + 1 >= TRIES;
+};
+
+/** Whether nothing told it since: another window, or the command. */
+export const isUntold = (input: HookInput, at: PersonHere): boolean => {
+  const { came, isLater } = at;
+  if (came === undefined) return true;
+  if (isLater) return triesOf(input, at, came) !== null;
+  const owed = owedReturn();
+  return owed !== null && owed.came === came && isOpen(owed);
+};
+
+/** The person was told, or there was nothing to tell. What takes that back, when it did not arrive. */
+export const settleReturn = (input: HookInput, at: PersonHere): (() => void) => {
+  const { came = cameAt(), isLater } = at;
+  const own = came === null ? null : triesOf(input, at, came);
+  const owed = isLater ? null : owedReturn();
+  if (owed && !owed.isGivenUp) put(backStamp(), "", owed.came);
+  put(typedStamp(input, at), "", Date.now());
+  return () => {
+    if (owed && cameAt() === owed.came) owe(owed);
+    if (came !== null && own !== null) oweOwn(input, at, came, own);
+  };
+};
+
+/** The last try failed too, so it ends here. Whether the person has to hear of it: once per absence. */
+export const giveUp = (input: HookInput, at: PersonHere): boolean => {
+  const { came } = at;
+  const isKnown = owedReturn()?.isGivenUp === true;
+  put(typedStamp(input, at), "", Date.now());
+  if (came === undefined || isKnown || cameAt() !== came) return false;
+  owe({ came, tries: TRIES, isGivenUp: true });
+  return true;
+};
+
+/** The catch-up shows here and now. What takes that back. */
+export const noteShown = ({ store }: PersonSession): (() => void) => {
+  const stamp = shownStamp(store);
+  const last = writtenAt(stamp);
+  touch(stamp);
+  return () => (last === null ? fs.rmSync(stamp, { force: true }) : put(stamp, "", last));
+};
+
+/** When the person last typed, by one of the two stamps; 0 when it does not say. */
+const seenAt = (stamp: string): number => {
+  try {
+    return writtenAt(stamp) ?? 0;
+  } catch {
+    return 0;
+  }
+};
+/** They type now. A stamp that cannot be written costs no row. */
+const sign = (stamp: string): void => {
+  try {
+    touch(stamp);
+  } catch {
+    // An absence that looks longer.
+  }
+};
+
+/** `seen`: a message; `here`: only a sign of life, which leaves the row of the next message alone. */
+const stampOf = (
+  input: HookInput,
+  { session, store }: PersonSession,
+  kind: "seen" | "here" = "seen",
+): string => `${sessionMarkerFile(input, session, store)}.${kind}`;
 
 /** The next message gets its row even within the minute: it may be the answer to what was just asked. */
 export const forgetPersonSeen = (input: HookInput, at: PersonSession): void =>
   fs.rmSync(stampOf(input, at), { force: true });
 
 /**
- * The session, when the person was silent for half an hour before this message,
- * or nobody knows, or the catch-up showed in another window: only then may there be something to show.
+ * The session, when there may be something to show: the person was in none of this machine for long
+ * before this message (`isReturn`), had said that they leave, or nobody knows; they were not told yet
+ * what their return owes them; or it is their first one here since they came back to another session.
+ * `isAnswer: false`: a `!` line or the command for the catch-up. They are here, but said nothing.
  */
 export function recordPersonSeen(
   input: HookInput,
   prompt: string | null | undefined,
+  { isAnswer = true }: { isAnswer?: boolean } = {},
 ): PersonHere | null {
   let back: PersonHere | null = null;
   const ended = endedBy(input, prompt);
   try {
-    const at = typedByPerson(input, prompt);
-    if (!at) return null;
-    // One stamp for all sessions: to type in another one is to be here.
-    const here = path.join(at.store, "hooks", "person.seen");
-    const silent = ageOf(here);
-    touch(here);
-    const isBack = ended !== null || silent === null || silent >= AWAY_MS;
-    const isUnread = isFirstSinceShown(input, at);
-    if (isBack || isUnread)
-      back = { ...at, isBack, isUnread, ...(ended ? { left: ended.since } : {}) };
+    if (!prompt || !atLead(input) || !typed(input, prompt)) return null;
+    const now = Date.now();
+    const at = personSession(input);
+    // One stamp for all sessions, also where Workit keeps nothing: to type in another one is to be
+    // here. A host with an older Workit writes only the one of the repository.
+    const stamps = [
+      path.join(stateDir(process.env), "person.seen"),
+      ...(at ? [path.join(at.store, "hooks", "person.seen")] : []),
+    ];
+    // All are read before one is written: of two windows at once, one finds them old.
+    const last = Math.max(...stamps.map(seenAt));
+    stamps.forEach(sign);
+    if (!at) {
+      // They came back all the same, and the sessions that ask something have to know.
+      if (ended || (last > 0 && isReturn(last, now))) put(backStamp(), "", now);
+      return null;
+    }
+    const isBack = ended !== null || isReturn(last, now);
+    // Without any stamp nobody knows that they were away.
+    if (isBack && (ended || last > 0)) owe({ came: now, tries: 0, left: ended?.since });
+    const untold = owedReturn();
+    const isOwed =
+      untold !== null &&
+      isOpen(untold) &&
+      Math.max(untold.tries, triesOf(input, at, untold.came) ?? 0) < TRIES;
+    const owed = isOwed ? untold : null;
+    const own = owed ? null : ownOwed(input, at);
+    if (owed) back = { ...at, came: owed.came, ...(owed.left ? { left: owed.left } : {}) };
+    else if (isBack) back = at;
+    else if (own !== null) back = { ...at, came: own, isLater: true };
     if (ended)
       appendHookObserved(
         input.cwd,
@@ -174,17 +384,29 @@ export function recordPersonSeen(
         },
         { store: { root: at.store, shared: true } },
       );
-    const stamp = stampOf(input, at);
+    const signs = (isAnswer ? (["seen"] as const) : (["seen", "here"] as const)).map((kind) =>
+      stampOf(input, at, kind),
+    );
     // The first one after an agent ended away has its row at once: it may set it again.
     if (
-      (ageOf(stamp) ?? EVERY_MS) < EVERY_MS &&
-      Math.floor(writtenAt(stamp) ?? 0) > lastAgentEnd(process.env)
+      signs.some(
+        (stamp) =>
+          (ageOf(stamp) ?? EVERY_MS) < EVERY_MS &&
+          Math.floor(writtenAt(stamp) ?? 0) > lastAgentEnd(process.env),
+      )
     )
       return back;
-    touch(stamp);
+    // Their next message may be the answer, so a sign of life leaves room for its row.
+    touch(signs.at(-1)!);
     appendHookObserved(
       input.cwd,
-      { type: "person.seen", actor: { host: input.host, session: at.session, agentId: null } },
+      {
+        type: "person.seen",
+        // It hides no question, unlike one of an older version (needs-rules.ts).
+        keeps: true,
+        ...(isAnswer ? {} : { answers: false }),
+        actor: { host: input.host, session: at.session, agentId: null },
+      },
       { store: { root: at.store, shared: true } },
     );
   } catch {

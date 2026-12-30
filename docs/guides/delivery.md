@@ -1124,9 +1124,11 @@ from moving shipped ones into their releases.
 ### PR description template
 
 `workit pr template` prints the template the PR body fills and where it came
-from: the repo's GitHub or GitLab template when it has one, else Workit's
-Summary, Evidence and Merge danger (the workspace's `prTemplate` changes the
-choice: [configuration](configuration.md#pr-description-template)).
+from: the repo's GitHub or GitLab template when it has one, else Workit's (the
+workspace's `prTemplate` changes the choice:
+[configuration](configuration.md#pr-description-template)). Workit's starts with
+one to three sentences on what was wrong and what happens now, then **Proof**
+and **Not tried**; a **Risk** heading is added only when there is one.
 
 When a template is chosen (the repo has one, or `prTemplate` is `workit` or a
 path), `pr create` checks the body (`--body`, `--body-file` or the `--fill`
@@ -1138,11 +1140,15 @@ only a suggestion. The check:
   (any level, case ignored). Headings in code fences or comments do not count.
 - An HTML comment (`<!-- … -->`) copied from the template counts as unfilled:
   replace it with the content it asks for. Checkboxes need not be ticked.
-- A ticked box in a verification section that names commands in backticks
-  (`- [x] \`bun run lint\``) keeps its tick only when every command is a
-  configured check that passed on the head in `workit check`; otherwise
-  `pr create` unticks it and prints a note. Boxes that name no command, and
-  other sections, stay as written. Workit never ticks a box itself.
+- A ticked box whose text holds the command of a configured check, or
+  `workit check <name>`, keeps its tick only when that check passed on the head
+  as `workit check <name>`; otherwise `pr create` and `pr edit --body-file`
+  untick it and print a note. What stands around the command does not matter:
+  quotes, a prompt sign, `CI=1`, "no errors", the next indented line. A box in
+  a code fence counts too, so write an example of one unticked. A command of one
+  word (`pytest`, `make`) is not looked for, since a sentence can hold that word:
+  only `workit check <name>` names such a check. A box that names no configured
+  check stays as written. Workit never ticks a box itself.
 
 A body that misses a heading or keeps a comment exits 3 with
 `pr_template_unfilled` (`data.reason`, `missingHeadings` and `leftComments` in
@@ -1153,6 +1159,60 @@ and the `workit workspace set <ws> prTemplate=workit` that switches to Workit's.
 There is no flag to skip the check: set `prTemplate` instead. The release PR
 that `workit release finish` opens on a non-git-flow repo carries a generated
 body and is not checked.
+
+When the PR changes a visible surface (`.tsx`, `.jsx`, `.vue`, `.svelte`,
+`.astro`, `.html` or a stylesheet, outside `docs/`, tests, fixtures and stories;
+a file that was only moved or removed does not count) and the
+body has no picture or video, `pr create` prints one `note:` asking for one
+(`data.pictureAdvice` in `--json`). A word on it under **Not tried**
+("no screenshot: …") answers it. It never refuses, and terminal output is not
+detected. A log goes in the body as text and passes the same
+secret check as every outgoing text.
+
+#### The proof block
+
+`pr create` and `pr edit` write what the ledger holds for the PR's head between
+two marker comments:
+
+```md
+<!-- workit:proof -->
+Head 4be1c2d: lint, typecheck passed; test failed · Review: verified (live), not by the author
+<!-- /workit:proof -->
+```
+
+- Checks: the last run of each configured check on that exact commit with a
+  clean tree. Ad-hoc runs (`--name <n> -- <cmd>`) are left out. A check that the
+  checks config committed at that commit does not name reads
+  `1 private check passed`, without its name; with no committed config the
+  built-in names (`test`, `lint`, `typecheck`, `check`, `packaging`) are shown.
+- Review: the verdict the merge gate reads, its kind and whether the author
+  gave it. A verdict on another commit reads `carried from` or
+  `stale: reviewed` with that commit. Its text (`--how`) is never published.
+- Each write takes out every block and writes one, where the first marker was,
+  else at the end of the **Proof** section, else at the end of the body. A marker
+  is Workit's only when it is alone on its line, and a marker line in a code
+  fence counts too; one in a sentence or behind `> ` is text and stays. A write
+  takes out at most the marker lines and the single line between a start line and
+  the end line right after it: when more lines stand there, they stay, below the
+  new block.
+- The block comes from this machine's ledger only, so a block that another of
+  your machines wrote is replaced: refresh it on the machine that ran the checks.
+- With no check recorded for the head it reads `No check recorded for <head>`.
+  With no review either, a body that has neither the markers nor a **Proof**
+  heading goes out as it is.
+- `pr edit` refreshes the block a PR has; after a push, `workit pr edit --pr <n>`
+  needs no other flag, and says `already current` when nothing changed.
+  `ledger verdict` refreshes it too when the ledger knows an open PR of the
+  branch (or `--pr` names it) and that PR is at the judged head. The verdict is
+  stored and printed first; the refresh waits at most 6 seconds for the forge,
+  and when it fails one `note:` says why and the exit code stays the verdict's.
+- A [shared workspace](#shared-workspaces) gets no block: it would name Workit.
+
+The markers are a convention, not a signature: someone who edits the body on
+the forge can change the block until the next write. The body is read right
+before the write, so an edit made on the forge in that moment is overwritten. Of
+two verdicts recorded at once, the block can show the earlier one until the next
+write.
 
 ### Shared workspaces
 

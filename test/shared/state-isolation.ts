@@ -126,6 +126,13 @@ afterEach(() => {
   throw new Error(`folder-store guard tripped:\n${text}`);
 });
 
+// When the person was here last, and came back, holds for every session of a state dir, and a worker's
+// test files share this one: left behind, it made a session of the next file show its open questions.
+afterEach(() => {
+  for (const stamp of ["person.seen", "person.back"])
+    rmSync(path.join(dir, stamp), { force: true });
+});
+
 // Grants are read from the OS account's home, which no env var moves (D15):
 // in-process, every test reads them from a run-scoped temp home instead, so
 // the real account's workspaces.json and its seal are never read here

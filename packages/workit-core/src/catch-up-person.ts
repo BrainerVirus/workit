@@ -3,7 +3,7 @@
 // too long is shortened from Done on; what waits for the person goes last.
 import { WORKED_MS, type CatchUp, type Trouble } from "./catch-up";
 import { groupMerges, readTitle, type Group } from "./catch-up-done";
-import { cutApart, twinsOf } from "./hooks/needs-likeness";
+import { cutApart } from "./hooks/needs-likeness";
 import { readable, shortId, type OpenAsk } from "./needs-you";
 import { clockOf, timeOf, type Words } from "./catch-up-words";
 
@@ -106,32 +106,6 @@ export const wordingsOf = (asks: readonly OpenAsk[], max: number): Map<OpenAsk, 
   return new Map(asks.map((ask, at) => [ask, texts[at]]));
 };
 
-/**
- * What stands under a row of more than one item: the id of the first, and each
- * other with its id and words; an older recommendation only when the newest words
- * have none. It says only that they stand together, which is
- * all that is known.
- */
-const underRow = (
-  [ask, ...others]: readonly OpenAsk[],
-  words: Words,
-  wordings: ReadonlyMap<OpenAsk, string>,
-  max: number,
-): string | null =>
-  others.length
-    ? [
-        `[${shortId(ask)}]`,
-        ...others.map((each) =>
-          [
-            `[${shortId(each)}] ${wordings.get(each)}`,
-            ...(each.recommend && !ask.recommend
-              ? [words.recommend(plain(each.recommend, max / 2))]
-              : []),
-          ].join(" "),
-        ),
-      ].join(" · ")
-    : null;
-
 const MAX_LINE = 110;
 
 const freshOf = <Item extends { isNew: boolean }>(items: readonly Item[], away: CatchUp["away"]) =>
@@ -146,26 +120,39 @@ export const newsOf = ({ away, done, decided, noted }: CatchUp) => ({
   rules: noted.filter(({ isNew, kind }) => isNew && kind === "rule"),
 });
 
-/** The absence if there was one, the first thing that waits and how much is new, in the one line a host shows that folds the rest. */
+/** The absence and how much is new, as a sentence or in the row for it; null when nobody was away. */
+const absenceOf = (state: CatchUp, words: Words): { line: string; row: string } | null => {
+  const { away } = state;
+  if (!away) return null;
+  const time = timeOf(Date.parse(away.to) - Date.parse(away.from), words);
+  const count = Object.values(newsOf(state)).flat().length;
+  const fresh = count ? words.fresh(count) : "";
+  return {
+    line: `${words.away(time)}${fresh && ` ${fresh.charAt(0).toUpperCase()}${fresh.slice(1)}.`}`,
+    row: `${time}${fresh && `, ${fresh}`}`,
+  };
+};
+
+/** Whether the short one has more to say than how long they were away. */
+export const tellsMore = (state: CatchUp, words: Words): boolean => {
+  const [first, ...more] = briefLines(state, words);
+  const absence = absenceOf(state, words);
+  return (
+    more.length > 0 || Object.values(newsOf(state)).flat().length > 0 || first !== absence?.line
+  );
+};
+
+/** The absence if there was one, the first thing that waits and how much is new: the one line in the conversation of Claude Code beside its band. */
 export const returnLine = (state: CatchUp, words: Words): string => {
   const { away } = state;
   const head = away && words.away(timeOf(Date.parse(away.to) - Date.parse(away.from), words));
   const fresh = away ? Object.values(newsOf(state)).flat().length : 0;
-  const [[ask] = [], ...more] = twinsOf(state.needsYou);
+  const [ask, ...more] = state.needsYou;
   const done = fresh ? ` · ${words.news}: ${fresh}` : "";
   const rest = more.length ? ` (+${more.length})` : "";
   const start = `${head ? `${head} ` : ""}${words.labels.needs}: `;
   const room = Math.max(20, MAX_LINE - start.length - rest.length - done.length);
   return `${start}${ask ? plain(ask.text, room) : words.nothing}${rest}${done}`;
-};
-
-/** How many asks are not shown; empty for none. */
-export const unseenLine = (
-  { expired, settled }: Pick<CatchUp, "expired" | "settled">,
-  words: Words,
-): string => {
-  const guesses = expired.filter((ask) => !ask.answered).length;
-  return words.unseen(expired.length - guesses + settled.length, guesses);
 };
 
 const MAX_SESSIONS = 2;
@@ -186,10 +173,24 @@ export const elsewhereLine = (
   return words.elsewhere(count, elsewhere.length, named, needsYou.length > 0);
 };
 
-/** The same, and how to see them. */
-const hiddenLine = (state: Pick<CatchUp, "expired" | "settled">, words: Words): string[] => {
-  const unseen = unseenLine(state, words);
-  return unseen ? [words.hidden(unseen)] : [];
+/** What the agent says was settled, and how to see it. */
+const settledLine = ({ settled }: Pick<CatchUp, "settled">, words: Words): string[] =>
+  settled.length ? [words.hidden(words.unseen(settled.length))] : [];
+
+const MAX_LEFT = 2;
+
+/** What the newest lists left out: one short row, however many there are. */
+const leftOutLine = (
+  { leftOut }: Pick<CatchUp, "leftOut">,
+  words: Words,
+  max: number,
+): string[] => {
+  if (!leftOut.length) return [];
+  const names = leftOut.slice(0, MAX_LEFT).map(({ text }) => plain(text, Math.min(60, max)));
+  const rest = leftOut.length - names.length;
+  return [
+    `${words.leftOut(leftOut.length)}: ${[...names, ...(rest ? [words.hidden(words.more(rest))] : [])].join(", ")}`,
+  ];
 };
 
 /** What a check looks at, never its name. */
@@ -446,9 +447,21 @@ const wrapped = (text: string, width: number, hang: number): string[] => {
   return [...lines, line];
 };
 
-const draw = (state: CatchUp, room: Room, words: Words, width: number): PersonLine[] => {
+/** "Needs you (3)": how many wait, also when fewer are shown. */
+const needsLabel = ({ needsYou }: Pick<CatchUp, "needsYou">, { labels }: Words): string =>
+  needsYou.length ? `${labels.needs} (${needsYou.length})` : labels.needs;
+
+/** `asked`: the head of the short one, each question whole on its own line, and the absence further down. */
+const draw = (
+  state: CatchUp,
+  room: Room,
+  words: Words,
+  width: number,
+  asked = false,
+): PersonLine[] => {
   const { labels } = words;
-  const column = Math.max(...Object.values(labels).map((label) => label.length)) + 2;
+  const needs = asked ? needsLabel(state, words) : labels.needs;
+  const column = Math.max(...[needs, ...Object.values(labels)].map(({ length }) => length)) + 2;
   const lines: PersonLine[] = [];
   /** The first line beside the label, the others under it. */
   const part = (label: string, rows: readonly string[], under = 0): void => {
@@ -465,39 +478,44 @@ const draw = (state: CatchUp, room: Room, words: Words, width: number): PersonLi
       });
     });
   };
-  const head = headLine(state, words);
+  const absence = asked ? absenceOf(state, words) : null;
+  const head = asked ? null : headLine(state, words);
   if (head) {
     lines.push(...wrapped(head, width, 0).map((text) => ({ label: "", text })), {
       label: "",
       text: "",
     });
   }
-  const rows = twinsOf(state.needsYou);
-  const wordings = wordingsOf(state.needsYou, room.text);
-  const asks = rows.slice(0, room.asks).flatMap((row, at) => {
-    const [ask] = row;
-    const advice = ask.recommend
-      ? `   ${words.recommend(plain(ask.recommend, room.text / 2))}`
-      : "";
+  const wordings = wordingsOf(state.needsYou, asked ? Number.POSITIVE_INFINITY : room.text);
+  const asks = state.needsYou.slice(0, room.asks).map((ask, at) => {
+    const max = asked ? Number.POSITIVE_INFINITY : room.text / 2;
+    const advice = ask.recommend ? `   ${words.recommend(plain(ask.recommend, max))}` : "";
     const piece = ask.piece ? ` · ${words.blocks(plain(ask.piece, 40))}` : "";
     const due = ask.due ? ` · ${words.due(dueDay(ask.due))}` : "";
-    const under = underRow(row, words, wordings, room.text);
-    return [
-      `  ${at + 1}. ${ask.via === "text" ? "? " : ""}${wordings.get(ask)}${advice}${piece}${due}`,
-      ...(under ? [`     ${under}`] : []),
-    ];
+    return `${at + 1}. ${wordings.get(ask)}${advice}${piece}${due}`;
   });
-  const rest = Math.max(0, rows.length - room.asks);
-  part(
-    labels.needs,
-    [
-      asks.length ? "" : words.nothing,
-      ...asks,
-      ...(rest ? [`     ${words.more(rest)}`] : []),
-      ...hiddenLine(state, words).map((line) => `  ${line}`),
-    ],
-    3,
-  );
+  const rest = Math.max(0, state.needsYou.length - room.asks);
+  const beside = [...leftOutLine(state, words, room.text), ...settledLine(state, words)];
+  if (!asked)
+    part(
+      needs,
+      [
+        asks.length ? "" : words.nothing,
+        ...asks.map((text) => `  ${text}`),
+        ...(rest ? [`     ${words.more(rest)}`] : []),
+        ...beside.map((text) => `  ${text}`),
+      ],
+      3,
+    );
+  else if (absence && !asks.length) {
+    lines.push({ label: "", text: absence.line });
+    part("", beside);
+  } else
+    part(needs, [
+      ...(asks.length ? asks : [words.nothing]),
+      ...(rest ? [words.more(rest)] : []),
+      ...beside,
+    ]);
   part(labels.done, doneLines(state, room, words), 2);
   const running = piecesOf(state.running).map((item) => runningLine(item, state.now, words));
   part(labels.running, running.length ? capped(running, room.items, words) : [words.nothing]);
@@ -515,10 +533,15 @@ const draw = (state: CatchUp, room: Room, words: Words, width: number): PersonLi
   if (next.length) part(labels.next, next);
   part(words.decided, decidedRows(state, room, words), 3);
   part(labels.noted, notedRows(state, room, words));
+  if (absence && asks.length) part(words.awayRow, [absence.row]);
   const others = elsewhereLine(state, words);
   if (others) lines.push(...wrapped(others, width, 0).map((text) => ({ label: "", text })));
   return lines;
 };
+
+const fits = (lines: readonly PersonLine[]): boolean =>
+  lines.length <= MAX_LINES &&
+  lines.reduce((sum, { label, text }) => sum + label.length + text.length + 1, 0) <= MAX_CHARS;
 
 /** The person's text; `columns` is the terminal's width, none for a pipe. */
 export const personLines = (state: CatchUp, words: Words, columns?: number): PersonLine[] => {
@@ -526,18 +549,131 @@ export const personLines = (state: CatchUp, words: Words, columns?: number): Per
   let lines: PersonLine[] = [];
   for (const room of ROOMS) {
     lines = draw(state, room, words, width);
-    const size = lines.reduce((sum, { label, text }) => sum + label.length + text.length + 1, 0);
-    if (lines.length <= MAX_LINES && size <= MAX_CHARS) break;
+    if (fits(lines)) break;
   }
   return lines;
 };
 
-/** Only what waits for the person here. */
-export const needsText = (state: CatchUp, words: Words): string => {
-  const lines = personLines({ ...state, away: null }, words);
-  const end = lines.findIndex(({ label }) => label === words.labels.done);
-  return lines
-    .slice(0, end)
-    .map(({ label, text }) => label + text)
-    .join("\n");
+/** The same in the conversation, when the person asks for it: the questions stay whole, so only the rest is measured. */
+export const askedLines = (state: CatchUp, words: Words): string[] => {
+  let lines: PersonLine[] = [];
+  for (const room of ROOMS) {
+    const all = { ...room, asks: MAX_ENTRIES };
+    lines = draw(state, all, words, Number.POSITIVE_INFINITY, true);
+    if (fits(lines.slice(Math.min(MAX_ENTRIES, state.needsYou.length)))) break;
+  }
+  return lines.map(({ label, text }) => label + text);
+};
+
+/** What shows by itself has at most so many lines, its first one included. */
+const MAX_BRIEF = 8;
+const MAX_BRIEF_ASKS = 3;
+const MAX_OWN = 7;
+const MAX_BRIEF_TEXT = 80;
+
+const cutTo = (text: string): string => plain(text, MAX_BRIEF_TEXT);
+
+/** The first `max` that wait, whole: a long one wraps rather than losing words. */
+const needsRows = (
+  state: Pick<CatchUp, "needsYou">,
+  words: Words,
+  max: number,
+): [string, string][] =>
+  state.needsYou.slice(0, max).map(({ text, recommend }, at) => {
+    const whole = (said: string) => plain(said, Number.POSITIVE_INFINITY);
+    const advice = recommend ? `   ${words.recommend(whole(recommend))}` : "";
+    return [at ? "" : needsLabel(state, words), `${at + 1}. ${whole(text)}${advice}`];
+  });
+
+/** Each text beside its label. */
+const inColumns = (rows: readonly (readonly [string, string])[]): string[] => {
+  const column = Math.max(...rows.map(([label]) => label.length));
+  return rows.map(([label, text]) => `${label.padEnd(column)}  ${text}`);
+};
+
+const MAX_LEFT_NAME = 50;
+
+/** One row for what the newest lists left out: the first of them by name. */
+const leftOutRow = ({ leftOut }: Pick<CatchUp, "leftOut">, words: Words): string[] =>
+  leftOut.length
+    ? [`${words.leftOut(leftOut.length)}: ${plain(leftOut[0].text, MAX_LEFT_NAME)}`]
+    : [];
+
+/** Only what this session asks the person, or left out of its list. */
+export const ownLines = (state: Pick<CatchUp, "needsYou" | "leftOut">, words: Words): string[] => [
+  ...inColumns(needsRows(state, words, MAX_OWN)),
+  ...leftOutRow(state, words),
+];
+
+/** What came since the person left, in one line: up to two results by name, more as counts. */
+const briefDone = (state: CatchUp, words: Words): string[] => {
+  const { merged, released } = newsOf(state);
+  const tags = released.map(({ tag }) => versionOf(tag));
+  const results =
+    merged.length <= 2
+      ? merged.toReversed().map((each) => plain(readTitle(each).text, MAX_NAME))
+      : groupMerges(merged).map(
+          ({ kind, count }) => `${count} ${words.kinds[kind][count === 1 ? 0 : 1]}`,
+        );
+  const all = [...(tags.length ? [words.released(listed(tags, 2, words))] : []), ...results];
+  return all.length ? [all.join("; ")] : [];
+};
+
+/**
+ * The catch-up that shows by itself. Its first line is the first question with its recommendation,
+ * all that is sure to be read in a host that folds the rest; without one it is the absence. Then
+ * one line each for what else there is: a `(+2)` counts what only `workit catch-up` has. When that
+ * is too much, Next goes first, then Running, and what was left out of a list is only counted.
+ */
+export const briefLines = (state: CatchUp, words: Words): string[] => {
+  const { labels } = words;
+  const row = (label: string, items: readonly string[]): [string, string][] => {
+    const [first, ...more] = new Set(items);
+    return first === undefined ? [] : [[label, more.length ? `${first} (+${more.length})` : first]];
+  };
+  const absence = absenceOf(state, words);
+  const asks = needsRows(state, words, MAX_BRIEF_ASKS);
+  const head = asks.length || !absence ? [] : [absence.line];
+  const trouble = row(
+    labels.trouble,
+    state.trouble.map((item) => troubleLine(item, state.now, words)),
+  );
+  const running = row(
+    labels.running,
+    piecesOf(state.running).map((item) => runningLine(item, state.now, words)),
+  );
+  const next = row(
+    labels.next,
+    state.next
+      ? [cutTo(state.next.text)]
+      : state.ready.map(({ pr, title }) => words.ready(plain(title, MAX_NAME), pr)),
+  );
+  // The whole command: a cut one would do something else.
+  const decided = row(
+    words.decided,
+    state.decided.flatMap(({ text, undo, isNew }) =>
+      isNew ? [`${cutTo(text)}   ${words.undo(undo)}`] : [],
+    ),
+  );
+  const others = elsewhereLine(state, words);
+  const last = others ? [others] : [];
+  let rows = [
+    ...asks,
+    ...trouble,
+    ...row(labels.done, briefDone(state, words)),
+    ...running,
+    ...next,
+    ...decided,
+    ...(asks.length && absence ? row(words.awayRow, [absence.row]) : []),
+  ];
+  const size = () => head.length + rows.length + last.length;
+  for (const part of [next, running])
+    if (size() > MAX_BRIEF) rows = rows.filter((each) => !part.includes(each));
+  const left = leftOutRow(state, words);
+  const lines = inColumns(rows);
+  const all = [...head, ...lines, ...last];
+  if (!left.length) return all;
+  return all.length < MAX_BRIEF
+    ? all.toSpliced(head.length + asks.length + trouble.length, 0, ...left)
+    : [...all.slice(0, -1), `${all.at(-1)} · ${words.leftOut(state.leftOut.length)}`];
 };

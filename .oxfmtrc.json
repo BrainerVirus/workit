@@ -5,7 +5,6 @@
     ".agents/**",
     "**/.codex-plugin/**",
     ".claude-plugin/**",
-    "**/.claude-plugin/**",
-    "packages/workit-opencode/gui-experimental/**"
+    "**/.claude-plugin/**"
   ]
 }
