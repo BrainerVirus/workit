@@ -131,6 +131,15 @@ Skills load automatically when the task fits, or explicitly: `/wk-<name>`
   [release qualification](docs/qualification/qualification.md),
   [history](docs/archive/README.md), [changelog](CHANGELOG.md)
 
+## Versions
+
+A new major version means that you have to do something: change a setting by
+hand, or act to keep your data. Everything else is a minor version or a patch,
+also when a part that only agents call goes away. Its old name then says in one
+line what to use, and `workit doctor` names a setting that is no longer read.
+What counts as public is in
+[the version rule](docs/agents/release.md#when-a-version-is-major).
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). Conventions for agents and maintainers
