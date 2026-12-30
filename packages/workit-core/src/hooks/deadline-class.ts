@@ -12,7 +12,8 @@
 // The Claude Code launcher keeps a copy between the markers, types removed
 // (test/workit-core/hooks/deadline-class.test.ts holds them equal).
 
-import { STATE_STORES } from "./write-reach";
+// With its extension: the Rust parity test runs this file under plain Node.
+import { STATE_STORES } from "./write-reach.ts";
 
 /** What a call is: a shell command, a file write or edit, or another tool. */
 export type DeadlineCallKind = "shell" | "write" | "tool";

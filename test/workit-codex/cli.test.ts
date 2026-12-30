@@ -365,7 +365,7 @@ test("PreToolUse allows recognized product writes without writer ownership", () 
   expectHostPermissionUnchanged(escaped.hookSpecificOutput);
 });
 
-test("PreToolUse blocks noncompliant literal branches and leaves other commands to Codex", () => {
+test("PreToolUse advises on noncompliant literal branches and leaves other commands to Codex", () => {
   withTestBranchPolicy(() => {
     const root = cwd();
     const store = new TaskStore(root);
@@ -380,9 +380,9 @@ test("PreToolUse blocks noncompliant literal branches and leaves other commands 
     const started = new WorkitCore(store, context).task(taskStartRequest());
     expect(started.ok).toBe(true);
     const branch = bash(root, "git checkout -b main");
-    expect(branch.hookSpecificOutput).toMatchObject({ permissionDecision: "deny" });
+    expect(branch.hookSpecificOutput).not.toHaveProperty("permissionDecision");
     const reason = String(
-      (branch.hookSpecificOutput as { permissionDecisionReason?: string }).permissionDecisionReason,
+      (branch.hookSpecificOutput as { additionalContext?: string }).additionalContext,
     );
     expect(reason).toContain("protected_ref");
     expect(reason).toContain("main");
@@ -390,7 +390,7 @@ test("PreToolUse blocks noncompliant literal branches and leaves other commands 
     expectHostPermissionUnchanged(bash(root, "git checkout -b feature/raw").hookSpecificOutput);
     // Quoted names and compound commands go through the same tokenizer as raw-git.
     expect(bash(root, 'git checkout -b "main"').hookSpecificOutput).toMatchObject({
-      permissionDecision: "deny",
+      additionalContext: expect.stringContaining("protected_ref"),
     });
     expectHostPermissionUnchanged(bash(root, "gh pr create --fill").hookSpecificOutput);
     expectHostPermissionUnchanged(
@@ -400,11 +400,11 @@ test("PreToolUse blocks noncompliant literal branches and leaves other commands 
   });
 });
 
-test("PreToolUse enforces branch policy without a task", () => {
+test("PreToolUse says the branch policy without a task", () => {
   withTestBranchPolicy(() => {
     const root = cwd();
     expect(bash(root, "git checkout -b main").hookSpecificOutput).toMatchObject({
-      permissionDecision: "deny",
+      additionalContext: expect.stringContaining("protected_ref"),
     });
     expectHostPermissionUnchanged(bash(root, "git checkout -b feature/raw").hookSpecificOutput);
     expectHostPermissionUnchanged(bash(root, "gh pr create --fill").hookSpecificOutput);

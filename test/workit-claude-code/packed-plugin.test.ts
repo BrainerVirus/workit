@@ -94,13 +94,18 @@ test(
 );
 
 test(
-  "given the packed tarball, the hook launcher resolves dist/ and denies a protected-branch checkout",
+  "given the packed tarball, the hook launcher resolves dist/ and denies a write to the user's grants file",
   async () => {
     const plugin = pluginFromTarball();
-    await withProtectedMain(() => {
+    await withProtectedMain((configDir) => {
       const cwd = tempRoot("workit-claude-packed-");
       cleanup.push(cwd);
-      const run = runHook(plugin, fixture("claude-code", "pre-tool-use-bash", cwd));
+      const run = runHook(
+        plugin,
+        fixture("claude-code", "pre-tool-use-bash", cwd, {
+          tool_input: { command: `rm ${configDir.replaceAll("\\", "/")}/workspaces.json` },
+        }),
+      );
       expect(run.status, run.stderr).toBe(0);
       expect(JSON.stringify(run.json)).toContain('"permissionDecision":"deny"');
     });

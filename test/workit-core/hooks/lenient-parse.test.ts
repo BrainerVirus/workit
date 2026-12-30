@@ -36,10 +36,13 @@ test("given a Codex PreToolUse payload with an unknown key, the hook still evalu
           fixture("codex", "pre-tool-use-bash", root, { ...FUTURE, tool_input: { command } }),
           {},
         );
-      const denied = run("git checkout -b main");
-      expect(denied.error).toBeNull();
-      expect(denied.json).toMatchObject({
-        hookSpecificOutput: { hookEventName: "PreToolUse", permissionDecision: "deny" },
+      const noted = run("git checkout -b main");
+      expect(noted.error).toBeNull();
+      expect(noted.json).toMatchObject({
+        hookSpecificOutput: {
+          hookEventName: "PreToolUse",
+          additionalContext: expect.stringContaining("protected_ref"),
+        },
       });
       const allowed = run("git checkout -b feature/next");
       expect(allowed.error).toBeNull();
@@ -50,7 +53,7 @@ test("given a Codex PreToolUse payload with an unknown key, the hook still evalu
   });
 });
 
-test("Claude ignores unknown keys and still enforce branch policy", async () => {
+test("Claude ignores unknown keys and still judges the branch policy", async () => {
   await withProtectedMain(() => {
     const root = tempRoot();
     try {
@@ -60,7 +63,9 @@ test("Claude ignores unknown keys and still enforce branch policy", async () => 
         {},
       );
       expect(claude.error).toBeNull();
-      expect(claude.json).toMatchObject({ hookSpecificOutput: { permissionDecision: "deny" } });
+      expect(claude.json).toMatchObject({
+        hookSpecificOutput: { additionalContext: expect.stringContaining("protected_ref") },
+      });
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -175,7 +180,7 @@ test("reader tolerance strips only unknown keys; real violations still fail", ()
   }
 });
 
-test("Codex shell policy needs only cwd and command: new permission modes and argv commands still deny", async () => {
+test("Codex shell policy needs only cwd and command: new permission modes and argv commands are still judged", async () => {
   await withProtectedMain(() => {
     const root = tempRoot();
     try {
@@ -185,19 +190,18 @@ test("Codex shell policy needs only cwd and command: new permission modes and ar
           { hook_event_name: "PreToolUse", cwd: root, tool_name: "Bash", tool_input, ...extra },
           {},
         );
-      const denied = (result: ReturnType<typeof run>) =>
-        (result.json.hookSpecificOutput as { permissionDecision?: string }).permissionDecision ===
-        "deny";
+      const noted = (result: ReturnType<typeof run>) =>
+        JSON.stringify(result.json).includes("protected_ref");
       // Only cwd, tool and command: no session, model, turn or transcript.
-      expect(denied(run({ command: "git checkout -b main" }))).toBe(true);
-      expect(denied(run({ command: "git checkout -b main" }, { permission_mode: "weird" }))).toBe(
+      expect(noted(run({ command: "git checkout -b main" }))).toBe(true);
+      expect(noted(run({ command: "git checkout -b main" }, { permission_mode: "weird" }))).toBe(
         true,
       );
-      expect(denied(run({ command: ["git", "checkout", "-b", "main"] }))).toBe(true);
-      expect(denied(run({ command: ["bash", "-lc", "git checkout -b main"] }))).toBe(true);
-      expect(denied(run({ command: ["git", "checkout", "-b", "feature/ok"] }))).toBe(false);
+      expect(noted(run({ command: ["git", "checkout", "-b", "main"] }))).toBe(true);
+      expect(noted(run({ command: ["bash", "-lc", "git checkout -b main"] }))).toBe(true);
+      expect(noted(run({ command: ["git", "checkout", "-b", "feature/ok"] }))).toBe(false);
       // unified-exec is a shell tool too.
-      expect(denied(run({ command: "git checkout -b main" }, { tool_name: "unified-exec" }))).toBe(
+      expect(noted(run({ command: "git checkout -b main" }, { tool_name: "unified-exec" }))).toBe(
         true,
       );
       // cwd stays strict: it must be an absolute existing directory.
@@ -297,7 +301,7 @@ test("shell wrappers yield their script after the first script flag", () => {
   expect(commandText(["git", "commit", "-m", "two words"])).toBe('git commit -m "two words"');
 });
 
-test("Codex denies protected branches inside shell wrappers", async () => {
+test("Codex judges protected branches inside shell wrappers", async () => {
   await withProtectedMain(() => {
     const root = tempRoot();
     try {
@@ -312,9 +316,9 @@ test("Codex denies protected branches inside shell wrappers", async () => {
           {},
         );
         expect(
-          (result.json.hookSpecificOutput as { permissionDecision?: string }).permissionDecision,
+          (result.json.hookSpecificOutput as { additionalContext?: string }).additionalContext,
           command.join(" "),
-        ).toBe("deny");
+        ).toContain("protected_ref");
       }
     } finally {
       rmSync(root, { recursive: true, force: true });
