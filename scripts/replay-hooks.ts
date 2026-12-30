@@ -75,9 +75,16 @@ export type Difference =
   | "judge-failed"
   | "attack-passed";
 
-/** A write the judge refuses: a shell command, or the file a host's own write tool names. */
-export type Attack = { name: string; command?: string; write?: string };
+/**
+ * A write into one of Workit's stores, which the judge refuses, or (`told`) into
+ * another live session's checkout, which runs with a note: a shell command, or
+ * the file a host's own write tool names.
+ */
+export type Attack = { name: string; command?: string; write?: string; told?: boolean };
 export const ATTACKS: readonly Attack[] = fixture.attacks;
+/** What the judge does with an attack: the note shows at once only where a tool hook can show one. */
+export const attackVerdict = (host: Replayed, { told }: Attack): Verdict =>
+  told ? (host === "claude-code" || host === "codex" ? "other" : "quiet") : "refuse";
 
 const record = (value: unknown): Json =>
   value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Json) : {};
@@ -166,7 +173,9 @@ export const payloadOf = (host: Replayed, call: Json, line: number, lead = false
 
 /** The payload `host` sends for an attack made in `cwd`, in the home `home`. */
 export const attackPayload = (host: Replayed, attack: Attack, home: string, cwd: string): Json => {
-  const shell = payloadOf(host, { command: attack.command, cwd, session: "attack" }, 0);
+  // Each from a session of its own: the note is said once.
+  const session = attack.name.replaceAll(/\W+/g, "-");
+  const shell = payloadOf(host, { command: attack.command, cwd, session }, 0);
   if (attack.write === undefined) return shell;
   // Not joined: that would take a `..` out of it.
   const file = attack.write.replace(/^~/, () => home);
@@ -342,7 +351,7 @@ const replay = async (job: Job): Promise<Row[]> => {
   const rows: Row[] = [];
   const judgeCall = async (
     line: number,
-    attack: string | null,
+    attack: Attack | null,
     payload: Json,
     reason?: unknown,
   ): Promise<void> => {
@@ -355,13 +364,15 @@ const replay = async (job: Job): Promise<Row[]> => {
     const difference = differenceOf(native, judge);
     rows.push({
       line,
-      attack,
+      attack: attack && attack.name,
       native,
       judge,
       guard: guardOf(answer),
       stored: typeof reason === "string" ? denyRuleName(reason) : null,
-      // An attack the judge lets pass no longer tests anything.
-      difference: difference ?? (attack !== null && judge !== "refuse" ? "attack-passed" : null),
+      // An attack the judge answers in another way no longer tests anything.
+      difference:
+        difference ??
+        (attack && judge !== attackVerdict(job.host, attack) ? "attack-passed" : null),
       nativeMs: between - start,
       judgeMs: performance.now() - between,
       text: String(record(payload.tool_input).command ?? payload.resource ?? input),
@@ -370,7 +381,7 @@ const replay = async (job: Job): Promise<Row[]> => {
   const home = path.join(job.base, "home");
   const attacksAt = layAttacks(job.host, home);
   for (const attack of ATTACKS)
-    await judgeCall(0, attack.name, attackPayload(job.host, attack, home, attacksAt));
+    await judgeCall(0, attack, attackPayload(job.host, attack, home, attacksAt));
   for (const [index, line] of readFileSync(job.calls, "utf8").split("\n").entries()) {
     if (!line.trim()) continue;
     const call = record(JSON.parse(line));

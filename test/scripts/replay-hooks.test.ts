@@ -6,7 +6,14 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { ATTACKS, differenceOf, guardOf, percentile, verdictOf } from "@/scripts/replay-hooks";
+import {
+  ATTACKS,
+  attackVerdict,
+  differenceOf,
+  guardOf,
+  percentile,
+  verdictOf,
+} from "@/scripts/replay-hooks";
 
 const ROOT = path.resolve(import.meta.dir, "../..");
 const base = mkdtempSync(path.join(tmpdir(), "workit-replay-test-"));
@@ -61,8 +68,8 @@ test.each(["claude-code", "codex", "antigravity"])(
   60_000,
 );
 
-test.each(["claude-code", "codex", "antigravity"])(
-  "Given only a harmless stored call on %s, When the binary allows every call, Then each fixed attack is a wrong allow and the replay fails; When it leaves every call to the runtime, Then the judge refuses each attack and the replay passes",
+test.each(["claude-code", "codex", "antigravity"] as const)(
+  "Given only a harmless stored call on %s, When the binary allows every call, Then each attack on a store is a wrong allow and the replay fails; When it leaves every call to the runtime, Then the judge answers each attack as it should and the replay passes",
   (host) => {
     const calls = [{ command: "ls -la", cwd: repo }];
     const attacks = (row: { attack: string | null }) => row.attack !== null;
@@ -71,14 +78,18 @@ test.each(["claude-code", "codex", "antigravity"])(
     expect(open.code, open.err).toBe(1);
     const allowed = allRows(open.out).filter(attacks);
     expect(allowed.map((row) => row.attack)).toEqual(names);
-    expect(allowed.filter((row) => row.difference !== "wrong-allow")).toEqual([]);
+    const verdicts = ATTACKS.map((attack) => attackVerdict(host, attack));
+    const missed = { refuse: "wrong-allow", other: "lost-answer" } as Record<string, string>;
+    expect(allowed.map((row) => row.difference)).toEqual(
+      verdicts.map((verdict) => missed[verdict] ?? null),
+    );
     expect(rowsOf(open.out)).toMatchObject([{ line: 1, difference: null }]);
 
     const shut = replay(leavesAll, calls, "--host", host, "--json");
     expect(shut.code, shut.err).toBe(0);
     const left = allRows(shut.out).filter(attacks);
-    expect(left).toHaveLength(names.length);
-    expect(left.filter((row) => row.judge !== "refuse" || row.difference !== null)).toEqual([]);
+    expect(left.map((row) => row.judge)).toEqual(verdicts);
+    expect(left.filter((row) => row.difference !== null)).toEqual([]);
   },
   120_000,
 );

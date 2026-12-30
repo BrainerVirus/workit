@@ -88,7 +88,7 @@ import { whenAnswered, withGitBudget } from "../git/run";
 import { stopDecision } from "./stop";
 import { endLiveSession, hostPid, liveOwner } from "../core/live-session";
 import { forgetActivity, stampActivity } from "../core/procs-activity";
-import { liveTargets, shellGate, writeGate } from "./write-gate";
+import { liveNote, liveTargets, shellGate, writeGate } from "./write-gate";
 import { runYtrackGate } from "./ytrack-loader";
 import { spoolDenial } from "./deny-spool";
 import { dropAgentStamps, noteAgentStamps } from "../agent-stamp";
@@ -338,6 +338,7 @@ function handled(input: HookInput, deps: HookDeps): HookDecision {
       takeProcNotice(input.session.id),
       takeAutoGcNotice(),
       whenAnswered(() => awayNote(input)),
+      isAntigravityHost(input.host) ? whenAnswered(() => liveNoteHere(input, deps)) : null,
     ]
       .filter(Boolean)
       .join("\n") || null;
@@ -346,6 +347,12 @@ function handled(input: HookInput, deps: HookDeps): HookDecision {
     ? { ...decision, text: [decision.text, delta].filter(Boolean).join("\n") }
     : withContextLine(decision, delta);
 }
+
+/** The live-session note for the checkout a turn runs in. */
+const liveNoteHere = (input: HookInput, { descriptor }: HookDeps): string | null => {
+  const owner = liveOwner(input, descriptor.transport);
+  return owner && liveNote(owner, liveTargets(input.cwd, null));
+};
 
 /** Events after which a run is over; every other one but a compaction belongs to a run. */
 const RUN_OVER: ReadonlySet<HookEventKind> = new Set<HookEventKind>([
@@ -575,7 +582,7 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
       // After confinement: an implementer outside its worktree first hears where to work.
       const raw = canDeny ? rawGitPre(input, event.command, { nudge: false }) : NONE;
       if (raw.kind === "deny") return raw;
-      // The before-write gate and the live-session guard (#274); a judge, held
+      // The before-write gate and the live-session note (#274); a judge, held
       // to its scratch dir above, neither meets nor claims a live checkout.
       const owner = role === "judge" ? null : liveOwner(input, descriptor.transport);
       const gate = usable(descriptor.events["write.pre"].support)
@@ -605,7 +612,9 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
         !lease && rewrites && input.host === "claude_code"
           ? (cwdRewrite(event.command) ?? (auto ? null : verbFirst(event.command)))
           : null;
-      const aside = plan.kind === "passthrough" ? plan.note : null;
+      const live = gate.kind === "context" ? gate.text : null;
+      const aside =
+        [live, plan.kind === "passthrough" ? plan.note : null].filter(Boolean).join("\n") || null;
       // The command will run: note HEAD so the post-tool hook (or the next
       // command, without one) can tell whether a raw commit moved it.
       noteRawCommit(

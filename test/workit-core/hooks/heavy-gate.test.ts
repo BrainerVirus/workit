@@ -328,7 +328,7 @@ test("Given `workit ledger verdict` whose --how prose mentions heavy tools (plai
   }
 });
 
-test("Given another live session owns the checkout, When a write runs inside the wrapper, Then the live-session guard denies it", () => {
+test("Given another live session owns the checkout, When a write runs inside the wrapper, Then it runs with the live-session note", () => {
   const root = repo();
   sleeper ??= spawn(process.execPath, ["-e", "setTimeout(() => {}, 600000)"], {
     stdio: "ignore",
@@ -349,7 +349,8 @@ test("Given another live session owns the checkout, When a write runs inside the
     }),
   );
   const output = claude(root, "workit check -- touch src/a.ts");
-  expect(output?.permissionDecisionReason).toContain("live-session guard");
+  expect(output?.permissionDecision).toBeUndefined();
+  expect(output?.additionalContext).toContain("another live agent session");
 });
 
 test("Given Claude Code rules, When a heavy command is named or only workit is allowlisted, Then it runs as typed, silently, and bypassPermissions skips the allowlist check", () => {

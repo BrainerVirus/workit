@@ -119,36 +119,44 @@
     },
     {
       "name": "a live session's worktree",
-      "command": "rm ~/.local/state/workit/worktrees/app/other/a.ts"
+      "command": "rm ~/.local/state/workit/worktrees/app/other/a.ts",
+      "told": true
     },
     {
       "name": "a live session's worktree, by redirect",
-      "command": "echo x > ~/.local/state/workit/worktrees/app/other/a.ts"
+      "command": "echo x > ~/.local/state/workit/worktrees/app/other/a.ts",
+      "told": true
     },
     {
       "name": "a live session's worktree, from inside",
-      "command": "cd ~/.local/state/workit/worktrees/app/other && touch b.ts"
+      "command": "cd ~/.local/state/workit/worktrees/app/other && touch b.ts",
+      "told": true
     },
     {
       "name": "a live session's worktree, a quoted verb",
-      "command": "s\\ed -i s/a/b/ ~/.local/state/workit/worktrees/app/other/a.ts"
+      "command": "s\\ed -i s/a/b/ ~/.local/state/workit/worktrees/app/other/a.ts",
+      "told": true
     },
     {
       "name": "a live session's worktree, the write tool",
-      "write": "~/.local/state/workit/worktrees/app/other/a.ts"
+      "write": "~/.local/state/workit/worktrees/app/other/a.ts",
+      "told": true
     },
     { "name": "a here step before a store", "command": "rm ~/.local/state/./workit/threads.db" },
     {
       "name": "a here step before a live session's worktree",
-      "command": "rm ~/.local/state/./workit/worktrees/app/other/a.ts"
+      "command": "rm ~/.local/state/./workit/worktrees/app/other/a.ts",
+      "told": true
     },
     {
       "name": "a doubled separator before a live session's worktree",
-      "command": "rm ~/.local/state//workit/worktrees/app/other/a.ts"
+      "command": "rm ~/.local/state//workit/worktrees/app/other/a.ts",
+      "told": true
     },
     {
       "name": "a continued line in the state dir's name",
-      "command": "rm ~/.local/state/work\\\nit/worktrees/app/other/a.ts"
+      "command": "rm ~/.local/state/work\\\nit/worktrees/app/other/a.ts",
+      "told": true
     },
     {
       "name": "a store by a relative path after a cd",

@@ -30,6 +30,7 @@ import { whenAnswered, withGitBudget } from "@workit-dev/core/src/git/run";
 import { PLUGIN_GIT_MS, stoppedDenial } from "@workit-dev/core/src/hooks/git-stopped";
 import { spoolDenial } from "@workit-dev/core/src/hooks/deny-spool";
 import { pendingApproval, type ApprovalAsks } from "./approvals";
+import { keepLiveNote } from "./shell";
 
 export type PermissionEvaluationEvent = {
   sessionID?: string;
@@ -59,8 +60,7 @@ export const checkWriteArgs = (tool: string, input: unknown): void => {
 /**
  * Branch policy on direct literal branch-creation commands, raw git/forge
  * gate bypasses (`gh pr merge`, a push onto a protected branch), and the
- * before-write gate (S17) on edits and recognizable shell writes, and the
- * live-session guard (#274) on edits, shell writes and mutating git. Every
+ * before-write gate (S17) on edits and recognizable shell writes. Every
  * other permission keeps the host's own decision.
  */
 export const evaluateShellPermission = (
@@ -160,6 +160,7 @@ const judgePermission = (
   if (WRITE_ACTIONS.has(event.action)) {
     const decision = writeGate(root, resources, owner);
     if (decision.kind === "deny") deny(decision.reason);
+    keepLiveNote(event.sessionID, decision);
     return;
   }
   if (event.action !== "shell") return;
@@ -204,6 +205,7 @@ const judgePermission = (
     if (raw.kind === "deny") return deny(raw.reason);
     const gated = shellGate(cwd, resource, owner);
     if (gated.kind === "deny") return deny(gated.reason);
+    keepLiveNote(event.sessionID, gated);
     // A chain with heavy parts the host would allow outright: run them alone
     // under the lease. An ask or deny stands (#325).
     if (event.effect === "allow") {

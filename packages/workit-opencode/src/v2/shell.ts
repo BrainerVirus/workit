@@ -17,6 +17,7 @@ import {
   rawGitPre,
   shellGate,
   shellPolicy,
+  type HookDecision,
   type HookInput,
 } from "@workit-dev/core/hooks";
 import { repeatedCliFailure, type FailureMemo } from "@workit-dev/core/src/hooks/repeat-failure";
@@ -67,8 +68,8 @@ export type ShellBeforeEvent = { tool: string; sessionID: string; id: string; in
 
 /**
  * The lease rewrite of a simple heavy command, or null: only when the gates
- * the permission hook runs (branch policy, the raw-git deny, the write and
- * live-session gates) all pass on the original command.
+ * the permission hook runs (branch policy, the raw-git deny, the write gate)
+ * all pass on the original command.
  */
 const leaseRewrite = (input: HookInput): string | null => {
   if (input.event.kind !== "shell.pre") return null;
@@ -84,7 +85,9 @@ const leaseRewrite = (input: HookInput): string | null => {
     { host: "opencode", session: { id: input.session.id, parentId: null } },
     "in-process-plugin",
   );
-  if (shellGate(input.cwd, command, owner).kind === "deny") return null;
+  const gate = shellGate(input.cwd, command, owner);
+  if (gate.kind === "deny") return null;
+  keepLiveNote(input.session.id, gate);
   return plan.command;
 };
 
@@ -135,6 +138,26 @@ const appendText = (result: ShellResult, text: string): ShellResult =>
     : Array.isArray(result.content)
       ? { ...result, content: [...result.content, { type: "text", text }] }
       : result;
+
+/** Per session, the live-session note its next completed tool result shows. */
+const liveNotes = new Map<string, string>();
+
+/** The permission hook has no line beside a call that runs, so the note of a write gate waits here. */
+export const keepLiveNote = (sessionID: string | undefined, decision: HookDecision): void => {
+  if (!sessionID || decision.kind !== "context") return;
+  liveNotes.set(sessionID, decision.text);
+  if (liveNotes.size > 256) liveNotes.delete(liveNotes.keys().next().value!);
+};
+
+/** Puts the session's waiting live-session note on a completed tool result. */
+export const showLiveNote = (
+  event: Pick<ShellAfterEvent, "sessionID" | "status" | "result">,
+): void => {
+  const text = liveNotes.get(event.sessionID);
+  if (!text || event.status !== "completed" || !event.result) return;
+  liveNotes.delete(event.sessionID);
+  event.result = appendText(event.result, text);
+};
 
 /**
  * The OpenCode shell tool's completed result: record a noted raw commit and

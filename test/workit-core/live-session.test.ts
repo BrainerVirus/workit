@@ -173,8 +173,9 @@ test("G a foreign marker, W the pid is read, T at most one ancestry walk per pro
     { host: "codex_cli", session: { id: "conv-2", parentId: null } },
     "hook-process",
   );
-  for (let index = 0; index < 5; index++)
-    expect(shellGate(root, "git commit -m x", other).kind).toBe("deny");
+  expect(shellGate(root, "git commit -m x", other).kind).toBe("context");
+  for (let index = 0; index < 4; index++)
+    expect(shellGate(root, "git commit -m x", other).kind).toBe("none");
   expect(calls).toBeLessThanOrEqual(1);
 });
 

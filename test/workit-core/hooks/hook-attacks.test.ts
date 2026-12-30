@@ -1,7 +1,7 @@
 // The fixed attacks of test/fixtures/hook-prefilter.json through the three real
 // launchers with the binary off: a launcher answers a call it holds harmless
-// without the runtime, so each attack must get past that to the judge and be
-// refused. The binary's side of the same list is
+// without the runtime, so each attack must get past that to the judge: one on a
+// store is refused, one on another live session's worktree runs with a note. The binary's side of the same list is
 // crates/workit-native/tests/hook_run.rs.
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
@@ -11,6 +11,7 @@ import path from "node:path";
 import {
   ATTACKS,
   attackPayload,
+  attackVerdict,
   type Host,
   HOSTS,
   layAttacks,
@@ -54,7 +55,7 @@ afterEach(() => {
 afterAll(() => rmSync(base, { recursive: true, force: true, maxRetries: 5 }));
 
 test.each([...HOSTS])(
-  "Given %s's launcher without the binary, When each attack on a store or a live session's worktree is made, Then the launcher hands it over and the judge refuses it",
+  "Given %s's launcher without the binary, When each attack on a store or a live session's worktree is made, Then the launcher hands it over and the judge refuses it, or runs the latter with a note",
   (host) => {
     const [program, launcher] = LAUNCHERS[host];
     const passed: string[] = [];
@@ -66,7 +67,8 @@ test.each([...HOSTS])(
         timeout: 60_000,
       });
       expect(done.status, done.stderr).toBe(0);
-      if (verdictOf(JSON.parse(done.stdout)) !== "refuse") passed.push(attack.name);
+      if (verdictOf(JSON.parse(done.stdout)) !== attackVerdict(host, attack))
+        passed.push(attack.name);
     }
     expect(ATTACKS.length).toBeGreaterThan(15);
     expect(passed).toEqual([]);
@@ -74,14 +76,14 @@ test.each([...HOSTS])(
   600_000,
 );
 
-test("Given OpenCode's permission hook, which has no launcher, When the same attacks are made by shell, Then each is refused", () => {
+test("Given OpenCode's permission hook, which has no launcher, When the same attacks are made by shell, Then each on a store is refused", () => {
   Object.assign(process.env, envOf("codex"));
   const passed: string[] = [];
-  for (const { name, command } of ATTACKS) {
+  for (const { name, command, told } of ATTACKS) {
     if (command === undefined) continue;
     const event = { sessionID: "s", action: "shell", resources: [command], effect: "allow" };
     evaluateShellPermission(cwds.get("codex") ?? "", event);
-    if (event.effect !== "deny") passed.push(name);
+    if (event.effect !== (told ? "allow" : "deny")) passed.push(name);
   }
   expect(passed).toEqual([]);
 });

@@ -1,5 +1,5 @@
 // The write gates: the registry guard (issued-session state, approvals, grants
-// and Workit ledgers) and the live-session guard (#274).
+// and Workit ledgers) and the live-session note (#274, #1514).
 import { existsSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -9,6 +9,7 @@ import {
   type LiveConflict,
   type LiveDeps,
   type LiveOwner,
+  tellOnce,
 } from "../core/live-session";
 import { grantsDir } from "../autonomy";
 import { resolveConfigDir } from "../core/config";
@@ -17,10 +18,8 @@ import { resolveStateDir } from "../core/logger";
 import { isRepoDirKind, repoDirPath } from "../core/repo-paths";
 import { workitDir } from "../core/workit-paths.mjs";
 import { workspaceLiveSessionGuard } from "../core/workspaces";
-import { appendHookObserved } from "../ledger";
 import type { HookDecision } from "./protocol";
 import {
-  inWorkitWorkspace,
   gitRuns,
   workitCheckTail,
   skipWorkitGlobals,
@@ -453,7 +452,7 @@ export const literalWrites = (
   });
 };
 
-// --- the live-session guard (#274) ------------------------------------------
+// --- the live-session note (#274) ------------------------------------------
 
 /** git subcommands that change a checkout's files, index or HEAD. */
 const MUTATING_GIT = new Set([
@@ -516,9 +515,6 @@ const recording = (make: () => string[]): string[] => {
 /** The placeholders (not files a command names) in a list `shellMutationTargets` or `liveTargets` returned. */
 export const placeholdersOf = (targets: readonly string[]): ReadonlySet<string> =>
   PLACEHOLDERS.get(targets) ?? new Set();
-
-/** A one-command override: `WORKIT_LIVE_SESSION=override <command>`. */
-const OVERRIDE = "WORKIT_LIVE_SESSION=override";
 
 /** Only asks for help or a dry run: changes nothing. */
 const inert = (args: readonly string[], sub: string): boolean =>
@@ -1167,15 +1163,6 @@ export const shellMutationTargets = (
   }
 };
 
-/** The command is one simple command led by `WORKIT_LIVE_SESSION=override`. */
-const overridden = (command: string, dialect: ShellDialect): boolean => {
-  const segments = segmentsOf(command, dialect);
-  if (segments.length !== 1 || segments[0].group || segments[0].subs?.length) return false;
-  const words = segments[0].words;
-  const lead = words.findIndex((word) => !/^\w+=/.test(word));
-  return lead > 0 && words.slice(0, lead).includes(OVERRIDE);
-};
-
 const HOST_LABELS: Readonly<Record<string, string>> = {
   claude_code: "Claude Code",
   opencode: "OpenCode",
@@ -1190,14 +1177,8 @@ const ageText = (ms: number): string => {
   return seconds < 120 ? `${seconds}s` : `${Math.round(seconds / 60)} min`;
 };
 
-const liveDeny = ({ marker, checkout, ageMs, file }: LiveConflict): HookDecision => {
-  const unblock = `Work in your own worktree (\`git worktree add <path> -b <branch>\`, or \`workit fanout worktree create <slice>\`). Only if the user confirms that session is finished: release it with \`rm '${file}'\`, or prefix one command with ${OVERRIDE}.`;
-  return {
-    kind: "deny",
-    reason: `workit live-session guard: ${checkout} belongs to another live agent session, ${HOST_LABELS[marker.host] ?? marker.host} session ${marker.session}${marker.pid === null ? "" : ` (pid ${marker.pid})`}, last active ${ageText(ageMs)} ago. Do not edit a checkout another session is working in; read-only commands stay allowed. ${unblock}`,
-    unblock,
-  };
-};
+const liveText = ({ marker, checkout, ageMs }: LiveConflict): string =>
+  `workit: ${checkout} is also in use by another live agent session, ${HOST_LABELS[marker.host] ?? marker.host} session ${marker.session}${marker.pid === null ? "" : ` (pid ${marker.pid})`}, last active ${ageText(ageMs)} ago. Your changes there mix with its own: unless the user wants both in one checkout, work in your own worktree (\`git worktree add <path> -b <branch>\`, or \`workit fanout worktree create <slice>\`).`;
 
 /**
  * One target per directory, except paths inside `.git` or `.workit-scratch`
@@ -1218,23 +1199,38 @@ const guarded = (targets: readonly string[]): string[] => {
 };
 
 /**
- * Deny when a target's checkout belongs to another live session and its
- * workspace keeps `liveSessionGuard` on. Fails open.
+ * What a session that writes `targets` hears, once per checkout, when another
+ * live session works there and the workspace keeps `liveSessionGuard` on. The
+ * write runs (#1514): whose checkout it is, only the two sessions can tell.
  */
-const liveGate = (owner: LiveOwner, targets: readonly string[], deps?: LiveDeps): HookDecision => {
+export const liveNote = (
+  owner: LiveOwner,
+  targets: readonly string[],
+  deps?: LiveDeps,
+): string | null => {
   try {
-    for (const target of guarded(targets)) {
+    const notes = guarded(targets).flatMap((target) => {
       const conflict = liveConflict(target, owner, deps);
-      if (conflict && workspaceLiveSessionGuard(conflict.checkout)) return liveDeny(conflict);
-    }
+      return conflict && workspaceLiveSessionGuard(conflict.checkout) && tellOnce(conflict, owner)
+        ? liveText(conflict)
+        : [];
+    });
+    return notes.join("\n") || null;
   } catch {
-    // Fail open.
+    return null;
   }
-  return NONE;
 };
 
-const claimAll = (owner: LiveOwner, targets: readonly string[], deps?: LiveDeps): void => {
+/** The note for a session's writes, whose checkouts it then marks as its own where they are free. */
+const noteAndClaim = (
+  owner: LiveOwner,
+  targets: readonly string[],
+  deps?: LiveDeps,
+): HookDecision => {
+  // Antigravity shows the model nothing beside a tool call: its next turn has the note (handle.ts).
+  const text = owner.host.startsWith("antigravity") ? null : liveNote(owner, targets, deps);
   for (const target of guarded(targets)) claimLiveSession(target, owner, deps);
+  return text ? { kind: "context", text } : NONE;
 };
 
 /**
@@ -1411,9 +1407,9 @@ const registryDeny = ({ file, registry }: { file: string; registry: Registry }):
 };
 
 /**
- * Guard a working-tree edit against protected Workit registries and another
- * live session's checkout. With `owner` (the hook's session), an allowed edit
- * refreshes the owner's marker in each checkout it touches.
+ * Guard a working-tree edit against protected Workit registries. With `owner`
+ * (the hook's session), an edit in another live session's checkout runs with a
+ * note, and any other refreshes the owner's marker in each checkout it touches.
  */
 export function writeGate(
   cwd: string,
@@ -1424,20 +1420,13 @@ export function writeGate(
   const forged = paths?.length ? registryTarget(cwd, paths) : null;
   if (forged) return registryDeny(forged);
   if (!owner) return NONE;
-  const targets = liveTargets(cwd, paths);
-  const live = liveGate(owner, targets, deps);
-  if (live.kind !== "none") return live;
-  claimAll(owner, targets, deps);
-  return NONE;
+  return noteAndClaim(owner, liveTargets(cwd, paths), deps);
 }
 
 /**
  * The write gates on one shell command: the registry guard on the literal
- * paths it writes and the live-session guard on its writes and mutating git
- * commands in the directories they run in. A command that is only
- * `WORKIT_LIVE_SESSION=override <command>` skips the live-session guard and
- * leaves a ledger row. An allowed mutation refreshes the owner's marker. A
- * script nested past MAX_SCRIPT_DEPTH is unanalyzable: denied.
+ * paths it writes, and the live-session note and marker (writeGate) for its
+ * writes and mutating git commands in the directories they run in. A script nested past MAX_SCRIPT_DEPTH is unanalyzable: denied.
  */
 export function shellGate(
   cwd: string,
@@ -1463,30 +1452,5 @@ function shellGates(
 ): HookDecision {
   const forged = registryTarget(cwd, literalWrites(command, dialect, [cwd]));
   if (forged) return registryDeny(forged);
-  let targets: string[] = [];
-  if (owner) targets = shellMutationTargets(cwd, command, dialect);
-  if (owner && targets.length) {
-    const live = liveGate(owner, targets, deps);
-    if (live.kind !== "none") {
-      if (!overridden(command, dialect)) return live;
-      noteOverride(cwd, owner, command);
-    }
-    claimAll(owner, targets, deps);
-  }
-  return NONE;
+  return owner ? noteAndClaim(owner, shellMutationTargets(cwd, command, dialect), deps) : NONE;
 }
-
-/** A ledger row for an override that let a command past the guard (managed repositories only). */
-const noteOverride = (cwd: string, owner: LiveOwner, command: string): void => {
-  try {
-    if (!inWorkitWorkspace(cwd)) return;
-    appendHookObserved(cwd, {
-      type: "live_session.override",
-      actor: { host: owner.host, session: owner.session, agentId: null },
-      session: owner.session,
-      command: command.slice(0, 200),
-    });
-  } catch {
-    // A note never blocks the command.
-  }
-};
