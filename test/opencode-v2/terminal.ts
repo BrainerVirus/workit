@@ -104,7 +104,7 @@ export const openTerminal = (h: Harness, session: string, cols = 100, rows = 32)
   const text = (since: number): string =>
     Buffer.concat(chunks.slice(since))
       .toString("utf8")
-      // oxlint-disable-next-line no-control-regex
+      // oxlint-disable-next-line no-control-regex -- the control sequences are what it removes
       .replace(/\u001B(?:\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001B]*(?:\u0007|\u001B\\)|.)/gu, "");
   return {
     drawn: () => text(0),
