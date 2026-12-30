@@ -32,7 +32,12 @@ const env = {
 };
 const saved = { ...process.env };
 const git = (cwd: string, ...args: string[]) => {
-  const done = spawnSync("git", args, { cwd, encoding: "utf8" });
+  const done = spawnSync("git", args, {
+    cwd,
+    encoding: "utf8",
+    timeout: 30_000,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
   if (done.status !== 0) throw new Error(done.stderr);
   return done.stdout.trim();
 };
