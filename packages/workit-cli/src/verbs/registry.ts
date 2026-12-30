@@ -43,9 +43,10 @@ export type VerbEntry = {
   sharedParser?: boolean;
   /** Everything after the first positional goes to another program untouched (`launch <host> …`). */
   passthrough?: boolean;
-  /** `flagAliases` and `flagHints` for a verb without subcommands. */
+  /** `flagAliases`, `flagHints` and `deferredFlags` for a verb without subcommands. */
   flagAliases?: Readonly<Record<string, string>>;
   flagHints?: Readonly<Record<string, string>>;
+  deferredFlags?: readonly string[];
   /** Subcommands agents guess from git that do not exist here: the word to the one-line fix. */
   subcommandGuesses?: Readonly<Record<string, string>>;
   /** Like `subcommandGuesses`, but the fix is built from the words after the guess (`git switch -c x` -> `workit git branch x`). */
@@ -1515,15 +1516,17 @@ export const VERBS: readonly VerbEntry[] = [
     name: "catch-up",
     group: "delivery",
     usage:
-      "workit catch-up [--session <id> | --repo] [--agent] [--since <time>] [--expired] [--noted] [--done <id>] [--user-does <id> [--due <day>]] [--reopen <id>] [--set auto|off]",
+      "workit catch-up [--session <id> | --repo] [--agent] [--since <time>] [--noted] [--done <id>] [--user-does <id> [--due <day>]] [--reopen <id>] [--set auto|off]",
     summary:
-      "What happened while you were away: needs you, done, running, trouble, next; --agent prints the recap with ids, --noted lists what a compaction noted, --done <id> closes a question or drops a note, --user-does <id> says that you do it yourself, so it is not asked again (--due brings it back once), --expired lists what is hidden, settled or yours and --reopen <id> opens one again, --set off keeps it from showing by itself when you are back",
+      "What happened while you were away: needs you, done, running, trouble, next; --agent prints the recap with ids, --noted lists what a compaction noted and what was settled or is yours, --done <id> closes a question or drops a note, --user-does <id> says that you do it yourself, so it is not asked again (--due brings it back once), --reopen <id> opens one again, --set off keeps it from showing by itself when you are back",
     examples: [
       "workit catch-up",
       "workit catch-up --repo --since 8h",
       "workit catch-up --agent",
       "workit catch-up --done a1b2c3",
     ],
+    // Gone since #1510: the verb still says what to use (#1516).
+    deferredFlags: ["expired"],
     load: () => import("./catch-up"),
   },
   {

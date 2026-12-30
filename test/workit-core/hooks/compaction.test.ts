@@ -621,13 +621,13 @@ test("Given a noted question that an answer asks later in the same words, Then t
   expect(count()).toEqual([0, 1]);
 });
 
-test("Given fourteen old items and then a question in the text, Then the recap and the request have the last asked first, the recap has twelve and counts the rest, and all stay open", () => {
+test("Given fourteen old items and then a list with a new one, Then the recap and the request have the last asked first, the recap has twelve and counts the rest, and all stay open", () => {
   const cwd = repo();
   const at = Date.now() + 60_000;
   const old = Array.from({ length: 14 }, (_, nth) => `${nth + 1}. Which rope for mast ${nth}?`);
   says(cwd, `**Needs you**\n${old.join("\n")}`, at);
   setSystemTime(new Date(Date.now() + 5_000));
-  says(cwd, "Should I paint the hull?", at + 60_000);
+  says(cwd, `**Needs you**\n${[...old, "15. Should I paint the hull?"].join("\n")}`, at + 60_000);
   const { text } = recapAfterCompaction(input(cwd));
   const asks = under(text, "open questions");
   expect(asks).toHaveLength(12);
@@ -845,13 +845,12 @@ test("Given lists in the shapes that agents write, Then the recap has each open 
     `## Needs you\n\n| Item | Why |\n|---|---|\n${items(4)
       .map((text) => `| ${text} | wind |`)
       .join("\n")}`,
-    `**Decisions for you**\n${items(2)
+    `**Needs you**\n${items(2)
       .map((text) => `- ${text}`)
-      .join("\n")}\n\n**Needs you**\n1. Sign the form:\n   - today`,
+      .join("\n")}\n- Sign the form:\n   - today`,
     `**Needs you**\n${items(16)
       .map((text, at) => `${at + 1}. ${text}`)
       .join("\n")}\n\nShould I paint the hull?`,
-    "Done.\n\nShould I paint the hull? I need your approval for the rope.",
   ]) {
     const cwd = repo();
     recordAnswerAsks(input(cwd), answer);

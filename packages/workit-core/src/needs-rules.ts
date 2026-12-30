@@ -148,6 +148,23 @@ type Tracked = OpenAsk & {
   facts: string[] | null;
   turns: number;
   parked: boolean;
+  faded: Faded | null;
+};
+
+/**
+ * An item from a version that stopped to show it after `limit` messages of the
+ * person and wrote no row of that. `seen`: those messages, which that version
+ * recorded; one of now has `keeps` and hides nothing.
+ */
+type Faded = { seen: number; limit: number };
+/** Said once: 6. Before that, silent for 4, or for 2 when a list came after one of them. */
+const FADES = { once: 6, alone: 4, listed: 2 };
+/** A list of such a version, which wrote no row of what it lacked. */
+const isOlderList = ({ via, by, once }: AskRow): boolean =>
+  via === "list" && (by === undefined || (once === true && by === "list"));
+const fadesOf = (row: AskRow): Faded | null => {
+  if (row.once === true) return { seen: 0, limit: FADES.once };
+  return row.by === undefined ? { seen: 0, limit: FADES.alone } : null;
 };
 
 const STATES = {
@@ -182,7 +199,13 @@ const track = (rows: readonly AskRow[], now = Date.now()): Tracked[] => {
           clicked: undefined,
           turns: 0,
           parked: false,
+          faded: ask.faded && { ...ask.faded, seen: 0 },
         });
+  };
+  /** What an older version no longer showed stays out. Nobody is told: it was hidden long ago. */
+  const fade = (ask: Tracked, faded: Faded): void => {
+    ask.faded = faded;
+    if (ask.state === "open" && faded.seen >= faded.limit) move({ ...ask, state: "left" });
   };
   const settle = (ask: Tracked, row: AskRow, how: Settled): void => {
     if (how === "left") {
@@ -226,6 +249,7 @@ const track = (rows: readonly AskRow[], now = Date.now()): Tracked[] => {
       facts: settledBy(words),
       turns: row.by === "park" ? -1 : 0,
       parked: row.by === "park",
+      faded: fadesOf(row),
     };
     if (known?.state === "open") items.set(item, ask);
     else move(ask);
@@ -234,12 +258,21 @@ const track = (rows: readonly AskRow[], now = Date.now()): Tracked[] => {
     wake(Date.parse(row.at));
     const [item, words] = [text(row.item), text(row.text)];
     if (row.type === "person.seen") {
-      for (const ask of items.values()) if (ask.session === row.actor.session) ask.turns += 1;
+      for (const ask of [...items.values()].filter((each) => each.session === row.actor.session)) {
+        ask.turns += 1;
+        if (ask.faded && ask.state === "open" && row.keeps !== true)
+          fade(ask, { ...ask.faded, seen: ask.faded.seen + 1 });
+      }
     } else if (row.type === "needs.settled") {
       const ask = item && items.get(item);
       if (ask && isSettled(row.how)) settle(ask, row, row.how);
     } else if (row.type === "needs.asked") {
-      if (asks(row) && item && words) open(row, item, words);
+      if (!asks(row) || !item || !words) continue;
+      const session = isOlderList(row) ? row.actor.session : undefined;
+      for (const ask of [...items.values()].filter((each) => each.session === session))
+        if (ask.item !== item && ask.turns > 0 && ask.faded?.limit === FADES.alone)
+          fade(ask, { ...ask.faded, limit: FADES.listed });
+      open(row, item, words);
     } else {
       const fact = factOf(row);
       for (const ask of fact ? [...items.values()] : []) {
@@ -264,7 +297,14 @@ const DOUBT =
 export const worthALook = ({ settled = "", settledAt = "" }: OpenAsk, since: number): boolean =>
   Date.parse(settledAt) >= since || DOUBT.test(settled);
 
-const plain = ({ state: _s, facts: _f, turns: _t, parked: _p, ...ask }: Tracked): OpenAsk => ask;
+const plain = ({
+  state: _s,
+  facts: _f,
+  turns: _t,
+  parked: _p,
+  faded: _d,
+  ...ask
+}: Tracked): OpenAsk => ask;
 
 /** What is open after `rows` (oldest first), in the order it was first asked, and what became of the rest, the last first. */
 export const asksIn = (rows: readonly AskRow[], now = Date.now()): Asks => {

@@ -3,7 +3,7 @@
 // conversation. These suites drive the registered plugin's own hooks with the
 // payload shape opencode 2.6.6 sent (captured from an isolated instance).
 import { afterEach, expect, setDefaultTimeout, setSystemTime, spyOn, test } from "bun:test";
-import { appendFileSync, mkdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import definition from "@/packages/workit-opencode/src/v2/plugin";
@@ -614,32 +614,6 @@ test("Given an open question, When the person writes, Then every provider's mode
     host.current.time = RUNNING;
     await host.prompt(LEAD, "and this?", "steer", "msg_5");
     expect(told()).toHaveLength(1);
-  }
-});
-
-test("Given a session that begins now and one that ran before, When their requests are built, Then the first says once what waits, to its end, and the other repeats it", async () => {
-  for (const model of [CLAUDE, OTHER]) {
-    const { root } = standingRepo();
-    const contract = async (host: Awaited<ReturnType<typeof boot>>) => {
-      const event = await host.context(LEAD);
-      return `${event.options.claudeCodeInstructions ?? ""}${systemText(event)}`;
-    };
-    // The session has the same id under both models.
-    rmSync(path.join(process.env.WORKIT_STATE_DIR!, "said-once"), { recursive: true, force: true });
-    const old = await boot(root, model);
-    old.current.time = IDLE;
-    await old.prompt(LEAD);
-    expect(await contract(old)).toContain("repeating all still open");
-
-    const host = await boot(root, model);
-    await host.prompt(LEAD);
-    expect(await contract(host)).toContain("Workit keeps it");
-    // After a run, a restart and a compaction it is the same session.
-    const later = await boot(root, model);
-    later.current.time = IDLE;
-    await later.prompt(LEAD, "again");
-    await later.compaction(LEAD);
-    expect(await contract(later)).toContain("Workit keeps it");
   }
 });
 

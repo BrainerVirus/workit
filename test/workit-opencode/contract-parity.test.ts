@@ -39,8 +39,7 @@ test("OpenCode renders the contract exactly as Claude Code's renderer does for i
     OPENCODE_DESCRIPTOR,
     { offer: false, addendum: OPENCODE_ADDENDUM },
   );
-  // Workit keeps nothing here, so the lists repeat what is open.
-  expect(getWorkitBootstrap(root, false)).toBe(rendered);
+  expect(getWorkitBootstrap(root)).toBe(rendered);
 });
 
 test("both hosts wrap the same contract body in one closed <workit-contract> block", () => {
@@ -48,11 +47,11 @@ test("both hosts wrap the same contract body in one closed <workit-contract> blo
     dispatchHook(claudeCodeAdapter, fixture("claude-code", "session-start-compact", root), {})
       .json as { hookSpecificOutput: { additionalContext: string } }
   ).hookSpecificOutput.additionalContext;
-  const opencode = getWorkitBootstrap(root, false) ?? "";
+  const opencode = getWorkitBootstrap(root) ?? "";
   for (const text of [claude, opencode]) {
     expect(text).toMatch(block);
     expect(block.exec(text)?.[1]).toStartWith(
-      `${invariantBootstrap({ cwd: root, host: "opencode", once: false })}\n`,
+      `${invariantBootstrap({ cwd: root, host: "opencode" })}\n`,
     );
   }
 });

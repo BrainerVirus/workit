@@ -184,7 +184,12 @@ export function recordPersonSeen(
     touch(stamp);
     appendHookObserved(
       input.cwd,
-      { type: "person.seen", actor: { host: input.host, session: at.session, agentId: null } },
+      {
+        type: "person.seen",
+        // It hides no question, unlike one of an older version (needs-rules.ts).
+        keeps: true,
+        actor: { host: input.host, session: at.session, agentId: null },
+      },
       { store: { root: at.store, shared: true } },
     );
   } catch {

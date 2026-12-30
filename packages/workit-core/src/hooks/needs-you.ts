@@ -540,8 +540,8 @@ export function noteMayCome(input: HookInput): boolean {
 
 /**
  * What the agent is told when the person writes: the open items with their ids,
- * and once those that fell out of its newest list. Only when the open set is
- * another one than at the last note, or the agent lost that note (`forgetNote`),
+ * and once those that fell out of its newest list. Only when an open one
+ * was not in the last note, or the agent lost that note (`forgetNote`),
  * and only until the session's notes reach SESSION_CHARS; what fell out is told
  * also then. `message` is the host's id of the message, so two plugin instances
  * tell it once. `recapped`: what the recap of a compaction tells in the same
@@ -574,8 +574,10 @@ export function openAsksNote(
     const out = stillOut(read.value, owed).filter(isStaying);
     const gone = out.slice(0, LEFT_LINES);
     const told = open.map((ask) => ask.item).join(" ");
+    const known = new Set(last.told?.split(" "));
+    // What the agent closed itself is no news: only an item it was not told of brings the note.
     const news =
-      recapped === "all" || last.told === told
+      recapped === "all" || open.every(({ item }) => known.has(item))
         ? []
         : open.filter((ask) => last.told !== undefined || !inRecap(ask, recapped));
     const mine = new Set(last.theirs?.split(" "));

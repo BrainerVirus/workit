@@ -183,9 +183,8 @@ test("Given a question, When the person writes about a typo and the agent lists 
   expect(note.slice(note.indexOf(GONE))).toContain(`"${LICENSE}"`);
 });
 
-test("Given a question of a session that says an item once, When the person writes ten messages about other things, Then it is still open", () => {
+test("Given a question, When the person writes ten messages about other things, Then it is still open", () => {
   const cwd = repo();
-  // The hook of the first prompt marks the session.
   writes(CLAUDE, cwd, "hello");
   forget(cwd);
   answers(CLAUDE, cwd, list(LICENSE));
@@ -514,6 +513,45 @@ test("Given what older versions kept as hidden, a guess from the text or left ou
   // Listed again it is the same question.
   recordAnswerAsks(input, list("[aaaaaa] Alpha?"));
   expect(open(input.cwd)).toMatchObject([{ item: "aaaaaaaaaaaa", text: "Alpha?" }]);
+});
+
+test("Given the rows of version 5.0.1 or older, When they are read, Then what it hid stays out and is told to nobody, what it showed is open, and messages of now hide nothing more", () => {
+  const cwd = repo();
+  const file = path.join(cwd, ".git", "workit", "ledger", "ledger.jsonl");
+  mkdirSync(path.dirname(file), { recursive: true });
+  // Written by the hooks of 5.0.1, whose own reader hides the four of `hidden`; the last session is in the form of before 4.2.
+  fs.copyFileSync("test/fixtures/ledger/needs-5.0.1.jsonl", file);
+  const shown = ["Change the lab password", "Pick a layout", "Which font?", "Draw the logo?"];
+  const hidden = ["Which license", "Blue or green", "translate the page", "Rename the page"];
+  expect(texts(cwd)).toEqual(shown);
+  const notes = ["left-out", "said-once", "guessed", "guess-expired", "before-4.2"].map((id) => {
+    const input = { ...inputOf(cwd), session: { ...inputOf(cwd).session, id } };
+    recordAnswerAsks(input, list("Something new"));
+    let note = "";
+    for (let turn = 0; turn < 8; turn++) {
+      recordPersonSeen(input, "go on");
+      note += openAsksNote(input, "go on") ?? "";
+      forget(cwd);
+    }
+    return note;
+  });
+  for (const words of hidden) expect(notes.join("\n")).not.toContain(words);
+  // Only the older one that was still open falls out of the new list, and is told.
+  expect(notes[1]).toContain('"Which font?"');
+  expect(texts(cwd)).toEqual(Array(5).fill("Something new"));
+});
+
+test("Given an open item of version 5.0.1 or older, When the person writes many messages under this one, Then it stays open", () => {
+  const cwd = repo();
+  const file = path.join(cwd, ".git", "workit", "ledger", "ledger.jsonl");
+  mkdirSync(path.dirname(file), { recursive: true });
+  fs.copyFileSync("test/fixtures/ledger/needs-5.0.1.jsonl", file);
+  const input = { ...inputOf(cwd), session: { ...inputOf(cwd).session, id: "said-once" } };
+  for (let turn = 0; turn < 8; turn++) {
+    recordPersonSeen(input, "go on");
+    forget(cwd);
+  }
+  expect(texts(cwd)).toContain("Which font?");
 });
 
 test("Given lists that only repeat an item, When the person writes between them, Then the ledger gets no row for them", () => {

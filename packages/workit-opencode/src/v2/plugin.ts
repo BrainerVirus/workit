@@ -74,7 +74,6 @@ import {
   observePerson,
   observeQuestion,
   observeSkillLoad,
-  observeStart,
   observeUndo,
   openForPerson,
 } from "./skills";
@@ -485,9 +484,6 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
   ): Promise<void> => {
     try {
       const session = await sessionFacts(ctx, sessionID);
-      // No run of it ended yet, and none is under way.
-      if (session && prompt && session.idle === undefined && !session.running)
-        observeStart(root, session);
       // Before this message gets its row: what is taken back came earlier.
       if (session && prompt) await undo.onPrompt(sessionID, session.undoStaged);
       // Before the catch-up and the note: neither tells what the person just agreed to.

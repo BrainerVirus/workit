@@ -1,9 +1,8 @@
-// What waits for the person is said once and kept by Workit
-// (docs/specs/say-once.md): the mark a session gets when it starts, what its
-// answers then change, how an item closes, and what the agent is told.
-import { afterAll, afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+// How a question closes (docs/specs/say-once.md): the agent's `Settled:` line,
+// what takes it back, and what the agent is told of those that are left.
+import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import fs, { mkdirSync, readdirSync, rmSync, utimesSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import {
   claudeCodeAdapter,
@@ -11,28 +10,19 @@ import {
   dispatchHook,
   forgetNote,
   hookOutput,
-  markSaidOnce,
   openAsksNote,
   recordAnswerAsks,
   recordPersonSeen,
   recordRunAsks,
   reopenSince,
-  saidOnce,
   type HookInput,
 } from "@/packages/workit-core/src/hooks/index";
 import { readCatchUp } from "@/packages/workit-core/src/catch-up";
 import { recapLines } from "@/packages/workit-core/src/catch-up-agent";
 import { personLines, wordingsOf } from "@/packages/workit-core/src/catch-up-person";
 import { wordsFor } from "@/packages/workit-core/src/catch-up-words";
-import { twinsOf } from "@/packages/workit-core/src/hooks/needs-likeness";
 import { takeSettled } from "@/packages/workit-core/src/hooks/needs-reader";
-import {
-  ONCE_TURNS,
-  readAsks,
-  reopenAsk,
-  shortId,
-  worthALook,
-} from "@/packages/workit-core/src/needs-you";
+import { readAsks, reopenAsk, shortId, worthALook } from "@/packages/workit-core/src/needs-you";
 import { fixture, tempRoot } from "./hook-fixtures";
 
 const roots: string[] = [];
@@ -50,7 +40,7 @@ afterEach(() => {
 });
 
 const repo = () => {
-  const root = tempRoot("workit-said-once-");
+  const root = tempRoot("workit-needs-settled-");
   roots.push(root);
   spawnSync("git", ["init", "-q", "-b", "main"], { cwd: root, timeout: 30_000 });
   mkdirSync(path.join(root, ".git", "workit"), { recursive: true });
@@ -74,17 +64,14 @@ const list = (...items: string[]) =>
   `Done.\n\n**Needs you**\n${items.map((item, at) => `${at + 1}. ${item}`).join("\n")}`;
 const [BLUE, PASSWORD, TABS] = ["Blue or green button?", "Change the lab password", "Tabs?"];
 
-/** A session under the new rule, unless `old`. */
 let nth = 0;
-const session = (old = false) => {
+const session = () => {
   const input = inputOf(repo());
-  input.session.id = nth++ ? `s${nth}` : "s1";
-  if (!old) markSaidOnce(input);
+  input.session.id = `s${++nth}`;
   const open = () => asks(input.cwd).open.map(({ text }) => text);
   return {
     input,
     open,
-    hidden: () => asks(input.cwd).expired.map(({ text }) => text),
     answer: (text: string) => recordAnswerAsks(input, text),
     /** The person writes, a minute after their last message; what the agent is told. */
     writes: (text = "go on") => {
@@ -94,33 +81,14 @@ const session = (old = false) => {
       recordPersonSeen(input, text);
       return openAsksNote(input, text) ?? "";
     },
-    id: (text: string) => {
-      const { open: waits, expired } = asks(input.cwd);
-      return shortId([...waits, ...expired].find((ask) => ask.text === text)!);
-    },
+    id: (text: string) => shortId(asks(input.cwd).open.find((ask) => ask.text === text)!),
   };
 };
-
-test("Given an open item, When later answers say nothing of it, list only a new one, or say that nothing waits, Then it stays open; under the older rule such a list hides it", () => {
-  for (const old of [false, true]) {
-    const { open, answer, writes } = session(old);
-    answer(list(BLUE));
-    writes();
-    answer("The tests pass.");
-    writes();
-    answer(list(PASSWORD));
-    expect(open()).toEqual(old ? [PASSWORD] : [BLUE, PASSWORD]);
-    writes();
-    writes();
-    answer("Nothing needs you right now.");
-    expect(open()).toEqual(old ? [] : [BLUE, PASSWORD]);
-  }
-});
 
 test("Given an item that later answers do not repeat, When the person, a handoff or a new session looks, Then each still has it", () => {
   const { input, answer, writes } = session();
   answer(list(BLUE));
-  for (let turn = 1; turn < ONCE_TURNS; turn++) {
+  for (let turn = 1; turn < 10; turn++) {
     writes();
     answer("The tests pass.");
   }
@@ -135,191 +103,6 @@ test("Given an item that later answers do not repeat, When the person, a handoff
     expect(recapLines(state.value, "brief").join("\n")).toContain(BLUE);
     expect(recapLines(state.value).join("\n")).toContain(BLUE);
   }
-});
-
-test("Given an open item, When a list has only a new one in nearly its words, Then that takes its place under the same id; another question is an item of its own", () => {
-  const { input, open, answer, writes } = session();
-  answer(list("Should I merge the panel change now?", BLUE));
-  writes();
-  answer(
-    list("OK to merge the panel change as soon as it is ready?", "Merge the search change now?"),
-  );
-  expect(open().toSorted()).toEqual([
-    BLUE,
-    "Merge the search change now?",
-    "OK to merge the panel change as soon as it is ready?",
-  ]);
-  const { before } = asks(input.cwd).open.find(({ text }) => text.startsWith("OK"))!;
-  expect(before).toEqual(["Should I merge the panel change now?"]);
-});
-
-test("Given an open item, When an answer says only that it waits for the answer, Then that is no second item; a sentence that names anything is an ask", () => {
-  const asked = (...answers: string[]) => {
-    const { open, answer, writes } = session();
-    answer(list(BLUE, PASSWORD));
-    writes();
-    for (const each of answers) answer(each);
-    return open().slice(2);
-  };
-  for (const waits of [
-    "Name is set.\n\nI'll wait for your answer on that.",
-    "I’ll wait for your answers to those.",
-    "Espero tu respuesta.",
-    "The button is still open, so I'll wait for your answer on that.",
-    "The lab password is still open.",
-    "I'll do nothing else until you decide the lab password.",
-    "Understood — I’ll wait for your decisions on the remaining items.",
-  ])
-    expect(asked(waits), waits).toEqual([]);
-  for (const own of [
-    "I need your decision on the database name before I can go on.",
-    "Tell me your choice for the font.",
-    "The deploy waits for your answer about the server region.",
-    "I need your approval to publish it.",
-    // Words of the open items, for something else.
-    "I need your decision on the password.",
-    "I'll wait for your answer on the button password.",
-    "I'll wait for your answer on the password of the button.",
-    "I'll wait for your answer on the lab server.",
-    "I'll do nothing else until you decide the server region.",
-    "Should I wait for your answer on that?",
-  ])
-    expect(asked(own), own).toEqual([own]);
-  // With nothing open it may be the only sign of a question.
-  const alone = session();
-  alone.answer("The colors are drawn.\n\nI'll wait for your answer.");
-  expect(alone.open()).toHaveLength(1);
-});
-
-test("Given open items, When a list tells them again without their ids, Then each keeps its own id and words, and the person reads one row for each", () => {
-  for (const [name, asked, again] of [
-    [
-      "the question behind a label in other words",
-      [
-        "Boat name: what name do you want?",
-        "Sail color: always, windy-only with STORM_FLAG support, or never?",
-      ],
-      [
-        "Boat name: which name do you want?",
-        "Sail color: always, windy-only with STORM_FLAG, or never?",
-      ],
-    ],
-    [
-      "called, and one word more",
-      [
-        "Boat name: what name do you want?",
-        "Sail color: always, never, or windy-only with STORM_FLAG?",
-      ],
-      [
-        "Boat name: what should the boat be called?",
-        "Sail color: always, never, or windy-only with STORM_FLAG support?",
-      ],
-    ],
-    [
-      "what should it be",
-      ["Boat name: what should it be?"],
-      ["Boat name: what should the boat be called?"],
-    ],
-    [
-      "what the agent will check, in other words",
-      ["Boat name: what is the family name? Once you give it, I'll check that it is free."],
-      ["Boat name: what is the family name? I'll check whether it's taken in the harbor."],
-    ],
-    [
-      "newer facts behind the same question",
-      [
-        "Is a cabin meant to be built for this trip? The plan currently only has the mast drawing, and I'm assuming the cabin is still to come.",
-      ],
-      [
-        "Is a cabin meant to be built for this trip? The plan currently only has the mast and keel drawings, and I'm assuming the cabin is still to come.",
-      ],
-    ],
-  ] as const) {
-    const { input, answer, writes } = session();
-    answer(list(...asked.map((each) => `${each} (I recommend: one)`)));
-    const before = asks(input.cwd).open.map(({ item }) => item);
-    writes("What is open?");
-    answer(list(...again.map((each) => `${each} (I recommend: two)`)));
-    const { open } = asks(input.cwd);
-    expect(
-      open.slice(0, before.length).map(({ item }) => item),
-      name,
-    ).toEqual(before);
-    expect(new Set(open.map(({ item }) => item)).size, name).toBe(asked.length + again.length);
-    const rows = twinsOf(open);
-    expect(
-      rows.map((row) => row.map(({ text }) => text)),
-      name,
-    ).toEqual(asked.map((each, at) => [again[at], each]));
-    const note = writes("and now?");
-    for (const row of rows)
-      for (const ask of row)
-        expect(note, name).toContain(`[${shortId(ask)}] "${ask.text.slice(0, 8)}`);
-    // One line closes one of them.
-    const [[newest, older]] = rows;
-    answer(`Settled: it is one [${shortId(newest)}]`);
-    const left = asks(input.cwd).open.map(({ item }) => item);
-    expect(left, name).not.toContain(newest.item);
-    expect(left, name).toContain(older.item);
-  }
-});
-
-test("Given an open item, When a list has another question that is like it, or nobody can tell which is meant, Then both stand", () => {
-  for (const [open, now] of [
-    ["Which color for the logo?", "Which color for the chart?"],
-    ["Should I publish release 2.4?", "Should I publish release 2.5?"],
-    ["Release: publish 2.4?", "Release: publish 2.5?"],
-    ["Should I delete the branch?", "Should I keep the branch?"],
-    ["Branch: delete it?", "Branch: keep it?"],
-    ["Branch: should I delete it?", "Branch: should I not delete it?"],
-    ["Can I delete the branch?", "Can you delete the branch?"],
-    ["Deploy: to staging?", "Deploy: to staging and production?"],
-    ["Merge the panel into the search?", "Merge the search into the panel?"],
-    ["Server: which one do you want?", "Server: what should it be called?"],
-    ["Boat name: what should it be?", "Sail name: what should it be?"],
-    [
-      "Restart the web server? It's the staging one.",
-      "Restart the web server? It's the production one.",
-    ],
-    ["Restart the web server?", "Restart the web server? It's the production one."],
-    ["Should I merge it?", "Can I merge that?"],
-    ["Server: restart it? It's the staging one.", "Server: restart it? It's the production one."],
-    ["Server: restart it?", "Server: restart it? I'll restart the production one."],
-    ["Restart the server?", "Restart the server? I'll check the production one."],
-    // The first way of two, but the list does not name the others.
-    [
-      "Run the upload block above, or open the port.",
-      "Run the upload block from my earlier message.",
-    ],
-  ]) {
-    const { input, answer, writes } = session();
-    answer(list(open));
-    writes();
-    answer(list(now));
-    expect(
-      asks(input.cwd).open.map(({ text }) => text),
-      now,
-    ).toEqual([open, now]);
-  }
-  // Two open ones that one new item fits, and two new ones that fit one: never one for two.
-  const two = session();
-  two.answer(
-    list(
-      "Boat name: what should it be?",
-      "Boat name: which name do you want for the boat in the harbor?",
-    ),
-  );
-  two.writes();
-  two.answer(
-    list("Boat name: what should the boat be called?", "Boat name: what name do you want?"),
-  );
-  expect(two.open()).toHaveLength(4);
-  const ways = session();
-  ways.answer(list("Boat name: what should it be?", "Boat name: which name do you want?"));
-  expect(ways.open()).toHaveLength(2);
-  ways.writes();
-  ways.answer(list("Boat name: what should the boat be called?"));
-  expect(ways.open()).toHaveLength(3);
 });
 
 // One test for each pair: all of them in one took 20 s on a Windows runner (#1412).
@@ -372,36 +155,25 @@ test.each([
     "Should the nightly cleanup job that runs against the shared store of the harbor remove every row that is older than the time of 90 days?",
   ],
 ])(
-  "Given the open question %p, When a list has %p, Then no id is shared, whichever comes first",
+  "Given the questions %p and %p in one list, Then the agent and the person can tell them apart",
   (one, two) => {
-    for (const [first, then] of [
-      [one, two],
-      [two, one],
-    ]) {
-      const { input, answer, writes } = session();
-      answer(list(`${first} (I recommend: yes)`, "Which font?"));
-      writes();
-      answer(list(`${then} (I recommend: no)`, "Which font?"));
-      const { open } = asks(input.cwd);
-      expect(new Set(open.map(({ item }) => item)).size, `${first} / ${then}`).toBe(3);
-      expect(open.map(({ text }) => text).toSorted(), `${first} / ${then}`).toEqual(
-        [first, then, "Which font?"].toSorted(),
-      );
-      // The agent and the person can tell them apart, at any width.
-      const note = writes("and now?");
-      const words = open.map(
-        (ask) => new RegExp(`\\[${shortId(ask)}\\] "([^"]+)"`, "u").exec(note)?.[1],
-      );
-      expect(words, note).not.toContain(undefined);
-      expect(new Set(words).size, note).toBe(3);
-      for (const max of [160, 40])
-        expect(new Set(wordingsOf(open, max).values()).size, `${first} / ${then}`).toBe(3);
-    }
+    const { input, answer, writes } = session();
+    answer(list(`${one} (I recommend: yes)`, `${two} (I recommend: no)`, "Which font?"));
+    const { open } = asks(input.cwd);
+    expect(open.map(({ text }) => text)).toEqual([one, two, "Which font?"]);
+    expect(new Set(open.map(({ item }) => item)).size).toBe(3);
+    const note = writes("and now?");
+    const words = open.map(
+      (ask) => new RegExp(`\\[${shortId(ask)}\\] "([^"]+)"`, "u").exec(note)?.[1],
+    );
+    expect(words, note).not.toContain(undefined);
+    expect(new Set(words).size, note).toBe(3);
+    for (const max of [160, 40]) expect(new Set(wordingsOf(open, max).values()).size).toBe(3);
   },
 );
 
 test("Given three items, When the answer to the person's message ends with Settled and an id, Then that one closes and the others stay", () => {
-  const { open, hidden, answer, writes, id } = session();
+  const { open, answer, writes, id } = session();
   answer(list(BLUE, PASSWORD, TABS));
   // Before the person wrote, the agent cannot answer its own question.
   answer(`Settled: it is blue [${id(BLUE)}]`);
@@ -409,14 +181,13 @@ test("Given three items, When the answer to the person's message ends with Settl
   writes("blue");
   answer(`Done.\n\nSettled: it is blue [${id(BLUE)}]`);
   expect(open()).toEqual([PASSWORD, TABS]);
-  expect(hidden()).toEqual([]);
   // With a new item in the same answer, which it is no part of.
   writes("changed");
-  answer(`${list("Merge #7?")}\nSettled: the password is new [${id(PASSWORD)}]`);
+  answer(`${list(TABS, "Merge #7?")}\nSettled: the password is new [${id(PASSWORD)}]`);
   expect(open()).toEqual([TABS, "Merge #7?"]);
   // Said open and settled at once: it waits.
   writes("hm");
-  answer(`${list(`[${id(TABS)}] ${TABS}`)}\n\nSettled: tabs [${id(TABS)}]`);
+  answer(`${list(`[${id(TABS)}] ${TABS}`, "Merge #7?")}\n\nSettled: tabs [${id(TABS)}]`);
   expect(open()).toEqual([TABS, "Merge #7?"]);
 });
 
@@ -479,7 +250,7 @@ test("Given the last lines of an answer, When they are read, Then each closes on
   });
 });
 
-test("Given a Settled line that is wrong in the right form, When the person looks at what is hidden, Then it is there with its words, and open again when they say so", () => {
+test("Given a Settled line that is wrong in the right form, When the person looks at what was settled, Then it is there with its words, and open again when they say so", () => {
   const { input, open, answer, writes, id } = session();
   answer(list(BLUE, `${PASSWORD} (I recommend: today)`));
   writes("hm");
@@ -538,116 +309,22 @@ test("Given an answer that closed an item, When the person takes their message b
   expect(open().toSorted()).toEqual([BLUE, PASSWORD, TABS].toSorted());
 });
 
-test("Given an item the agent was told of, When the person writes again, Then it is not told again; with a new one it gets that one's words and the first in one line with its own, and all after a compaction", () => {
+test("Given an item the agent was told of, When the person writes again, Then it is not told again; with a new one it gets both, and all after a compaction", () => {
   const { input, answer, writes, id } = session();
   answer(list(BLUE));
   const first = writes();
   expect(first).toContain(`[${id(BLUE)}] "${BLUE}"`);
   expect(first).toContain("Settled: <what> [<id>]");
   expect(writes()).toBe("");
-  answer(list(PASSWORD));
+  answer(list(BLUE, PASSWORD));
   const second = writes();
   expect(second).toContain(`[${id(PASSWORD)}] "${PASSWORD}"`);
-  expect(second).toContain(`Also open: [${id(BLUE)}] "${BLUE}"`);
+  expect(second).toContain(`[${id(BLUE)}] "${BLUE}"`);
   // What the agent closed itself is no news.
   answer(`Settled: it is blue [${id(BLUE)}]`);
   expect(writes()).toBe("");
   forgetNote(input);
   expect(writes()).toContain(`"${PASSWORD}"`);
-});
-
-test("Given an item that nobody settles, When the person wrote past it several times, Then it is hidden and counted, the agent hears of it once, and a list opens it again", () => {
-  const { open, hidden, answer, writes } = session();
-  answer(list(BLUE));
-  for (let turn = 1; turn < ONCE_TURNS; turn++) writes();
-  expect(open()).toEqual([BLUE]);
-  const last = writes();
-  expect([open(), hidden()]).toEqual([[], [BLUE]]);
-  expect(last).toContain("nobody settled them");
-  expect(last).toContain(BLUE);
-  expect(writes()).toBe("");
-  answer(list(BLUE));
-  expect([open(), hidden()]).toEqual([[BLUE], []]);
-  // Repeated after a message, its messages count anew.
-  for (let turn = 1; turn < ONCE_TURNS; turn++) writes();
-  answer(list(BLUE));
-  writes();
-  expect(open()).toEqual([BLUE]);
-});
-
-for (const { name, adapter, file } of [
-  { name: "claude_code", adapter: claudeCodeAdapter, file: "claude-code" },
-  { name: "codex_cli", adapter: codexAdapter, file: "codex" },
-] as const)
-  test(`${name}: Given a session that began before this rule, When it is resumed or compacted, Then it keeps the older text and its lists still hide; one that starts now has the new ones to its end`, () => {
-    const cwd = repo();
-    const start = (id: string, source: string) =>
-      hookOutput(
-        dispatchHook(
-          adapter,
-          fixture(file, file === "codex" ? "session-start" : "session-start-compact", cwd, {
-            session_id: id,
-            source,
-          }),
-          {},
-        ),
-      );
-    const say = (id: string, event: string, extra: Record<string, unknown>) =>
-      dispatchHook(adapter, fixture(file, event, cwd, { session_id: id, ...extra }), {});
-    const turn = (id: string) => {
-      say(id, "stop", { last_assistant_message: list(`${BLUE} ${id}`) });
-      say(id, "user-prompt-submit", { prompt: "blue" });
-      say(id, "stop", { last_assistant_message: list(`${PASSWORD} ${id}`) });
-      return asks(cwd).open.filter(({ session: own }) => own === id).length;
-    };
-    for (const source of ["resume", "compact"])
-      expect(start("before", source), source).toContain("repeating all still open");
-    expect(turn("before")).toBe(1);
-    for (const source of ["startup", "resume", "compact"]) {
-      const text = start("now", source);
-      expect(text, source).toContain("Workit keeps it");
-      expect(text, source).not.toContain("repeating all still open");
-    }
-    expect(turn("now")).toBe(2);
-  });
-
-test("Given a session that says items once, When its directory moves to where Workit keeps nothing, Then it is told once to list all there, gets the older text there, and hears when it is back", () => {
-  const kept = repo();
-  const bare = repo();
-  rmSync(path.join(bare, ".git", "workit"), { recursive: true });
-  const outside = tempRoot("workit-said-once-none-");
-  roots.push(outside);
-  const say = (name: string, cwd: string, extra: Record<string, unknown>) =>
-    hookOutput(
-      dispatchHook(
-        claudeCodeAdapter,
-        fixture("claude-code", name, cwd, { session_id: "moves", ...extra }),
-        {},
-      ),
-    );
-  const prompt = (cwd: string) => say("user-prompt-submit", cwd, { prompt: "go on" });
-  const start = (cwd: string, source: string) => say("session-start-compact", cwd, { source });
-  start(kept, "startup");
-  expect(prompt(kept)).not.toContain("**Needs you**");
-  for (const none of [bare, outside]) {
-    expect(prompt(none)).toContain("all that still waits for the user, also from before");
-    expect(prompt(none)).not.toContain("**Needs you**");
-    // In git the start of a session makes a store: from then on its items are kept there too.
-    const text = start(none, "compact");
-    expect(text).toContain(none === bare ? "Workit keeps it" : "repeating all still open");
-    const back = none === bare ? none : kept;
-    say("stop", none, { last_assistant_message: list(`${TABS} ${none}`) });
-    const before = asks(back).open.length;
-    expect(prompt(back)).toContain(
-      "list once more what you asked elsewhere and is still open, then only what is new",
-    );
-    // What was asked only there is kept once it is asked again here.
-    say("stop", back, { last_assistant_message: list(`${TABS} ${none}`) });
-    expect(asks(back).open.map((ask) => ask.text)).toContain(`${TABS} ${none}`);
-    expect(asks(back).open).toHaveLength(none === bare ? before : before + 1);
-    expect(prompt(kept)).not.toContain("**Needs you**");
-    expect(start(kept, "compact")).toContain("Workit keeps it");
-  }
 });
 
 test("Given the words of a Settled line from before, When it is counted, Then only words that say that it is open count, not an answer that turns something down", () => {
@@ -681,22 +358,6 @@ test("Given the words of a Settled line from before, When it is counted, Then on
     expect(counts(answer), answer).toBe(false);
 });
 
-test("Given a mark that nobody can refresh, When a day went by, Then the session's rule stays", () => {
-  const { input } = session();
-  const marks = path.join(process.env.WORKIT_STATE_DIR!, "said-once");
-  const old = new Date(Date.now() - 3 * 86_400_000);
-  for (const name of readdirSync(marks)) utimesSync(path.join(marks, name), old, old);
-  const touch = spyOn(fs, "utimesSync").mockImplementation(() => {
-    throw Object.assign(new Error("read-only"), { code: "EROFS" });
-  });
-  try {
-    expect(saidOnce(input)).toBe(true);
-    expect(touch).toHaveBeenCalled();
-  } finally {
-    touch.mockRestore();
-  }
-});
-
 test.each([
   ["claude-code", claudeCodeAdapter, "startup"],
   ["claude-code", claudeCodeAdapter, "resume"],
@@ -721,29 +382,6 @@ test.each([
   },
 );
 
-test("Given a Claude Code session, When its directory moves to another repository, Then it has one rule: the text that it got is how its lists are read there", () => {
-  const [first, second] = [repo(), repo()];
-  const say = (name: string, cwd: string, id: string, extra: Record<string, unknown>) =>
-    hookOutput(
-      dispatchHook(
-        claudeCodeAdapter,
-        fixture("claude-code", name, cwd, { session_id: id, ...extra }),
-        {},
-      ),
-    );
-  const elsewhere = (id: string) => {
-    say("stop", second, id, { last_assistant_message: list(`${BLUE} ${id}`) });
-    say("user-prompt-submit", second, id, { prompt: "go on" });
-    say("stop", second, id, { last_assistant_message: list(`${PASSWORD} ${id}`) });
-    return asks(second).open.filter(({ session: own }) => own === id).length;
-  };
-  say("session-start-compact", first, "now", { source: "startup" });
-  expect(elsewhere("now")).toBe(2);
-  const text = say("session-start-compact", second, "now", { source: "compact" });
-  expect(text).toContain("Workit keeps it");
-  expect(elsewhere("before")).toBe(1);
-});
-
 test("Given two questions under one title, When the person answers one, Then the note has each id with its own words, also of one told before, and no id without words", () => {
   for (const [first, second] of [
     ["Port: which port should the API listen on?", "Port: which port should the store listen on?"],
@@ -763,7 +401,7 @@ test("Given two questions under one title, When the person answers one, Then the
       if (apartInTime) {
         answer(list(first));
         writes();
-        answer(list(second));
+        answer(list(first, second));
       } else answer(list(first, second));
       const note = writes("It is the second.");
       for (const text of [first, second]) {
@@ -782,9 +420,7 @@ test("Given more open items than a note holds, Then those left out are counted a
   const { answer, writes } = session();
   const long = (at: number) =>
     `Cleanup: should the nightly job that runs against the shared store remove every row that is older than the time that we agreed, ${at} days?`;
-  answer(list(...Array.from({ length: 6 }, (_, at) => long(at + 10))));
-  writes();
-  answer(list(...Array.from({ length: 11 }, (_, at) => long(at + 30))));
+  answer(list(...Array.from({ length: 17 }, (_, at) => long(at + 10))));
   const note = writes();
   const ids = [...note.matchAll(/\[[0-9a-f]{6}\]/gu)];
   const worded = [...note.matchAll(/\[[0-9a-f]{6}\] "[^"]*?(\d+ days\?)"/gu)];
@@ -792,3 +428,18 @@ test("Given more open items than a note holds, Then those left out are counted a
   expect(new Set(worded.map(([, days]) => days)).size, note).toBe(ids.length);
   expect(note).toContain(`${17 - ids.length} more: workit catch-up`);
 });
+
+test.each([
+  ["claude-code", claudeCodeAdapter],
+  ["codex", codexAdapter],
+] as const)(
+  "%s: Given a session that starts, is resumed or compacted, Then it has the one rule for its lists: all that is open, and none when nothing waits",
+  (file, adapter) => {
+    const name = file === "codex" ? "session-start" : "session-start-compact";
+    for (const source of ["startup", "resume", "compact"]) {
+      const text = hookOutput(dispatchHook(adapter, fixture(file, name, repo(), { source }), {}));
+      expect(text, source).toContain("all open or unfinished, none answered or theirs");
+      expect(text, source).toContain("Else no list.");
+    }
+  },
+);
