@@ -90,30 +90,16 @@ try {
 } catch {
   // No home directory: the runtime below says so, and the hook fails open.
 }
+const { mayRunUserOnly } = await import("@workit-dev/core/src/hooks/delivery-verbs");
 const { shellMayMatter } = await import("@workit-dev/core/src/hooks/prefilter");
 const { standingPending } = await import("@workit-dev/core/src/hooks/standing-signal");
 const { procNoticeFile } = await import("@workit-dev/core/src/hooks/server-gate");
 const { stampedIdle } = await import("@workit-dev/core/src/core/procs-stamp");
 const { recordHookRun } = await import("@workit-dev/core/src/hooks/hook-runs");
 const { hasYouTrackConfig } = await import("@workit-dev/core/src/hooks/write-reach");
+const { namesYtrack } = await import("@workit-dev/core/src/hooks/ytrack-word");
 const { dropPostToolStamps, mayRunWorkit } = await import("@workit-dev/core/src/hooks/stamp-hint");
 const { readLauncherStdin } = await import("@workit-dev/core/src/hooks/launcher-stdin");
-/** `ytrack` where a command name can end, in any position: a copy of core hooks/ytrack-word.ts. */
-const YTRACK_WORD = /ytrack(?![\w/-]|\.(?!exe|cmd))/i;
-const namesYtrack = (text: string): boolean => {
-  const bare = text.replace(/['"\\]/g, "");
-  return YTRACK_WORD.test(bare) || YTRACK_WORD.test(bare.replace(/`/g, ""));
-};
-/** A user-only Workit call's words: a copy of core hooks/delivery-verbs.ts mayRunUserOnly. */
-const USER_ONLY_WORD =
-  /\b(?:release|grant|ledger|approve|setup|uninstall|install|workspace|feedback)\b/;
-const mayRunUserOnly = (text: string): boolean => {
-  const joined = text.replace(/\\\r?\n/g, "");
-  const bare = joined.replace(/['"\\]/g, "");
-  return [bare, bare.replace(/`/g, "")].some(
-    (all) => /\bworkit\b/.test(all) && (USER_ONLY_WORD.test(all) || /\$['"]/.test(joined)),
-  );
-};
 
 const rawPayload = await readLauncherStdin(process.stdin, {
   host: codexHost(),

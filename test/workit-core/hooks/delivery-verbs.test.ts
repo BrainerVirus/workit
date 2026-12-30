@@ -24,8 +24,8 @@ test("Given other release calls, When isAllowedWorkitCall sees them, Then they s
   expect(isAllowedWorkitCall(["workit", "pr", "list", "--", "approve"])).toBe(true);
 });
 
-// The user-only gate's own first test (mayRunUserOnly), copied byte for byte
-// into the Claude Code and Codex launchers: a call it misses never reaches the
+// The user-only gate's own first test (mayRunUserOnly), copied byte for byte into
+// the Claude Code launcher and imported by Codex's and Antigravity's: a call it misses never reaches the
 // runtime, so every shape the gate decides must pass it.
 const USER_ONLY_SHAPES = [
   "workit setup --yes",
@@ -68,7 +68,7 @@ test("G a help call, a call after `--` or a quoted mention, W the gate reads it,
     expect(mayRunUserOnly(command), command).toBe(false);
 });
 
-test("G both launchers, W their sources are read, T each holds the gate's first test byte for byte", () => {
+test("G the launchers, W their sources are read, T Claude Code's holds the gate's first test byte for byte and the bundled ones import it", () => {
   const root = path.resolve(import.meta.dir, "../../..");
   /** The function's text after its signature, through its closing brace. */
   const fn = (file: string) => {
@@ -83,16 +83,17 @@ test("G both launchers, W their sources are read, T each holds the gate's first 
   const core = fn("packages/workit-core/src/hooks/delivery-verbs.ts").body;
   expect(core).toContain('text.replace(/\\\\\\r?\\n/g, "")');
   expect(core).toContain("/\\$['\"]/.test(joined)");
-  for (const launcher of [
-    "packages/workit-claude-code/bin/workit-hook.mjs",
-    "packages/workit-codex/hooks/launcher.ts",
-  ]) {
-    const { source, body } = fn(launcher);
-    // The formatter may wrap the declaration after its `=`.
+  const { source, body } = fn("packages/workit-claude-code/bin/workit-hook.mjs");
+  // The formatter may wrap the declaration after its `=`.
+  expect(source.replace(/const USER_ONLY_WORD =\s+/u, "const USER_ONLY_WORD = ")).toContain(
+    `const USER_ONLY_WORD = ${String(USER_ONLY_WORD)};`,
+  );
+  expect(body).toBe(core);
+  for (const host of ["codex", "antigravity"])
     expect(
-      source.replace(/const USER_ONLY_WORD =\s+/u, "const USER_ONLY_WORD = "),
-      launcher,
-    ).toContain(`const USER_ONLY_WORD = ${String(USER_ONLY_WORD)};`);
-    expect(body, launcher).toBe(core);
-  }
+      readFileSync(path.join(root, `packages/workit-${host}/hooks/launcher.ts`), "utf8"),
+      host,
+    ).toContain(
+      'const { mayRunUserOnly } = await import("@workit-dev/core/src/hooks/delivery-verbs");',
+    );
 });

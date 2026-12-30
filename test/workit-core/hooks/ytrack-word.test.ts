@@ -1,6 +1,7 @@
 // #780, decision for PR #827: one test decides whether a command may run
-// ytrack, the gate's own first test (hooks/ytrack-word.ts), copied byte for byte
-// into both launchers; every shape the gate decides passes it.
+// ytrack, the gate's own first test (hooks/ytrack-word.ts). The Codex and
+// Antigravity launchers import it, Claude Code's holds a copy byte for byte;
+// every shape the gate decides passes it.
 import { afterAll, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import path from "node:path";
@@ -38,16 +39,16 @@ test("G commands that only mention ytrack, W the shared test reads them, T paths
   }
 });
 
-test("G both launchers, W their sources are read, T each holds the shared test byte for byte", () => {
-  for (const launcher of [
-    "packages/workit-claude-code/bin/workit-hook.mjs",
-    "packages/workit-codex/hooks/launcher.ts",
-  ]) {
-    const source = readFileSync(path.join(ROOT, launcher), "utf8");
-    expect(source, launcher).toContain(`const YTRACK_WORD = ${String(YTRACK_WORD)};`);
-    expect(source, launcher).toContain(`const bare = text.replace(/['"\\\\]/g, "");`);
-    expect(source, launcher).toContain(
-      'return YTRACK_WORD.test(bare) || YTRACK_WORD.test(bare.replace(/`/g, ""));',
+test("G the launchers, W their sources are read, T Claude Code's holds the shared test byte for byte and the bundled ones import it", () => {
+  const read = (launcher: string) => readFileSync(path.join(ROOT, launcher), "utf8");
+  const claude = read("packages/workit-claude-code/bin/workit-hook.mjs");
+  expect(claude).toContain(`const YTRACK_WORD = ${String(YTRACK_WORD)};`);
+  expect(claude).toContain(`const bare = text.replace(/['"\\\\]/g, "");`);
+  expect(claude).toContain(
+    'return YTRACK_WORD.test(bare) || YTRACK_WORD.test(bare.replace(/`/g, ""));',
+  );
+  for (const host of ["codex", "antigravity"])
+    expect(read(`packages/workit-${host}/hooks/launcher.ts`), host).toContain(
+      'const { namesYtrack } = await import("@workit-dev/core/src/hooks/ytrack-word");',
     );
-  }
 });
