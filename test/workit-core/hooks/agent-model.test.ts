@@ -3,6 +3,7 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { claudeCodeAdapter, dispatchHook } from "@/packages/workit-core/src/hooks/index";
+import { claudeSpawnTable } from "@/packages/workit-core/src/core/role-models";
 import { useConfigHome, type ConfigHome } from "../../shared/grant-home";
 import { fixture } from "./hook-fixtures";
 
@@ -10,7 +11,7 @@ import { fixture } from "./hook-fixtures";
 // whose configured role differs from it gets the role's values through
 // PreToolUse updatedInput, and a model the spawn names wins. Under auto mode,
 // which refuses a hook-rewritten spawn, it runs as written with one context
-// line; only models.enforce strict denies it once with the exact args.
+// line.
 
 let configHome: ConfigHome;
 let cwd: string;
@@ -155,25 +156,14 @@ test("G a configured model the Agent tool cannot take, W PreToolUse runs, T the 
   });
 });
 
-test("G a configured verifier model, W the lead names another model, T the lead's model wins; under enforce strict the configured one wins with a note unless allowLeadOverride", () => {
-  withConfig({ roles: { verifier: "haiku" } }, () => {
-    expect(
-      spawn("Agent", { subagent_type: "workit:verifier", model: "opus" }).hookSpecificOutput,
-    ).toBeUndefined();
-  });
+test("G a configured verifier model and an old enforce: strict, W the lead names another model, T the lead's model wins in every mode", () => {
   withConfig({ enforce: "strict", roles: { verifier: "haiku" } }, () => {
-    const out = spawn("Agent", {
-      subagent_type: "workit:verifier",
-      model: "opus",
-    }).hookSpecificOutput;
-    expect(out?.updatedInput?.model).toBe("haiku");
-    expect(out?.additionalContext).toContain("replaced model opus with haiku");
-    expect(out?.additionalContext).toContain('set models.enforce "advise"');
-  });
-  withConfig({ enforce: "strict", roles: { verifier: "haiku" }, allowLeadOverride: true }, () => {
-    expect(
-      spawn("Agent", { subagent_type: "workit:verifier", model: "opus" }).hookSpecificOutput,
-    ).toBeUndefined();
+    for (const mode of MODES)
+      expect(
+        spawn("Agent", { subagent_type: "workit:verifier", model: "opus" }, mode)
+          .hookSpecificOutput,
+        mode,
+      ).toBeUndefined();
   });
 });
 
@@ -213,80 +203,10 @@ test("G a spawn that already passes its role's model and effort, W PreToolUse ru
   );
 });
 
-test("G a spawn with no model or another model under enforce strict, W PreToolUse rewrites it, T the note names the exact model and effort to pass next time (W2.21)", () => {
-  withConfig(
-    {
-      enforce: "strict",
-      roles: { verifier: { claude_code: { model: "sonnet", effort: "high" } } },
-    },
-    () => {
-      const filled = spawn("Agent", {
-        subagent_type: "workit:verifier",
-      }).hookSpecificOutput;
-      expect(filled?.updatedInput).toMatchObject({ effort: "high" });
-      expect(filled?.additionalContext).toContain("Next time pass effort: high");
-      const replaced = spawn("Agent", {
-        subagent_type: "workit:verifier",
-        model: "opus",
-      }).hookSpecificOutput;
-      expect(replaced?.updatedInput).toMatchObject({
-        model: "sonnet",
-        effort: "high",
-      });
-      expect(replaced?.additionalContext).toContain("Next time pass model: sonnet, effort: high");
-      const effortOnly = spawn("Agent", {
-        subagent_type: "workit:verifier",
-        model: "sonnet",
-      }).hookSpecificOutput;
-      expect(effortOnly?.updatedInput).toMatchObject({
-        model: "sonnet",
-        effort: "high",
-      });
-      expect(effortOnly?.additionalContext).toContain("Next time pass model: sonnet, effort: high");
-    },
-  );
-});
-
 // ---------------------------------------------------------------------------
 // auto mode (retro 2026-11-07 R1: 15 refusals of hook-rewritten spawns)
 
 const MODES = ["default", "auto", "acceptEdits", "bypassPermissions", "plan", "dontAsk"];
-
-/** The deny's reason; fails when the hook rewrote the spawn or let it run. */
-const denied = (out: Out): string => {
-  expect(out.hookSpecificOutput?.updatedInput).toBeUndefined();
-  expect(out.hookSpecificOutput?.permissionDecision).toBe("deny");
-  return out.hookSpecificOutput?.permissionDecisionReason ?? "";
-};
-
-test("G enforce strict, auto mode and a spawn missing its role model, W PreToolUse runs, T it is denied in two lines with the exact args (run_in_background kept), never rewritten, and the retry with them runs as written", () => {
-  withConfig(
-    { enforce: "strict", roles: { verifier: { claude_code: { model: "opus", effort: "high" } } } },
-    () => {
-      const reason = denied(
-        spawn("Agent", { subagent_type: "workit:verifier", run_in_background: true }, "auto"),
-      );
-      const [first, second] = reason.split("\n");
-      expect(first).toStartWith("workit spawn args: It needs model opus and effort high (");
-      expect(first).toContain("role verifier, models.roles in the global default");
-      expect(second).toBe(
-        'Retry as: Agent subagent_type: "workit:verifier", model: "opus", effort: "high", run_in_background: true (description and prompt as written).',
-      );
-      expect(reason).toContain("auto mode refuses a hook-rewritten spawn");
-      const retry = spawn(
-        "Agent",
-        {
-          subagent_type: "workit:verifier",
-          model: "opus",
-          effort: "high",
-          run_in_background: true,
-        },
-        "auto",
-      );
-      expect(retry.hookSpecificOutput).toBeUndefined();
-    },
-  );
-});
 
 test("G a configured verifier model and auto mode, W a bare workit:verifier spawn runs, T it runs as written and one context line names the model that ran and the configured one", () => {
   withConfig({ roles: { verifier: "opus" } }, () => {
@@ -313,7 +233,7 @@ test("G no models config and auto mode, W a bare workit:decider spawn runs, T it
   ).toBeUndefined();
 });
 
-test("G a configured role, W a spawn missing it runs in each permission mode, T it is filled outside auto mode and advised under auto; enforce strict denies under auto", () => {
+test("G a configured role, W a spawn missing it runs in each permission mode, T it is filled outside auto mode and advised under auto", () => {
   withConfig({ roles: { explore: "haiku" } }, () => {
     for (const mode of MODES) {
       const out = spawn("Agent", { subagent_type: "Explore" }, mode).hookSpecificOutput;
@@ -321,11 +241,6 @@ test("G a configured role, W a spawn missing it runs in each permission mode, T 
       if (mode === "auto") expect(out?.additionalContext).toContain('pass model: "haiku"');
       else expect(out?.updatedInput?.model, mode).toBe("haiku");
     }
-  });
-  withConfig({ enforce: "strict", roles: { explore: "haiku" } }, () => {
-    expect(denied(spawn("Agent", { subagent_type: "Explore" }, "auto"))).toContain(
-      'model: "haiku"',
-    );
   });
 });
 
@@ -340,77 +255,17 @@ test("G a spawn that already names its role's model and effort, W PreToolUse run
   });
 });
 
-test("G enforce strict and auto mode, W a spawn names another model than its configured role's, or the right model but no effort, T the deny names the configured values and keeps every other arg", () => {
-  withConfig(
-    { enforce: "strict", roles: { verifier: { claude_code: { model: "haiku", effort: "high" } } } },
-    () => {
-      const replaced = denied(
-        spawn("Agent", { subagent_type: "workit:verifier", model: "opus" }, "auto"),
-      );
-      expect(replaced).toContain('model: "haiku", effort: "high"');
-      expect(replaced).toContain(", not opus.");
-      const effortOnly = denied(
-        spawn(
-          "Agent",
-          {
-            subagent_type: "workit:verifier",
-            model: "haiku",
-            run_in_background: false,
-            name: "v1",
-          },
-          "auto",
-        ),
-      );
-      expect(effortOnly).toContain(
-        'Retry as: Agent subagent_type: "workit:verifier", model: "haiku", effort: "high", run_in_background: false, name: "v1" (',
-      );
-      expect(effortOnly).toContain("It needs effort high");
-    },
-  );
-});
-
-test("G auto mode and a general-purpose spawn with a ROLE: decider line, W PreToolUse runs, T it runs and the note names the decider's built-in model and effort; enforce strict denies it", () => {
+test("G auto mode and a general-purpose spawn with a ROLE: decider line, W PreToolUse runs, T it runs and the note names the decider's built-in model and effort", () => {
   const input = { subagent_type: "general-purpose", prompt: "ROLE: decider\nPick one." };
   expect(spawn("Agent", input, "auto").hookSpecificOutput?.additionalContext).toContain(
     'pass model: "fable", effort: "high"',
   );
-  withConfig({ enforce: "strict" }, () => {
-    expect(denied(spawn("Agent", input, "auto"))).toContain(
-      'subagent_type: "general-purpose", model: "fable", effort: "high"',
-    );
-  });
 });
 
-test("G one implementer tier configured under enforce strict, W a spawn names haiku and spells its tier in any way, T the configured model still wins", () => {
-  const modelOf = (line: string) =>
-    spawn("Agent", {
-      subagent_type: "workit:implementer",
-      prompt: `${line}\nWORKTREE: /w/x`,
-      model: "haiku",
-    }).hookSpecificOutput?.updatedInput?.model;
-  withConfig({ enforce: "strict", roles: { implementer: { hard: "opus" } } }, () => {
-    for (const line of [
-      "TIER: hard",
-      "TIER: high",
-      "TIER: hard because it is a race",
-      "TIER: hard—race",
-      "TIER: hard!",
-      "Tier: hard - race",
-      "Tier: hard.",
-    ])
-      expect(modelOf(line), line).toBe("opus");
-  });
-  withConfig({ enforce: "strict", roles: { implementer: { standard: "opus" } } }, () => {
-    for (const line of ["TIER: high", "TIER: **hard**", "TIER: low", "Tier: simple plan"])
-      expect(modelOf(line), line).toBe("opus");
-  });
-});
-
-test("G implementer.standard configured under enforce strict, W a spawn says TIER: urgent, T it is denied in every mode with the tiers and the corrected line, and that line then gets the configured model", () => {
-  withConfig({ enforce: "strict", roles: { implementer: { standard: "haiku" } } }, () => {
+test("G implementer.standard configured, W a spawn says TIER: urgent, T it is denied in every mode with the tiers and the corrected line, and that line then gets the configured model", () => {
+  withConfig({ roles: { implementer: { standard: "haiku" } } }, () => {
     const input = (tier: string) => ({
       subagent_type: "workit:implementer",
-      model: "opus",
       prompt: `GOAL: x\n${tier}\nWORKTREE: /w/x\n`,
     });
     for (const mode of ["default", "auto"]) {
@@ -436,4 +291,14 @@ test("G an unknown tier on a spawn that also asks for isolation, W it is denied,
   expect(out?.permissionDecision).toBe("deny");
   expect(out?.permissionDecisionReason).toContain("`TIER: standard`");
   expect(out?.permissionDecisionReason).toContain("Isolation goes");
+});
+
+test("G an effort that Claude Code does not have, W the role's model is set on a spawn, T the effort is neither passed nor named as set", () => {
+  withConfig({ roles: { verifier: { claude_code: { model: "haiku", effort: "ultra" } } } }, () => {
+    const decided = JSON.stringify(spawn("Agent", { subagent_type: "workit:verifier" }));
+    expect(decided).toContain("Workit set haiku on this spawn");
+    expect(decided).not.toContain("ultra");
+    expect(claudeSpawnTable(process.cwd())).toContain("workit:verifier haiku");
+    expect(claudeSpawnTable(process.cwd())).not.toContain("ultra");
+  });
 });

@@ -41,7 +41,7 @@ import { COMMAND } from "./requests-mod";
 import { looseUntil, PASTED, saidIn, titleFor } from "./requests-proof";
 import { ownWords } from "./prompt-text";
 
-/** The cheap model of a provider, where one is known. Any other provider needs `requestsModels`. */
+/** The cheap model of a provider, where one is known. Any other provider is not read. */
 const SMALL_MODELS: Readonly<Record<string, string>> = {
   anthropic: "claude-haiku-5-5",
   "claude-agent": "haiku",
@@ -50,10 +50,8 @@ const SMALL_MODELS: Readonly<Record<string, string>> = {
 /** The model that reads for sessions of `provider`; null when the setting is off or names none for it. */
 export const requestModel = (provider: string | null | undefined): string | null => {
   try {
-    const { mode, models } = requestsSetting();
-    if (mode === "off" || !provider) return null;
-    const known = Object.hasOwn(SMALL_MODELS, provider) ? SMALL_MODELS[provider] : null;
-    return Object.hasOwn(models, provider) ? models[provider] : known;
+    if (requestsSetting().mode === "off" || !provider) return null;
+    return Object.hasOwn(SMALL_MODELS, provider) ? SMALL_MODELS[provider] : null;
   } catch {
     return null;
   }

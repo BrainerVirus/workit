@@ -98,6 +98,7 @@ import {
   workspacesRevision,
   type WorkspacesResult,
 } from "@workit-dev/core/src/core/workspaces";
+import { removedSetting } from "@workit-dev/core/src/core/config-schemas";
 import { configFilePath, editConfigFile, LOCALE_RE } from "@workit-dev/core/src/core/config";
 import { configDir as workitConfigDir } from "@workit-dev/core/src/core/workit-paths.mjs";
 import { withSchemaRef } from "@workit-dev/core/src/core/config-schemas";
@@ -771,6 +772,15 @@ async function set(rawArgv: string[], io: Io, deps: GrantDeps): Promise<number> 
       grantSpecs.push(spec);
       continue;
     }
+    const gone = removedSetting("workspaces.json", keyPath, parseSetValue(spec.slice(eq + 1)));
+    if (gone)
+      return emit(
+        io,
+        fail(
+          "invalid_input",
+          `${gone.key} is no longer read and would be ignored: ${gone.why}; nothing was written`,
+        ),
+      );
     if (!global && keyPath[0] === REMOTES_KEY) {
       if (keyPath.length > 1) return usage(io, `${spec}: remotes takes the whole list`);
       const remotes = parseRemotes(spec.slice(eq + 1));

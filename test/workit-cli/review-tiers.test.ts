@@ -13,6 +13,7 @@ import {
   setDefaultTimeout,
   test,
 } from "bun:test";
+import { Database } from "bun:sqlite";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -104,7 +105,12 @@ const commitFile = (root: string, rel: string, text: string, msg: string): strin
   return git(root, "rev-parse", "HEAD");
 };
 
-const runCli = async (cwd: string, argv: string[], session = "judge-session-1") => {
+const runCli = async (
+  cwd: string,
+  argv: string[],
+  session = "judge-session-1",
+  hosted: Record<string, string> = {},
+) => {
   let stdout = "";
   let stderr = "";
   const env: NodeJS.ProcessEnv = {
@@ -120,6 +126,7 @@ const runCli = async (cwd: string, argv: string[], session = "judge-session-1") 
   delete env.OPENCODE_SESSION_ID;
   delete env.ANTIGRAVITY_CONVERSATION_ID;
   delete env.T3CODE_THREAD_ID;
+  Object.assign(env, hosted);
   const code = await main(argv, {
     cwd,
     env,
@@ -147,12 +154,10 @@ test("Given two failed verdicts across different commits on a branch and no newe
     "helper returns 0",
     "--tier",
     "light",
-    "--model",
-    "sonnet",
     "--json",
   ]);
   expect(f1.code, f1.stderr + f1.stdout).toBe(0);
-  expect(f1.json().data).toMatchObject({ tier: "light", model: "sonnet", round: 1 });
+  expect(f1.json().data).toMatchObject({ tier: "light", round: 1 });
 
   // Author fixes on commit h2; Round 2 also fails.
   const h2 = commitFile(
@@ -740,4 +745,69 @@ test("Given a blocked --escalate verdict at light, When the next verdict omits -
   );
   expect(next.code, next.stderr + next.stdout).toBe(0);
   expect(next.json().data.tier).toBe("standard");
+});
+
+// ---------------------------------------------------------------------------
+// #1515: which model judged
+
+test("Given a judge on OpenCode, When it records a verdict, Then the row holds the model, effort and role that the host names, with the tier", async () => {
+  const root = repo();
+  const data = mkdtempSync(path.join(os.tmpdir(), "wk-review-cli-oc-"));
+  roots.push(data);
+  const db = new Database(path.join(data, "opencode.db"));
+  db.run("CREATE TABLE session_v2 (id text PRIMARY KEY, agent text, model text)");
+  db.run(
+    `INSERT INTO session_v2 VALUES ('ses_judge', 'workit-reviewer', '{"id":"opus","providerID":"claude-agent","variant":"medium"}')`,
+  );
+  db.close();
+  const verdict = ["ledger", "verdict", "failed", "--how", "read it", "--head"];
+  const recorded = await runCli(
+    root,
+    [...verdict, git(root, "rev-parse", "HEAD"), "--json"],
+    "ses_lead:ses_judge",
+    {
+      WORKIT_HOST: "opencode",
+      OPENCODE_SESSION_ID: "ses_judge",
+      WORKIT_OPENCODE_DATA_DIR: data,
+    },
+  );
+  expect(recorded.code, recorded.stderr + recorded.stdout).toBe(0);
+  expect(recorded.json().data).toMatchObject({
+    role: "reviewer",
+    model: "claude-agent/opus",
+    effort: "medium",
+    tier: "light",
+  });
+});
+
+test("Given a host that does not say the judge's model, When it records a verdict, Then the row has none, and a judge cannot name one itself", async () => {
+  const none = mkdtempSync(path.join(os.tmpdir(), "wk-review-cli-none-"));
+  roots.push(none);
+  const project = path.join(none, "-app");
+  mkdirSync(project);
+  // The lead's own transcript: an unstamped call may be any of its subagents.
+  writeFileSync(
+    path.join(project, "lead-1.jsonl"),
+    `${JSON.stringify({ type: "assistant", effort: "high", message: { model: "claude-opus-5-6" } })}\n`,
+  );
+  const hosts: Array<Record<string, string>> = [
+    {
+      WORKIT_HOST: "claude_code",
+      CLAUDE_CODE_SESSION_ID: "lead-1",
+      WORKIT_CLAUDE_PROJECTS_DIR: none,
+    },
+    { WORKIT_HOST: "antigravity_cli", ANTIGRAVITY_CONVERSATION_ID: "lead-1" },
+  ];
+  for (const hosted of hosts) {
+    const root = repo();
+    const head = git(root, "rev-parse", "HEAD");
+    const argv = ["ledger", "verdict", "failed", "--how", "read it", "--head", head];
+    const recorded = await runCli(root, [...argv, "--json"], "lead-1", hosted);
+    expect(recorded.code, recorded.stderr + recorded.stdout).toBe(0);
+    expect(recorded.json().data.actor.host).toBe(hosted.WORKIT_HOST);
+    expect(recorded.json().data).not.toHaveProperty("model");
+    const named = await runCli(root, [...argv, "--model", "mine"], "lead-1", hosted);
+    expect(named.code).toBe(2);
+    expect(named.stderr).toContain("unknown option --model");
+  }
 });

@@ -1,12 +1,12 @@
 // `workit models show [--role <r>] [--tier <t>] [--host <h>]` (#395): the
 // model and effort each role runs on for a host, from `models.roles` in
-// workspaces.json (workspace, then global default), `fanout.tierModels` for
-// the implementer tiers, then Claude Code's built-in defaults. Skills call it
+// workspaces.json (workspace, then global default), then Claude Code's
+// built-in defaults. Skills call it
 // to know what to pass as `model` (and `effort`) when they spawn a role. A
 // role's list falls back past a provider exhausted by a usage limit (#655);
 // `exhausted` lists those providers and their resets. Per host and role it
 // says how the model reaches a spawn (`agent file`, `spawn fill` or
-// `advisory`) and the `models.enforce` mode (D1). `workit models clear
+// `advisory`, D1). `workit models clear
 // <provider[/model]>` ends a usage-limit mark by hand, for a limit that was
 // lifted early where no hook saw a later answer.
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -18,7 +18,6 @@ import {
   MODEL_TIERS,
   REVIEW_TIERS,
   ROLE_SELECTORS,
-  enforceMode,
   fallbackText,
   leadSwitchNotice,
   resolveAvailableRoleModel,
@@ -293,10 +292,8 @@ export async function run(argv: string[], io: Io): Promise<number> {
   const issues = roleModelIssues(io.cwd);
   const exhausted = asWanted(exhaustedProviders(), io.cwd);
   const leadSwitch = lead ? leadSwitchNotice(io.cwd, host, null) : null;
-  const enforce = enforceMode(io.cwd);
   const data = {
     host,
-    enforce,
     ...(lead ? { lead, whenUsedUp: whenUsedUp(io.cwd) } : {}),
     roles,
     enforcement,
@@ -305,7 +302,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
     ...(issues.length ? { issues } : {}),
   };
   return emit(io, ok(data), (shown) => [
-    `models for ${shown.host} (models.enforce ${shown.enforce}: ${shown.enforce === "strict" ? "a configured role model beats one the spawn names" : "a model the spawn names wins"})`,
+    `models for ${shown.host} (a model the spawn names wins)`,
     ...(shown.lead ? [line("lead", shown.lead, shown.enforcement.lead)] : []),
     ...(shown.whenUsedUp && shown.host === "opencode"
       ? [`    at a usage limit: ${AT_LIMIT[shown.whenUsedUp]} (models.whenUsedUp)`]

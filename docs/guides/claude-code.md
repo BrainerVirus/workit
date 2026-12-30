@@ -158,7 +158,7 @@ ledger never accepts the author's verdict on its own work.
 Each agent file carries its role's model and effort, so spawn it by name with
 no `model`; a model you name on the spawn wins. A role you configured to
 another model in `models.roles` is filled on a spawn that names none (under
-auto mode the spawn runs as written and the lead gets a note). A spawn is
-denied over model or effort only with `models.enforce: "strict"`.
+auto mode the spawn runs as written and the lead gets a note). No spawn is
+denied over model or effort.
 `workit models show` prints how each host applies each role
 ([configuration](configuration.md)).

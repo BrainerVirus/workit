@@ -33,8 +33,6 @@ export type ToolkitConfig = {
   catchUp?: CatchUpMode;
   /** Whether what the person asks for is taken down (default `off`; docs/specs/requests.md). */
   requests?: RequestsMode;
-  /** The small model that reads for it, by provider id. */
-  requestsModels?: Record<string, string>;
   /** Nested subagent delegation settings (default maxDepth 2; opt out with 1). */
   delegation?: DelegationConfig;
   /** Optional cross-machine anonymous counter sync settings (`workit stats sync --setup`). */
@@ -84,15 +82,6 @@ export type RequestsMode = "off" | "silent";
 export const REQUESTS_MODES = ["off", "silent"] as const satisfies readonly RequestsMode[];
 const isRequestsMode = (value: unknown): value is RequestsMode =>
   REQUESTS_MODES.includes(value as RequestsMode);
-const modelsByProvider = (value: unknown): Record<string, string> | null =>
-  isConfigObject(value)
-    ? Object.fromEntries(
-        Object.entries(value as object).filter(
-          (entry): entry is [string, string] => typeof entry[1] === "string" && entry[1] !== "",
-        ),
-      )
-    : null;
-
 /** `auto`: at the first message after 30 minutes away with 20 of work, a result or a question; `off`: never. */
 export type CatchUpMode = "auto" | "off";
 export const CATCH_UP_MODES = ["auto", "off"] as const satisfies readonly CatchUpMode[];
@@ -227,7 +216,6 @@ const parseConfigResult = (raw: string | null, file: string): ReaderResult<Toolk
       ? input.commitPolicy?.preset
       : "conventional"
   ) as CommitFlavorPreset;
-  const models = modelsByProvider(input.requestsModels);
   const delegation = parseDelegation(input.delegation);
   const telemetry = parseTelemetry(input.telemetry);
   const config: ToolkitConfig = {
@@ -258,7 +246,6 @@ const parseConfigResult = (raw: string | null, file: string): ReaderResult<Toolk
     ...(isUpdatesMode(input.updates) ? { updates: input.updates } : {}),
     ...(isCatchUpMode(input.catchUp) ? { catchUp: input.catchUp } : {}),
     ...(isRequestsMode(input.requests) ? { requests: input.requests } : {}),
-    ...(models ? { requestsModels: models } : {}),
     ...(delegation ? { delegation } : {}),
     ...(telemetry ? { telemetry } : {}),
   };
@@ -310,7 +297,6 @@ export const mergeConfigValues = (input: ConfigInput, current: ToolkitConfig): T
     ...(current.catchUp ? { catchUp: current.catchUp } : {}),
     // Set only by hand.
     ...(current.requests ? { requests: current.requests } : {}),
-    ...(current.requestsModels ? { requestsModels: current.requestsModels } : {}),
     ...(current.delegation ? { delegation: current.delegation } : {}),
     ...(current.telemetry ? { telemetry: current.telemetry } : {}),
   };
@@ -479,7 +465,6 @@ export const CONFIG_KEYS = [
   "breaks",
   "breaksSetAt",
   "requests",
-  "requestsModels",
   "idleServers",
   "delegation",
   "telemetry",
@@ -539,13 +524,10 @@ export const writeTelemetryConfig = (
   });
 };
 
-/** The `requests` setting and its models; off when it is missing or cannot be read. */
-export const requestsSetting = (
-  dir?: string,
-): { mode: RequestsMode; models: Record<string, string> } => {
-  const { config } = readConfigTyped(dir);
-  return { mode: config?.requests ?? "off", models: config?.requestsModels ?? {} };
-};
+/** The `requests` setting; off when it is missing or cannot be read. */
+export const requestsSetting = (dir?: string): { mode: RequestsMode } => ({
+  mode: readConfigTyped(dir).config?.requests ?? "off",
+});
 
 /**
  * What config.json itself says of `requests`: `off` only in that word, `unset`
