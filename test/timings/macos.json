@@ -43,7 +43,6 @@
     "test/workit-core/branch-policy.test.ts": 4734,
     "test/workit-core/branch-recover.test.ts": 675,
     "test/workit-core/branch.test.ts": 2174,
-    "test/workit-core/breaks.test.ts": 87,
     "test/workit-core/browsers.test.ts": 646,
     "test/workit-core/bundled-sources.test.ts": 1105,
     "test/workit-core/catch-up-helpers.test.ts": 5897,

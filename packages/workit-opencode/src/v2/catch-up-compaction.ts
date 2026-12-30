@@ -4,7 +4,7 @@
 // summary, whose new lines are saved. The recap stands behind the checkpoint in
 // each request after it, always the same bytes: so the first answer has it, also
 // to a message or a result that came during the compaction, on every provider
-// and with no model call of its own (docs/specs/smart-breaks.md).
+// and with no model call of its own (docs/specs/after-compaction.md).
 import {
   compactionRequest,
   RECAP_HEAD,

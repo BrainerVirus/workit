@@ -1,14 +1,16 @@
-// When a subscription's window is nearly used up (docs/specs/smart-breaks.md,
-// "Before a usage limit"): how near is near, which model of `models.lead` is
-// next, what a session keeps of it, and the words. A host adapter brings the
-// readings and moves the session. Nothing here waits, asks a model or a provider.
+// When a subscription's window is nearly used up (docs/specs/next-model.md):
+// how near is near, which model of `models.lead` is next, what a session keeps
+// of it, and the words. A host adapter brings the readings and moves the
+// session. Nothing here waits, asks a model or a provider.
 import fs from "node:fs";
 import path from "node:path";
-import { sessionStateFile } from "./breaks";
 import { clockOf } from "./catch-up-words";
 import { exhaustionFor, shortTime } from "./core/model-fallback";
 import { resolveLeadModels } from "./core/role-models";
+import { personSession } from "./hooks/person-seen";
 import type { HookInput } from "./hooks/protocol";
+import { sessionMarkerFile } from "./hooks/session-marker";
+import { replaceFile } from "./store/event-log";
 
 /** A model as OpenCode names it. */
 export type ModelRef = { providerID: string; id: string; variant?: string };
@@ -25,6 +27,12 @@ export type Reading = {
 /** Room for one compaction and its answer: a hundredth of a week is far more than one of five hours. */
 const NEAR = 0.9;
 const NEAR_LONG = 0.97;
+/** With fewer tokens a compaction before the limit brings too little: 77,500 are there right after one (measured). */
+const WORTH = 137_500;
+/** Whatever the limits say: a session starts no second compaction by itself within this. */
+const EVERY_MS = 10 * 60_000;
+/** The provider keeps the cached context for five minutes; later a change of the model costs nothing extra. */
+export const WARM_MS = 4 * 60_000 + 50_000;
 
 /** The window that is nearly used up, the one that lasts longest first; null when none is. */
 export const nearing = (readings: readonly Reading[], now: number): Reading | null =>
@@ -99,8 +107,8 @@ export type NextState = {
   refused?: string[];
   /** The person was told. */
   told?: Limit;
-  /** It was tidied up. */
-  tidied?: Limit;
+  /** It was tidied up; `at`: when that began (epoch ms), absent in a file of 5.0. */
+  tidied?: Limit & { at?: number };
   /** The person asked for `auto` in this session, until this limit is over (epoch ms). */
   auto?: number;
   /** Not said yet: who was sent the conversation since the session left `who`; `on` is the one that goes on, or did until the person picked another (`theirs`). */
@@ -140,25 +148,50 @@ export const ALL = "*";
 export const stillOpen = (limit: Limit | undefined, provider: string, now: number): boolean =>
   limit?.provider === provider && limit.reset > now;
 
-/** Nothing without a file, or with one that cannot be read: then the session is where the host says. */
+export const worthTidying = (tokens: number): boolean => tokens > WORTH;
+
+/** Whether to compact now for `provider`: once per limit, failed or not, and never two within ten minutes. */
+export const mayTidy = (
+  { tidied }: NextState,
+  tokens: number,
+  provider: string,
+  now: number,
+): boolean =>
+  worthTidying(tokens) &&
+  !stillOpen(tidied, provider, now) &&
+  !(tidied?.at !== undefined && Math.abs(now - tidied.at) < EVERY_MS);
+
+/** What is kept of the session, beside its marker; null outside a workspace. */
+const stateFile = (input: HookInput): string | null => {
+  const at = personSession(input);
+  return at && `${sessionMarkerFile(input, at.session, at.store)}.next`;
+};
+
+/**
+ * Nothing without a file, or with one that cannot be read: then the session is
+ * where the host says. A damaged one may be of a compaction a moment ago, so it
+ * counts as one that began when the file was last written.
+ */
 export const readNext = (input: HookInput): NextState => {
+  const file = stateFile(input) ?? "";
   try {
-    const state: unknown = JSON.parse(
-      fs.readFileSync(sessionStateFile(input, "next") ?? "", "utf8"),
-    );
-    return typeof state === "object" && state !== null ? state : {};
+    const state: unknown = JSON.parse(fs.readFileSync(file, "utf8"));
+    if (typeof state === "object" && state !== null) return state;
   } catch {
-    return {};
+    // Missing or damaged: its time says which.
   }
+  const at = fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs;
+  return at === undefined ? {} : { tidied: { provider: "", reset: 0, at } };
 };
 
 /** False when it cannot be kept: then nothing is changed, since nobody could change it back. */
 export const writeNext = (input: HookInput, state: NextState): boolean => {
   try {
-    const file = sessionStateFile(input, "next");
+    const file = stateFile(input);
     if (!file) return false;
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.writeFileSync(file, JSON.stringify(state));
+    // In one step: a write that is cut off leaves the state before it.
+    replaceFile(file, JSON.stringify(state), false);
     return true;
   } catch {
     return false;
@@ -267,7 +300,7 @@ const until = (at: number): string => {
 const percent = ({ used }: Reading): string => `${Math.round(used * 100)}%`;
 
 /** `provider/model`, and `provider` alone, as the host shows it; the id where it says nothing. */
-export type HostNames = ReadonlyMap<string, string>;
+type HostNames = ReadonlyMap<string, string>;
 
 /**
  * Lines for the person alone, each a message of its own: OpenCode Desktop draws

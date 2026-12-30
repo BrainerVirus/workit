@@ -24,7 +24,7 @@
 // The `default` role is a spawn no Workit role claims (Claude Code's
 // general-purpose, OpenCode's general). `models.lead` names the lead's own
 // model, advisory on every host; at a usage limit `models.whenUsedUp: "auto"`
-// lets an OpenCode session go on with the next one (docs/specs/smart-breaks.md).
+// lets an OpenCode session go on with the next one (docs/specs/next-model.md).
 // A role's model lives in the host's own agent definition (Claude Code's
 // plugin agents, OpenCode's registered agents, Codex agent files),
 // and a model the lead names on a spawn always wins.

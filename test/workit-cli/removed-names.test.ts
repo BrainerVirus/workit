@@ -49,6 +49,8 @@ test("Given each row of the table, When its name runs, Then one line names the v
   expect(Object.keys(REMOVED_NAMES)).toEqual([
     "machine",
     "requests",
+    "launch",
+    "breaks",
     "sessions ask",
     "sessions loop",
     "sessions resume",
@@ -66,6 +68,8 @@ test("Given each row of the table, When its name runs, Then one line names the v
     for (const argv of [
       [verb, sub],
       [verb, sub, "x", "--check", "test"],
+      [verb, sub, "codex", "--auto-upgrade", "--", "--version"],
+      [verb, sub, "--set", "off", "--workspace"],
       [verb, sub, "--help"],
       ["help", verb, sub],
     ]) {
@@ -114,6 +118,8 @@ test("Given a config.json with settings of a removed part, When doctor runs outs
     catchUp: "off",
     requests: "silent",
     requestsModels: { openai: "small" },
+    breaks: { default: "ask", workspaces: { shop: "off" } },
+    breaksSetAt: "2026-12-01T00:00:00.000Z",
   };
   writeFileSync(file, JSON.stringify(old));
   const { checks } = runDoctor({
@@ -127,7 +133,10 @@ test("Given a config.json with settings of a removed part, When doctor runs outs
   expect(checks.find(({ id }) => id === "removed_settings")).toEqual({
     id: "removed_settings",
     status: "info",
-    detail: `requests, requestsModels in ${file}: No longer read, ignored: the verb \`requests\` is gone since 5.1; you can delete it`,
+    detail: [
+      `requests, requestsModels in ${file}: No longer read, ignored: the verb \`requests\` is gone since 5.1; you can delete it`,
+      `breaks, breaksSetAt in ${file}: No longer read, ignored: the verb \`breaks\` is gone since 5.1, and the host's own setting says when it compacts; you can delete it`,
+    ].join("; "),
   });
   expect(checks.find(({ id }) => id === "config_schema")?.status).toBe("pass");
   expect(readConfigFromDir(configDir)).toMatchObject({ locale: "es", catchUp: "off" });
