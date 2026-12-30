@@ -99,7 +99,7 @@ fn check_list_reads_workit_checks_json_and_rejects_shell_meta() {
 }
 
 #[test]
-fn check_runs_configured_light_check_records_blob_and_ledger_and_routes_heavy_to_runtime() {
+fn check_leaves_recorded_heavy_and_group_runs_to_the_runtime_and_never_writes_the_ledger() {
     let repo = temp_dir("run");
     init_git_repo(&repo);
     let workit_dir = repo.join(".workit");
@@ -125,13 +125,24 @@ fn check_runs_configured_light_check_records_blob_and_ledger_and_routes_heavy_to
     let group = run_check(&repo, &["check", "ci", "--json"]);
     assert_eq!(group.status.code(), Some(4));
 
-    let out = run_check(&repo, &["check", "lint", "--json"]);
-    assert_eq!(
-        out.status.code(),
-        Some(0),
-        "stderr: {}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    // Only the runtime writes the ledger, under its lock: a run that would be
+    // recorded is handed over before its command starts.
+    for args in [
+        &["check", "lint", "--json"][..],
+        &["check", "lint", "--record", "--json"],
+        &["check", "--json", "--", "git", "init", "-q", "started"],
+        &["check", "--no-lease", "--reason", "test", "test", "--json"],
+    ] {
+        let out = run_check(&repo, args);
+        assert_eq!(out.status.code(), Some(4), "{args:?}");
+        let body: Value = serde_json::from_slice(&out.stdout).expect("json");
+        assert_eq!(body["needsRuntime"], true, "{args:?}");
+        assert_eq!(body["reason"], "ledger_record", "{args:?}");
+    }
+    assert!(!repo.join("started").exists());
+
+    let out = run_check(&repo, &["check", "lint", "--no-record", "--json"]);
+    assert_eq!(out.status.code(), Some(0));
     let body: Value = serde_json::from_slice(&out.stdout).expect("json");
     assert_eq!(body["ok"], true);
     assert_eq!(body["data"]["name"], "lint");
@@ -139,52 +150,13 @@ fn check_runs_configured_light_check_records_blob_and_ledger_and_routes_heavy_to
     assert_eq!(body["data"]["exitCode"], 0);
     assert_eq!(body["data"]["branch"], "main");
     assert!(body["data"]["head"].as_str().expect("head").len() == 40);
-    let log_path = body["data"]["logPath"].as_str().expect("logPath");
-    assert!(Path::new(log_path).is_file());
     assert!(
-        fs::read_to_string(log_path)
-            .expect("read log")
+        body["data"]["logTail"][0]
+            .as_str()
+            .expect("tail")
             .contains("git version")
     );
-    let row_id = body["data"]["ledgerRowId"].as_str().expect("ledgerRowId");
-    assert!(row_id.starts_with("chk-"));
-
-    let ledger_path = repo
-        .join(".git")
-        .join("workit")
-        .join("ledger")
-        .join("ledger.jsonl");
-    let ledger_text = fs::read_to_string(&ledger_path).expect("read ledger");
-    let last_line = ledger_text
-        .lines()
-        .rev()
-        .find(|l| !l.trim().is_empty())
-        .expect("ledger row");
-    let row: Value = serde_json::from_str(last_line).expect("row json");
-    assert_eq!(row["id"], row_id);
-    assert_eq!(row["type"], "check");
-    assert_eq!(row["name"], "lint");
-    assert_eq!(row["configured"], true);
-    assert_eq!(row["result"], "passed");
-    assert!(row["actor"]["host"].as_str().is_some());
-    assert!(row["tree"].as_str().expect("tree").len() == 40);
-    assert_eq!(row["prevHash"], Value::Null);
-    assert!(row["rowHash"].as_str().expect("rowHash").len() == 64);
-
-    let second = run_check(
-        &repo,
-        &["check", "--no-lease", "--reason", "test", "test", "--json"],
-    );
-    assert_eq!(second.status.code(), Some(0));
-    let ledger_text2 = fs::read_to_string(&ledger_path).expect("read ledger 2");
-    let non_empty: Vec<&str> = ledger_text2
-        .lines()
-        .filter(|l| !l.trim().is_empty())
-        .collect();
-    assert_eq!(non_empty.len(), 2);
-    let row2: Value = serde_json::from_str(non_empty[1]).expect("row2 json");
-    assert!(row2["prevHash"].as_str().expect("prevHash").len() == 64);
-    assert_eq!(row2["name"], "test");
+    assert!(!repo.join(".git").join("workit").exists());
 
     let _ = fs::remove_dir_all(&repo);
 }
@@ -201,7 +173,17 @@ fn check_redacts_secrets_and_enforces_timeout() {
         "echo Bearer firsttok123456 Bearer secondtok123456; ",
         "echo token=ghp_1234567890abcdef1234567890"
     );
-    let out = run_check(&repo, &["check", "--shell", "--json", "--", secret_cmd]);
+    let out = run_check(
+        &repo,
+        &[
+            "check",
+            "--no-record",
+            "--shell",
+            "--json",
+            "--",
+            secret_cmd,
+        ],
+    );
     assert_eq!(out.status.code(), Some(0));
     let body: Value = serde_json::from_slice(&out.stdout).expect("json");
     let tail_joined = body["data"]["logTail"]
@@ -245,30 +227,6 @@ fn check_redacts_secrets_and_enforces_timeout() {
         assert_eq!(timed_json["ok"], false);
         assert_eq!(timed_json["data"]["timedOut"], true);
     }
-
-    let _ = fs::remove_dir_all(&repo);
-}
-
-#[cfg(unix)]
-#[test]
-fn check_fails_closed_when_ledger_cannot_be_written() {
-    use std::os::unix::fs::PermissionsExt;
-
-    let repo = temp_dir("record-fail");
-    init_git_repo(&repo);
-    let ledger_dir = repo.join(".git").join("workit").join("ledger");
-    fs::create_dir_all(&ledger_dir).expect("mkdir ledger");
-    let ledger_file = ledger_dir.join("ledger.jsonl");
-    fs::write(&ledger_file, "").expect("touch ledger");
-    fs::set_permissions(&ledger_file, fs::Permissions::from_mode(0o400)).expect("chmod 0400");
-
-    let out = run_check(&repo, &["check", "--json", "--", "git", "--version"]);
-    fs::set_permissions(&ledger_file, fs::Permissions::from_mode(0o600)).expect("restore");
-
-    assert_eq!(out.status.code(), Some(5));
-    let body: Value = serde_json::from_slice(&out.stdout).expect("json");
-    assert_eq!(body["ok"], false);
-    assert_eq!(body["code"], "unavailable");
 
     let _ = fs::remove_dir_all(&repo);
 }

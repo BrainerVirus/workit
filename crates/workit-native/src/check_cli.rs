@@ -2,17 +2,17 @@
 //!
 //! Fast-path check config loader (`--list`) and light/ad-hoc check runner with
 //! process-group timeout termination, bounded streaming capture, comprehensive
-//! secret redaction, exact `worktreeTree` key computation, `<storeRoot>/blobs/logs`
-//! persistence, and fail-closed hash-chained `type: "check"` ledger append.
+//! secret redaction and exact `worktreeTree` key computation.
 //!
-//! Heavy checks (unless `--no-lease`) exit `4` (`needsRuntime: "heavy_lease"`)
-//! so the opt-in CLI bridge hands off to the machine-wide lease / systemd-scope
-//! coordinator while light checks run at <30 ms native overhead.
+//! It never writes the ledger: only the TypeScript runtime does, under the
+//! ledger's lock. A run without `--no-record` exits `4` (`needsRuntime:
+//! "ledger_record"`), as does a heavy check without `--no-lease`
+//! (`"heavy_lease"`), before the command starts.
 
 use std::collections::{BTreeMap, HashMap};
 use std::ffi::{OsStr, OsString};
-use std::fs::{self, File, OpenOptions};
-use std::io::{Read, Seek, SeekFrom, Write};
+use std::fs;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode, Stdio};
 use std::sync::mpsc;
@@ -20,11 +20,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use serde_json::{Map, Value, json};
-use wk_core::sha256::hex as sha256_hex;
 
 use crate::Failure;
-use crate::gc_cli::resolve_clone_store_root;
-use crate::procs_cli::{now_epoch_ms, now_iso_utc};
+use crate::procs_cli::now_epoch_ms;
 
 const CHECKS_FILE: &str = ".workit/checks.json";
 const LEGACY_CHECKS_FILE: &str = "workit.checks.json";
@@ -32,9 +30,6 @@ const MAX_LOG_BYTES: usize = 2 * 1024 * 1024;
 const MAX_BUFFERED_RAW_BYTES: usize = MAX_LOG_BYTES * 2;
 const DRAIN_MS: u64 = 250;
 const TAIL_LINES: usize = 60;
-const MAX_LEDGER_LINE_BYTES: usize = 4096;
-const LEDGER_TAIL_WINDOW: u64 = 64 * 1024;
-const LEDGER_LOCK_WAIT_MS: u64 = 2_000;
 const MAX_PEM_LINES: usize = 4096;
 const MAX_PEM_BYTES: usize = 256 * 1024;
 
@@ -62,12 +57,6 @@ struct CheckConfig {
     light_names: Vec<String>,
     error: Option<String>,
     note: Option<String>,
-}
-
-#[derive(Debug)]
-enum RecordError {
-    Busy(String),
-    Unavailable(String),
 }
 
 pub fn run(args: &[OsString]) -> Result<ExitCode, Failure> {
@@ -226,6 +215,15 @@ pub fn run(args: &[OsString]) -> Result<ExitCode, Failure> {
         }
         return Ok(ExitCode::from(4));
     }
+    if record {
+        if json_mode {
+            println!(
+                "{}",
+                json!({ "needsRuntime": true, "reason": "ledger_record" })
+            );
+        }
+        return Ok(ExitCode::from(4));
+    }
 
     let git_before = git_snapshot(&config.root);
     let timeout = timeout_sec.map(Duration::from_secs_f64);
@@ -243,58 +241,8 @@ pub fn run(args: &[OsString]) -> Result<ExitCode, Failure> {
     let passed = !exec.timed_out && exec.exit_code == 0;
     let rel_cwd = relative_cwd(&config.root, &run_dir);
 
-    let mut log_digest: Option<String> = None;
-    let mut log_ref: Option<String> = None;
-    let mut log_path: Option<String> = None;
-    let mut ledger_row_id: Option<String> = None;
-    let mut record_error: Option<RecordError> = None;
-
-    if record {
-        match resolve_clone_store_root(&config.root) {
-            Err(err) => {
-                record_error = Some(RecordError::Unavailable(format!("store root: {err}")));
-            }
-            Ok(store_root) => {
-                match store_log_blob(&store_root, &bounded) {
-                    Ok((digest, rel_ref, abs_path)) => {
-                        log_digest = Some(digest);
-                        log_ref = Some(rel_ref);
-                        log_path = Some(abs_path.to_string_lossy().into_owned());
-                    }
-                    Err(err) => {
-                        record_error = Some(RecordError::Unavailable(format!("log blob: {err}")));
-                    }
-                }
-                if record_error.is_none() {
-                    match append_check_ledger_row(
-                        &store_root,
-                        &config.root,
-                        &rel_cwd,
-                        check_name.as_deref(),
-                        configured,
-                        &command,
-                        shell,
-                        passed,
-                        exec.exit_code,
-                        exec.timed_out,
-                        exec.duration_ms,
-                        &git_before,
-                        git_after.tree.as_deref(),
-                        modified_worktree,
-                        log_digest.as_deref(),
-                        log_ref.as_deref(),
-                    ) {
-                        Ok(row_id) => ledger_row_id = Some(row_id),
-                        Err(err) => record_error = Some(err),
-                    }
-                }
-            }
-        }
-    }
-
     let tail = tail_lines(&bounded, TAIL_LINES);
     let data = json!({
-        "ledgerRowId": ledger_row_id,
         "checkout": config.root.to_string_lossy(),
         "cwd": rel_cwd,
         "pid": std::process::id(),
@@ -310,9 +258,6 @@ pub fn run(args: &[OsString]) -> Result<ExitCode, Failure> {
         "branch": git_before.branch,
         "dirty": if modified_worktree && passed { true } else { git_before.dirty },
         "modifiedWorktree": modified_worktree,
-        "logDigest": log_digest,
-        "logRef": log_ref,
-        "logPath": log_path,
         "logTail": tail,
         "outputBytes": exec.total_bytes,
         "logTruncated": truncated,
@@ -326,11 +271,6 @@ pub fn run(args: &[OsString]) -> Result<ExitCode, Failure> {
             format!("exited {}", exec.exit_code)
         };
         (false, "failed", Some(msg))
-    } else if let Some(ref err) = record_error {
-        match err {
-            RecordError::Busy(m) => (false, "busy", Some(format!("ledger: {m}"))),
-            RecordError::Unavailable(m) => (false, "unavailable", Some(format!("ledger: {m}"))),
-        }
     } else {
         (true, "ok", None)
     };
@@ -353,7 +293,7 @@ pub fn run(args: &[OsString]) -> Result<ExitCode, Failure> {
             .or_else(|| command.first().map(String::as_str))
             .unwrap_or("check");
         eprintln!(
-            "workit-native check {label}: {} in {} ms ({}); log: {}",
+            "workit-native check {label}: {} in {} ms ({})",
             if passed {
                 "passed, exit 0".to_owned()
             } else if exec.timed_out {
@@ -362,14 +302,8 @@ pub fn run(args: &[OsString]) -> Result<ExitCode, Failure> {
                 format!("exited {}", exec.exit_code)
             },
             exec.duration_ms,
-            if configured { "configured" } else { "ad-hoc" },
-            log_path.as_deref().unwrap_or("not stored")
+            if configured { "configured" } else { "ad-hoc" }
         );
-        if let Some(ref msg) = error_msg
-            && passed
-        {
-            eprintln!("workit-native: {msg}");
-        }
     }
 
     if exec.timed_out {
@@ -377,11 +311,6 @@ pub fn run(args: &[OsString]) -> Result<ExitCode, Failure> {
     } else if !passed {
         let code_u8 = u8::try_from(exec.exit_code.clamp(1, 255)).unwrap_or(1);
         Ok(ExitCode::from(code_u8))
-    } else if let Some(err) = record_error {
-        match err {
-            RecordError::Busy(_) => Ok(ExitCode::from(4)),
-            RecordError::Unavailable(_) => Ok(ExitCode::from(5)),
-        }
     } else {
         Ok(ExitCode::SUCCESS)
     }
@@ -1672,256 +1601,6 @@ fn git_stdout_raw(cwd: &Path, args: &[&str]) -> Option<String> {
         return None;
     }
     Some(String::from_utf8_lossy(&out.stdout).into_owned())
-}
-
-fn store_log_blob(store_root: &Path, log: &str) -> Result<(String, String, PathBuf), Failure> {
-    let hex = sha256_hex(log.as_bytes());
-    let digest = format!("sha256:{hex}");
-    let rel_ref = format!("blobs/logs/{hex}.log");
-    let logs_dir = store_root.join("blobs").join("logs");
-    fs::create_dir_all(&logs_dir)?;
-    let dest = logs_dir.join(format!("{hex}.log"));
-    if !dest.exists() {
-        let tmp = logs_dir.join(format!("{hex}.{}.tmp", std::process::id()));
-        fs::write(&tmp, log.as_bytes())?;
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
-        }
-        fs::rename(&tmp, &dest)?;
-    }
-    Ok((digest, rel_ref, dest))
-}
-
-#[allow(clippy::too_many_arguments)]
-fn append_check_ledger_row(
-    store_root: &Path,
-    checkout_root: &Path,
-    rel_cwd: &str,
-    name: Option<&str>,
-    configured: bool,
-    argv: &[String],
-    shell: bool,
-    passed: bool,
-    exit_code: i32,
-    timed_out: bool,
-    duration_ms: u64,
-    git: &GitSnapshot,
-    tree_after: Option<&str>,
-    modified_worktree: bool,
-    log_digest: Option<&str>,
-    log_ref: Option<&str>,
-) -> Result<String, RecordError> {
-    let ledger_dir = store_root.join("ledger");
-    fs::create_dir_all(&ledger_dir)
-        .map_err(|e| RecordError::Unavailable(format!("cannot create ledger dir: {e}")))?;
-    let file = ledger_dir.join("ledger.jsonl");
-    let lock_path = ledger_dir.join("ledger.jsonl.lock");
-
-    wait_for_ledger_lock(&lock_path)?;
-
-    let previous_line = read_last_complete_line(&file)
-        .map_err(|e| RecordError::Unavailable(format!("cannot read ledger tail: {e}")))?;
-    let prev_hash: Option<String> = previous_line
-        .as_deref()
-        .map(|line| sha256_hex(line.as_bytes()));
-
-    let id = new_row_id();
-    let at = now_iso_utc();
-    let (actor_host, actor_session, actor_agent) = actor_from_env();
-
-    let mut body = Map::new();
-    body.insert(
-        "actor".into(),
-        json!({
-            "host": actor_host,
-            "session": actor_session,
-            "agentId": actor_agent
-        }),
-    );
-    body.insert("agentFrom".into(), json!("env"));
-    body.insert("argv".into(), json!(argv));
-    body.insert("at".into(), json!(at));
-    body.insert("attestation".into(), Value::Null);
-    if let Some(ref b) = git.branch {
-        body.insert("branch".into(), json!(b));
-    }
-    body.insert("checkout".into(), json!(checkout_root.to_string_lossy()));
-    body.insert("configured".into(), json!(configured));
-    body.insert("cwd".into(), json!(rel_cwd));
-    body.insert(
-        "dirty".into(),
-        json!(if modified_worktree && passed {
-            true
-        } else {
-            git.dirty
-        }),
-    );
-    body.insert("durationMs".into(), json!(duration_ms));
-    body.insert("exitCode".into(), json!(exit_code));
-    if let Some(ref h) = git.head {
-        body.insert("head".into(), json!(h));
-    }
-    body.insert("id".into(), json!(id));
-    body.insert("logDigest".into(), json!(log_digest));
-    body.insert("logRef".into(), json!(log_ref));
-    if modified_worktree {
-        body.insert("modifiedWorktree".into(), json!(true));
-        if let Some(ta) = tree_after {
-            body.insert("treeAfter".into(), json!(ta));
-        }
-    }
-    body.insert("name".into(), json!(name));
-    body.insert("observer".into(), json!("workit_cli"));
-    body.insert("prevHash".into(), json!(prev_hash));
-    body.insert(
-        "result".into(),
-        json!(if passed { "passed" } else { "failed" }),
-    );
-    body.insert("shell".into(), json!(shell));
-    body.insert("timedOut".into(), json!(timed_out));
-    if let Some(ref t) = git.tree {
-        body.insert("tree".into(), json!(t));
-    }
-    body.insert("type".into(), json!("check"));
-    body.insert("v".into(), json!(1));
-
-    let body_json = serde_json::to_string(&Value::Object(body.clone()))
-        .map_err(|e| RecordError::Unavailable(e.to_string()))?;
-    if body_json.len() + 200 > MAX_LEDGER_LINE_BYTES {
-        let short_argv = vec![argv.first().cloned().unwrap_or_default(), "…".to_owned()];
-        body.insert("argv".into(), json!(short_argv));
-    }
-    let final_body_json = serde_json::to_string(&Value::Object(body.clone()))
-        .map_err(|e| RecordError::Unavailable(e.to_string()))?;
-    let chain_input = format!("{}\n{final_body_json}", prev_hash.as_deref().unwrap_or(""));
-    let row_hash = sha256_hex(chain_input.as_bytes());
-    body.insert("rowHash".into(), json!(row_hash));
-
-    let full_line = serde_json::to_string(&Value::Object(body))
-        .map_err(|e| RecordError::Unavailable(e.to_string()))?;
-    let fenced = format!("\n{full_line}\n");
-
-    let mut open = OpenOptions::new();
-    open.create(true).append(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        open.mode(0o600);
-    }
-    let mut handle = open
-        .open(&file)
-        .map_err(|e| RecordError::Unavailable(format!("cannot open ledger: {e}")))?;
-
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        if let (Ok(fd_meta), Ok(path_meta)) = (handle.metadata(), fs::metadata(&file))
-            && (fd_meta.ino() != path_meta.ino() || fd_meta.dev() != path_meta.dev())
-        {
-            handle = open
-                .open(&file)
-                .map_err(|e| RecordError::Unavailable(format!("cannot reopen ledger: {e}")))?;
-        }
-    }
-
-    handle
-        .write_all(fenced.as_bytes())
-        .map_err(|e| RecordError::Unavailable(format!("cannot write ledger: {e}")))?;
-    Ok(id)
-}
-
-fn wait_for_ledger_lock(lock_path: &Path) -> Result<(), RecordError> {
-    let deadline = Instant::now() + Duration::from_millis(LEDGER_LOCK_WAIT_MS);
-    while lock_path.exists() {
-        if Instant::now() >= deadline {
-            return Err(RecordError::Busy(format!(
-                "ledger lock held at {}",
-                lock_path.display()
-            )));
-        }
-        thread::sleep(Duration::from_millis(25));
-    }
-    Ok(())
-}
-
-fn read_last_complete_line(file: &Path) -> Result<Option<String>, std::io::Error> {
-    let mut handle = match File::open(file) {
-        Ok(f) => f,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(err) => return Err(err),
-    };
-    let len = handle.metadata()?.len();
-    if len == 0 {
-        return Ok(None);
-    }
-    let window = len.min(LEDGER_TAIL_WINDOW);
-    handle.seek(SeekFrom::End(-(window as i64)))?;
-    let mut buf = Vec::with_capacity(window as usize);
-    handle.read_to_end(&mut buf)?;
-    let text = String::from_utf8_lossy(&buf);
-    let trimmed_slice = if window < len {
-        match text.find('\n') {
-            Some(pos) => text.get(pos + 1..).unwrap_or_default(),
-            None => return Ok(None),
-        }
-    } else {
-        text.as_ref()
-    };
-    let complete = match trimmed_slice.rfind('\n') {
-        Some(pos) => trimmed_slice.get(..pos).unwrap_or_default(),
-        None => return Ok(None),
-    };
-    Ok(complete
-        .lines()
-        .rev()
-        .find(|line| !line.trim().is_empty())
-        .map(str::to_owned))
-}
-
-fn new_row_id() -> String {
-    let ms = now_epoch_ms().max(0) as u64;
-    let pid = std::process::id();
-    let seed = format!("{ms}:{pid}:{}", Instant::now().elapsed().as_nanos());
-    let hash = sha256_hex(seed.as_bytes());
-    let suffix = hash.get(..12).unwrap_or(&hash);
-    format!("chk-{ms:x}-{suffix}")
-}
-
-fn actor_from_env() -> (&'static str, Option<String>, Option<String>) {
-    let read_env = |key: &str| -> Option<String> {
-        std::env::var(key)
-            .ok()
-            .map(|v| v.trim().to_owned())
-            .filter(|v| !v.is_empty())
-    };
-    let agent = read_env("WORKIT_AGENT_ID");
-    if let Some(s) = read_env("WORKIT_SESSION_ID") {
-        let host = if read_env("CLAUDE_SESSION_ID").is_some() {
-            "claude_code"
-        } else if read_env("CODEX_THREAD_ID").is_some() {
-            "codex"
-        } else if read_env("ANTIGRAVITY_CONVERSATION_ID").is_some() {
-            "antigravity"
-        } else if read_env("OPENCODE_SESSION_ID").is_some() {
-            "opencode"
-        } else {
-            "cli"
-        };
-        return (host, Some(s), agent);
-    }
-    for (key, host) in [
-        ("CLAUDE_SESSION_ID", "claude_code"),
-        ("CODEX_THREAD_ID", "codex"),
-        ("ANTIGRAVITY_CONVERSATION_ID", "antigravity"),
-        ("OPENCODE_SESSION_ID", "opencode"),
-    ] {
-        if let Some(s) = read_env(key) {
-            return (host, Some(s), agent);
-        }
-    }
-    ("cli", None, agent)
 }
 
 #[cfg(test)]
