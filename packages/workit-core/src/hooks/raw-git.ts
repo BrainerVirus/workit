@@ -42,6 +42,8 @@ import {
   workspaceReleaseTagPrefix,
 } from "../core/workspaces";
 import { appendHookObserved } from "../ledger";
+import { stateDir, userHome } from "../core/workit-paths.mjs";
+import { insideTempDir } from "../store/folder-store";
 import { resolveStore, resolveTaskKey, type StoreLocation } from "../store/paths";
 import type { HookDecision, HookInput } from "./protocol";
 import { readSessionMarker, sessionMarkerFile, updateSessionMarker } from "./session-marker";
@@ -1698,6 +1700,21 @@ const isWorkitWorkspace = (repo: Repo): boolean => {
   }
 };
 
+/**
+ * A repository that is thrown away: it is under the temp dir or Workit's state
+ * dir, its git dir too (a worktree of a real one keeps its commits there). A
+ * temp dir that holds the home itself does not count.
+ */
+const thrownAway = ({ location, dir }: Repo): boolean => {
+  const home = userHome(process.env);
+  return [os.tmpdir(), "/tmp", "/var/tmp", stateDir(process.env)].some(
+    (base) =>
+      base !== home &&
+      !insideTempDir(home, base) &&
+      [path.dirname(location.dir), location.top ?? dir].every((own) => insideTempDir(own, base)),
+  );
+};
+
 /** Protected by the branch policy, or the workspace's default target. */
 export const guardedBranch = (dir: string, branch: string): boolean => {
   try {
@@ -2823,7 +2840,7 @@ const historyRefusal = (verb: string, args: readonly string[], branch: string): 
  * Why a raw commit is refused, or null: onto a protected branch (workit
  * never commits there, as `workit git commit` reads it), by `git commit` or a
  * verb that commits (#1176), or a `cd <worktree> && … git commit` chain. Judged in a Workit workspace, and wherever the
- * user's config names protected branches. A command that switches branch or
+ * user's config names protected branches, never in a throwaway repository (#1514). A command that switches branch or
  * runs workit first commits elsewhere: its branch is not judged.
  */
 const commitRefusal = (
@@ -2833,7 +2850,7 @@ const commitRefusal = (
   { action, repo, invocation, workit }: Located,
 ): string | null => {
   if (action.kind !== "commit" && action.kind !== "history") return null;
-  if (!(workit || policyDeclared())) return null;
+  if (!(workit || policyDeclared()) || thrownAway(repo)) return null;
   const switches =
     workitInvocations(command, dialect).length > 0 ||
     rawInvocations(command, dialect).some((raw) =>
@@ -2970,7 +2987,7 @@ const hooksBypass = (invocation: RawInvocation): string | null => {
 
 /**
  * The first git commit, merge, push, cherry-pick, revert, am, pull or rebase
- * in a Workit workspace that skips the repository's hooks (`-c
+ * in a Workit workspace, not a throwaway one, that skips the repository's hooks (`-c
  * core.hooksPath=…` however spelled, `--no-verify`), or `git config` that
  * sets `core.hooksPath`, resolving aliases there; null otherwise. A cheap
  * refusal of a mistake, not a lock: git can always be reached another way.
@@ -2981,17 +2998,21 @@ const hooksBypassIn = (
   dialect: ShellDialect,
   cache: ConfigCache,
 ): string | null => {
-  const workspace = new Map<string, boolean>();
-  const inWorkspace = (dir: string) => {
-    if (!workspace.has(dir)) workspace.set(dir, inWorkitWorkspace(dir));
-    return workspace.get(dir) as boolean;
+  // A write of every repository's config counts wherever it is made.
+  const counts = (dir: string, args: readonly string[]) => {
+    const repo = repoAt(dir);
+    return (
+      repo !== null &&
+      isWorkitWorkspace(repo) &&
+      (!thrownAway(repo) || args.includes("--global") || args.includes("--system"))
+    );
   };
   for (const raw of rawInvocations(command, dialect)) {
     if (raw.tool !== "git" || raw.dir === undefined) continue;
     const known = GIT_COMMANDS.has(raw.args[0] ?? "");
     const found = known ? hooksBypass(raw) : null;
     if (known && !found) continue;
-    if (!inWorkspace(path.resolve(cwd, raw.dir ?? "."))) continue;
+    if (!counts(path.resolve(cwd, raw.dir ?? "."), raw.args)) continue;
     if (found) return found;
     for (const invocation of expandGitAliases(cwd, raw, cache)) {
       const refused = invocation.dir === undefined ? null : hooksBypass(invocation);
