@@ -58,8 +58,8 @@ or `bun run check` in it; use a separate worktree.
 
 - [Conventional Commits](https://www.conventionalcommits.org/): `feat`,
   `fix`, `docs`, `chore`, `refactor`, `test`, `ci`, with an optional scope
-  (`feat(cli): …`). Mark breaking changes with `!` or a `BREAKING CHANGE:`
-  footer.
+  (`feat(cli): …`). No `!` and no `BREAKING CHANGE:`
+  footer without [the version rule](docs/agents/release.md#when-a-version-is-major).
 - PRs are squash-merged and **the PR title becomes the commit subject**, which
   drives the release version. Keep it a valid conventional commit.
 - Fill in the PR template: what and why, scenarios covered, verification
