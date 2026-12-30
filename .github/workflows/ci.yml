@@ -829,9 +829,24 @@ jobs:
   # Release only after every gate passed for this exact commit on main, and
   # only on the train (schedule) or an urgent dispatch: a push to main runs CI
   # only, and the next train releases everything merged since the last tag.
+  # Explicit always() + direct needs.*.result == 'success' is required because
+  # PR-only *-affected jobs upstream of test/portability/windows are skipped on
+  # main, and GitHub Actions skips downstream jobs whose implicit success() sees
+  # any skipped transitive ancestor.
   release:
     needs: [fast, test, portability, windows, install]
-    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    if: >-
+      ${{
+        always() &&
+        !cancelled() &&
+        needs.fast.result == 'success' &&
+        needs.test.result == 'success' &&
+        needs.portability.result == 'success' &&
+        needs.windows.result == 'success' &&
+        needs.install.result == 'success' &&
+        (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
+        github.ref == 'refs/heads/main'
+      }}
     permissions:
       contents: write # GitHub Release
       issues: write # semantic-release success comments

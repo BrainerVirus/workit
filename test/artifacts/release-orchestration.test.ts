@@ -427,3 +427,20 @@ test("release.yml builds all six native targets and wk-wasm in a read-only job b
     );
   }
 });
+
+test("ci.yml release job guards direct needs with always() so skipped PR-only *-affected ancestors do not skip releases", () => {
+  const wf = Bun.YAML.parse(read(".github/workflows/ci.yml")) as {
+    jobs: { release: { needs: string[]; if: string } };
+  };
+  const { needs, if: expr } = wf.jobs.release;
+  expect(needs).toEqual(["fast", "test", "portability", "windows", "install"]);
+  expect(expr).toContain("always()");
+  expect(expr).toContain("!cancelled()");
+  for (const gate of needs) {
+    expect(expr).toContain(`needs.${gate}.result == 'success'`);
+  }
+  expect(expr).toContain(
+    "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'",
+  );
+  expect(expr).toContain("github.ref == 'refs/heads/main'");
+});
