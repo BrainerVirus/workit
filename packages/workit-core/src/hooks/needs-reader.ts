@@ -13,13 +13,15 @@ export type Ask = {
 };
 
 const NEEDS_YOU = String.raw`(?:still |also )?(?:needs? you|te necesita|necesito de ti|precis[ao] de você)(?!\p{L})`;
-/** What may follow it in bold: nothing but a count or a sign to the end of the line, or a colon. Else it begins a sentence. */
+/** What may follow it in bold: nothing but a count or a sign to the end of the line, or a colon. Else it may begin a sentence, and only items right below make it a heading (BOLD_START). */
 const STANDS = String.raw`(?:[^*_\n:]{0,40}:|[^*_\n]{0,40}(?:\*\*|__)[^\p{L}\n:]*(?:\([^()\n]{0,30}\)\W*)?(?::|$))`;
 /** The heading that the contract asks for, also in the two languages in which agents gave it. */
 const HEADING = new RegExp(
   String.raw`^\s*(?:#{1,6}\s*|(?:\*\*|__)(?=\W{0,20}${NEEDS_YOU}${STANDS}))\W{0,20}(${NEEDS_YOU}[^*_\n]{0,40})\W{0,20}?(?:\*\*|__)?:?`,
   "iu",
 );
+/** In bold with other words behind it, as a sentence also begins: a heading only right above its items. */
+const BOLD_START = new RegExp(String.raw`^\s*(?:\*\*|__)\W{0,20}${NEEDS_YOU}`, "iu");
 /** The same without its marks, which a weak model may leave out. */
 const BARE_NEEDS_YOU = /^[\W_]{0,20}needs you[\W_]{0,20}(?:\d+[\W_]{0,20})?$/i;
 /** The same in Spanish and Portuguese, where it is also a sentence: a heading only right above its items. */
@@ -318,28 +320,29 @@ const behind = (line: string, heading: RegExpExecArray): string => {
 type Mask = (text: string) => string;
 const same: Mask = (text) => text;
 
+/** Whether items stand right below line `at`, two empty lines between at most. */
+const aboveItems = (lines: readonly (string | Block)[], at: number): boolean => {
+  const next = lines.slice(at + 1, at + 4).find((line) => typeof line !== "string" || line.trim());
+  return typeof next === "string" && (BULLET.test(next) || TABLE_ROW.test(next));
+};
+
 /** The asks under the **Needs you** headings, or null. A list of nothing is none. */
 export const readList = (text: string, mask = same): Ask[] | null => {
   const all: string[] = [];
   let listed: Listed | null = null;
   let level: Level | null = null;
   const lines = [...spoken(text)];
-  const aboveItems = (at: number): boolean => {
-    const next = lines
-      .slice(at + 1, at + 4)
-      .find((line) => typeof line !== "string" || line.trim());
-    return typeof next === "string" && (BULLET.test(next) || TABLE_ROW.test(next));
-  };
   for (const [at, line] of lines.entries()) {
     if (typeof line !== "string") {
       if (level) listed?.block(line, mask);
       continue;
     }
-    const bare = BARE_NEEDS_YOU.test(line) || (BARE_OTHER.test(line) && aboveItems(at));
+    const bare = BARE_NEEDS_YOU.test(line) || (BARE_OTHER.test(line) && aboveItems(lines, at));
     const heading = bare ? null : HEADING.exec(line);
+    const worded = !bare && !heading && BOLD_START.test(line) && aboveItems(lines, at);
     const next = levelOf(line);
     if (level && listed && next && !ends(level, next)) listed.line(line);
-    else if (bare || heading) {
+    else if (bare || heading || worded) {
       listed?.end();
       listed = new Listed(all);
       level = next ?? { bold: true };
@@ -415,7 +418,12 @@ const settledAtEnd = (text: string): Settling => {
 export const takeSettled = (text: string): Settling => {
   const last = settledAtEnd(text);
   const lines = last.text.split("\n");
-  const at = lines.findLastIndex((line) => BARE_NEEDS_YOU.test(line) || HEADING.test(line));
+  const at = lines.findLastIndex(
+    (line, index) =>
+      BARE_NEEDS_YOU.test(line) ||
+      HEADING.test(line) ||
+      (BOLD_START.test(line) && aboveItems(lines, index)),
+  );
   const above = settledAtEnd(lines.slice(0, Math.max(0, at)).join("\n"));
   return above.closed.length
     ? {

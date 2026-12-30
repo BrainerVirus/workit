@@ -248,6 +248,12 @@ test("Given the last lines of an answer, When they are read, Then each closes on
     closed: [{ id: A, words: "license is MIT" }],
     text: "Done.",
   });
+  // Right above a list whose heading has other words behind it.
+  expect(
+    takeSettled(
+      `Done.\n\n- Settled: color is blue [${A}]\n\n**Needs you** to decide:\n1. Approve the text`,
+    ).closed.map(({ id }) => id),
+  ).toEqual([A]);
 });
 
 test("Given a Settled line that is wrong in the right form, When the person looks at what was settled, Then it is there with its words, and open again when they say so", () => {

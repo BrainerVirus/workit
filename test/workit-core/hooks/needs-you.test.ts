@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import fs, { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
+import { main } from "@/packages/workit-cli/src/main";
 import { readCatchUp } from "@/packages/workit-core/src/catch-up";
 import { endAway, setAway } from "@/packages/workit-core/src/catch-up-away";
 import {
@@ -224,6 +225,37 @@ test("Given the ledger has what fell out, When the hook ends before its file say
   expect(openAsksNote(input, "and now?")).toContain(`"${BLUE}"`);
 });
 
+for (const host of HOSTS)
+  test(`${host.host}: Given an open question, When the next list has words behind its heading, Then its items are open, and catch-up, --noted and the next note name what it lacks too`, async () => {
+    const cwd = repo();
+    answers(host, cwd, list(PASSWORD));
+    const [backups, release] = ["Delete the old backups?", "Approve the release text?"];
+    answers(host, cwd, `Done.\n\n**Needs you** to decide:\n1. ${backups}\n2. ${release}`);
+    expect(became(cwd)).toEqual([[backups, release], [PASSWORD], []]);
+    const catchUp = async (...args: string[]) => {
+      let out = "";
+      await main(["catch-up", ...args], {
+        cwd,
+        env: {
+          PATH: process.env.PATH,
+          HOME: path.join(cwd, "home"),
+          WORKIT_STATE_DIR: path.join(cwd, "state"),
+        },
+        stdout: (text) => void (out += text),
+        stderr: () => {},
+      });
+      return out;
+    };
+    const [view, noted, note] = [await catchUp(), await catchUp("--noted"), told(host, cwd)];
+    for (const text of [backups, release]) {
+      expect(view).toContain(`. ${text}`);
+      expect(note).toContain(`"${text}"`);
+    }
+    expect(view).toContain(`Left out of the newest list (1): ${PASSWORD}`);
+    expect(noted).toContain(PASSWORD);
+    expect(note.slice(note.indexOf(GONE))).toContain(`"${PASSWORD}"`);
+  });
+
 // The three ways in which a question was lost (#1510).
 const LICENSE = "Which license, MIT or Apache?";
 
@@ -281,6 +313,8 @@ test("Given an open question, When a list under the agent's own heading lacks it
     "__Needs you__",
     "Te necesita:",
     "Precisa de você:",
+    "**Needs you** to decide:",
+    "**Te necesita** para decidir:",
   ])
     expect(under(own), own).toEqual([PASSWORD]);
   for (const other of [
@@ -288,8 +322,8 @@ test("Given an open question, When a list under the agent's own heading lacks it
     "## Questions for you",
     "**Your call**",
     "**Needs your review**",
-    "**Needs you** list format changed in the docs.",
-    "**Te necesita** el equipo para esto.",
+    "**Needs you** list format changed in the docs.\n\nThe page is next.\n",
+    "**Te necesita** el equipo para esto.\n\nSigo con la página.\n",
   ])
     expect(under(other), other).toEqual([BLUE]);
   expect(under("**Decisions for you**\n1. Tabs?\n\n**Needs you**")).toEqual([PASSWORD]);
