@@ -16,7 +16,7 @@ export type SecretQuestion = SecretCommand & {
 };
 export type SecretAnswer =
   | { kind: "value"; value: string }
-  | { kind: "declined" | "no_answer" | "no_field" | "remote" | "stopped" };
+  | { kind: "declined" | "no_answer" | "no_field" | "remote" | "stopped" | "away" };
 
 type Open = {
   question: SecretQuestion;
@@ -29,6 +29,9 @@ type Open = {
 
 /** How long a field may take to come up, and how long the person has once it is up. */
 const SECRET_TIMES = { field: 5_000, answer: 5 * 60_000 };
+
+/** A line break or another control character: no program reads it as a part of a password. */
+export const hasControl = (value: string): boolean => /\p{Cc}/u.test(value);
 
 const isSame = (key: Buffer, given: string): boolean => {
   const other = Buffer.from(given, "hex");
@@ -75,10 +78,18 @@ export const createSecretQuestions = (times = SECRET_TIMES) => {
       entry.timer = setTimeout(() => entry.settle({ kind: "no_answer" }), times.answer);
       return { question: entry.question, key: entry.key.toString("hex") };
     },
+    /** The field comes up now, after the person stopped typing elsewhere: their time starts. Not while they are away. */
+    open: (id: string, key: string, isAway: boolean): boolean => {
+      const entry = open.get(id);
+      if (!entry?.key || !isSame(entry.key, key)) return false;
+      if (isAway) entry.settle({ kind: "away" });
+      else entry.timer.refresh();
+      return !isAway;
+    },
     /** `value` undefined: the person declined. False when it reached nothing. */
     answer: (id: string, key: string, value?: string): boolean => {
       const entry = open.get(id);
-      if (!entry?.key || !isSame(entry.key, key)) return false;
+      if (!entry?.key || !isSame(entry.key, key) || hasControl(value ?? "")) return false;
       entry.settle(value ? { kind: "value", value } : { kind: "declined" });
       return true;
     },
@@ -93,10 +104,19 @@ const YOURSELF = `${NEVER_IN_CHAT}: give the user the command to run in their ow
 
 /** What the agent reads when the command did not run. */
 export const NOT_RUN: Readonly<
-  Record<Exclude<SecretAnswer["kind"], "value"> | "away" | "off", string>
+  Record<
+    Exclude<SecretAnswer["kind"], "value"> | "again" | "many" | "taken" | "failed" | "off",
+    string
+  >
 > = {
   declined:
     "The user declined; the command did not run. Do not ask in the chat or another way: say what is blocked and go on without it.",
+  again:
+    "The user declined this command before, so it was not asked and did not run. Do not ask for it in any way until the user has written to you.",
+  many: "You asked for a secret three times since the user last wrote, which is the most; the command did not run. Do not ask in the chat; go on with other work until the user has written.",
+  failed:
+    "The command could not be started, or its output could not be read; no detail is shown, since it could hold the value. Check the command without the value.",
+  taken: `Another plugin of OpenCode's server gets the answers in Workit's place, so nothing was asked and the command did not run. ${YOURSELF}`,
   no_answer:
     "No answer in time; the command did not run. Do not ask in the chat; go on with other work and ask again when the user is back.",
   away: "The user is away; nothing was asked and the command did not run. Do not ask in the chat; go on with other work and ask again when the user is back.",

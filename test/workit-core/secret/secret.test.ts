@@ -78,6 +78,30 @@ describe("a question", () => {
     expect(questions.answer(id, key, VALUE)).toBe(false);
   });
 
+  test("Given a person who writes elsewhere, When they stop, Then their time starts; away, nothing opens", async () => {
+    const { questions, id, answer } = ask({ field: 5_000, answer: 300 });
+    const { key } = questions.take(id, true)!;
+    expect(questions.open(id, "00", false)).toBe(false);
+    await Bun.sleep(200);
+    expect(questions.open(id, key, false)).toBe(true);
+    await Bun.sleep(200);
+    expect(questions.answer(id, key, VALUE)).toBe(true);
+    expect((await answer).kind).toBe("value");
+    const gone = ask();
+    expect(gone.questions.open(gone.id, gone.questions.take(gone.id, true)!.key, true)).toBe(false);
+    expect((await gone.answer).kind).toBe("away");
+  });
+
+  test.each(["a\0b", "a\nb", "a\u0085b"])(
+    "takes no value with the control character in %j",
+    (value) => {
+      const { questions, id } = ask();
+      const { key } = questions.take(id, true)!;
+      expect(questions.answer(id, key, value)).toBe(false);
+      expect(questions.answer(id, key, VALUE)).toBe(true);
+    },
+  );
+
   test("Given a turn that is stopped, Then it ends", async () => {
     const turn = new AbortController();
     const { answer } = ask(undefined, turn.signal);
@@ -167,14 +191,25 @@ describe("the command", () => {
     const command = node(
       "process.stdout.write('x'.repeat(5000)+process.env.MY_CODE+'y'.repeat(262144-7)+'end')",
     );
-    const { output } = await runWithSecret({ command, cwd, env: "MY_CODE" }, VALUE);
+    const { output } = (await runWithSecret({ command, cwd, env: "MY_CODE" }, VALUE))!;
     expect(output.length).toBeLessThan(8_100);
     expect(output).toEndWith("yend");
     // All of it is one value but for its end, so what is left of the cut one would show.
     const many = node("process.stdout.write('z'+process.env.MY_CODE.repeat(20000))");
     const masked = await runWithSecret({ command: many, cwd, env: "MY_CODE" }, VALUE);
-    expect(masked.output).toMatch(/^\[…\][A-Z[\]]*$/u);
+    expect(masked!.output).toMatch(/^\[…\][A-Z[\]]*$/u);
   });
+
+  test.each([
+    ["a NUL byte", `${VALUE}\0b`, cwd, "MY_CODE"],
+    ["a folder that is gone", VALUE, path.join(cwd, "gone"), undefined],
+    ["more than the system takes", VALUE.repeat(200_000), cwd, "MY_CODE"],
+  ])(
+    "Given %s, Then it does not start, and no error is handed on",
+    async (_what, value, dir, env) => {
+      expect(await runWithSecret({ command: "cat", cwd: dir, env }, value)).toBeNull();
+    },
+  );
 });
 
 describe("the mask", () => {
@@ -187,6 +222,53 @@ describe("the mask", () => {
     expect(mask(`value 1 ${"o".repeat(50)}`, VALUE, true)).not.toContain("value 1");
   });
 
+  const RAW = 'Pa+s/w"o\\r d1é';
+  const utf8 = Buffer.from(RAW);
+  const url = (text: string, plain: RegExp) =>
+    Array.from(Buffer.from(text), (byte) => {
+      const char = String.fromCharCode(byte);
+      return plain.test(char) ? char : `%${byte.toString(16)}`;
+    }).join("");
+  test.each<[string, string]>([
+    ["upper case", RAW.toUpperCase()],
+    ["lower case", RAW.toLowerCase()],
+    ["a URL", encodeURIComponent(RAW)],
+    ["a URL that encodes every character, in small letters", url(RAW, /[^\s\S]/u)],
+    ["a form, with + for a blank", url(RAW, /\w| /u).replaceAll(" ", "+")],
+    ["JSON", JSON.stringify(RAW).slice(1, -1)],
+    ["JSON in JSON", JSON.stringify(JSON.stringify(RAW)).slice(3, -3)],
+    ["JSON of plain ASCII", JSON.stringify(RAW).slice(1, -1).replace("é", "\\u00E9")],
+    ["a line break in it", `${RAW.slice(0, 5)}\r\n    ${RAW.slice(5)}`],
+    ["a colour in it", `${RAW.slice(0, 5)}\u001B[31;1m${RAW.slice(5)}`],
+    ["hex over two lines", utf8.toString("hex").replace(/^.{9}/u, "$&\n")],
+    ["Base64 for a URL", utf8.toString("base64url")],
+  ])("hides it in %s", (_form, text) => {
+    expect(mask(`a ${text} z`, RAW)).toBe("a [SECRET] z");
+  });
+
+  test.each([1, 2, 3, 4, 5, 6])(
+    "hides it in the Base64 of itself after %i characters",
+    (length) => {
+      for (const after of ["", "\n", "after"])
+        for (const width of [1_000, 20, 7]) {
+          const text = Buffer.from(`${"u".repeat(length)}${RAW}${after}`).toString("base64");
+          const lines = text.replace(new RegExp(`.{${width}}`, "gu"), "$&\n");
+          const left = mask(lines, RAW).replaceAll("\n", "").replace("[SECRET]", "*");
+          // Of the characters around it no more is gone than the one that shares bits with it.
+          expect(left).toMatch(/^[A-Za-z0-9]{0,8}\*[A-Za-z0-9]{0,7}={0,2}$/u);
+          const shown = Buffer.from(left.replace(/\*.*/u, ""), "base64").toString();
+          expect("u".repeat(length)).toStartWith(shown);
+        }
+    },
+  );
+
+  test("leaves other text alone, and a value of 4,000 characters is no trouble", () => {
+    const text = "the password was wrong: Passw0rd, try again";
+    expect(mask(text, RAW)).toBe(text);
+    const long = "aB3+".repeat(1_000);
+    expect(mask(`x ${Buffer.from(`u:${long}`).toString("base64")} y`, long)).not.toContain("QjMr");
+  });
+
   test.each(["12345", " 12345 "])("Given the short value %p, Then nothing is shown", (value) => {
     const shown = mask("the pin 12345 is wrong", value);
     expect(shown).not.toContain("pin");
@@ -197,25 +279,70 @@ describe("the mask", () => {
 describe("is not asked", () => {
   const asked = { name: "a code", why: "npm asks", command: "npm publish" };
   test.each([
-    ["the shell would put it into the arguments", { command: "x -p $MY_CODE", env: "MY_CODE" }],
-    ["the same with braces", { command: 'x "${MY_CODE}"', env: "MY_CODE" }],
-    ["the same on Windows", { command: "x %MY_CODE%", env: "MY_CODE" }],
-    ["the variable loads code", { env: "LD_PRELOAD" }],
-    ["the reason has lines that look like the question's", { why: "npm asks\nOnly this gets it" }],
-    ["the command is turned around", { command: "echo \u202Eabc" }],
-    ["a carriage return hides a part of it", { command: "rm -rf x\recho hello" }],
+    ["a variable in the arguments of a program", { command: "x %MY_CODE%", env: "MY_CODE" }],
+    ["a variable that loads code", { env: "LD_PRELOAD" }],
+    ["a reason with lines like the question's", { why: "npm asks\nOnly this gets it" }],
+    ["a command that is turned around", { command: "echo \u202Eabc" }],
+    ["a carriage return that hides a part", { command: "rm -rf x\recho hello" }],
     ["a tag that no font draws", { command: "echo a\u{E0061}" }],
     ["a blank that is none", { command: "echo a\u00A0b" }],
-    ["nobody can read all of it", { command: "x".repeat(4_001) }],
-    ["a log would keep the output", { command: "workit check --name a -- npm publish" }],
-  ])("when %s", (_why, change) => {
+    ["a command that nobody can read whole", { command: "x".repeat(4_001) }],
+    ["a log that would keep the output", { command: "workit check --name a -- npm publish" }],
+  ])("Given %s", (_why, change) => {
     expect(refusal({ ...asked, ...change })).toBeString();
   });
 
-  test("but it is, when the program reads the variable itself, or the command has lines", () => {
-    expect(refusal({ ...asked, env: "NPM_CONFIG_OTP" })).toBeNull();
-    expect(refusal({ ...asked, command: "x $MY_CODES", env: "MY_CODE" })).toBeNull();
-    expect(refusal({ ...asked, command: "cd a &&\n\tnpm publish" })).toBeNull();
+  test.each([
+    "cat; rm x",
+    "cat && rm x",
+    "cat || rm x",
+    "cat & rm x",
+    "cat &",
+    "cat | tee x",
+    "cat > x",
+    "cat < x",
+    "cat <<< x",
+    "npm publish --otp=$(cat)",
+    "npm publish --otp=`cat`",
+    'npm publish --otp="$(cat)"',
+    "mysql -p$MY_CODE",
+    "mysql '-p$MY_CODE'",
+    "diff <(cat) x",
+    "(cat)",
+    "{ cat",
+    "A=1 cat",
+    "cat\nrm x",
+    "cat \\; rm x",
+    "cat # npm publish",
+    "cat 'x",
+    "sh -c 'cat; rm x'",
+    "bash -lc 'rm x'",
+    "eval 'rm x'",
+    "cd /etc",
+    "command cd /etc",
+    ". ./x.sh",
+    "exec cat",
+    "! cat",
+    "if cat",
+    "alias a=b",
+    "xargs mysql",
+    '"cat" x',
+  ])("is no plain command: %s", (command) => {
+    const line = refusal({ ...asked, command });
+    expect(line).toContain("put it into a script");
+    expect(line).not.toContain("\n");
+  });
+
+  test.each([
+    "npm publish --access public",
+    "sudo -S apt-get install -y 'a b'",
+    "sh ./release.sh --tag v1.2.0",
+    "docker login -u bot --password-stdin registry.example.test",
+    'psql -h db.example.test -c "select 1; select 2"',
+    "env LEVEL=1 npm publish dist/*.tgz",
+    "curl -K - https://example.test/a#b",
+  ])("but it is: %s", (command) => {
+    expect(refusal({ ...asked, command, env: "NPM_CONFIG_OTP" })).toBeNull();
   });
 });
 
@@ -250,23 +377,25 @@ describe("what the person reads", () => {
           ...QUESTION,
           asker: { kind: "helper", session: "Publish" },
           env: "MY_CODE",
-          command: "a\n".repeat(20),
+          command: "a ".repeat(600),
         },
         locale,
       );
       expect(agent.asker).toContain("Publish");
       expect(helper.asker).not.toBe(agent.asker);
       expect(helper.place).toContain("MY_CODE");
-      expect(helper.scroll).toContain("21");
+      // Rows of the box, since a long line wraps there.
+      expect(helper.scroll).toContain("20");
       expect(agent.scroll).toBe("");
-      expect(agent.command).toEqual([QUESTION.command]);
+      expect(agent.command).toBe(QUESTION.command);
     },
   );
 
   test("each language has its own words, and an unknown one is English", () => {
     const texts = (locale: string) => {
-      const { only, placeholder, promise, decline, run } = secretWords(QUESTION, locale);
-      return [only, placeholder, promise, decline, run];
+      const words = secretWords(QUESTION, locale);
+      const { title, only, placeholder, promise, odd, late, decline, run } = words;
+      return [title, only, placeholder, promise, odd, late, decline, run];
     };
     const [en, es, pt] = ["en", "es", "pt"].map(texts);
     en.forEach((text, at) => {
@@ -276,9 +405,16 @@ describe("what the person reads", () => {
     expect(texts("fr")).toEqual(en);
   });
 
+  test("a letter of another alphabet and a blank that is drawn as nothing are written out in the command", () => {
+    const command = "npm login --registry https://registry.n\u0440mjs.org\u2800x";
+    expect(secretWords({ ...QUESTION, command }, "en").command).toBe(
+      "npm login --registry https://registry.n<U+0440>mjs.org<U+2800>x",
+    );
+  });
+
   test("a title with line breaks stays one short line", () => {
     const { asker } = secretWords(
-      { ...QUESTION, asker: { kind: "agent", session: `a\n\nb${"c".repeat(200)}` } },
+      { ...QUESTION, asker: { kind: "agent", session: `a\n\n\u202Eb${"c".repeat(200)}` } },
       "en",
     );
     expect(asker).toContain('"a bc');

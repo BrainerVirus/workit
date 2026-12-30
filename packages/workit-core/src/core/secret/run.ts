@@ -10,6 +10,8 @@ const MASK = "[SECRET]";
 const MASKABLE = 6;
 /** The agent gets the end of a long output; less of it also gives fewer guesses at a short code. */
 const OUTPUT = 8_000;
+/** A character of the value takes no more than so many in one of its forms, some colours included. */
+const LONGEST_FORM = 20;
 /** So many bytes at the end of the output are kept while the command runs. */
 const KEPT = 256 * 1024;
 
@@ -19,7 +21,8 @@ export type SecretCommand = {
   /** The variable that carries the value; without it, stdin does. */
   env?: string;
 };
-type SecretRun = { exit: number | null; output: string };
+/** Null: it could not be started, or its output could not be read. */
+type SecretRun = { exit: number | null; output: string } | null;
 
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/u;
 /** Variables that change which program runs, or what a program loads. */
@@ -27,19 +30,38 @@ const LOADERS =
   /^(?:PATH|HOME|SHELL|IFS|ENV|BASH_ENV|NODE_OPTIONS|PYTHONPATH|PYTHONSTARTUP|PERL5OPT|RUBYOPT|(?:LD|DYLD|GIT|WORKIT|OPENCODE)_.*)$/iu;
 
 /** A control, invisible or odd blank character could hide a part of the command, or turn its order around. */
-const UNSEEN = /[^\P{Cc}\n\t]|[\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]|(?! )\p{Zs}/u;
+export const UNSEEN = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Default_Ignorable_Code_Point}]|(?! )\p{Zs}/u;
 const NAME_LENGTH = 60;
 const WHY_LENGTH = 200;
 const COMMAND_LENGTH = 4_000;
 
-/** `workit check -- …`, `run` and `lock run` keep what a command prints. */
-const keepsOutput = (command: string): boolean => {
+/** One word of a plain command: bare, or in quotes that hold no expansion. */
+const WORD = String.raw`(?:[^\s'"\\;&|<>()#]|(?<=\S)#|'[^']*'|"[^"\\]*")+`;
+const PLAIN = new RegExp(`^ *${WORD}(?: +${WORD})* *$`, "u");
+/** Words that the shell runs itself: they change its state or its folder, or take a command as text. */
+const SHELL_WORD =
+  /^(?:[.!{}:-]|\[\[|alias|bg|break|builtin|case|cd|chdir|command|continue|coproc|declare|do|done|elif|else|emulate|end|esac|eval|exec|exit|export|fg|fi|for|foreach|function|hash|if|in|let|local|logout|nocorrect|noglob|popd|pushd|read|readonly|repeat|return|select|set|setopt|shift|source|then|time|trap|typeset|ulimit|umask|unalias|unset|unsetenv|unsetopt|until|wait|while)$/u;
+
+/**
+ * One program with its words, which every shell reads alike. So OpenCode's rules see what they
+ * would see in its shell tool, and the person reads all that runs.
+ */
+const isPlain = (command: string): boolean => {
+  const first = command.trim().split(" ")[0];
+  if (/[$`]/u.test(command) || !PLAIN.test(command) || /['"=]/u.test(first)) return false;
+  // On Windows a single quote holds nothing together.
+  if (process.platform === "win32" && command.includes("'")) return false;
   try {
-    return commandLines(command).some((words) => workitCheckTail(words) !== null);
+    // More than one: a script in the words, as in `sh -c '…'`, or a program that starts others.
+    return !SHELL_WORD.test(first) && commandLines(command).length === 1;
   } catch {
     return false;
   }
 };
+
+/** `workit check -- …`, `run` and `lock run` keep what a command prints. */
+const keepsOutput = (command: string): boolean =>
+  commandLines(command).some((words) => workitCheckTail(words) !== null);
 
 /** Why this cannot be asked, or null. */
 export const refusal = ({
@@ -53,49 +75,73 @@ export const refusal = ({
     ["name", name, NAME_LENGTH],
     ["why", why, WHY_LENGTH],
   ] as const)
-    if (!text.trim() || text.length > most || /[\n\t]/u.test(text) || UNSEEN.test(text))
+    if (!text.trim() || text.length > most || UNSEEN.test(text))
       return `${field} has to be one line of 1 to ${most} plain characters`;
   if (!command.trim()) return "name the command that needs the value";
-  if (keepsOutput(command))
-    return "workit check, run and lock run write the output into a log before it is masked: name the command itself";
-  if (UNSEEN.test(command)) return "the command has characters that the person cannot see";
   if (command.length > COMMAND_LENGTH)
     return "the command is too long to read: put it into a script, and name that";
+  if (UNSEEN.test(command))
+    return "the command has a line break or a character that the person cannot see: put it into a script, and name that";
+  if (!isPlain(command))
+    return "only one plain command can get the value, with no chain, pipe, redirection, $, backtick, backslash, & or assignment, and no word of the shell such as cd or eval: put it into a script and name that, or run the other parts with the shell tool";
+  if (keepsOutput(command))
+    return "workit check, run and lock run write the output into a log before it is masked: name the command itself";
   if (env === undefined) return null;
   if (!NAME.test(env) || LOADERS.test(env)) return `${env} cannot carry the value`;
-  // The shell would put it into the arguments of a program, which every user can list.
-  const expands = new RegExp(String.raw`\$(?:\{[!#]?|env:)?${env}(?![A-Za-z0-9_])|%${env}%`, "iu");
-  return expands.test(command)
-    ? `$${env} in the command would show the value in the process list: let the program read ${env} itself, or leave env out and read stdin`
+  // Windows would put it into the arguments of a program, which every user can list.
+  return command.toLowerCase().includes(`%${env.toLowerCase()}%`)
+    ? `%${env}% in the command would show the value in the process list: let the program read ${env} itself, or leave env out and read stdin`
     : null;
 };
 
-/** The forms of the value that are looked for, the longest first: as typed, and as the common encoders write it. */
-const formsOf = (value: string): string[] => {
-  const forms = [value, value.trim()].flatMap((text) => {
-    const bytes = Buffer.from(text);
-    const hex = bytes.toString("hex");
-    return [
-      text,
-      encodeURIComponent(text),
-      JSON.stringify(text).slice(1, -1),
-      bytes.toString("base64").replace(/=+$/u, ""),
-      bytes.toString("base64url"),
-      hex,
-      hex.toUpperCase(),
-    ];
-  });
-  return [...new Set(forms)].toSorted((a, b) => b.length - a.length);
+/** What may stand between two characters of the value: a line break with its indent, or a colour. */
+const GAP = String.raw`(?:\x1B\[[0-?]*[ -/]*[@-~]|[\r\n][ \t]*)*`;
+const unit = (code: number): string => String.raw`\u${code.toString(16).padStart(4, "0")}`;
+
+/** One character as typed, also behind backslashes, and as URLs and JSON write it. */
+const typed = (char: string): string => {
+  const units = Array.from({ length: char.length }, (_, at) => char.charCodeAt(at));
+  const percent = Buffer.from(char).toString("hex").replace(/../gu, "%$&");
+  const json = units.map((code) => String.raw`\\+${unit(code).slice(1)}`);
+  const forms = [String.raw`\\{0,3}` + units.map(unit).join(""), percent, json.join("")];
+  return `(?:${[...forms, ...(char === " " ? [String.raw`\+`] : [])].join("|")})`;
 };
 
+/**
+ * The value in Base64 that starts `before` bytes after a group of three, as in `user:value`. The
+ * characters that also hold bits of a neighbour can be any.
+ */
+const base64 = (bytes: Buffer, before: number): string[] => {
+  const any = "[A-Za-z0-9+/_-]";
+  const from = Math.ceil((before * 8) / 6);
+  const end = ((before + bytes.length) * 8) / 6;
+  const own = Buffer.concat([Buffer.alloc(before), bytes])
+    .toString("base64")
+    .slice(from, Math.floor(end));
+  const chars = Array.from(own, (char) =>
+    char === "+" ? "(?:[+-]|%2B)" : char === "/" ? String.raw`(?:\\?/|_|%2F)` : char,
+  );
+  return [...(before ? [any] : []), ...chars, ...(end % 1 ? [any] : [])];
+};
+
+/** The value as typed, and as the common encoders write it, in any letter case. */
+const formsOf = (value: string): RegExp => {
+  const bytes = Buffer.from(value);
+  const forms = [
+    Array.from(value, typed),
+    ...[0, 1, 2].map((before) => base64(bytes, before)),
+    Array.from(bytes.toString("hex")),
+  ];
+  return new RegExp(forms.map((form) => form.join(GAP)).join("|"), "gi");
+};
 /** `isCut`: the start of `text` is missing, so a part of the value may stand there. */
 export const mask = (text: string, value: string, isCut = false): string => {
-  if (value.trim().length < MASKABLE)
+  const inner = value.trim();
+  if (inner.length < MASKABLE)
     return text === "" ? "" : "[output withheld: the value is too short to mask]";
-  const forms = formsOf(value);
-  const whole = forms.reduce((masked, form) => masked.replaceAll(form, MASK), text);
+  const whole = text.replace(formsOf(inner), MASK);
   // Masked first and cut then: a cut through the value would leave a part of it.
-  const shown = isCut ? whole.slice(forms[0].length) : whole;
+  const shown = isCut ? whole.slice(LONGEST_FORM * inner.length) : whole;
   return isCut || shown.length > OUTPUT ? `[…]${shown.slice(-OUTPUT)}` : shown;
 };
 
@@ -118,13 +164,16 @@ const endTree = (pid: number | undefined, how: "SIGTERM" | "SIGKILL"): void => {
   }
 };
 
-export const runWithSecret = (
+type Printed = { exit: number | null; text: string; isCut: boolean };
+
+/** Runs it to its end; rejects when it cannot be started. */
+const printed = (
   { command, cwd, env }: SecretCommand,
   value: string,
-  { signal, base = process.env }: { signal?: AbortSignal; base?: NodeJS.ProcessEnv } = {},
-): Promise<SecretRun> =>
-  new Promise((resolve) => {
-    if (signal?.aborted) return resolve({ exit: null, output: "" });
+  base: NodeJS.ProcessEnv,
+  signal?: AbortSignal,
+): Promise<Printed> =>
+  new Promise((resolve, reject) => {
     const child = spawn(command, {
       cwd,
       shell: true,
@@ -150,15 +199,15 @@ export const runWithSecret = (
     };
     child.stdout.on("data", keep);
     child.stderr.on("data", keep);
-    const end = (exit: number | null, failed = ""): void => {
+    const end = (exit: number | null): void => {
       signal?.removeEventListener("abort", stop);
       for (const timer of timers) clearTimeout(timer);
       child.stdout.destroy();
       child.stderr.destroy();
-      resolve({ exit, output: mask(kept.toString("utf8") + failed, value, isCut) });
+      resolve({ exit, text: kept.toString("utf8"), isCut });
     };
-    child.on("error", (error) => end(null, error.message));
-    child.on("close", (code) => end(code));
+    child.on("error", reject);
+    child.on("close", end);
     // Something in the background may hold the output open for ever; after a stop it is ended first.
     child.on("exit", (code) => {
       timers.push(setTimeout(() => end(code), signal?.aborted ? 2 * GRACE_MS : GRACE_MS));
@@ -167,3 +216,18 @@ export const runWithSecret = (
     child.stdin.on("error", () => {});
     child.stdin.end(env === undefined ? `${value}\n` : "");
   });
+
+/** Never throws: the message of an error can have the value in it, so none is handed on. */
+export const runWithSecret = async (
+  command: SecretCommand,
+  value: string,
+  { signal, base = process.env }: { signal?: AbortSignal; base?: NodeJS.ProcessEnv } = {},
+): Promise<SecretRun> => {
+  if (signal?.aborted) return { exit: null, output: "" };
+  try {
+    const { exit, text, isCut } = await printed(command, value, base, signal);
+    return { exit, output: mask(text, value, isCut) };
+  } catch {
+    return null;
+  }
+};

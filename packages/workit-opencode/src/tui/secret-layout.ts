@@ -55,16 +55,16 @@ export const fieldRows = (
     height,
     offset,
     typed,
-  }: { width: number; height: number; offset: number; typed: number },
+    note = "",
+  }: { width: number; height: number; offset: number; typed: number; note?: string },
 ) => {
   const part = (text: string) => prose(text, width);
-  const command = words.command
-    .flatMap((line) => wrapped(line, width - 2))
-    .map((row) => `  ${row}`);
-  const head = [...part(words.name), ...part(words.asker), ...part(words.why)];
+  const command = wrapped(words.command, width - 2).map((row) => `  ${row}`);
+  const head = [words.title, words.asker, words.name, words.why].flatMap(part);
   const field = `> ${"•".repeat(Math.min(typed, width - 3))}▏`;
   const answers = part(`Enter: ${words.run} · Esc: ${words.decline}`);
-  const place = part(words.place);
+  // What went wrong stands where the folder was, so it is in view at any size.
+  const place = part(note || words.place);
   const promise = part(words.promise);
   const room = height - RIM - head.length - answers.length - place.length - 2;
   // Blank rows go first, then the promise.

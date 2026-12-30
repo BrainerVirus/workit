@@ -86,7 +86,7 @@ import { NEXT_COMMAND } from "@workit-dev/core/src/breaks-limit";
 import { createNextModel } from "./model-next";
 import { codexFrame, codexHeaders } from "./model-usage";
 import { registerCommands, registerSkills } from "./registry";
-import { createSecret, SECRET_TOOL } from "./secret";
+import { createSecret, foldersFor, SECRET_TOOL } from "./secret";
 import { secretFieldOn } from "@workit-dev/core/src/core/secret/setting";
 import { pluginSourceFiles } from "../stale-sources";
 import { opencodeShellEnv, useOwnedCliInOpencode } from "../cli-path";
@@ -285,9 +285,8 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
       lifecycle.workerCancelled(named);
     return result;
   };
-  const shellWorkdirs: ShellWorkdirs = new Map();
   // An older host has no RPC, so no window could answer: no tool either.
-  const secret = await createSecret(ctx, shellWorkdirs).catch(() => null);
+  const secret = await createSecret(ctx).catch(() => null);
   await ctx.tool.transform((editor) => {
     if (secret && secretFieldOn())
       editor.add({
@@ -297,11 +296,12 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
         execute: async (input: unknown, tool) => {
           const { sessionID, agent, messageID, id, signal } = tool;
           const { title, parentID, location } = await ctx.session.get({ sessionID });
+          const { id: lead } = await rootOf(sessionID);
           return {
             content: await secret.run(
               input as never,
               { sessionID, agent, messageID, id, signal },
-              { title, parentID, directory: location.directory },
+              { title, parentID, directory: location.directory, lead },
             ),
           };
         },
@@ -394,6 +394,7 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
     }
   });
   const stopRoleAgents = await installRoleAgents(root, (ctx as Partial<Context>).agent);
+  const shellWorkdirs: ShellWorkdirs = new Map();
   const pendingShells: PendingShells = new Map();
   const spawnNotes: SpawnNotes = new Map();
   const switchNotices: SwitchNotices = new Set();
@@ -796,11 +797,12 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
       await updateClaude(sessionID);
   });
   await ctx.permission.hook("evaluate", (event) => {
-    evaluateShellPermission(root, event, shellWorkdirs, approvalAsks);
+    evaluateShellPermission(root, event, foldersFor(event, shellWorkdirs), approvalAsks);
   });
   await ctx.session.hook("prompt", async (event) => {
     const sessionID = String(event.sessionID);
     breaks.typed(sessionID);
+    secret?.typed(sessionID);
     await updateClaude(sessionID, {
       text: event.prompt.text,
       delivery: event.delivery,

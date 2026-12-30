@@ -24,6 +24,15 @@ export const inside = (h: Harness, script: string, input = ""): string => {
   return ran.stdout;
 };
 
+/** What the person's rules say in this lane; every other command runs without a question. */
+const RULES = [
+  { action: "*", resource: "*", effect: "allow" },
+  { action: "shell", resource: "rm *", effect: "deny" },
+  { action: "shell", resource: "git push *", effect: "deny" },
+  { action: "shell", resource: "touch *", effect: "ask" },
+  { action: "external_directory", resource: "*", effect: "deny" },
+];
+
 /** A server of OpenCode `version` at log level DEBUG, whose work folder is a repository that Workit manages. */
 export const bootTerminalLane = async (version: string): Promise<Harness> => {
   const root = mkdtempSync(path.join(tmpdir(), "workit-terminal-"));
@@ -55,7 +64,7 @@ export const bootTerminalLane = async (version: string): Promise<Harness> => {
         },
       },
       plugins: ["/workspace/work/plugins/workit"],
-      permissions: [{ action: "*", resource: "*", effect: "allow" }],
+      permissions: RULES,
     }),
   );
   const h = await bootLane({
@@ -141,21 +150,30 @@ export const newSession = async (h: Harness, title: string): Promise<string> => 
   return data.id as string;
 };
 
-/** Has the scripted model call `workit_secret` with `input`. */
-export const askSecret = (h: Harness, session: string, input: object): Promise<unknown> =>
+/** Has the scripted model call a tool, `times` times in its turn. */
+export const askSecret = (
+  h: Harness,
+  session: string,
+  args: object,
+  { tool = "workit_secret", times = 1 } = {},
+): Promise<unknown> =>
   h.api("POST", `/api/session/${session}/prompt`, {
-    text: `secret:${btoa(JSON.stringify(input))}`,
+    text: `secret:${Buffer.from(JSON.stringify({ tool, args, times })).toString("base64")}`,
   });
 
-/** What the tool answered to the last call of the session, once its turn is over. */
-export const secretAnswer = async (h: Harness, session: string): Promise<string> => {
+/** What the tool answered to the last call of the session, once it is over. */
+export const secretAnswer = async (
+  h: Harness,
+  session: string,
+  tool = "workit_secret",
+): Promise<string> => {
   const end = Date.now() + 90_000;
   for (;;) {
     const { data } = await h.api("GET", `/api/session/${session}/context`);
     const last = (data as any[]).findLast(({ content }) =>
-      content?.some?.((part: any) => part.name === "workit_secret"),
+      content?.some?.((part: any) => part.name === tool),
     );
-    const { state } = last?.content.find((part: any) => part.name === "workit_secret") ?? {};
+    const { state } = last?.content.find((part: any) => part.name === tool) ?? {};
     if (state?.status === "completed")
       return state.content.map((part: any) => part.text ?? "").join("");
     if (state?.status === "error") return `error: ${JSON.stringify(state.error)}`;

@@ -16,7 +16,7 @@ test("Given the part's files, Then they are the ones that people enabled: a chan
     hash.update(`${file}\0${readFileSync(path.join(PART, file), "utf8")}\0`);
   // Changed on purpose? Then take the new hash, and say in the changelog that OpenCode Desktop asks again.
   expect(hash.digest("hex")).toBe(
-    "27b1a18fc9a150d416ae9008f67a6e224793bafe5f4133ce24f26483e13fe231",
+    "174234094689b793d6808b452e0c616ca2b924af9e8d95a975f3cab5c68751be",
   );
 });
 
@@ -30,15 +30,17 @@ test("Given the part's source, Then it adds one dialog and nothing else, asks fo
 
 type Node = { kind: string; props: Record<string, any>; children: Node[]; text?: string };
 const WORDS = {
+  title: "title",
   name: "npm login code",
   asker: "who",
   why: "why",
   only: "only",
   scroll: "",
-  command: ["npm publish", "echo done"],
+  command: "npm publish",
   place: "place",
   placeholder: "type",
   promise: "promise",
+  odd: "not taken",
   late: "too late",
   decline: "No",
   run: "Yes",
@@ -49,6 +51,7 @@ const open = ({ routed = "ses_a", local = true } = {}) => {
   const listeners: Record<string, (event: object) => unknown> = {};
   const calls: [string, Record<string, unknown>][] = [];
   const editors: { text: string }[] = [];
+  const typed: (() => void)[] = [];
   let spec: { render: (view: object) => Node | null; onDismiss: () => void };
   let shown = false;
   const services: Record<string, object> = {
@@ -59,7 +62,8 @@ const open = ({ routed = "ses_a", local = true } = {}) => {
       }),
       RpcAsync: async (_id: string, method: string, input: Record<string, unknown>) => {
         calls.push([method, input]);
-        const output = method === "take" ? (input.local ? { key: "k", words: WORDS } : {}) : {};
+        const output =
+          method === "take" ? (input.local ? { key: "k", words: WORDS } : {}) : { open: true };
         return { ok: true, json: { output } };
       },
     },
@@ -72,6 +76,12 @@ const open = ({ routed = "ses_a", local = true } = {}) => {
       },
     },
     Sessions: { Routed: () => ({ id: routed }) },
+    Composer: Object.fromEntries(
+      ["TextChanged", "Submitted"].map((name) => [
+        name,
+        { Connect: (fn: () => void) => void typed.push(fn) },
+      ]),
+    ),
   };
   const node =
     (kind: string) =>
@@ -89,6 +99,7 @@ const open = ({ routed = "ses_a", local = true } = {}) => {
   const module = { exports: {} as (ctx: object) => void };
   compileFunction(source, ["require", "module", "task"])((name: string) => modules[name], module, {
     defer: (fn: () => void) => fn(),
+    wait: (seconds: number) => Bun.sleep(seconds * 1_000),
   });
   module.exports({
     GetService: (name: string) => services[name],
@@ -114,6 +125,8 @@ const open = ({ routed = "ses_a", local = true } = {}) => {
   return {
     calls,
     editors,
+    /** A key in the message box. */
+    types: () => typed[0](),
     nodes,
     dismiss: () => spec.onDismiss(),
     press: (key: string) =>
@@ -133,7 +146,7 @@ test("Given a question of the session on the screen, Then the field is hidden, a
   await host.asked("q1");
   expect(host.nodes().find(({ kind }) => kind === "field")!.props.secure).toBe(true);
   expect(host.nodes().flatMap(({ text }) => text ?? [])).toEqual(
-    expect.arrayContaining(["npm publish", "echo done", "who", "why"]),
+    "title,who,npm login code,why,only,npm publish,place,promise".split(","),
   );
   host.press("run");
   expect(host.answers()).toEqual([]);
@@ -166,7 +179,10 @@ test("Given a question of another session, or a second one, Then this window lea
   expect(host.calls).toEqual([]);
   await host.asked("q1", true);
   await host.asked("q2", true);
-  expect(host.calls).toEqual([["take", { id: "q1", local: true }]]);
+  expect(host.calls.map(([method, { id }]) => [method, id])).toEqual([
+    ["take", "q1"],
+    ["open", "q1"],
+  ]);
 });
 
 test("Given a question that is over, Then the field closes; another one's end changes nothing", async () => {
@@ -201,4 +217,35 @@ test("Given a server on another machine, Then no field opens", async () => {
   await host.asked("q1");
   expect(host.calls).toEqual([["take", { id: "q1", local: false }]]);
   expect(host.nodes()).toEqual([]);
+});
+
+test("Given a person who types in the message box, Then the field opens only 2 seconds after they stop; a question that ends before opens none", async () => {
+  const host = open();
+  host.types();
+  const asked = host.asked("q1") as Promise<void>;
+  await Bun.sleep(1_200);
+  host.types();
+  await Bun.sleep(1_200);
+  expect(host.nodes()).toEqual([]);
+  expect(host.calls).toHaveLength(1);
+  await asked;
+  expect(host.nodes()).not.toEqual([]);
+  host.press("decline");
+  host.types();
+  const next = host.asked("q2") as Promise<void>;
+  await Bun.sleep(10);
+  host.over("q2");
+  await next;
+  expect(host.nodes()).toEqual([]);
+  expect(host.answers()).toEqual([{ id: "q1", key: "k" }]);
+}, 15_000);
+
+test("Given a value with a control character, Then it is not sent, and the field says so and is empty", async () => {
+  const host = open();
+  await host.asked("q1");
+  host.editors[0].text = "made\0up";
+  host.press("run");
+  expect(host.answers()).toEqual([]);
+  expect(host.editors[0].text).toBe("");
+  expect(host.nodes().map(({ text }) => text)).toContain("not taken");
 });

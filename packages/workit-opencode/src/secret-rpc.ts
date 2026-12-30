@@ -18,6 +18,11 @@ export const SECRET_RPC = {
       ),
       output: { type: "object" },
     },
+    /** The person stopped typing elsewhere: may the field come up now? */
+    open: {
+      input: object({ id: text, key: text }),
+      output: object({ open: { type: "boolean" } }),
+    },
     answer: {
       input: object({ id: text, key: text, value: text }, ["id", "key"]),
       output: object({ reached: { type: "boolean" } }),

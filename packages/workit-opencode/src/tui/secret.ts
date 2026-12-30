@@ -2,7 +2,7 @@
 // The app's prompt dialog cannot hide its text, so this one draws a dot for each
 // character and keeps the text to itself. It takes every key while it is open:
 // what is typed must not reach the message box behind it.
-import { thisMachine } from "@workit-dev/core/src/core/secret/questions";
+import { hasControl, thisMachine } from "@workit-dev/core/src/core/secret/questions";
 import type { SecretWords } from "@workit-dev/core/src/core/secret/words";
 import { SECRET_RPC } from "../secret-rpc";
 import { fieldRows, prose } from "./secret-layout";
@@ -37,6 +37,7 @@ export interface SecretContext {
   readonly client: {
     rpc(definition: typeof SECRET_RPC): {
       take(input: object, options?: object): Promise<{ key?: string; words?: SecretWords }>;
+      open(input: object, options?: object): Promise<{ open: boolean }>;
       answer(input: object, options?: object): Promise<unknown>;
     };
   };
@@ -69,11 +70,47 @@ const PADDING = 3;
 /** Its padding, and the column that the app keeps free at each side. */
 const MARGIN = 8;
 
+/** So long without a key the person has stopped writing in the message box. */
+const QUIET_MS = 2_000;
+
 /** Shows the field when a session asks for a secret; until then it only listens. Returns what stops it. */
-export const watchSecrets = (context: SecretContext, load = loadDrawing): (() => void) => {
+export const watchSecrets = (
+  context: SecretContext,
+  load = loadDrawing,
+  quiet = QUIET_MS,
+): (() => void) => {
   const rpc = context.client.rpc(SECRET_RPC);
   const { keyInput } = context.renderer;
   let shown: { id: string; over: () => void; close: () => void } | null = null;
+
+  /**
+   * Until no key came for a while: a field that opens under the hands of a person takes the rest of
+   * their sentence, and its Enter runs the command. False when `isWaiting` ended, or `mayOpen` says
+   * no, which is asked only once they have stopped.
+   */
+  const untilQuiet = async (
+    isWaiting: () => boolean,
+    mayOpen: () => Promise<boolean>,
+  ): Promise<boolean> => {
+    let last = Date.now();
+    let isAllowed = false;
+    const onAny = (): void => void (last = Date.now());
+    keyInput.prependListener("keypress", onAny);
+    keyInput.prependListener("paste", onAny);
+    try {
+      while (isWaiting()) {
+        const rest = last + quiet - Date.now();
+        if (rest > 0) await new Promise((resolve) => setTimeout(resolve, rest));
+        else if (isAllowed) return true;
+        else if (!(await mayOpen())) return false;
+        else isAllowed = true;
+      }
+      return false;
+    } finally {
+      keyInput.off("keypress", onAny);
+      keyInput.off("paste", onAny);
+    }
+  };
 
   const open = async (id: string, location: unknown): Promise<void> => {
     const drop = (): void => {
@@ -91,7 +128,21 @@ export const watchSecrets = (context: SecretContext, load = loadDrawing): (() =>
     // It may be over by now.
     if (shown !== mine) return;
     if (!drawing || !key || !words) return drop();
+    const reply = (answer?: string): void =>
+      void rpc
+        .answer({ id, key, ...(answer ? { value: answer } : {}) }, { location })
+        .catch(() => {});
+    mine.close = () => {
+      drop();
+      reply();
+    };
+    const mayOpen = async (): Promise<boolean> =>
+      (await rpc.open({ id, key }, { location }).catch(() => ({ open: false }))).open;
+    const isFree = await untilQuiet(() => shown === mine, mayOpen);
+    if (shown !== mine) return;
+    if (!isFree) return drop();
     let value = "";
+    let note = "";
     let field: Text | null = null;
     let offset = 0;
     let isOver = false;
@@ -102,6 +153,7 @@ export const watchSecrets = (context: SecretContext, load = loadDrawing): (() =>
         height: context.renderer.height,
         offset,
         typed: Array.from(value).length,
+        note,
       });
     const draw = (): void => {
       if (field) field.content = (isOver ? prose(words.late, width()) : layout().rows).join("\n");
@@ -117,10 +169,7 @@ export const watchSecrets = (context: SecretContext, load = loadDrawing): (() =>
       context.renderer.off("resize", draw);
       value = "";
       context.ui.dialog.clear();
-      if (isOver) return;
-      void rpc
-        .answer({ id, key, ...(answer ? { value: answer } : {}) }, { location })
-        .catch(() => {});
+      if (!isOver) reply(answer);
     };
     const onKey = (pressed: Key): void => {
       pressed.preventDefault();
@@ -132,18 +181,21 @@ export const watchSecrets = (context: SecretContext, load = loadDrawing): (() =>
         return;
       }
       if (isOver) return;
+      note = "";
       if (name === "up" || name === "down") scroll(name === "up" ? -1 : 1);
       else if (name === "pageup" || name === "pagedown")
         scroll((name === "pageup" ? -1 : 1) * layout().view);
       else if (name === "backspace") value = Array.from(value).slice(0, -1).join("");
       else if (ctrl && name === "u") value = "";
-      else if (!ctrl && !meta && !/^\p{Cc}/u.test(sequence)) value += sequence;
+      else if (!ctrl && !meta && !hasControl(sequence)) value += sequence;
       draw();
     };
     const onPaste = (paste: Paste): void => {
       paste.preventDefault();
       if (isOver) return;
-      value += (paste.text ?? new TextDecoder().decode(paste.bytes)).replace(/[\r\n]+$/u, "");
+      const text = (paste.text ?? new TextDecoder().decode(paste.bytes)).replace(/[\r\n]+$/u, "");
+      note = hasControl(text) ? words.odd : "";
+      if (!note) value += text;
       draw();
     };
     keyInput.prependListener("keypress", onKey);

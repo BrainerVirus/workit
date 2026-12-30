@@ -3,6 +3,7 @@
 // itself, so the agent never holds a reference that it could use elsewhere.
 // The value comes from the window by RPC and stays in this process's memory.
 // Events carry an id alone: every client and every plugin gets those.
+import { randomBytes } from "node:crypto";
 import type { Context } from "@opencode/plugin/promise/plugin";
 import { appendHookObserved } from "@workit-dev/core/src/ledger";
 import { readAway } from "@workit-dev/core/src/catch-up-away";
@@ -30,7 +31,7 @@ export const SECRET_TOOL = {
   input: {
     type: "object",
     properties: {
-      name: { ...text, description: "e.g. npm login code" },
+      name: text,
       why: text,
       command: { ...text, description: "Gets the value on stdin" },
       env: { ...text, description: "or in this variable" },
@@ -43,6 +44,19 @@ export const SECRET_TOOL = {
 const ANY_WINDOW_MS = 1_500;
 /** What the ledger keeps of a command. */
 const COMMAND_LENGTH = 300;
+/** So many questions may a session and its helpers ask until the person writes again. */
+const MOST = 3;
+/** Where the permission hook finds the folder of a command of this tool: the event has no other place for it. */
+const FOLDER = "workitSecretFolder";
+
+/** The folders for the permission hook: for a command of this tool its own, else what the shell tool noted. */
+export const foldersFor = (
+  { sessionID, metadata }: { sessionID: string; metadata?: Record<string, unknown> },
+  noted: ReadonlyMap<string, string>,
+): ReadonlyMap<string, string> => {
+  const folder = metadata?.[FOLDER];
+  return typeof folder === "string" ? new Map([[sessionID, folder]]) : noted;
+};
 
 /** Desktop breaks a line only between words, so the end of a longer one would stand out of sight. */
 const breakable = (line: string): string =>
@@ -50,12 +64,8 @@ const breakable = (line: string): string =>
 
 /** All the words of the window, which has none of its own. */
 const windowWords = (question: SecretQuestion) => {
-  const { command, ...words } = secretWords(question, configuredLocale());
-  return {
-    ...Object.fromEntries(Object.entries(words).map(([key, value]) => [key, breakable(value)])),
-    // An empty line has no height.
-    command: command.map((line) => breakable(line) || " "),
-  };
+  const words = secretWords(question, configuredLocale());
+  return Object.fromEntries(Object.entries(words).map(([key, value]) => [key, breakable(value)]));
 };
 
 type Input = { name: string; why: string; command: string; env?: string };
@@ -66,18 +76,26 @@ type Call = {
   id: string;
   signal: AbortSignal;
 };
-type Session = { title?: string; parentID?: string; directory: string };
+type Session = {
+  title?: string;
+  parentID?: string;
+  directory: string;
+  /** The session of the person, for a helper that of its lead. */
+  lead: string;
+};
+type Refused = Exclude<keyof typeof NOT_RUN, "stopped">;
 
-export const createSecret = async (
-  ctx: Context,
-  /** Where the permission hook thinks that a session's command runs. */
-  workdirs: Map<string, string>,
-) => {
+export const createSecret = async (ctx: Context) => {
   const questions = createSecretQuestions();
+  /** Sent through the server to the handler below, to see that it is the one that gets the calls. */
+  const marks = new Set<string>();
+  /** By lead session, since the person last wrote there: how many questions, and the commands they declined. */
+  const turns = new Map<string, { asked: number; declined: Set<string> }>();
   const stopped = new AbortController();
   const { events } = await ctx.rpc.register(SECRET_RPC, {
     take: async (input) => {
       const { id, local, machine } = input as { id: string; local?: boolean; machine?: Machine };
+      if (marks.delete(id)) return {};
       const taken = questions.take(id, machine ? isThisMachine(machine) : local === true);
       if (!taken) return {};
       const { key, question } = taken;
@@ -85,6 +103,10 @@ export const createSecret = async (
         key,
         words: machine ? secretWords(question, configuredLocale()) : windowWords(question),
       };
+    },
+    open: async (input) => {
+      const { id, key } = input as { id: string; key: string };
+      return { open: questions.open(id, key, readAway() !== null) };
     },
     answer: async (input) => {
       const { id, key, value } = input as { id: string; key: string; value?: string };
@@ -114,10 +136,42 @@ export const createSecret = async (
     void events.emit("over", { id: asked }).catch(() => {});
     return answer;
   };
+  /** Whether the server hands the calls of a field to this plugin: one that loads later can take them. */
+  const isOurs = async (): Promise<boolean> => {
+    const mark = randomBytes(16).toString("hex");
+    marks.add(mark);
+    await ctx
+      .rpc(SECRET_RPC)
+      .take({ id: mark })
+      .catch(() => {});
+    return !marks.delete(mark);
+  };
+  /** Why the person is not asked now, or null. */
+  const barred = (lead: string, command: string): Refused | null => {
+    if (readAway()) return "away";
+    const turn = turns.get(lead);
+    if (turn?.declined.has(command)) return "again";
+    return turn && turn.asked >= MOST ? "many" : null;
+  };
   /** One question at a time: a window shows one, and a second would find no field. */
   let last: Promise<unknown> = Promise.resolve();
-  const askInTurn = (...question: Parameters<typeof ask>): Promise<SecretAnswer> => {
-    const next = last.then(() => ask(...question));
+  const askInTurn = (
+    lead: string,
+    question: SecretQuestion,
+    sessions: string[],
+    signal: AbortSignal,
+  ): Promise<SecretAnswer | { kind: Refused }> => {
+    const next = last.then(async () => {
+      // Again: it may have waited long for the one before it.
+      const bar = barred(lead, question.command) ?? ((await isOurs()) ? null : "taken");
+      if (bar) return { kind: bar };
+      const turn = turns.get(lead) ?? { asked: 0, declined: new Set() };
+      turns.set(lead, turn);
+      turn.asked += 1;
+      const answer = await ask(question, sessions, signal);
+      if (answer.kind === "declined") turn.declined.add(question.command);
+      return answer;
+    });
     last = next.catch(() => {});
     return next;
   };
@@ -145,19 +199,23 @@ export const createSecret = async (
     if (!secretFieldOn()) return NOT_RUN.off;
     const refused = refusal(input);
     if (refused) return `Not run: ${refused}.`;
-    if (readAway()) return NOT_RUN.away;
     const { sessionID, agent, messageID, id } = call;
-    const { title, parentID, directory: cwd } = session;
-    const { name, why, command, env } = input;
+    const { title, parentID, directory: cwd, lead } = session;
+    const { name, why, env } = input;
+    // One spelling of it: the host's shell tool judges it without the blanks around it too.
+    const command = input.command.trim();
+    const bar = barred(lead, command);
+    if (bar) return NOT_RUN[bar];
     const isHelper = parentID !== undefined;
-    workdirs.set(sessionID, cwd);
-    // The host's rules and Workit's own guards judge the command as they judge the shell tool's.
+    // The host's rules and Workit's own guards judge it as the shell tool's: one plain command is one
+    // resource there, and in the session's own folder it asks for no other folder.
     await ctx.permission.assert({
       sessionID,
       agent,
       source: { type: "tool", messageID, id },
       action: "shell",
       resources: [command],
+      metadata: { [FOLDER]: cwd },
     } as never);
     const question: SecretQuestion = {
       name,
@@ -169,18 +227,21 @@ export const createSecret = async (
     };
     const signal = AbortSignal.any([call.signal, stopped.signal]);
     const sessions = parentID ? [sessionID, parentID] : [sessionID];
-    const answer = await askInTurn(question, sessions, signal);
+    const base = { ...process.env, ...opencodeShellEnv(), OPENCODE_SESSION_ID: sessionID };
+    const answer = await askInTurn(lead, question, sessions, signal);
     if (answer.kind !== "value") {
       record(question, { sessionID, isHelper }, answer.kind);
       return NOT_RUN[answer.kind];
     }
-    const base = { ...process.env, ...opencodeShellEnv(), OPENCODE_SESSION_ID: sessionID };
-    const { exit, output } = await runWithSecret(question, answer.value, { signal, base });
-    record(question, { sessionID, isHelper }, `ran, exit ${exit ?? "none"}`);
-    return `exit ${exit ?? "none"}\n${output}`;
+    const ran = await runWithSecret(question, answer.value, { signal, base });
+    const exit = ran?.exit ?? "none";
+    record(question, { sessionID, isHelper }, ran ? `ran, exit ${exit}` : "failed");
+    return ran ? `exit ${exit}\n${ran.output}` : NOT_RUN.failed;
   };
   return {
     run,
+    /** The person wrote in this session: the agent may ask again. */
+    typed: (sessionID: string): void => void turns.delete(sessionID),
     stop: (): void => {
       stopped.abort();
       questions.stop();

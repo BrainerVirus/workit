@@ -14,14 +14,26 @@ const RPC = "workit-secret";
 const DIALOG = "secret";
 /** The command scrolls in a box of this height, so the field and the buttons are always in view. */
 const COMMAND = 160;
+/** So many seconds without a change of the message box, and the person has stopped writing in it. */
+const QUIET = 2;
+/** A line break or another control character. */
+const isControl = (char) => char < " " || (char >= "\u007f" && char <= "\u009f");
 
 module.exports = plugin.defineWindow((ctx) => {
   const Server = ctx.GetService("Server");
   const Dialog = ctx.GetService("Dialog");
   const Sessions = ctx.GetService("Sessions");
+  const Composer = ctx.GetService("Composer");
   const changed = ctx.CreateSignal();
   /** The question on the screen: its words, its field, and what its answer goes to. */
   let shown = null;
+  /** When the message box last changed. What stands in it is not looked at. */
+  let typedAt = 0;
+  const onTyped = () => {
+    typedAt = Date.now();
+  };
+  Composer.TextChanged.Connect(onTyped);
+  Composer.Submitted.Connect(onTyped);
 
   const call = async (directory, method, input) => {
     const answer = await Server.RpcAsync(RPC, method, input, { directory });
@@ -45,23 +57,31 @@ module.exports = plugin.defineWindow((ctx) => {
   };
   const run = () => {
     const value = shown?.editor?.Text();
-    if (value || shown?.isOver) settle(value);
+    if (!value && !shown?.isOver) return;
+    if (shown.isOver || !Array.from(value).some(isControl)) return settle(value);
+    shown.isOdd = true;
+    shown.editor.SetText("");
+    changed.Fire();
   };
 
   ctx.AddDialog({
     id: DIALOG,
     onDismiss: () => settle(),
     render: (view) => {
-      if (!shown?.key) return null;
-      const { id, words, editor, isOver } = shown;
+      if (!shown?.editor) return null;
+      const { id, words, editor, isOver, isOdd } = shown;
       const small = { size: 12, color: "text-base" };
       return view.Memo("field", `${id}:${editor.Version()}:${changed.Version()}`, () =>
         ui.col({ w: "full", pad: 16, gap: 12 }, [
+          // First what is always the same, then who asks: the name and the reason are the agent's words.
           ui.col({ w: "full", gap: 2 }, [
-            ui.text(words.name, { size: 16, weight: "semibold", color: "text-strong" }),
+            ui.text(words.title, { size: 16, weight: "semibold", color: "text-strong" }),
             ui.text(words.asker, small),
           ]),
-          ui.text(words.why, { color: "text-strong" }),
+          ui.col({ w: "full", gap: 2 }, [
+            ui.text(words.name, { weight: "semibold", color: "text-strong" }),
+            ui.text(words.why, { color: "text-strong" }),
+          ]),
           ui.col({ w: "full", gap: 6 }, [
             ui.text(words.only, small),
             ui.box(
@@ -75,13 +95,8 @@ module.exports = plugin.defineWindow((ctx) => {
                 fill: "surface-1",
                 border: "border-weak",
               },
-              [
-                // A line of its own each, in a column: only there does the app wrap it.
-                ui.col(
-                  { w: "full" },
-                  words.command.map((line) => ui.text(line, { mono: true, size: 12 })),
-                ),
-              ],
+              // In a column: only there does the app wrap it.
+              [ui.col({ w: "full" }, [ui.text(words.command, { mono: true, size: 12 })])],
             ),
             ...(words.scroll ? [ui.text(words.scroll, small)] : []),
             ui.text(words.place, small),
@@ -95,7 +110,9 @@ module.exports = plugin.defineWindow((ctx) => {
             placeholder: words.placeholder,
             onSubmit: view.Handler(run),
           }),
-          isOver ? ui.text(words.late, { color: "text-strong" }) : ui.text(words.promise, small),
+          isOver || isOdd
+            ? ui.text(isOver ? words.late : words.odd, { color: "text-strong" })
+            : ui.text(words.promise, small),
           ui.row({ w: "full", gap: 8 }, [
             ui.button({
               key: "decline",
@@ -133,8 +150,21 @@ module.exports = plugin.defineWindow((ctx) => {
       shown = null;
       return;
     }
+    // A field that opens under the hands of a person takes the rest of their sentence.
+    Object.assign(mine, question);
+    for (let isAllowed = false; ;) {
+      const rest = QUIET - (Date.now() - typedAt) / 1000;
+      if (rest > 0) await task.wait(rest);
+      else if (isAllowed) break;
+      else {
+        const may = await call(directory, "open", { id, key: mine.key }).catch(() => null);
+        isAllowed = Boolean(may?.open);
+        if (!isAllowed && shown === mine) shown = null;
+      }
+      if (shown !== mine) return;
+    }
     // A field of its own for each question: an undo in it brings back no older value.
-    shown = { ...mine, ...question, editor: ctx.CreateEditor() };
+    mine.editor = ctx.CreateEditor();
     changed.Fire();
     Dialog.Open(DIALOG);
     task.defer(() => shown?.editor?.Focus());
@@ -142,7 +172,9 @@ module.exports = plugin.defineWindow((ctx) => {
 
   Server.OnEvent("rpc.workit-secret.over").Connect((event) => {
     if (!shown || event.data?.id !== shown.id) return;
-    if (!shown.editor?.Text()) return void close();
+    // It still waits for the person to stop writing: nothing is on the screen.
+    if (!shown.editor) return void (shown = null);
+    if (!shown.editor.Text()) return void close();
     // Closed at once, the rest of what they type would go into the message box, and to the model.
     shown.isOver = true;
     shown.editor.SetText("");

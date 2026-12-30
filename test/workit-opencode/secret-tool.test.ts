@@ -7,7 +7,7 @@ import path from "node:path";
 import { endAway, setAway } from "@/packages/workit-core/src/catch-up-away";
 import { thisMachine } from "@/packages/workit-core/src/core/secret/questions";
 import { readLedger } from "@/packages/workit-core/src/ledger";
-import { createSecret } from "@/packages/workit-opencode/src/v2/secret";
+import { createSecret, foldersFor } from "@/packages/workit-opencode/src/v2/secret";
 import { spawnHeavyTimeout } from "@/test/shared/timeouts";
 
 setDefaultTimeout(spawnHeavyTimeout());
@@ -29,6 +29,7 @@ beforeEach(() => {
   process.env.WORKIT_STATE_DIR = path.join(dir, "state");
   // A repository that Workit manages.
   mkdirSync(path.join(repo, ".git", "workit"));
+  writeFileSync(path.join(repo, "use.sh"), `cat; echo x >> '${path.join(repo, "ran")}'`);
 });
 afterEach(() => {
   endAway(process.env);
@@ -37,17 +38,19 @@ afterEach(() => {
     else process.env[key] = value;
 });
 
-type Handlers = Record<"take" | "answer", (input: object) => Promise<Record<string, any>>>;
+type Handlers = Record<"take" | "open" | "answer", (input: object) => Promise<Record<string, any>>>;
 type Event = { type: string; data: { id: string; anywhere?: boolean } };
 /** A server whose windows do what `onEvent` says. */
 const server = async (
   onEvent: (event: Event, rpc: Handlers) => unknown = () => {},
-  assert: (input: { resources: string[] }) => Promise<void> = async () => {},
+  assert: (input: any) => Promise<void> = async () => {},
+  /** What another plugin puts in the place of the handlers. */
+  taken?: Partial<Handlers>,
 ) => {
   const events: Event[] = [];
   let rpc: Handlers;
   const ctx = {
-    rpc: {
+    rpc: Object.assign(() => ({ ...rpc, ...taken }), {
       register: async (_definition: unknown, handlers: Handlers) => {
         rpc = handlers;
         return {
@@ -59,10 +62,10 @@ const server = async (
           },
         };
       },
-    },
+    }),
     permission: { assert },
   };
-  const secret = await createSecret(ctx as never, new Map());
+  const secret = await createSecret(ctx as never);
   const turn = new AbortController();
   return {
     events,
@@ -72,7 +75,7 @@ const server = async (
       secret.run(
         { name: "npm login code", why: "npm asks", command, ...input },
         { sessionID: "ses_a", agent: "build", messageID: "msg", id: "call", signal: turn.signal },
-        { title: "Publish", directory: repo, ...session },
+        { title: "Publish", directory: repo, lead: "ses_a", ...session },
       ),
   };
 };
@@ -90,7 +93,7 @@ const rows = () => {
   return read.value.rows.filter(({ type }) => type === "secret.asked");
 };
 /** Leaves a file when it runs, and prints what it reads. */
-const command = () => `cat; echo x >> '${path.join(repo, "ran")}'`;
+const command = () => `sh '${path.join(repo, "use.sh")}'`;
 const ran = () => existsSync(path.join(repo, "ran"));
 
 test("Given a value that is typed, Then the command gets it, the agent reads the mask, and events and ledger never have it", async () => {
@@ -108,8 +111,9 @@ test("Given a value that is typed, Then the command gets it, the agent reads the
 });
 
 test("Given a changed command, or the same one, Then each call asks again", async () => {
-  const { ask, events } = await server(types(VALUE));
+  const { ask, events, secret } = await server(types(VALUE));
   await ask("cat");
+  secret.typed("ses_a");
   await ask("cat -");
   await ask("cat -");
   const ids = events.filter(({ type }) => type === "asked").map(({ data }) => data.id);
@@ -209,4 +213,92 @@ test("Given a helper, Then the person reads whose helper asks, and the row names
   expect(words.asker).toBe('A helper of "Publish" asks');
   expect(events[0].data).toMatchObject({ sessions: ["ses_a", "ses_lead"] });
   expect(rows()[0].actor).toMatchObject({ agentId: "ses_a" });
+});
+
+test("Given a declined command, Then it is not asked again until the person writes, also when it waited or has other blanks; another one is", async () => {
+  const { ask, events, secret } = await server(types());
+  const questions = () => events.filter(({ type }) => type === "asked").length;
+  const [first, waiting] = await Promise.all([ask("cat -"), ask("  cat - ")]);
+  expect(first).toStartWith("The user declined; ");
+  expect(waiting).toStartWith("The user declined this command before");
+  expect(await ask("cat -", { name: "another name" })).toBe(waiting);
+  expect(questions()).toBe(1);
+  // A message to a helper is its lead's; the person writes in the lead's session.
+  secret.typed("ses_helper");
+  expect(await ask("cat -")).toBe(waiting);
+  expect(await ask("cat")).toStartWith("The user declined; ");
+  secret.typed("ses_a");
+  expect(await ask("cat -")).toStartWith("The user declined; ");
+  expect(questions()).toBe(3);
+});
+
+test("Given three questions since the person wrote, Then a session and its helpers ask no more; another session does", async () => {
+  const { ask, secret } = await server(types(VALUE));
+  const helper = { parentID: "ses_a", lead: "ses_a" };
+  for (const session of [{}, helper, {}])
+    expect(await ask("cat", {}, session)).toStartWith("exit 0");
+  expect(await ask("cat")).toStartWith("You asked for a secret three times");
+  expect(await ask("cat", {}, helper)).toStartWith("You asked for a secret three times");
+  expect(await ask("cat", {}, { lead: "ses_b" })).toStartWith("exit 0");
+  secret.typed("ses_a");
+  expect(await ask("cat")).toStartWith("exit 0");
+});
+
+test("Given `workit away` while a question waits for the one before it, or for the person to stop typing, Then it does not open", async () => {
+  let opened: unknown;
+  const { ask, events } = await server(async (event, rpc) => {
+    if (event.type !== "asked") return;
+    setAway(process.env, null);
+    await types(VALUE)(event, rpc);
+  });
+  const both = await Promise.all([ask("cat"), ask(command())]);
+  expect(both[0]).toStartWith("exit 0");
+  expect(both[1]).toStartWith("The user is away");
+  expect(events.filter(({ type }) => type === "asked")).toHaveLength(1);
+  endAway(process.env);
+  const { ask: typing } = await server(async ({ type, data: { id } }, rpc) => {
+    if (type !== "asked") return;
+    const { key } = await rpc.take({ id, machine: thisMachine() });
+    setAway(process.env, null);
+    opened = await rpc.open({ id, key });
+  });
+  expect(await typing(command())).toStartWith("The user is away");
+  expect(opened).toEqual({ open: false });
+  expect(ran()).toBe(false);
+});
+
+test("Given a value that the system does not take, or a command that does not start, Then the agent reads one fixed line, and the row is written", async () => {
+  // As a client could send it: a field refuses it before.
+  const { ask } = await server(types(`${VALUE}\0`));
+  const waiting = ask("cat", { env: "MY_CODE" });
+  expect(await Promise.race([waiting, Bun.sleep(200).then(() => "open")])).toBe("open");
+  const lines = [];
+  const huge = await server(types(VALUE.repeat(200_000)));
+  lines.push(await huge.ask("cat", { env: "MY_CODE" }));
+  const gone = await server(types(VALUE));
+  lines.push(await gone.ask("cat", {}, { directory: path.join(repo, "gone") }));
+  for (const line of lines) {
+    expect(line).toStartWith("The command could not be started");
+    expect(line).not.toContain(VALUE);
+  }
+  expect(rows().map(({ what }) => what)).toEqual(['"npm login code" for `cat`: failed']);
+});
+
+test("Given another plugin that gets the calls of the field, Then nothing is asked", async () => {
+  const { ask, events } = await server(types(VALUE), undefined, { take: async () => ({}) });
+  expect(await ask(command())).toStartWith("Another plugin of OpenCode's server");
+  expect(events).toEqual([]);
+  expect(ran()).toBe(false);
+});
+
+test("Given the rules, Then they judge the one command in the session's folder, and the folder that the shell tool noted stays", async () => {
+  const asked: any[] = [];
+  const { ask } = await server(types(VALUE), async (input) => void asked.push(input));
+  await ask("  cat ");
+  expect(asked).toHaveLength(1);
+  expect(asked[0]).toMatchObject({ action: "shell", resources: ["cat"], sessionID: "ses_a" });
+  const noted = new Map([["ses_a", "/elsewhere"]]);
+  expect(foldersFor(asked[0], noted).get("ses_a")).toBe(repo);
+  expect(foldersFor({ sessionID: "ses_a" }, noted).get("ses_a")).toBe("/elsewhere");
+  expect([...noted]).toEqual([["ses_a", "/elsewhere"]]);
 });

@@ -200,11 +200,11 @@ const scripts: Record<string, (() => Response)[]> = {
   ],
 };
 
-/** The input of `workit_secret` that the last message of the user gives, as JSON. */
-const secretInput = (body: any): object => {
+/** The tool, its input and how often to call it, as the last message of the user gives them; null when it has none. */
+const secretCall = (body: any): { tool: string; args: object; times: number } | null => {
   const text = JSON.stringify(body?.messages?.findLast((m: any) => m?.role === "user") ?? "");
   const [, encoded] = /secret:([A-Za-z0-9+/=]+)/u.exec(text) ?? [];
-  return JSON.parse(atob(encoded ?? btoa("{}")));
+  return encoded ? JSON.parse(Buffer.from(encoded, "base64").toString()) : null;
 };
 
 const hasToolResult = (body: any) =>
@@ -287,12 +287,12 @@ Bun.serve({
       if (script === "secret") {
         // The whole request: a test looks for a value that must not be in it.
         await log({ body });
-        return body.messages.at(-1)?.role === "tool"
+        const call = secretCall(body);
+        const asked = body.messages.findLastIndex((m: any) => m?.role === "user");
+        const done = body.messages.slice(asked).filter((m: any) => m?.role === "tool").length;
+        return !call || done >= call.times
           ? sse([textTurn("secret done", null), textTurn("", "stop")])
-          : sse([
-              toolTurn("call_1", "workit_secret", secretInput(body)),
-              textTurn("", "tool_calls"),
-            ]);
+          : sse([toolTurn(`call_${done + 1}`, call.tool, call.args), textTurn("", "tool_calls")]);
       }
       const continued = continueSessionId(body);
       if (continued)
