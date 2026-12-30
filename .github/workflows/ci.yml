@@ -26,14 +26,11 @@ concurrency:
   group: ci-${{ github.event_name == 'pull_request' && github.ref || format('{0}-{1}', github.event_name, github.sha) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-# Declared support matrix (RR-10/PT-11): single source of truth for the pinned
-# toolchain and host versions. test/artifacts/manifests.test.ts and
-# test/artifacts/packed-runtime.test.ts assert these match
-# packages/workit-core/src/core/support-matrix.ts.
+# Bun's version stands in package.json (packageManager), Node's in .node-version;
+# every workflow reads them there. Only jobs that start the shipped code install
+# Node. The host versions below match packages/workit-core/src/core/support-matrix.ts
+# (test/artifacts/manifests.test.ts).
 env:
-  BUN_VERSION: "1.5.0"
-  NODE_MINIMUM: "24"
-  NODE_CURRENT: "24.22.3"
   OPENCODE_MINIMUM: "2.0.18"
   OPENCODE_CURRENT: "2.5.0"
   CLAUDE_CODE_VERSION: "2.1.288"
@@ -123,7 +120,7 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         if: github.event_name == 'pull_request' && steps.diff.outputs.docs_only != 'true'
         with:
-          bun-version: ${{ env.BUN_VERSION }}
+          bun-version-file: package.json
 
       - name: Plan PR affected tests
         id: plan
@@ -144,12 +141,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: ${{ env.BUN_VERSION }}
-
-      # The docs-tests gate runs `bun test`, whose preload requires Node 24+.
-      - uses: actions/setup-node@v7
-        with:
-          node-version: ${{ env.NODE_CURRENT }}
+          bun-version-file: package.json
 
       - name: Restore bun cache
         uses: actions/cache@v6
@@ -197,6 +189,9 @@ jobs:
       # repo's docs (commands, links, diagram twins, the README CLI table): a docs-only PR
       # skips the test legs, so they gate here, where every PR runs.
       - name: Lint, format, knip, typecheck, react-doctor, actionlint, zizmor, docs tests, changelog
+        env:
+          # The docs tests start no shipped code, so this job installs no Node.
+          WORKIT_TESTS_ON: bun
         run: |
           set -uo pipefail
           names=(lint format knip typecheck react-doctor actionlint zizmor docs-tests changelog)
@@ -266,7 +261,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: ${{ env.BUN_VERSION }}
+          bun-version-file: package.json
 
       - name: Restore bun cache
         uses: actions/cache@v6
@@ -309,11 +304,11 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: ${{ env.BUN_VERSION }}
+          bun-version-file: package.json
 
       - uses: actions/setup-node@v7
         with:
-          node-version: ${{ env.NODE_CURRENT }}
+          node-version-file: .node-version
 
       - name: Restore bun cache
         uses: actions/cache@v6
@@ -370,11 +365,11 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: ${{ env.BUN_VERSION }}
+          bun-version-file: package.json
 
       - uses: actions/setup-node@v7
         with:
-          node-version: ${{ env.NODE_CURRENT }}
+          node-version-file: .node-version
 
       - name: Restore bun cache
         uses: actions/cache@v6
@@ -417,13 +412,13 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: ${{ env.BUN_VERSION }}
+          bun-version-file: package.json
 
       # The npm cache feeds the packaging suites' isolated npm installs
       # (tarballs; metadata still revalidates); keyed by bun.lock.
       - uses: actions/setup-node@v7
         with:
-          node-version: ${{ env.NODE_CURRENT }}
+          node-version-file: .node-version
           cache: npm
           cache-dependency-path: bun.lock
 
@@ -528,13 +523,13 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: ${{ env.BUN_VERSION }}
+          bun-version-file: package.json
 
       # The npm cache feeds the packaging suites' isolated npm installs
       # (tarballs; metadata still revalidates); keyed by bun.lock.
       - uses: actions/setup-node@v7
         with:
-          node-version: ${{ env.NODE_CURRENT }}
+          node-version-file: .node-version
           cache: npm
           cache-dependency-path: bun.lock
 
@@ -580,11 +575,11 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: ${{ env.BUN_VERSION }}
+          bun-version-file: package.json
 
       - uses: actions/setup-node@v7
         with:
-          node-version: ${{ env.NODE_CURRENT }}
+          node-version-file: .node-version
           cache: npm
           cache-dependency-path: bun.lock
 
@@ -658,13 +653,13 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: ${{ env.BUN_VERSION }}
+          bun-version-file: package.json
 
       # The npm cache feeds the packaging suites' isolated npm installs
       # (tarballs; metadata still revalidates); keyed by bun.lock.
       - uses: actions/setup-node@v7
         with:
-          node-version: ${{ env.NODE_CURRENT }}
+          node-version-file: .node-version
           cache: npm
           cache-dependency-path: bun.lock
 
@@ -680,7 +675,7 @@ jobs:
           path: |
             node_modules
             packages/*/node_modules
-          key: node-modules-${{ runner.os }}-bun${{ env.BUN_VERSION }}-${{ hashFiles('bun.lock') }}
+          key: node-modules-${{ runner.os }}-${{ hashFiles('bun.lock') }}
 
       - name: Install deps
         run: bun install --frozen-lockfile
@@ -741,11 +736,11 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: ${{ env.BUN_VERSION }}
+          bun-version-file: package.json
 
       - uses: actions/setup-node@v7
         with:
-          node-version: ${{ env.NODE_CURRENT }}
+          node-version-file: .node-version
           cache: npm
           cache-dependency-path: bun.lock
 
@@ -755,7 +750,7 @@ jobs:
           path: |
             node_modules
             packages/*/node_modules
-          key: node-modules-${{ runner.os }}-bun${{ env.BUN_VERSION }}-${{ hashFiles('bun.lock') }}
+          key: node-modules-${{ runner.os }}-${{ hashFiles('bun.lock') }}
 
       - name: Install deps
         run: bun install --frozen-lockfile
@@ -841,11 +836,11 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: ${{ env.BUN_VERSION }}
+          bun-version-file: package.json
 
       - uses: actions/setup-node@v7
         with:
-          node-version: ${{ env.NODE_CURRENT }}
+          node-version-file: .node-version
 
       - name: Restore bun cache
         if: runner.os != 'Windows'
@@ -863,7 +858,7 @@ jobs:
           path: |
             node_modules
             packages/*/node_modules
-          key: node-modules-${{ runner.os }}-bun${{ env.BUN_VERSION }}-${{ hashFiles('bun.lock') }}
+          key: node-modules-${{ runner.os }}-${{ hashFiles('bun.lock') }}
 
       - name: Install deps
         run: bun install --frozen-lockfile
@@ -924,7 +919,7 @@ jobs:
 
       - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: ${{ env.BUN_VERSION }}
+          bun-version-file: package.json
 
       - name: Restore bun cache
         uses: actions/cache@v6

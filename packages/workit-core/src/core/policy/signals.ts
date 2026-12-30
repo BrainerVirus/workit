@@ -348,10 +348,8 @@ function declaredName(header: string): string | null {
   if (keyword) return keyword[1];
   if (/=>\s*$/u.test(bare))
     return (
-      (
-        /\b(?:const|let|var)\s+([\w$]+)/u.exec(bare) ??
-        /^\s*(?:\w+\s+)*([\w$]+)\s*[:=][^=>]/u.exec(bare)
-      )?.[1] ?? null
+      (/\b(?:const|let|var)\s+([\w$]+)/u.exec(bare) ??
+        /^\s*(?:\w+\s+)*([\w$]+)\s*[:=][^=>]/u.exec(bare))?.[1] ?? null
     );
   const called = /([\w$]+)\s*(?:<[^()]*>)?\s*\(/u.exec(bare)?.[1];
   return called && !NOT_A_NAME.has(called) ? called : null;

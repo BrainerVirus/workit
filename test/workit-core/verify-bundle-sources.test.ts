@@ -5,6 +5,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { onNode } from "@/test/shared/node-runtime";
 
 // Runs npm in a scratch workspace: over 15 s on loaded Windows runners (#415).
 setDefaultTimeout(process.platform === "win32" ? 60_000 : 30_000);
@@ -148,22 +149,25 @@ test("given no built bundles, the guard fails instead of passing vacuously", () 
   expect(run.stderr).toContain("no adapter bundles");
 });
 
-test("given workspaces-update off, `npm version` in a workspace installs nothing", () => {
-  const root = fixture({
-    "package.json": JSON.stringify({ name: "root", private: true, workspaces: ["a", "b"] }),
-    "a/package.json": JSON.stringify({ name: "@workit-dev/fixture-a", version: "1.0.0" }),
-    "b/package.json": JSON.stringify({
-      name: "@workit-dev/fixture-b",
-      version: "1.0.0",
-      dependencies: { "@workit-dev/fixture-a": "^1.0.0" },
-    }),
-  });
-  const run = spawnSync("npm", ["version", "2.0.0", "--no-git-tag-version"], {
-    cwd: path.join(root, "a"),
-    encoding: "utf8",
-    env: { ...process.env, NPM_CONFIG_WORKSPACES_UPDATE: "false", NPM_CONFIG_OFFLINE: "true" },
-  });
-  expect(run.status, run.stderr).toBe(0);
-  expect(existsSync(path.join(root, "b/node_modules"))).toBe(false);
-  expect(existsSync(path.join(root, "node_modules"))).toBe(false);
-});
+test.skipIf(!onNode())(
+  "given workspaces-update off, `npm version` in a workspace installs nothing",
+  () => {
+    const root = fixture({
+      "package.json": JSON.stringify({ name: "root", private: true, workspaces: ["a", "b"] }),
+      "a/package.json": JSON.stringify({ name: "@workit-dev/fixture-a", version: "1.0.0" }),
+      "b/package.json": JSON.stringify({
+        name: "@workit-dev/fixture-b",
+        version: "1.0.0",
+        dependencies: { "@workit-dev/fixture-a": "^1.0.0" },
+      }),
+    });
+    const run = spawnSync("npm", ["version", "2.0.0", "--no-git-tag-version"], {
+      cwd: path.join(root, "a"),
+      encoding: "utf8",
+      env: { ...process.env, NPM_CONFIG_WORKSPACES_UPDATE: "false", NPM_CONFIG_OFFLINE: "true" },
+    });
+    expect(run.status, run.stderr).toBe(0);
+    expect(existsSync(path.join(root, "b/node_modules"))).toBe(false);
+    expect(existsSync(path.join(root, "node_modules"))).toBe(false);
+  },
+);

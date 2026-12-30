@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { main } from "@/scripts/repo-rules/check.mts";
 
-// Each rule runs through the real oxlint plugin on the snippet of the past
+// Each rule runs through the real lint plugin on the snippet of the past
 // mistake it was written from (the code as it was before the cited fix), and
 // stays quiet on the fixed shape.
 

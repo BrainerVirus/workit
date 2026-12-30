@@ -72,8 +72,8 @@ test("a formatted file committed with paths from a linked worktree leaves status
   expect(commit.status).toBe(0);
   expect(git(wt, ["status", "--porcelain", "--untracked-files=no"]).out).toBe("");
   const check = spawnSync(
-    path.join(REPO_ROOT, "node_modules/.bin/oxfmt"),
-    ["--check", "--config", path.join(wt, ".oxfmtrc.json"), "a.ts"],
+    process.execPath,
+    ["fmt", "--no-script", "--check", "--config", path.join(wt, ".oxfmtrc.json"), "a.ts"],
     { cwd: wt, encoding: "utf8" },
   );
   expect(check.status).toBe(0);

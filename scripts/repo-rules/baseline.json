@@ -61,7 +61,6 @@
     "scripts/check-budget-growth.ts": 2,
     "scripts/check-reachability.ts": 1,
     "scripts/install-hooks.ts": 2,
-    "scripts/react-doctor.ts": 1,
     "scripts/test.ts": 1
   },
   "sqlite-text-column": {
@@ -108,7 +107,6 @@
     "test/shared/helpers/owned-cli.ts": 1,
     "test/shared/helpers/packages.ts": 6,
     "test/shared/helpers/stack-forge.ts": 2,
-    "test/shared/node-guard.ts": 1,
     "test/workit-claude-code/approve-launcher.test.ts": 1,
     "test/workit-claude-code/config-guard.test.ts": 1,
     "test/workit-claude-code/git-contract.test.ts": 2,

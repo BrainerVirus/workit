@@ -3,12 +3,24 @@
 Read before running anything beyond `bun run test`, or before adding a suite
 that packs, installs or needs docker.
 
-## Node 24+
+## Node or Bun
 
-Tests spawn the real `node` on PATH for packed adapters, doctor and
-installers. `test/shared/node-guard.ts` (a `bunfig.toml` preload) exits before
-any test runs when that `node` is older than the support-matrix minimum
-(24); switch with `fnm use` (reads `.node-version`).
+Development needs Bun alone. Tests start the shipped CLI, hooks and installers as
+`node`, and `test/shared/node-runtime.ts` (run by a `bunfig.toml` preload) settles
+what that is and prints it in one line, `… shipped code runs on …`:
+
+- **Node**, when the one on PATH meets the support-matrix minimum (24).
+- **Bun under the name `node`** otherwise: a folder in `.cache/bun-as-node/` goes first on
+  PATH. `WORKIT_TESTS_ON=bun` picks it on a machine that has Node.
+- **In GitHub Actions a missing or old Node fails the run**: only Node proves what users
+  run. A job whose tests start no shipped code sets `WORKIT_TESTS_ON=bun` and installs none.
+
+An import can work on Bun and fail on Node, so a green local run on Bun is not that proof:
+wait for CI, or put Node 24 on PATH (`.node-version`).
+
+Bun's version stands in `package.json` (`packageManager`), Node's in `.node-version`;
+workflows read both files, and `test/artifacts/manifests.test.ts` holds them to
+`SUPPORT_MATRIX`. To move Bun, change `packageManager`, `@types/bun` and `SUPPORT_MATRIX.bun`.
 
 ## Local pins
 
@@ -221,11 +233,11 @@ durations in `test/timings/<leg>.json`. Ubuntu runs the unit tier as six
 shards plus a separate packaging job; macOS (six shards) and Windows (sixteen)
 run `test/workit-core` and `test/artifacts`. Bounded PRs run only the affected
 tests (`scripts/test-affected.ts --ci-plan` + `bun scripts/test.ts ci-affected`)
-on a single runner per affected OS leg. Ubuntu and macOS shards spread
-their files across workers (`bun test --parallel`); Windows shards run serially,
-since its spawn-heavy tests timed out under parallel load (#415), with
-`--isolate`: every file gets a fresh `process.env`, cwd and globals, as
-`--parallel` gives each worker's files. Without it a file's leftover env (a
+on a single runner per affected OS leg. Every shard spreads its files across
+workers (`bun test --parallel`); Windows ran serially until Bun 1.5, since its
+spawn-heavy tests timed out under parallel load (#415). `--parallel` includes
+`--isolate`: every file gets a fresh `process.env`, cwd and globals.
+Without it a file's leftover env (a
 `WORKIT_CONFIG`, `PATH` or `HOME`) failed later, unrelated files by shard
 order. The local `unit` and `packaging` tiers isolate too. The test preload
 also drops every inherited `GIT_*` variable except `GIT_TERMINAL_PROMPT` (an
@@ -268,13 +280,13 @@ any file that changed (#859). Drive a verb that writes host or config state
 (`upgrade`, `setup`, `install`, `uninstall`, `doctor --fix`, `workspace`) with
 a temp `HOME` in `io.env` or its deps, never the real home.
 
-No file may dominate a Windows shard, since those run serially: the forge suites
+No file may dominate a Windows shard, since one file never splits across workers: the forge suites
 are split by area under `test/workit-core/forge/` (shared harness in
 `forge/shared.ts`), and the cleanup claim and trash suites into
 `cleanup-claim*.test.ts` and `cleanup-trash*.test.ts` (`cleanup-claim-world.ts`,
 `cleanup-trash-world.ts`): one file of 7 to 11 minutes was the wall time of a
 run. Windows shards cache the installed `node_modules` trees,
-keyed by OS, Bun version and the `bun.lock` hash with no fallback key (a cold
+keyed by OS and the `bun.lock` hash with no fallback key (a cold
 `bun install` took 70-75 s; the bun download cache restored slower than that).
 `bun install --frozen-lockfile` still runs after the restore.
 
@@ -386,6 +398,13 @@ needs `git` and `node` on PATH. A test that opens the store sets `WORKIT_STORE_D
 moving only `HOME` or `XDG_DATA_HOME` would write verdicts to the user's real gate journal
 once the gates exist ([store.md](../specs/store.md#what-a-gate-reads)).
 
+## Lint, format and types
+
+All three are Bun's own commands, so they need no package: `bun lint` (type-aware, reads
+`.oxlintrc.json`), `bun fmt` (`.oxfmtrc.json`) and `bun check`. The scripts pass `--no-script`,
+since a package script named `lint` or `check` would run instead. `bun run typecheck` keeps what
+it checked in `.cache/` and rechecks only what a change affects. Your editor needs its own TypeScript.
+
 ## CI-only checks
 
 CI also runs `bun run knip` (unused files/exports and reachability),
@@ -394,8 +413,8 @@ CI also runs `bun run knip` (unused files/exports and reachability),
 
 ## Git hooks
 
-`lefthook.yml` runs `node_modules/.bin/oxfmt --check` and `oxlint` on staged
-files, never `bunx` (an unpinned download in a worktree without an install). The
+`lefthook.yml` runs `bun fmt --check` and `bun lint` on staged files, and commitlint from
+`node_modules`, never `bunx` (an unpinned download in a worktree without an install). The
 format job only checks: `git commit -- <paths>`, which `workit git commit` runs,
 hooks against a temporary index, so a fix made there reaches the commit but not
 the real index and leaves `git status` at `MM`. Reinstall once

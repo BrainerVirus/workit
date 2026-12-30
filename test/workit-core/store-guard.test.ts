@@ -164,7 +164,7 @@ test.each([
   ["bun-file", `void Bun.write(Bun.file(FILE), "x")`],
   [
     "node-sqlite",
-    `spawnSync("node", ["-e", "new (process.getBuiltinModule('node:sqlite').DatabaseSync)(process.argv[1])", FILE], { env: process.env, timeout: 20_000 })`,
+    `spawnSync("node", ["-e", "new (process.getBuiltinModule('node:sqlite').DatabaseSync)(process.env.FILE)"], { env: { ...process.env, FILE }, timeout: 20_000 })`,
   ],
 ])(
   "Given a test that opens a file of the store without node:fs (%s), Then its run fails and names it",

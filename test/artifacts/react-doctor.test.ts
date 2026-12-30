@@ -15,7 +15,7 @@ afterAll(() => {
   for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
 });
 
-function scan(source: string) {
+function scan(source: string, env: Record<string, string> = {}) {
   const dir = mkdtempSync(path.join(os.tmpdir(), "workit-react-doctor-"));
   dirs.push(dir);
   writeFileSync(
@@ -26,6 +26,7 @@ function scan(source: string) {
   const run = spawnSync("bun", [path.join(REPO_ROOT, "scripts/react-doctor.ts"), dir], {
     cwd: REPO_ROOT,
     encoding: "utf8",
+    env: { ...process.env, ...env },
   });
   return { status: run.status, out: `${run.stdout}${run.stderr}` };
 }
@@ -50,5 +51,15 @@ export function App({ items }: { items: string[] }) {
   expect(out).toMatch(/warning App\.tsx:\d+ /);
   expect(out).toMatch(/react-doctor: scanned 1 files, [1-9]\d* issues/);
   expect(out).not.toContain("not installed");
+  expect(status).toBe(1);
+});
+
+test("a scan whose lint pass did not run fails and says which check was skipped and why", () => {
+  const { status, out } = scan("export function App() {\n  return <div>hi</div>;\n}\n", {
+    REACT_DOCTOR_NO_CACHE: "1",
+    REACT_DOCTOR_LINT_PHASE_TIMEOUT_MS: "1",
+  });
+  expect(out).toContain("react-doctor: FAILED, skipped lint (Lint analysis exceeded");
+  expect(out).not.toContain("0 issues");
   expect(status).toBe(1);
 });

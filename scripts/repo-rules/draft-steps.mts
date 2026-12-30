@@ -1,7 +1,7 @@
 // The `draft-in-full` repo rule (#864 drafts): a skill step that shows the
 // user a draft for their yes must have the agent paste the whole text in chat,
 // never only point at the file it wrote. An agent once wrote a draft to a file,
-// named the path and, after a revision, never showed it again. oxlint only
+// named the path and, after a revision, never showed it again. The linter only
 // sees JS/TS, so this rule reads the canonical skills' Markdown itself.
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
