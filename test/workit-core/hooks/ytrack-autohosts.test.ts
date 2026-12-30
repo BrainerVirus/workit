@@ -123,6 +123,7 @@ test("G sealed auto with autoHosts [sandbox], W a write names no host, T it is d
 
 test("G sealed auto with autoHosts [sandbox], W --host is a value, not literal, wrapped, ytrack's config moves, or the command is unanalysable, T it is never let through", () => {
   sealed({ writes: "auto", autoHosts: [SANDBOX] });
+  const moved = `export YTRACK_CONFIG_DIR=/tmp/yt; ytrack --host ${SANDBOX} issue comment DEMO-1 --body x`;
   for (const command of [
     // `--host` here is --body's value: no host is named.
     `ytrack issue comment DEMO-1 --body --host ${SANDBOX}`,
@@ -132,7 +133,16 @@ test("G sealed auto with autoHosts [sandbox], W --host is a value, not literal, 
     `ytrack --host '*.youtrack.cloud' issue comment DEMO-1 --body x`,
     `ytrack --host https://user:pw@${SANDBOX} issue comment DEMO-1 --body x`,
     `YTRACK_CONFIG_DIR=/tmp/yt ytrack --host ${SANDBOX} issue comment DEMO-1 --body x`,
-    `export YTRACK_CONFIG_DIR=/tmp/yt`,
+    moved,
+    `export YTRACK_CONFIG_""DIR=/tmp/yt && ytrack --host ${SANDBOX} issue comment DEMO-1 --body x`,
+    `env YTRACK_CONFIG_DIR=/tmp/yt ytrack --host ${SANDBOX} issue comment DEMO-1 --body x`,
+    `YTRACK_CONFIG_DIR=/tmp/yt bash -c 'ytrack --host ${SANDBOX} issue comment DEMO-1 --body x'`,
+    `bash -c 'YTRACK_CONFIG_DIR=/tmp/yt ytrack --host ${SANDBOX} issue comment DEMO-1 --body x'`,
+    `declare -x YTRACK_CONFIG_DIR=/tmp/yt\nytrack --host ${SANDBOX} issue comment DEMO-1 --body x`,
+    `read YTRACK_CONFIG_DIR <<< /tmp/yt; export YTRACK_CONFIG_DIR; ytrack --host ${SANDBOX} issue comment DEMO-1 --body x`,
+    `. ./env.sh; ytrack --host ${SANDBOX} issue comment DEMO-1 --body x`,
+    `ytrack --host ${SANDBOX} issue comment DEMO-1 --body x; YTRACK_CONFIG_DIR=/tmp/yt ytrack --host ${SANDBOX} issue comment DEMO-1 --body y`,
+    `ytrack --host ${SANDBOX} issue comment DEMO-1 --body x && export YTRACK_CONFIG_DIR=/tmp/yt && ytrack --host ${SANDBOX} issue comment DEMO-2 --body y`,
     `HOME=/tmp/h ytrack --host ${SANDBOX} issue comment DEMO-1 --body x`,
     // A wrapper may append a --host the hook never sees.
     `cat ids | xargs ytrack --host ${SANDBOX} issue comment DEMO-1 --body x`,
@@ -141,6 +151,7 @@ test("G sealed auto with autoHosts [sandbox], W --host is a value, not literal, 
   ])
     for (const ask of [true, false])
       expect(gate(command, ask), `${ask}: ${command}`).not.toBeNull();
+  for (const [host, run] of Object.entries(HOSTS)) expect(run(moved), host).toBe("deny");
   const wrapped = gate(`cd /tmp && ytrack --host ${SANDBOX} issue comment DEMO-1 --body x`);
   expect(wrapped && "reason" in wrapped ? wrapped.reason : "").toContain("not a plain command");
 });
@@ -174,6 +185,11 @@ test("G auto with autoHosts, W ytrack reads or a mention, T nothing is denied", 
     `ytrack --host ${WORK} issue list`,
     "echo ytrack issue comment DEMO-1 --body x",
     "echo $YTRACK_CONFIG_DIR",
+    // The folder's name alone runs no ytrack (#1514).
+    "export YTRACK_CONFIG_DIR=/tmp/yt",
+    "YTRACK_CONFIG_DIR=/tmp/yt ls",
+    "grep -rn YTRACK_CONFIG_DIR src",
+    "YTRACK_CONFIG_DIR=/tmp/yt ytrack issue view DEMO-1",
   ])
     expect(gate(command), command).toBeNull();
 });

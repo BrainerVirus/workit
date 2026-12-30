@@ -20,11 +20,8 @@ import {
 } from "@workit-dev/core/src/core/wk-wasm-optin";
 import { userOnlyWorkitCall } from "@workit-dev/core/src/hooks/delivery-verbs";
 import { ytrackGate } from "@workit-dev/core/src/hooks/ytrack-guard";
-import {
-  isYouTrackConfigured,
-  mayTouchYtrack,
-  relocatesYtrackConfig,
-} from "@workit-dev/core/src/hooks/ytrack-loader";
+import { isYouTrackConfigured } from "@workit-dev/core/src/hooks/ytrack-loader";
+import { namesYtrack } from "@workit-dev/core/src/hooks/ytrack-word";
 import { ytrackAsk } from "@workit-dev/core/src/hooks/ytrack-ask-text";
 import { whenAnswered, withGitBudget } from "@workit-dev/core/src/git/run";
 import { PLUGIN_GIT_MS, stoppedDenial } from "@workit-dev/core/src/hooks/git-stopped";
@@ -178,9 +175,7 @@ const judgePermission = (
     const decision = shellPolicy(cwd, resource, "posix");
     keepNote(event.sessionID, decision);
     // A raw ytrack write asks the user first (#780), only on YouTrack-configured workspaces.
-    const touchesYtrack = judged
-      ? judged.namesYtrack === true || relocatesYtrackConfig(resource)
-      : mayTouchYtrack(resource);
+    const touchesYtrack = judged ? judged.namesYtrack === true : namesYtrack(resource);
     const ytrack =
       touchesYtrack && isYouTrackConfigured(cwd) ? ytrackGate(cwd, resource, "posix", true) : null;
     if (ytrack?.kind === "deny") return deny(ytrack.reason);

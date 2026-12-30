@@ -498,8 +498,7 @@ A caller treats a start error, a signal, an unexpected exit code, and invalid
   `assets/wk_wasm.wasm` / `dist/wk_wasm.wasm`, then a checkout's
   `target/wasm32-unknown-unknown/{release,debug}/wk_wasm.wasm`), caches the
   instantiated `WkWasm` handle in-process, and uses `wk_judge` for delivery-verb
-  allow, user-only detection, and `ytrack` pre-checks (preserving
-  `YTRACK_CONFIG_DIR` detection). When opted out it does zero I/O; when the
+  allow, user-only detection, and `ytrack` pre-checks. When opted out it does zero I/O; when the
   artifact is absent under default-on it falls back silently to TypeScript; any
   corrupt, erroring, or explicitly forced missing artifact records
   `<state>/hook-runs/opencode_wasm__native_fallback__failed.json` and falls back

@@ -24,15 +24,6 @@ type YtrackGateFn = (
   ask: boolean,
 ) => HookDecision | null;
 
-const RELOCATES = /(?<![$\w])YTRACK_CONFIG_DIR\b/;
-
-/** Whether `command` names `YTRACK_CONFIG_DIR` (config relocation). */
-export const relocatesYtrackConfig = (command: string): boolean => RELOCATES.test(command);
-
-/** Cheap pre-check: could `command` invoke `ytrack` or relocate its config? */
-export const mayTouchYtrack = (command: string): boolean =>
-  namesYtrack(command) || relocatesYtrackConfig(command);
-
 const hasWorkspaceYouTrack = (cwd: string, dir: string): boolean => {
   try {
     const ws = resolveWorkspaceFrom(cwd, dir, undefined, true);
@@ -120,7 +111,7 @@ export async function preloadYtrackGate(
     : typeof rawCmd === "string"
       ? rawCmd
       : "";
-  if (!command || !mayTouchYtrack(command) || !isYouTrackConfigured(cwd, env)) return;
+  if (!command || !namesYtrack(command) || !isYouTrackConfigured(cwd, env)) return;
   const target = resolveGuardPath();
   if (!target) return;
   try {
@@ -143,7 +134,7 @@ export const runYtrackGate = (
   dialect: ShellDialect,
   ask: boolean,
 ): HookDecision | null => {
-  if (!mayTouchYtrack(command) || !isYouTrackConfigured(cwd)) return null;
+  if (!namesYtrack(command) || !isYouTrackConfigured(cwd)) return null;
   if (!cachedGate) {
     const target = resolveGuardPath();
     if (!target) return null;
