@@ -55,9 +55,10 @@ const identity = (repo: string) => {
   git(repo, "config", "core.autocrlf", "false");
 };
 
-/** <root>/proj on main with a bare origin; managed slices under <root>/state. */
-export const setup = () => {
-  const root = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), "wk-hidden-")));
+/** <root>/proj on main with a bare origin; managed slices under <root>/state. `root` is used as spelled. */
+export const setup = (
+  root = realpathSync.native(mkdtempSync(path.join(os.tmpdir(), "wk-hidden-"))),
+) => {
   roots.push(root);
   cwdProbe.list = () => processes.table;
   const main = path.join(root, "proj");
