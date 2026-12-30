@@ -1183,10 +1183,14 @@ Head 4be1c2d: lint, typecheck passed; test failed · Review: verified (live), no
   `stale: reviewed` with that commit. Its text (`--how`) is never published.
 - Whatever was typed between the markers is replaced. The block takes the place
   of the markers, else the end of the **Proof** section, else the end of the body.
-- With nothing recorded for the head, a body without markers is sent as it is,
-  and a block the PR already has, as from another machine, is kept.
-- `workit pr edit --pr <n>` with no other flag refreshes the block, for example
-  after a push or a verdict. Every other `pr edit` refreshes it too.
+- With nothing recorded for the head, a block the PR already has, as from another
+  machine, is kept; else a body with a **Proof** heading or the markers says
+  that nothing is recorded, and any other body is sent as it is.
+- Every `pr edit` refreshes the block; after a push, `workit pr edit --pr <n>`
+  needs no other flag. `ledger verdict` refreshes it too when the ledger knows
+  an open PR of the branch (or `--pr` names it) and that PR is at the judged
+  head. The verdict is stored first: when the forge cannot be reached or refuses
+  the edit, one `note:` says so and the exit code stays the verdict's.
 - A [shared workspace](#shared-workspaces) gets no block: it would name Workit.
 
 The markers are a convention, not a signature: someone who edits the body on

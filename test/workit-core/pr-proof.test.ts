@@ -8,7 +8,12 @@ import { PROOF_END, PROOF_START } from "@/packages/workit-core/src/core/pr-templ
 import { spawnHeavyTimeout } from "@/test/shared/timeouts";
 import { useConfigHome, type ConfigHome } from "../shared/grant-home";
 import { judgingTip } from "@/test/shared/helpers/judging-tip";
-import { fixture, makeForgeRepo, replayRunner } from "@/test/shared/helpers/forge-replay";
+import {
+  fixture,
+  makeForgeRepo,
+  replayRunner,
+  replyError,
+} from "@/test/shared/helpers/forge-replay";
 
 // The proof block of a PR body: `workit pr create` and `workit pr edit` write
 // it from the ledger rows real `workit check` and `workit ledger verdict` runs
@@ -58,7 +63,7 @@ const setup = (kind: "github" | "gitlab" = "github", entry: Record<string, unkno
     forge.head = repo.git("rev-parse", "HEAD");
     return forge.head.slice(0, 7);
   };
-  const forge = { body: "", head: repo.head };
+  const forge = { body: "", head: repo.head, down: false };
   const pull = () =>
     JSON.stringify({
       number: 12,
@@ -104,7 +109,12 @@ const setup = (kind: "github" | "gitlab" = "github", entry: Record<string, unkno
     },
     repo.subs,
   );
-  Object.assign(forgeDeps, { runner, sleep: async () => {}, now: () => 0 });
+  const reach = Object.assign(
+    (...args: Parameters<typeof runner>): ReturnType<typeof runner> =>
+      forge.down ? replyError("error connecting to api.github.com") : runner(...args),
+    { calls: runner.calls },
+  );
+  Object.assign(forgeDeps, { runner: reach, sleep: async () => {}, now: () => 0 });
   const workit = async (argv: string[], session = "author-1", stdin = "") => {
     let out = "";
     forgeDeps.readStdin = () => stdin;
@@ -130,7 +140,17 @@ const setup = (kind: "github" | "gitlab" = "github", entry: Record<string, unkno
       ["ledger", "verdict", result, "--kind", "review", "--how", "ran it privately", ...extra],
       session,
     );
-  return { commit, create, cwd: repo.cwd, edit, forge, git: repo.git, verdict, workit };
+  return {
+    calls: runner.calls,
+    commit,
+    create,
+    cwd: repo.cwd,
+    edit,
+    forge,
+    git: repo.git,
+    verdict,
+    workit,
+  };
 };
 
 const CHECKS = {
@@ -157,7 +177,6 @@ test("Given one passed check and one verdict, When the PR is created and later e
   await create(body("lint, test, types passed · Review: verified by three people"));
   expect(block(forge.body)).toBe(`Head ${head}: lint passed · Review: none`);
   await verdict("verified");
-  await workit(["pr", "edit", "--pr", "12", "--title", "feat: y"]);
   const proof = `Head ${head}: lint passed · Review: verified (review), not by the author`;
   expect(block(forge.body)).toBe(proof);
   expect(forge.body).toStartWith("It broke. Now it works.\n\n## Proof\n\nRan it.\n\n<!-- workit");
@@ -249,6 +268,56 @@ test("Given a GitLab MR, When pr edit runs, Then its description gets the block 
   await workit(["check", "types"]);
   await edit(body());
   expect(block(forge.body)).toBe(`Head ${head}: types passed · Review: none`);
+});
+
+test("Given an open PR and a forge that fails, When a verdict is recorded, Then it is stored, exits 0 and one line says the block was not refreshed", async () => {
+  const { commit, create, edit, forge, verdict, workit } = setup();
+  const head = commit(CHECKS);
+  await create(body());
+  const before = forge.body;
+  forge.down = true;
+  const out = await verdict("failed");
+  expect(out.match(/note: the verdict is stored; the proof block of PR 12/gu)).toHaveLength(1);
+  expect(await workit(["ledger", "check"])).toContain("(failed)");
+  forge.down = false;
+  expect(forge.body).toBe(before);
+  await edit(body());
+  expect(block(forge.body)).toContain(`Head ${head}: no check recorded · Review: failed (review)`);
+});
+
+test("Given no PR the ledger knows, or a PR at another head, When a verdict is recorded, Then the forge is not called, or not written", async () => {
+  const none = setup();
+  none.commit(CHECKS);
+  await none.verdict("failed");
+  expect(none.calls).toEqual([]);
+  const moved = setup();
+  moved.commit(CHECKS);
+  await moved.create(body());
+  moved.forge.head = "0".repeat(40);
+  const before = moved.forge.body;
+  expect(await moved.verdict("failed")).toContain("the PR is at 000000000000, not ");
+  expect(moved.forge.body).toBe(before);
+});
+
+test.each([
+  ["Workit's template", {}, { prTemplate: "workit" }],
+  ["a repo template that holds the markers", { ".github/pull_request_template.md": body() }, {}],
+])(
+  "Given %s, When pr create gets a body that already carries the block, Then it opens with one block, written again",
+  async (_name, files, entry) => {
+    const { commit, create, forge } = setup("github", entry);
+    const head = commit({ ...CHECKS, ...files });
+    await create(body("Head 1234567: lint passed · Review: none"));
+    expect(block(forge.body)).toBe(`Head ${head}: no check recorded · Review: none`);
+  },
+);
+
+test("Given a body in Workit's shape without markers and nothing recorded, Then its Proof says so", async () => {
+  const { commit, create, forge } = setup();
+  const head = commit(CHECKS);
+  await create("It works.\n\n## Proof\n\nRan it.\n\n## Not tried\n\nWindows.\n");
+  expect(block(forge.body)).toBe(`Head ${head}: no check recorded · Review: none`);
+  expect(forge.body).toEndWith(`${PROOF_END}\n\n## Not tried\n\nWindows.`);
 });
 
 const ASKS = "src/page.tsx is something a person sees and the body has no picture";

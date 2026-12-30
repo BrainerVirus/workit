@@ -68,6 +68,9 @@
 // `--branch` is refused while the checkout is on another branch.
 import { randomBytes } from "node:crypto";
 import { parseArgs } from "node:util";
+import { withProof } from "@workit-dev/core/src/core/pr-proof";
+import { readPrText } from "@workit-dev/core/src/forge/pr-body";
+import { editPullRequest } from "@workit-dev/core/src/forge/pr-edit";
 import { prStatusReport } from "@workit-dev/core/src/forge/report";
 import {
   VERDICT_KINDS,
@@ -156,7 +159,7 @@ import {
 } from "@workit-dev/core/src/forge/pr-branch";
 import { defaultBase } from "@workit-dev/core/src/git/default-base";
 import { closest } from "../help";
-import { connect } from "./forge-common";
+import { connect, forgeDeps } from "./forge-common";
 import { agentMarker } from "./grant";
 import { inlineAskSession } from "@workit-dev/core/src/approvals/ask-session";
 import { consumeInlineAsk, INLINE_TICKET_ENV } from "@workit-dev/core/src/approvals/store";
@@ -167,6 +170,7 @@ import { ledgerKeys } from "@workit-dev/core/src/ledger-file";
 import {
   branchRecorded,
   checksAt,
+  pieceRows,
   rowNamed,
   standingRows,
   tailListedRows,
@@ -1289,6 +1293,7 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
       `warning: no passing \`workit check test\` observed on ${(verdict.value.head ?? "this head").slice(0, 12)}; run it before a --self verdict\n`,
     );
   filing.recorded = verdict.ok;
+  if (verdict.ok) refreshProof(io, verdict.value, judged?.value.pr ?? pr);
   if (verdict.ok && commit?.ok && commit.note) io.stderr(`workit: ${commit.note}\n`);
   // A set verdict (#891): the same row, shared by its set hash with every repository here.
   const shared =
@@ -1341,6 +1346,56 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
         : []),
     ].join("\n"),
   );
+}
+
+/** The PR of `branch` the ledger last saw open; null when it knows none, or saw it merged or closed since. */
+function knownOpenPr(cwd: string, branch: string): number | null {
+  const rows = pieceRows(cwd, new Set([branch]));
+  const last = rows.ok
+    ? rows.value.findLast((row) => typeof row.pr === "number" && row.type !== "verdict")
+    : undefined;
+  const open = last?.type === "pr.created" || (last?.type === "pr.status" && last.state === "open");
+  return open ? (last.pr ?? null) : null;
+}
+
+/** All forge calls of one refresh together: a verdict never waits longer for its PR's text. */
+const PROOF_BUDGET_MS = 20_000;
+
+/**
+ * Write the proof block of the judged head's open PR again, now that the
+ * verdict is stored. Whatever goes wrong is one line: the verdict stands.
+ */
+function refreshProof(io: Io, verdict: VerdictRow, named: number | undefined): void {
+  const { branch, head } = verdict;
+  if (!branch || !head) return;
+  let number: number | null = null;
+  const attempt = (): string | null => {
+    number = named ?? knownOpenPr(io.cwd, branch);
+    if (number === null) return null;
+    const deadline = forgeDeps.now() + PROOF_BUDGET_MS;
+    const connected = connect(io, branch, { deadline });
+    if (!connected.ok) return connected.error;
+    const read = readPrText(connected.data, number);
+    if (!read.ok) return read.error;
+    if (read.data.head !== head)
+      return `the PR is at ${(read.data.head ?? "an unknown head").slice(0, 12)}, not ${head.slice(0, 12)}`;
+    const published = read.data.body;
+    const body = withProof(io.cwd, published, { branch, head, published });
+    if (body === published) return null;
+    const edit = { body, addLabels: [], removeLabels: [], addReviewers: [] };
+    const edited = editPullRequest(io.cwd, connected.data, { pr: number, edit });
+    return edited.ok ? null : edited.error;
+  };
+  let why: string | null;
+  try {
+    why = attempt();
+  } catch (error) {
+    why = error instanceof Error ? error.message : String(error);
+  }
+  if (why)
+    io.stderr(
+      `note: the verdict is stored; the proof block of PR ${number ?? "?"} was not refreshed: ${why.split("\n")[0]}\n`,
+    );
 }
 
 type HeadCi = { green: boolean; state: string; pr: number | null };

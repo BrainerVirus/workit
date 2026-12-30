@@ -1018,7 +1018,7 @@ test("Given workspace set prTemplate=workit, auto, repo or a repo-relative path,
   expect((await run(["set", "work", "prTemplate=workit"])).code).toBe(0);
   expect(await runGrant(["show"], io)).toBe(0);
   expect(stdout).toContain(
-    "  pr template: workit (Workit's Summary, Evidence, Merge danger; here: Workit's; workit pr template prints it)\n",
+    "  pr template: workit (Workit's Proof, Not tried; here: Workit's; workit pr template prints it)\n",
   );
   stdout = "";
   expect(await runGrant(["show", "work"], io)).toBe(0);

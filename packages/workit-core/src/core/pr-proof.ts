@@ -1,6 +1,6 @@
 /**
  * The proof block of a PR description: what Workit's ledger holds for the PR's
- * head, between two marker comments. `workit pr create` and `workit pr edit`
+ * head, between two marker comments. `pr create`, `pr edit` and `ledger verdict`
  * write it, so whatever an agent typed between the markers is dropped. The
  * markers are a convention, not a signature.
  */
@@ -80,18 +80,19 @@ function splitProof(body: string): Split {
   return split;
 }
 
-/** Where a body without markers takes the block: the end of its Proof section, else its end. */
-function proofPlace(lines: readonly string[]): number {
+/** Where a body without markers takes the block: the end of its Proof section; null without one. */
+function proofSection(lines: readonly string[]): number | null {
   const headings = withoutFences(lines.join("\n")).map((line) => /^\s{0,3}#{1,6}\s/u.test(line));
   const proof = lines.findIndex(
     (line, index) => headings[index] && /^\s*#+\s+proof\s*#*\s*$/iu.test(line),
   );
-  const next = proof < 0 ? -1 : headings.indexOf(true, proof + 1);
+  if (proof < 0) return null;
+  const next = headings.indexOf(true, proof + 1);
   return next < 0 ? lines.length : next;
 }
 
 const place = ({ lines, at }: Split, block: string | null): string => {
-  const index = at ?? proofPlace(lines);
+  const index = at ?? proofSection(lines) ?? lines.length;
   return [
     lines.slice(0, index).join("\n").trimEnd(),
     block === null ? "" : `${PROOF_START}\n${block}\n${PROOF_END}`,
@@ -108,7 +109,8 @@ const place = ({ lines, at }: Split, block: string | null): string => {
 /**
  * `body` with its proof block as the ledger has it now. With nothing recorded
  * here for the head, the block the forge holds (`published`: another machine
- * may have written it) stays, and a body that never had one is left as it is.
+ * may have written it) stays, and a body with neither the markers nor a Proof
+ * heading is left as it is.
  * A `shared` workspace never names Workit, so it gets no block.
  */
 export function withProof(
@@ -124,7 +126,7 @@ export function withProof(
   if (recorded) return place(split, line);
   const published = pr.published === undefined ? null : splitProof(pr.published).block;
   if (published) return place(split, published);
-  return marked ? place(split, line) : body;
+  return marked || proofSection(split.lines) !== null ? place(split, line) : body;
 }
 
 /** Whether `body` holds a proof block to refresh. */
