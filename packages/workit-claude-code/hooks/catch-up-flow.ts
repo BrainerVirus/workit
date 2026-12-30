@@ -2,7 +2,6 @@
 // (docs/specs/catch-up.md), without a `claude-code` import, so the repo's tests load
 // it: hooks/register.tsx gives it the engine's calls. Every failure is silent here,
 // and leaves the conversation with what it says without a band.
-import { typedHere } from "./requests-flow";
 import { hasNews, parseBand, type BandAbsence, type BandData } from "./catch-up-view";
 
 export type BandPort = {
@@ -17,8 +16,12 @@ export type BandPort = {
   log(text: string): void;
   redraw(): void;
 };
-type Prompt = Parameters<typeof typedHere>[0];
+type Prompt = { origin?: { kind: string }; command?: unknown; isMeta?: boolean };
 type Band = { session: string; data: BandData; isSmall: boolean };
+
+/** Whether the person typed it, here or on their phone: no command, program, schedule or other session. */
+export const typedHere = ({ origin, command, isMeta }: Prompt): boolean =>
+  (origin?.kind === "composer" || origin?.kind === "bridge") && !command && !isMeta;
 
 /** Beside core's `fileOf` (catch-up-band.ts), in the hook. */
 const fileOf = async (port: BandPort, kind: "seen" | "back"): Promise<string> =>

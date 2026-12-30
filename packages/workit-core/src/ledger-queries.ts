@@ -545,10 +545,7 @@ export const sessionAskRows = (cwd: string, session: string): LedgerResult<Store
   return read.ok ? { ok: true, value: read.value.toReversed() } : read;
 };
 
-/**
- * What the person asked for (requests.ts): each message that was read, what it
- * asked, changed or dropped, and how the reading went.
- */
+/** Only versions up to 5.0.1 wrote these: what the person asked for, by ids alone. */
 const REQUEST_TYPES = [
   "request.message",
   "request.asked",
@@ -557,10 +554,6 @@ const REQUEST_TYPES = [
   "request.read",
   "request.undone",
 ] as const;
-
-/** Those rows of every session, oldest first. */
-export const requestRows = (cwd: string): LedgerResult<StoredRow[]> =>
-  every(cwd, { types: REQUEST_TYPES });
 
 /** What says that a piece was begun, reviewed or landed. */
 const PIECE_TYPES = [
@@ -995,7 +988,7 @@ export const recentWork = (
 // a branch, a fanout, the newest rows
 
 const NO_STEP: ReadonlySet<string> = new Set([...ASK_TYPES, ...REQUEST_TYPES]);
-/** For the catch-up and `workit requests`, no step of the work: what the person typed and asked, and what waits for them. */
+/** For the catch-up, no step of the work: what the person typed and asked, and what waits for them. */
 const isStep = (place: Place): boolean => !NO_STEP.has(place.type);
 
 /** Everything recorded on `branch` that verifies in the hash chain, oldest first. */

@@ -233,6 +233,8 @@ export async function main(
       if (!entry) return unknown(io, topic);
       if (sub === undefined) return help(io, verbHelp(entry));
       const found = findSubcommand(entry, sub);
+      const removed = removedLine(`${entry.name} ${sub}`);
+      if (removed) return emit(io, fail("invalid_input", removed));
       if (!found)
         return emit(
           io,
@@ -249,6 +251,8 @@ export async function main(
 
   const entry = findVerb(command);
   if (!entry) return unknown(io, command);
+  const removed = removedLine(`${entry.name} ${firstWord(verbArgs)}`);
+  if (removed) return emit(io, fail("invalid_input", removed));
   // The calling subagent, as the host hook stamped this call (#883). Under a
   // host, an exported WORKIT_AGENT_ID never stands in for the stamp; a check
   // row records which of the two named its agent (#972).

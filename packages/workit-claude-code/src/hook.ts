@@ -7,7 +7,6 @@
 // per-turn task context only when it changed (descriptor turnResend on-change).
 import { appendFileSync } from "node:fs";
 import type { catchUpStep } from "./catch-up";
-import type { requestsStep } from "./requests";
 import { stalePluginNotice } from "./stale-plugin";
 import {
   claudeCodeAdapter,
@@ -26,12 +25,8 @@ import {
 import { recordHookRun } from "@workit-dev/core/src/hooks/hook-runs";
 import { preloadYtrackGate } from "@workit-dev/core/src/hooks/ytrack-loader";
 
-/** What only this plugin's own mod asks: each in a file of its own (scripts/build.ts), so no hook of the host loads it. */
-type ModStep = typeof catchUpStep | typeof requestsStep;
-const MOD_STEPS = new Map([
-  ["WorkitCatchUp", { file: "catch-up.js", step: "catchUpStep" }],
-  ["WorkitRequests", { file: "requests.js", step: "requestsStep" }],
-]);
+/** What only this plugin's own mod asks: in a file of its own (scripts/build.ts), so no hook of the host loads it. */
+const CATCH_UP_FILE = "catch-up.js";
 /** Undefined for an event of the host. */
 const modAnswer = async (payload: Payload): Promise<unknown> => {
   if (payload.hook_event_name === "WorkitCompact")
@@ -50,12 +45,11 @@ const modAnswer = async (payload: Payload): Promise<unknown> => {
         event: { kind: "compact.pre", trigger: "auto" },
       }),
     };
-  const asked = MOD_STEPS.get(String(payload.hook_event_name));
-  if (!asked) return undefined;
+  if (payload.hook_event_name !== "WorkitCatchUp") return undefined;
   // Not a literal: the bundler would put it into this file.
-  const file = new URL(asked.file, import.meta.url).href;
-  const loaded = (await import(file)) as Record<string, ModStep>;
-  return loaded[asked.step](payload);
+  const file = new URL(CATCH_UP_FILE, import.meta.url).href;
+  const loaded = (await import(file)) as { catchUpStep: typeof catchUpStep };
+  return loaded.catchUpStep(payload);
 };
 
 type Sink = { write(chunk: string): unknown };

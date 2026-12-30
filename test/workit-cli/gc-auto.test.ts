@@ -14,6 +14,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   realpathSync,
   utimesSync,
   writeFileSync,
@@ -277,6 +278,71 @@ test("Given a merged worktree, expired marker, ended scratch, PLUS uncommitted w
     {},
   );
   expect(JSON.stringify(secondStart.json)).not.toContain("Workit auto-cleanup:");
+});
+
+// `workit requests` of 5.0.1 kept the person's own words, a folder per repository (docs/agents/file-locations.md).
+const DAY = 86_400_000;
+const ITEM = "4b1f0c9d27ae";
+const SHUT = "c03e58a1f6d2";
+const wordsFolder = (name: string, files: Record<string, [days: number, text: string]>) => {
+  const dir = path.join(stateDirPath, "requests", name);
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  for (const [file, [days, text]] of Object.entries(files)) {
+    writeFileSync(path.join(dir, file), text, { mode: 0o600 });
+    const at = new Date(clock - days * DAY);
+    utimesSync(path.join(dir, file), at, at);
+  }
+  const at = new Date(clock - Math.min(...Object.values(files).map(([days]) => days)) * DAY);
+  utimesSync(dir, at, at);
+  return dir;
+};
+const saidIn = (message: string) =>
+  JSON.stringify([{ message, kind: "asked", words: "add an export to the list", title: "Export" }]);
+
+test("Given folders of words that 5.0.1 kept, untouched for months, When a session starts in another repository and its automatic cleanup runs, Then every open request stays with the messages it names, and only what is past its 14 days goes", async () => {
+  const { main } = setupRepo();
+  const store = path.join(stateDirPath, "gone", ".git", "workit");
+  const kept = wordsFolder("shop-api-0123456789ab", {
+    store: [80, store],
+    "9ac41be07d35.txt": [80, "add an export to the list"],
+    [`${ITEM}.open`]: [80, saidIn("9ac41be07d35")],
+    "e1270f8bb964.txt": [15, "thanks"],
+    "58d3a6c0f41e.txt": [13, "and now the tests"],
+    [`${SHUT}.closed`]: [15, saidIn("e1270f8bb964")],
+    "claude_code.unread": [40, "limit"],
+  });
+  // One that cannot be read says nothing of its messages: they stay with it.
+  const torn = wordsFolder("web-ba9876543210", {
+    store: [80, store],
+    "2f7be4419c08.txt": [80, "make it blue"],
+    [`${ITEM}.open`]: [80, '[{"message":'],
+  });
+  const over = wordsFolder("old-00112233aabb", {
+    store: [80, store],
+    "b6605d1ea397.txt": [15, "thanks"],
+    [`${SHUT}.closed`]: [15, saidIn("b6605d1ea397")],
+  });
+  dispatchHook(claudeCodeAdapter, fixture("claude-code", "session-start-compact", main), {});
+  expect(spawned.map(({ args }) => args.slice(-2))).toEqual([["gc", "--auto"]]);
+  const run = await runCli(["gc", "--auto"], gcStateDir(process.env), {
+    WORKIT_AUTO_GC_CWD: String(spawned[0].env.WORKIT_AUTO_GC_CWD),
+  });
+  expect(run.code).toBe(0);
+
+  for (const file of [
+    path.join(kept, `${ITEM}.open`),
+    path.join(kept, "9ac41be07d35.txt"),
+    path.join(torn, `${ITEM}.open`),
+    path.join(torn, "2f7be4419c08.txt"),
+  ])
+    expect(existsSync(file), path.relative(stateDirPath, file)).toBe(true);
+  expect(existsSync(kept) ? readdirSync(kept).toSorted() : []).toEqual(
+    [`${ITEM}.open`, "58d3a6c0f41e.txt", "9ac41be07d35.txt", "store"].toSorted(),
+  );
+  expect(existsSync(torn) ? readdirSync(torn).toSorted() : []).toEqual(
+    [`${ITEM}.open`, "2f7be4419c08.txt", "store"].toSorted(),
+  );
+  expect(existsSync(over)).toBe(false);
 });
 
 test("Given SessionStart and Stop hooks, Then triggerAutoGc spawns detached workit gc --auto at most once per 10 minutes in state dir and fails open", () => {

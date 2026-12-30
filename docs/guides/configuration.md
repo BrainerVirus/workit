@@ -203,9 +203,7 @@ setup wizard offers), `catchUp` (`auto`, the default, shows the
 `workit catch-up --set <mode>`), `breaks` (what happens at a good moment to compact a long OpenCode
 session: `auto`, the default, `ask` or `off`, or an object with a `default` and one mode per workspace name under
 `workspaces`; set it with `workit breaks --set <mode> [--workspace]`),
-`requests` (`off`, the default, or `silent`: a small model of
-the session's own provider reads each message you type, masked, and takes down what you ask
-for; only `workit requests` shows it; off because it sends and stores what you type, and is on trial: [what you asked for](concepts.md#what-you-asked-for)), `delegation` (`{ "maxDepth": 1 | 2 }`, default `2`: depth-2 read-only helper delegation on OpenCode, opt out with `1`; see [Delegation](#delegation)), `telemetry` (`{ "dir"?, "github"?, "account"? }`, unset by default: optional cross-machine anonymous counter sync destination set by `workit stats sync --setup`) and the global `branchPolicy`/`commitPolicy`. `vcs.json`
+`delegation` (`{ "maxDepth": 1 | 2 }`, default `2`: depth-2 read-only helper delegation on OpenCode, opt out with `1`; see [Delegation](#delegation)), `telemetry` (`{ "dir"?, "github"?, "account"? }`, unset by default: optional cross-machine anonymous counter sync destination set by `workit stats sync --setup`) and the global `branchPolicy`/`commitPolicy`. `vcs.json`
 holds the fallback `provider` (`github` or `gitlab`) and
 `defaultTargetBranch`, `github`/`gitlab` blocks whose `host` names a
 self-hosted forge (the editor schema also lists `apiUrl` and `tokenFile`
@@ -880,9 +878,7 @@ workit workspace set --global models.whenUsedUp=auto
 **The whole conversation goes to the provider of the next model**, with the
 files, tool results and images in it. A model that is paid per use costs money
 there. Only models that you named in `models.lead` are used, so name only those
-that you want for both. With [`requests`](concepts.md#what-you-asked-for) on, the
-small model that reads your messages is from then on the one of that provider: it
-has the conversation by then, and its login pays. A workspace can have its own value. How near the limit is comes from Claude
+that you want for both. A workspace can have its own value. How near the limit is comes from Claude
 (`claude-agent`) and ChatGPT logins; with other providers it starts at the limit
 itself ([smart-breaks.md](../specs/smart-breaks.md#before-a-usage-limit)).
 
