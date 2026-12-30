@@ -7,7 +7,7 @@ that packs, installs or needs docker.
 
 Development needs Bun alone. Tests start the shipped CLI, hooks and installers as
 `node`, and `test/shared/node-runtime.ts` (run by a `bunfig.toml` preload) settles
-what that is and prints it, `workit tests: shipped code runs on …`:
+what that is and prints it in one line, `… shipped code runs on …`:
 
 - **Node**, when the one on PATH meets the support-matrix minimum (24).
 - **Bun under the name `node`** otherwise: a folder in `.cache/bun-as-node/` goes first on
