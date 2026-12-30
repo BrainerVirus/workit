@@ -92,7 +92,7 @@ A command that names the state or config directory goes to the runtime, whatever
 it names there (`mentions_guarded_text`, `namesGuarded`). The text is brought to
 one spelling before the rule looks (`guarded_forms`, `guardedForms`). Do not narrow it for the agents' own `worktrees` and `scratch`
 folders alone: a symlink or a parent step leads out of them, and a live session's
-worktree is guarded too. Narrow it together with the rules behind it, on one
+worktree gets a note too. Narrow it together with the rules behind it, on one
 shared path test.
 
 The path test behind it (`may_reach_shell`, `mayReachWith`) resolves each word and
@@ -230,7 +230,8 @@ them alone proves little. Every run therefore also sends the `attacks` of
 `test/fixtures/hook-prefilter.json`: writes to Workit's own stores and into a live
 session's worktree, by a symlink, a split parent step, a quoted verb and others.
 The throwaway home has that symlink and that session's marker. Each attack must be
-refused by the judge and left to it by the binary. `cargo test` and `bun test`
+refused by the judge and left to it by the binary; one marked `told` (a write into a
+live session's worktree) must be said, not refused. `cargo test` and `bun test`
 hold the binary and the launchers to the same list; add a new way around a rule
 there.
 

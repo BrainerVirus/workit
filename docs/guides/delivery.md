@@ -417,7 +417,7 @@ and a delete (`--delete`, `:chore/old`), is never judged.
   the repository's local and `origin` branches pick it (`workit doctor` shows
   `preset: detected (…)`): `develop` means gitflow, `main` alone
   github-flow, `master` alone trunk-based.
-- Raw branch creation is checked too: every host's pre-shell hook denies
+- Raw branch creation is checked too: every host's pre-shell hook advises on
   `git switch -c|-C`, `git checkout -b|-B`, `git branch [-m|-c]` and
   `git worktree add -b|-B` (attached values like `-bchore/x` too, and
   `git worktree add ../x`, which names the branch `x`) onto a protected or

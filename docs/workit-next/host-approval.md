@@ -44,7 +44,7 @@ another OS principal than the agent.
 
 | Form | Used when | The yes is |
 | --- | --- | --- |
-| **Inline ask** | The gated action is one host tool call that a Workit hook already judges (Agent spawn, raw `git push --force`, `git reset --hard`, `WORKIT_LIVE_SESSION=override`) | The host prompt on that call; on yes the call runs once. Nothing is stored except an audit row |
+| **Inline ask** | The gated action is one host tool call that a Workit hook already judges (Agent spawn, raw `git push --force`, `git reset --hard`) | The host prompt on that call; on yes the call runs once. Nothing is stored except an audit row |
 | **Ask on the action** (#864) | A Workit CLI verb whose request a hook can compute from argv and files before it runs (`workit youtrack note\|time\|meeting\|update\|create`; release-notes approval next), on a host whose hook can ask and pass the call a ticket (Claude Code, Pi TUI) | The host prompt on that call, showing the full text; on yes the call runs with a one-use ticket and the verb consumes it in the same run. No id is shown or typed |
 | **Request and approve** | A Workit CLI verb decides inside its run (branch policy on `workit git push`, `grant set`, secrets in `workit git commit`), and every case on a host with no ask on the action | `workit approve` (no id when one request is pending), the one prompted verb; host-side code or the user's terminal records the yes; the verb runs again and consumes it |
 
@@ -110,7 +110,7 @@ grants nothing), so the agent may also create one ahead of time
 | Field | Content |
 | --- | --- |
 | `id` | `ap_` + 8 random base32 characters; printed, never derived from content |
-| `kind` | `release-notes`, `spawn-model`, `first-push`, `config`, `force-push`, `live-session`, `discard-work`, `secrets`, `youtrack-write` |
+| `kind` | `release-notes`, `spawn-model`, `first-push`, `config`, `force-push`, `discard-work`, `secrets`, `youtrack-write` |
 | `action` | The verb or call, as the user would read it: `workit git push --release 4.5.0` |
 | `target` | Repo (realpath of the git common dir), branch or version, remote URL where one applies |
 | `effect` | One sentence on what happens on yes: "publishes the forge release 4.5.0 with this draft" |
@@ -187,7 +187,6 @@ makes the host ask. A host that is fallback-only says so in `workit doctor` (`ho
 | #774 first push | Request and approve; `kind: first-push`, only when the remote has no branches | `workit git push` publishes the default branch once | Given an empty remote and a protected `main`, When the user approves `first-push` for `origin main`, Then `workit git push` creates `main`; a second push to `main` is refused by branch policy as today |
 | #419 config and grants | Request and approve; subject = workspace, key, old → new | `workit grant set`/workspace verbs write once | Given `merge: false`, When the agent runs `workit grant set merge true` and the user approves the prompt that names "personal: merge false → true", Then the grant changes with no terminal trip; a direct edit of `~/.config/workit` stays denied |
 | #419 force push without lease | Inline ask where a hook gates raw git; Claude Code first rewrites to `--force-with-lease` (`updatedInput`) and asks only when the lease form cannot apply | The push runs once | Given `git push --force` on a branch another session pushed, When the hook asks naming who else pushed and the user approves, Then it runs once; the next force push asks again |
-| #419 live-session override | Inline ask naming the session and checkout that would be overwritten | The write runs once; the override env var alone never passes | Given a live session in checkout X, When a call sets `WORKIT_LIVE_SESSION=override`, Then the user sees the session id and path and the call runs only on yes |
 | #419 losing work | Inline ask, only when tracked changes or unmerged commits would be lost; select hosts offer Stash and run / Run anyway / Cancel | Runs as chosen | Given tracked edits, When the agent runs `git reset --hard`, Then the host asks; Given only untracked scratch files the command keeps, Then nothing asks |
 | #419 secrets (`secrets: ask`) | Request and approve from `workit git commit`, inline ask for raw commits; subject = the staged secret-like paths | The commit runs once with those paths | Given a staged `.env` and `secrets: ask`, When the user approves the prompt listing `.env`, Then the commit lands; with `secrets: off` nothing asks; with `block` no approval passes |
 

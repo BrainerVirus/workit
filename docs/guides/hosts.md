@@ -28,9 +28,9 @@ workspace (a repository with a Workit store, or one `workspaces.json` matches):
   the default target (`git push origin HEAD:main`, `--force` or not, a bare
   `git push` while on `main`, `--delete main`) are denied with the command to
   run instead: `workit pr merge`, `workit git push [--force-with-lease]`.
-- `git commit`, a feature-branch `git push`, `gh pr create|view|checks` and
-  `glab mr create|view` run, with a one-line nudge naming the workit verb.
-  Each kind of nudge (commit, amend, push, force push, PR create, PR read)
+- `git commit`, a feature-branch `git push`, `gh pr create|edit|ready` and
+  `glab mr create|update` run, with a one-line nudge naming the workit verb.
+  Each kind of nudge (commit, amend, push, force push, PR create, PR edit)
   shows once per session; a command that also runs a workit verb (`gh pr view
   4 && workit pr merge --pr 4`) gets none. Denies are not throttled.
   Read-only git (`status`, `log`, `diff`, `fetch`) gets nothing.
@@ -40,6 +40,11 @@ workspace (a repository with a Workit store, or one `workspaces.json` matches):
   moved HEAD, was made after the note and is not claimed by another session
   (a ledger row or `Workit-Session` trailer) is recorded, so a failed commit
   never records someone else's HEAD.
+- A new branch name off the policy, and a chain with heavy work, run with a
+  line of advice.
+- A commit on a protected branch and one that skips the repository's git hooks
+  are denied only in a real checkout, not in a throwaway repository under a temp
+  directory or Workit's state folder.
 - `--help`, `git push --dry-run` and a push to a remote other than the one
   workit pushes to (a fork) are never denied.
 - A Workit verb whose exit code is its answer (`workit ci wait`, `check`,
@@ -51,7 +56,8 @@ workspace (a repository with a Workit store, or one `workspaces.json` matches):
 Commands are parsed as text (chains, `cd x &&`, `( … )` subshells,
 `pushd`/`popd`, `git -C`, env prefixes, `bash -c '…'`, and PowerShell quoting
 for Claude Code's PowerShell tool); a directory that cannot be known (`cd -`,
-`cd $X`) gets no decision. Git is spawned only to read a new commit and, before
+`cd $X`) gets no decision. A command nobody can read is denied only when its
+words name something no other check holds, such as a push or a merge. Git is spawned only to read a new commit and, before
 a deny, the push remote. The hooks fail open
 and never grant permission: host allow/deny rules stay authoritative. The one
 exception is OpenCode's `ask` for Workit's own delivery verbs (below).

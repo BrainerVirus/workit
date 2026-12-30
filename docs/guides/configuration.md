@@ -206,7 +206,7 @@ session: `auto`, the default, `ask` or `off`, or an object with a `default` and 
 `requests` (`off`, the default, or `silent`: a small model of
 the session's own provider reads each message you type, masked, and takes down what you ask
 for; only `workit requests` shows it; off because it sends and stores what you type, and is on trial), `requestsModels` (that small model by provider id, for
-a provider other than Anthropic: [what you asked for](concepts.md#what-you-asked-for)), `delegation` (`{ "maxDepth": 1 | 2 }`, default `2`: depth-2 read-only helper delegation on OpenCode, opt out with `1`; see [Delegation](#delegation)), `telemetry` (`{ "dir"?, "github"?, "account"? }`, unset by default: optional cross-machine anonymous counter sync destination set by `workit stats sync --setup`) and the global `branchPolicy`/`commitPolicy`. `vcs.json`
+a provider other than Anthropic: [what you asked for](concepts.md#what-you-asked-for)), `delegation` (`{ "maxDepth": 1 | 2 }`, default `2`: helper delegation by workers on OpenCode, opt out with `1`; see [Delegation](#delegation)), `telemetry` (`{ "dir"?, "github"?, "account"? }`, unset by default: optional cross-machine anonymous counter sync destination set by `workit stats sync --setup`) and the global `branchPolicy`/`commitPolicy`. `vcs.json`
 holds the fallback `provider` (`github` or `gitlab`) and
 `defaultTargetBranch`, `github`/`gitlab` blocks whose `host` names a
 self-hosted forge (the editor schema also lists `apiUrl` and `tokenFile`
@@ -492,10 +492,11 @@ value reads as the default.
 
 In `~/.config/workit/config.json`, `delegation.maxDepth` (`2`, the default, or
 `1`) controls nested subagent delegation on OpenCode. By default (unset or `2`),
-a depth-1 worker may spawn a read-only `explore` helper inside its own worktree
-and scope (no new worktree or worker identity; worker orders are placed on the
-child's first line), while write-capable agents, judges (`workit-verifier`,
-`workit-reviewer`, `workit-decider`) and any depth-3 spawn are refused. The
+a worker may spawn a helper inside its own worktree and scope (no new worktree
+or worker identity; worker orders are placed on the child's first line). A
+helper that may write, or one more level down, runs with a line of advice.
+Judges (`workit-verifier`, `workit-reviewer`, `workit-decider`) a worker asks
+for are refused, and so is any helper that may write below a judge. The
 entire `<lead>:<child>:<grandchild>` lineage counts as the author for verdicts,
 so none of them can record a non-author `verified` verdict on the work. Set
 `"delegation": { "maxDepth": 1 }` to opt out so only direct children of the
@@ -945,11 +946,12 @@ hooks every host already runs record which session last wrote in a checkout
 (its session, host, process id and its start time, and a heartbeat, in
 `<state dir>/live-sessions/`). When a different session then edits a file
 or runs a mutating command there (`git commit`, `switch`, `reset`, `stash`,
-`rebase`, a shell redirect, `rm`, `workit git commit` and the like), its
-write hook denies it, naming the owning session, its host and how long ago
-it was last active. Writes under `.git` count too.
+`rebase`, a shell redirect, `rm`, `workit git commit` and the like), the write
+runs and the agent gets one note, once per session and checkout: the other
+session, its host and how long ago it was last active, and to work in a
+worktree of its own. Writes under `.git` count too.
 
-- **What stays allowed:** read-only commands (`git status`, `log`, `diff`,
+- **What gets no note:** read-only commands (`git status`, `log`, `diff`,
   `cat`), `git worktree add`, `workit fanout worktree create`, Workit's
   per-clone working folders (`.git/workit/{notes,handoffs,plans,retros}`,
   `workit dir notes|handoffs`) and `.workit-scratch/` (ledger, store and config
@@ -960,8 +962,8 @@ it was last active. Writes under `.git` count too.
   `git -C`, and git run through `bash -c`, `$(…)`, `env`, `eval`, `xargs`,
   `find -exec`, PowerShell or `cmd /c`. So `cd <your worktree> && git
   commit` is allowed from an owned checkout. A directory it cannot know
-  (`cd $X`) is skipped, not denied.
-- **The owner is never refused**, nor are its subagents and fanout workers
+  (`cd $X`) is skipped.
+- **The owner gets no note**, nor do its subagents and fanout workers
   (ids `<lead>:<agent>` and `<lead>-w-<slice>`), nor any session running in
   the same host process.
 - **Each checkout is separate**, so worktrees of one repository each have
@@ -973,17 +975,11 @@ it was last active. Writes under `.git` count too.
   another start time counts as exited), or 15 minutes after its last write.
   The owner rewrites it at most every 30 seconds. Two sessions that claim a
   free checkout at the same instant race: the last write wins, and the other
-  session is refused from its next write on.
-- **To release a checkout** once you know its session is finished, delete
-  the marker file the deny names, or run one command as
-  `WORKIT_LIVE_SESSION=override <command>`. The override counts only as the
-  leading assignment of a single simple command (not inside quotes, not on
-  another command of a `&&` chain), and in a Workit workspace it leaves a
-  `live_session.override` row in the ledger.
+  session gets the note at its next write.
 - **Turn the guard off** per workspace with `"liveSessionGuard": false`. A
   nested workspace inherits the setting.
-- **It fails open.** An unreadable or corrupt marker store never blocks a
-  write.
+- **It never blocks.** With an unreadable or corrupt marker store there is no
+  note.
 
 ```json
 { "name": "scratch", "glob": "/home/you/scratch/**", "liveSessionGuard": false }
