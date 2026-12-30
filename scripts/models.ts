@@ -348,8 +348,18 @@ export const MODELS: readonly Model[] = [
     invariants: ["noQuestionLeavesInSilence"],
     bugs: [
       {
-        name: "a question that a newer list lacks is closed and nobody hears of it (#1510)",
+        name: "trace A: a newer list lacks the question and nobody hears of it (#1510)",
         set: { HEARS: "nobody" },
+        breaks: ["noQuestionLeavesInSilence"],
+      },
+      {
+        name: "trace B: six messages about other things hide it, as before #1510",
+        set: { MESSAGES: "counted" },
+        breaks: ["noQuestionLeavesInSilence"],
+      },
+      {
+        name: "trace C: a wrong `Settled:` line that nobody can see",
+        set: { SETTLED: "nothing" },
         breaks: ["noQuestionLeavesInSilence"],
       },
     ],

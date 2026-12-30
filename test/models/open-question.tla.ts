@@ -13,8 +13,16 @@ import {
   stillOut,
 } from "../../packages/workit-core/src/needs-rules.ts";
 
-// "nobody": a list that lacks the question closes it, as before #1510.
+// Three ways in which a question was lost, each a constant that puts it back:
+// A, a list that lacks it ("fix the typo", then another item); B, six messages
+// about other things; C, a `Settled:` line that nobody can look at.
+
+// A. "nobody": such a list closes it, as before #1510.
 const HEARS = "the agent" as "the agent" | "nobody";
+// B. "counted": its rows and those of the messages as the versions before wrote them, which needs-rules.ts still reads their way.
+const MESSAGES = "ignored" as "ignored" | "counted";
+// C. "nothing": the line leaves no trace that the person can see and undo.
+const SETTLED = "stays to be seen" as "stays to be seen" | "nothing";
 
 const AT = "2026-01-01T00:00:00.000Z";
 const actor = { host: "claude_code", session: "s" };
@@ -26,17 +34,16 @@ const ASKED = {
   text: "Which license?",
   via: "list",
   by: "list",
+  once: MESSAGES === "counted",
 };
-const SEEN = { type: "person.seen", at: AT, actor };
-/** Enough for: asked, read, left out, and once more. */
-const MOST = 5;
+const SEEN = { type: "person.seen", at: AT, actor, keeps: MESSAGES === "ignored" };
+/** Trace B is the longest: asked, and six messages. A takes two rows, C three. */
+const MOST = 7;
 
 let rows: any[] = [];
 /** The ids of what fell out, which the hook keeps beside the session. */
 let owed: string[] = [];
 let heard = false;
-let answered = false;
-let settled = false;
 
 /** Code: `keep` `rowsFor` */
 export const agentListsIt = () => {
@@ -45,11 +52,10 @@ export const agentListsIt = () => {
   heard = false;
 };
 
-/** About anything, or the answer in free text: Workit cannot tell. Code: `track` */
-export const personWrites = (answers: boolean) => {
+/** About anything, or the answer in free text: Workit cannot tell, so no rule may lean on it. Code: `track` */
+export const personWrites = () => {
   if (rows.length === 0 || rows.length >= MOST) return;
   rows.push(SEEN);
-  if (answers) answered = true;
 };
 
 /** Code: `keep` `leftOut` `settledRow` */
@@ -71,17 +77,18 @@ export const agentHears = () => {
 /** Its `Settled:` line. Code: `settledItems` `settledRow` */
 export const agentSettles = () => {
   if (rows.length >= MOST) return;
-  for (const ask of settledItems(rows, "s", ["a1b2c3"])) {
-    rows.push({ ...settledRow(ask, "said"), at: AT, actor });
-    settled = true;
-  }
+  for (const ask of settledItems(rows, "s", ["a1b2c3"]))
+    rows.push({
+      ...settledRow(ask, SETTLED === "nothing" ? "done" : "said"),
+      at: AT,
+      actor,
+    });
 };
 
-/** Open, answered, settled in words that stay to be seen, or the agent heard that it is out. */
+/** Open, called settled where the person can see it, or the agent heard that it is out. */
 export const noQuestionLeavesInSilence = () =>
   rows.length === 0 ||
-  answered ||
-  settled ||
   heard ||
   asksIn(rows, 0).open.length > 0 ||
+  asksIn(rows, 0).settled.length > 0 ||
   stillOut(asksIn(rows, 0), owed).length > 0;
