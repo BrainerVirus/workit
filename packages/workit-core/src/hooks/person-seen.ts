@@ -6,6 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { AWAY_MS, shownStamp } from "../catch-up";
 import { lastAgentEnd, typedWhileAway, type Away } from "../catch-up-away";
+import { stateDir } from "../core/workit-paths.mjs";
 import { appendHookObserved } from "../ledger";
 import type { HookInput } from "./protocol";
 import { sessionMarkerFile } from "./session-marker";
@@ -13,6 +14,8 @@ import { resolveStore } from "../store/paths";
 import { ownWords, relayedMessage } from "./prompt-text";
 
 const EVERY_MS = 60_000;
+/** So long without the person on this machine, and the catch-up shows by itself. */
+const RETURN_MS = 4 * 60 * 60_000;
 
 /**
  * A block the host writes itself: its tag has two words (`<task-notification>`,
@@ -63,6 +66,13 @@ const ageOf = (stamp: string): number | null => {
   return last === null ? null : Math.abs(Date.now() - last);
 };
 
+const dayOf = (at: number): string => new Date(at).toDateString();
+/** Whether the person who was here at `from` and types at `to` (epoch ms) was away for long, or over midnight. */
+export const isReturn = (from: number, to: number): boolean => {
+  const gone = Math.abs(to - from);
+  return gone >= RETURN_MS || (gone >= AWAY_MS && dayOf(from) !== dayOf(to));
+};
+
 const touch = (stamp: string): void => {
   fs.mkdirSync(path.dirname(stamp), { recursive: true });
   fs.writeFileSync(stamp, "");
@@ -73,14 +83,8 @@ export type PersonSession = {
   session: string;
   store: string;
 };
+/** The person is back in it. */
 export type PersonHere = PersonSession & {
-  /** False: they were not away, and only `isUnread` is why they may have something to see. */
-  isBack: boolean;
-  /**
-   * The catch-up showed somewhere since they last typed here, and this session once
-   * asked something: what it still asks stood in no window.
-   */
-  isUnread: boolean;
   /** When the absence began that the person had announced and this message ended. */
   left?: string;
 };
@@ -115,25 +119,22 @@ export const typedByPerson = (
   prompt: string | null | undefined,
 ): PersonSession | null => (prompt && typed(input.host, prompt) ? personSession(input) : null);
 
-const typedStamp = (input: HookInput, { session, store }: PersonSession): string =>
-  `${sessionMarkerFile(input, session, store)}.typed`;
+/** The catch-up shows here and now. */
+export const noteShown = ({ store }: PersonSession): void => touch(shownStamp(store));
 
-/** The catch-up shows here and now: to this session's person it is told. */
-export const noteShown = (input: HookInput, at: PersonSession): void => {
-  touch(shownStamp(at.store));
-  touch(typedStamp(input, at));
-};
-
-/** Whether a catch-up showed since the person last typed in this session, which counts from now on. */
-const isFirstSinceShown = (input: HookInput, at: PersonSession): boolean => {
-  const shown = writtenAt(shownStamp(at.store));
-  if (shown === null) return false;
-  const stamp = typedStamp(input, at);
-  const last = writtenAt(stamp);
-  if (last !== null && last >= shown) return false;
-  touch(stamp);
-  // Without that file the session never asked anything (hooks/needs-you.ts).
-  return fs.existsSync(`${sessionMarkerFile(input, at.session, at.store)}.asks`);
+/**
+ * The person types now, wherever on this machine; when they last did (epoch ms), null when nobody
+ * knows. A stamp that cannot be written costs no row.
+ */
+const seenOnMachine = (): number | null => {
+  try {
+    const stamp = path.join(stateDir(process.env), "person.seen");
+    const last = writtenAt(stamp);
+    touch(stamp);
+    return last;
+  } catch {
+    return null;
+  }
 };
 
 const stampOf = (input: HookInput, { session, store }: PersonSession): string =>
@@ -144,8 +145,8 @@ export const forgetPersonSeen = (input: HookInput, at: PersonSession): void =>
   fs.rmSync(stampOf(input, at), { force: true });
 
 /**
- * The session, when the person was silent for half an hour before this message,
- * or nobody knows, or the catch-up showed in another window: only then may there be something to show.
+ * The session, when the person was in none of this machine for long before this message (`isReturn`),
+ * had said that they leave, or nobody knows: only then may there be something to show.
  */
 export function recordPersonSeen(
   input: HookInput,
@@ -154,16 +155,17 @@ export function recordPersonSeen(
   let back: PersonHere | null = null;
   const ended = endedBy(input, prompt);
   try {
-    const at = typedByPerson(input, prompt);
+    if (!prompt || !atLead(input) || !typed(input.host, prompt)) return null;
+    // One stamp for all sessions, also where Workit keeps nothing: to type in another one is to be here.
+    const machine = seenOnMachine();
+    const at = personSession(input);
     if (!at) return null;
-    // One stamp for all sessions: to type in another one is to be here.
+    // A host with an older Workit writes only the one of the repository.
     const here = path.join(at.store, "hooks", "person.seen");
-    const silent = ageOf(here);
+    const last = Math.max(machine ?? 0, writtenAt(here) ?? 0);
     touch(here);
-    const isBack = ended !== null || silent === null || silent >= AWAY_MS;
-    const isUnread = isFirstSinceShown(input, at);
-    if (isBack || isUnread)
-      back = { ...at, isBack, isUnread, ...(ended ? { left: ended.since } : {}) };
+    if (ended) back = { ...at, left: ended.since };
+    else if (isReturn(last, Date.now())) back = at;
     if (ended)
       appendHookObserved(
         input.cwd,

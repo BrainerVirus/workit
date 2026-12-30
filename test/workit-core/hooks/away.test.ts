@@ -576,11 +576,11 @@ test("Given a choice taken before a message in the middle of the absence, Then t
   later(5);
   types(cwd, "use tabs");
   later(31);
-  const listed = `Decided for you\n  1. kept the old name   undo: ${undo}`;
+  const listed = `Decided for you  kept the old name   undo: ${undo}`;
   expect(String(types(cwd, "hello").json.systemMessage)).toContain(listed);
-  later(60);
+  later(240);
   appendObserved(cwd, { type: "pr.merged", pr: 9, title: "fix: x", branch: "fix/x", actor });
   const next = String(types(cwd, "hello").json.systemMessage);
-  expect(next).toContain("  + x\n");
+  expect(next).toEndWith("Done       x");
   expect(next).not.toContain("kept the old name");
 });

@@ -532,12 +532,72 @@ export const personLines = (state: CatchUp, words: Words, columns?: number): Per
   return lines;
 };
 
-/** Only what waits for the person here. */
-export const needsText = (state: CatchUp, words: Words): string => {
-  const lines = personLines({ ...state, away: null }, words);
-  const end = lines.findIndex(({ label }) => label === words.labels.done);
-  return lines
-    .slice(0, end)
-    .map(({ label, text }) => label + text)
-    .join("\n");
+/** What shows by itself has at most so many lines, its first one included. */
+export const MAX_BRIEF = 8;
+const MAX_BRIEF_ASKS = 3;
+const MAX_BRIEF_TEXT = 100;
+
+/** What came since the person left, in one line: up to two results by name, more as counts. */
+const briefDone = (state: CatchUp, words: Words): string[] => {
+  const { merged, released } = newsOf(state);
+  const tags = released.map(({ tag }) => versionOf(tag));
+  const results =
+    merged.length <= 2
+      ? merged.toReversed().map((each) => plain(readTitle(each).text, MAX_NAME))
+      : groupMerges(merged).map(
+          ({ kind, count }) => `${count} ${words.kinds[kind][count === 1 ? 0 : 1]}`,
+        );
+  const all = [...(tags.length ? [words.released(listed(tags, 2, words))] : []), ...results];
+  return all.length ? [all.join("; ")] : [];
+};
+
+/**
+ * What stands under the first line of a catch-up that shows by itself: what waits for the person,
+ * then one line each for what else there is. A `(+2)` counts what only `workit catch-up` has.
+ */
+export const briefLines = (state: CatchUp, words: Words): string[] => {
+  const { labels } = words;
+  const cutTo = (text: string): string => plain(text, MAX_BRIEF_TEXT);
+  const counted = (items: readonly string[], shown: number): string[] =>
+    items
+      .slice(0, shown)
+      .map((item, at) =>
+        at === shown - 1 && items.length > shown ? `${item} (+${items.length - shown})` : item,
+      );
+  const others = elsewhereLine(state, words);
+  const parts: [string, string[]][] = [
+    [labels.trouble, state.trouble.map((item) => troubleLine(item, state.now, words))],
+    [labels.done, briefDone(state, words)],
+    [labels.running, piecesOf(state.running).map((item) => runningLine(item, state.now, words))],
+    [
+      labels.next,
+      state.next
+        ? [cutTo(state.next.text)]
+        : state.ready.map(({ pr, title }) => words.ready(plain(title, MAX_NAME), pr)),
+    ],
+    // The whole command: a cut one would do something else.
+    [
+      words.decided,
+      state.decided.flatMap(({ text, undo, isNew }) =>
+        isNew ? [`${cutTo(text)}   ${words.undo(undo)}`] : [],
+      ),
+    ],
+  ];
+  const rest = parts.flatMap(([label, items]): [string, string][] =>
+    counted([...new Set(items)], 1).map((text) => [label, text]),
+  );
+  const asks = twinsOf(state.needsYou).map(([ask], at) => {
+    const advice = ask.recommend
+      ? `   ${words.recommend(plain(ask.recommend, MAX_BRIEF_TEXT / 2))}`
+      : "";
+    return `${at + 1}. ${ask.via === "text" ? "? " : ""}${cutTo(ask.text)}${advice}`;
+  });
+  const room = Math.min(MAX_BRIEF_ASKS, MAX_BRIEF - 1 - rest.length - (others ? 1 : 0));
+  const needs = counted(asks.length ? asks : [words.nothing], room);
+  const column = Math.max(...[labels.needs, ...rest.map(([label]) => label)].map((l) => l.length));
+  return [
+    ...needs.map((text, at) => `${(at ? "" : labels.needs).padEnd(column)}  ${text}`),
+    ...rest.map(([label, text]) => `${label.padEnd(column)}  ${text}`),
+    ...(others ? [others] : []),
+  ];
 };
