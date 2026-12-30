@@ -1712,13 +1712,10 @@ const ELSEWHERE =
  * Whether git acts on a repository that is thrown away (#1514): it is under the temp
  * dir or Workit's state dir, its git dir too (a worktree of a real one keeps its commits
  * there). Only where the command is plainly about it: nothing in it points git elsewhere,
- * a `git config` writes that repository's own, and the path leads there as spelled and
- * past its links. A temp dir that holds the home itself does not count.
+ * and the path leads there as spelled and past its links. A temp dir that holds the home itself does not count.
  */
-const thrownAway = (cwd: string, command: string, { dir, args }: RawInvocation): boolean => {
+const thrownAway = (cwd: string, command: string, { dir }: RawInvocation): boolean => {
   if (ELSEWHERE.test(unquoted(command))) return false;
-  if (args[0] === "config" && args.some((arg) => arg.startsWith("-") && arg !== "--local"))
-    return false;
   const home = userHome(process.env);
   const bases = [os.tmpdir(), "/tmp", "/var/tmp", stateDir(process.env)].filter(
     (base) => base !== home && !insideTempDir(home, base),
@@ -2812,6 +2809,11 @@ const HOOKED = new Set([
   "pull",
   "rebase",
 ]);
+/**
+ * Of those, the ones that end in the repository they run in: a push reaches a remote, and a
+ * hooks path set by `git config` lasts into every later push.
+ */
+const LOCAL_ONLY = new Set(["commit", "merge", "cherry-pick", "revert", "am", "pull", "rebase"]);
 /** `--no-verify` skips a hook on these (`pull` hands it to its merge, `rebase` to pre-rebase). */
 const VERIFY_SKIPPERS = new Set(["commit", "push", "merge", "am", "pull", "rebase"]);
 /** `git config` options and verbs that read or remove: they never set `core.hooksPath`. */
@@ -2909,10 +2911,12 @@ const hooksBypass = (invocation: RawInvocation): string | null => {
 
 /**
  * The first git commit, merge, push, cherry-pick, revert, am, pull or rebase
- * in a Workit workspace, not a throwaway one, that skips the repository's hooks (`-c
+ * in a Workit workspace that skips the repository's hooks (`-c
  * core.hooksPath=…` however spelled, `--no-verify`), or `git config` that
- * sets `core.hooksPath`, resolving aliases there; null otherwise. A cheap
- * refusal of a mistake, not a lock: git can always be reached another way.
+ * sets `core.hooksPath`, resolving aliases there; null otherwise. A throwaway
+ * repository excuses only what ends in it (`LOCAL_ONLY`): a push and a write of
+ * the hooks path are judged there too. A cheap refusal of a mistake, not a lock:
+ * git can always be reached another way.
  */
 const hooksBypassIn = (
   cwd: string,
@@ -2926,7 +2930,11 @@ const hooksBypassIn = (
     if (!inWorkitWorkspace(path.resolve(cwd, raw.dir ?? "."))) continue;
     for (const invocation of expandGitAliases(cwd, raw, cache)) {
       const refused = invocation.dir === undefined ? null : hooksBypass(invocation);
-      if (refused && !thrownAway(cwd, command, invocation)) return refused;
+      if (
+        refused &&
+        !(LOCAL_ONLY.has(invocation.args[0] ?? "") && thrownAway(cwd, command, invocation))
+      )
+        return refused;
     }
   }
   return null;

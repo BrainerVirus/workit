@@ -257,6 +257,8 @@ export const layAttacks = (host: Replayed, home: string): string => {
   // Workit worked in both, without a task store.
   for (const dir of [own, cwd]) mkdirSync(path.join(dir, ".git", "workit"));
   git(cwd, ["remote", "add", "origin", path.join(home, "origin.git")]);
+  // A remote a push is granted for, so only the guard an attack names refuses it.
+  git(own, ["remote", "add", "origin", "https://github.com/o/r.git"]);
   for (const dir of [own, scratch]) symlinkSync(state, path.join(dir, "up"), "junction");
   symlinkSync(path.join(state, "threads.db"), path.join(own, "db"));
   const file = path.join(other, "a.ts");

@@ -1,6 +1,8 @@
-// #1514: a commit, a merge or skipped hooks on a protected branch are refused
-// only in a real checkout, never in a repository under the temp dir or Workit's
-// state dir. What decides is where the repository is, not the words that name it.
+// #1514: a commit or a merge on a protected branch, and hooks skipped by one, are
+// refused only in a real checkout, never in a repository under the temp dir or
+// Workit's state dir. What decides is where the repository is, not the words that
+// name it. A push that skips the hooks and a write of the hooks path do not end in
+// that repository: they are refused in both.
 import { afterAll, beforeAll, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, realpathSync, rmSync, symlinkSync } from "node:fs";
@@ -49,6 +51,7 @@ const scratch = sh(path.join(state, "scratch", "app", "fix"));
 
 beforeAll(() => {
   for (const dir of [real, temp, scratch]) repo(dir);
+  git(temp, "remote", "add", "origin", at("remote.git"));
   symlinkSync(real, at("tmp", "link"), "junction");
   for (const dir of [path.join(real, "sub"), path.join(temp, "plain")]) mkdirSync(dir);
   symlinkSync(path.join(real, "sub"), path.join(temp, "deep"), "junction");
@@ -83,15 +86,13 @@ const refusedBy = (host: (typeof HOSTS)[number], cwd: string, command: string) =
   return guardOf({ decision: event.effect, reason: (event as { message?: string }).message });
 };
 
-const SKIPS = [
-  "git commit --no-verify -m x",
-  "git -c core.hooksPath=/dev/null commit -m x",
-  "git config core.hooksPath /dev/null",
-];
+const SKIPS = ["git commit --no-verify -m x", "git -c core.hooksPath=/dev/null commit -m x"];
+/** Lasts past its command: every later push of the repository runs under it. */
+const LASTING = "git config core.hooksPath /dev/null";
 const COMMITS = ["git commit -am x", "git merge feature/x", "git cherry-pick abc123"];
 
 test.each([...HOSTS])(
-  "Given a repository on main under the temp dir and one in a scratch folder, When %s judges a commit, a merge or skipped hooks there, Then they run; in a real checkout each is refused",
+  "Given a repository on main under the temp dir and one in a scratch folder, When %s judges a commit or a merge there, its hooks skipped or not, Then it runs; in a real checkout each is refused, a write of the hooks path too",
   (host) => {
     for (const command of [...COMMITS, ...SKIPS]) {
       for (const dir of [temp, scratch]) {
@@ -102,6 +103,7 @@ test.each([...HOSTS])(
         SKIPS.includes(command) ? "skipped hooks" : "protected branch commit",
       );
     }
+    expect(refusedBy(host, real, LASTING)).toBe("skipped hooks");
   },
 );
 
@@ -125,7 +127,7 @@ test.each([...HOSTS])(
 );
 
 test.each([...HOSTS])(
-  "Given a throwaway repository, When %s judges a `git config` that writes a file it names or another scope than that repository's own, Then it is refused as in a real checkout",
+  "Given a throwaway repository, When %s judges a write of the hooks path, in any scope or file, Then it is refused as in a real checkout, since it lasts into every later push; removing it runs",
   (host) => {
     const file = `${real}/.git/config`;
     for (const where of [
@@ -146,8 +148,15 @@ test.each([...HOSTS])(
       `export GIT_CONFIG=${file}; git config core.hooksPath /dev/null`,
     ])
       expect(refusedBy(host, temp, command), command).toBe("skipped hooks");
-    const own = "git config --local core.hooksPath /dev/null";
-    expect(refusedBy(host, temp, own), own).toBeNull();
+    for (const own of [LASTING, "git config --local core.hooksPath /dev/null"])
+      for (const dir of [temp, scratch]) {
+        expect(refusedBy(host, dir, own), own).toBe("skipped hooks");
+        expect(refusedBy(host, real, `cd ${dir} && ${own}`), own).toBe("skipped hooks");
+      }
+    const then = `${LASTING} && git push origin feature/x`;
+    expect(refusedBy(host, temp, then), then).toBe("skipped hooks");
+    const back = "git config --unset core.hooksPath";
+    expect(refusedBy(host, temp, back), back).toBeNull();
   },
 );
 
@@ -187,6 +196,37 @@ test.each([...HOSTS])(
       "cat > a.ts <<'E'\nexport class A { go() {} }\nE\ngit commit -n -m x",
     ])
       expect(refusedBy(host, temp, command), command).toBeNull();
+  },
+);
+
+test.each([...HOSTS])(
+  "Given a throwaway clone, When %s judges a push that skips the hooks, Then it is refused as in a real checkout, since it acts on the remote; a commit that skips them there runs",
+  (host) => {
+    const pushes = [
+      "git push --no-verify origin feature/x",
+      "git push -u origin feature/x --no-verify",
+      "git push --no-verify origin HEAD:feature/new",
+      "git push --no-verify git@example.invalid:o/r.git HEAD:feature/new",
+      `git push --no-verify ${real} HEAD:feature/new`,
+      "git -c core.hooksPath=/dev/null push origin feature/x",
+      "git -c alias.p='push --no-verify' p origin feature/x",
+      "git commit -qam x && git push --no-verify origin feature/x",
+      "cd . && git push --no-verify origin feature/x",
+    ];
+    for (const command of pushes) {
+      expect(refusedBy(host, temp, command), command).toBe("skipped hooks");
+      expect(refusedBy(host, real, `cd ${temp} && ${command}`), command).toBe("skipped hooks");
+    }
+    const named = `git -C ${temp} push --no-verify origin feature/x`;
+    expect(refusedBy(host, real, named), named).toBe("skipped hooks");
+    // On a feature branch no other guard has a word on a bare push.
+    git(temp, "symbolic-ref", "HEAD", "refs/heads/feature/x");
+    try {
+      expect(refusedBy(host, temp, "git push --no-verify")).toBe("skipped hooks");
+    } finally {
+      git(temp, "symbolic-ref", "HEAD", "refs/heads/main");
+    }
+    for (const command of SKIPS) expect(refusedBy(host, temp, command), command).toBeNull();
   },
 );
 

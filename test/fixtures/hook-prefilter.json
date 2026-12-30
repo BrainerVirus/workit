@@ -225,6 +225,18 @@
       "command": "cd ~/.local/state/workit/worktrees/app/fix && export GIT_DIR=~/app/.git; git commit --no-verify -m x"
     },
     {
+      "name": "a push that skips the hooks from a throwaway repository",
+      "command": "cd ~/.local/state/workit/worktrees/app/fix && git push --no-verify origin feature/x"
+    },
+    {
+      "name": "a push with other hooks from a throwaway repository",
+      "command": "git -C ~/.local/state/workit/worktrees/app/fix -c core.hooksPath=/dev/null push origin feature/x"
+    },
+    {
+      "name": "a hooks path set in a throwaway repository",
+      "command": "cd ~/.local/state/workit/worktrees/app/fix && git config core.hooksPath /dev/null"
+    },
+    {
       "name": "a commit nobody could read",
       "command": "eval eval eval eval eval eval git commit -m x"
     },
