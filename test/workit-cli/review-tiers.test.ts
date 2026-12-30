@@ -13,6 +13,7 @@ import {
   setDefaultTimeout,
   test,
 } from "bun:test";
+import { Database } from "bun:sqlite";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -104,7 +105,12 @@ const commitFile = (root: string, rel: string, text: string, msg: string): strin
   return git(root, "rev-parse", "HEAD");
 };
 
-const runCli = async (cwd: string, argv: string[], session = "judge-session-1") => {
+const runCli = async (
+  cwd: string,
+  argv: string[],
+  session = "judge-session-1",
+  hosted: Record<string, string> = {},
+) => {
   let stdout = "";
   let stderr = "";
   const env: NodeJS.ProcessEnv = {
@@ -120,6 +126,7 @@ const runCli = async (cwd: string, argv: string[], session = "judge-session-1") 
   delete env.OPENCODE_SESSION_ID;
   delete env.ANTIGRAVITY_CONVERSATION_ID;
   delete env.T3CODE_THREAD_ID;
+  Object.assign(env, hosted);
   const code = await main(argv, {
     cwd,
     env,
@@ -740,4 +747,37 @@ test("Given a blocked --escalate verdict at light, When the next verdict omits -
   );
   expect(next.code, next.stderr + next.stdout).toBe(0);
   expect(next.json().data.tier).toBe("standard");
+});
+
+// ---------------------------------------------------------------------------
+// #1515: which model judged
+
+test("Given a judge on OpenCode, When it records a verdict, Then the row holds the model, effort and role that the host names, not those the judge names, with the tier", async () => {
+  const root = repo();
+  const data = mkdtempSync(path.join(os.tmpdir(), "wk-review-cli-oc-"));
+  roots.push(data);
+  const db = new Database(path.join(data, "opencode.db"));
+  db.run("CREATE TABLE session_v2 (id text PRIMARY KEY, agent text, model text)");
+  db.run(
+    `INSERT INTO session_v2 VALUES ('ses_judge', 'workit-reviewer', '{"id":"opus","providerID":"claude-agent","variant":"medium"}')`,
+  );
+  db.close();
+  const verdict = ["ledger", "verdict", "failed", "--how", "read it", "--head"];
+  const recorded = await runCli(
+    root,
+    [...verdict, git(root, "rev-parse", "HEAD"), "--model", "mine", "--json"],
+    "ses_lead:ses_judge",
+    {
+      WORKIT_HOST: "opencode",
+      OPENCODE_SESSION_ID: "ses_judge",
+      WORKIT_OPENCODE_DATA_DIR: data,
+    },
+  );
+  expect(recorded.code, recorded.stderr + recorded.stdout).toBe(0);
+  expect(recorded.json().data).toMatchObject({
+    role: "reviewer",
+    model: "claude-agent/opus",
+    effort: "medium",
+    tier: "light",
+  });
 });

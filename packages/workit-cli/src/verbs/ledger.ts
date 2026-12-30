@@ -71,6 +71,7 @@ import { parseArgs } from "node:util";
 import { proofOf, withProof } from "@workit-dev/core/src/core/pr-proof";
 import { editPullRequest } from "@workit-dev/core/src/forge/pr-edit";
 import { failure, success } from "@workit-dev/core/src/forge/types";
+import { sessionRanOn } from "@workit-dev/core/src/core/ledger-model";
 import { prStatusReport } from "@workit-dev/core/src/forge/report";
 import {
   VERDICT_KINDS,
@@ -1270,6 +1271,8 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
         ...(values.capture?.length ? { captures: values.capture } : {}),
         ...(verdictTier !== undefined ? { tier: verdictTier } : {}),
         ...(values.model !== undefined ? { model: values.model } : {}),
+        // What the host says of the judge wins over what it says of itself.
+        ...sessionRanOn(io.env, actor, io.agentFrom),
         ...(values.escalate === true ? { escalate: true } : {}),
         ...(ci ? { headCi: ci.state } : {}),
         ...(covered.length

@@ -6,6 +6,7 @@
 // lead hears of all of it from the host, so nothing is sent here.
 import type { Context } from "@opencode/plugin/promise/plugin";
 import { TaskStore } from "@workit-dev/core/src/core";
+import { refRanOn, roleRan } from "@workit-dev/core/src/core/ran-on";
 import { currentBranch } from "@workit-dev/core/src/git/rev";
 import {
   helperWaits,
@@ -31,16 +32,23 @@ type Data = { sessionID?: unknown; error?: { type?: unknown; message?: unknown }
 /** The lead at the top of a helper, and the branch of the worktree that its host names. */
 type Known = { lead: string; branch: string | null };
 
+const promptOf = (ctx: Context, id: string): Promise<string | null> =>
+  launchPrompt({ messages: async (sessionID) => await ctx.session.context({ sessionID }) }, id);
+
 /** The worktree of a child: its worker's, else the one its first prompt names. */
-const branchOf = async (ctx: Context, root: string, id: string): Promise<string | null> => {
+const branchOf = async (
+  ctx: Context,
+  root: string,
+  id: string,
+  said?: string | null,
+): Promise<string | null> => {
   const listed = new TaskStore(root).listTasks();
   const row = (listed.ok ? listed.data : [])
     .flatMap(({ workers }) => workers)
     .find((entry) => childOf(entry) === id);
   let worktree = row ? worktreeOf(row) : null;
   if (worktree === null) {
-    const messages = async (sessionID: string) => await ctx.session.context({ sessionID });
-    const prompt = await launchPrompt({ messages }, id);
+    const prompt = said === undefined ? await promptOf(ctx, id) : said;
     worktree = launchTarget(root, { prompt }).target?.worktree ?? null;
   }
   return worktree && currentBranch(worktree);
@@ -64,13 +72,15 @@ export const createFailedHelpers = (
   let last: Promise<boolean> = Promise.resolve(false);
 
   const childAt = async (sessionID: string) => {
-    const { parentID, title, location, time } = await ctx.session.get({ sessionID });
+    const { parentID, title, location, time, agent, model } = await ctx.session.get({ sessionID });
     if (!sameWorkspace(root, location.directory)) return null;
     return {
       isChild: Boolean(parentID),
       title: title || null,
       created: time.created,
       busy: time.busy,
+      agent,
+      model,
     };
   };
   const timeOf = ({ created }: HostEvent): number =>
@@ -131,7 +141,8 @@ export const createFailedHelpers = (
       looked.set(id, null);
       return false;
     }
-    const known = { lead: await leadOf(id), branch: await branchOf(ctx, root, id) };
+    const prompt = await promptOf(ctx, id);
+    const known = { lead: await leadOf(id), branch: await branchOf(ctx, root, id, prompt) };
     early.set(id, known);
     const isAgain = stopped.delete(id);
     if (!isStep && !isAgain && known.branch === null) return false;
@@ -142,7 +153,8 @@ export const createFailedHelpers = (
       takeUpHelper(root, { ...run, title: child.title, createdAt: child.created });
     // Without a worktree of its own its steps say where it works; the panel looks at them anew.
     if (known.branch === null && !isAgain) return true;
-    return recordHelperStarted(root, { ...run, once: child.busy, began: child.busy });
+    const ran = { ...roleRan(child.agent, prompt), ...refRanOn(child.model) };
+    return recordHelperStarted(root, { ...run, ran, once: child.busy, began: child.busy });
   };
   const handle = async (event: HostEvent, wasLimit: Promise<boolean>): Promise<boolean> => {
     const { sessionID, error } = (event.data ?? {}) as Data;
