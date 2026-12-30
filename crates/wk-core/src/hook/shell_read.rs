@@ -27,6 +27,11 @@ pub type Doubt = &'static str;
 const MAX_EXPANSIONS: usize = 16;
 /// The directories a command moves to; past it the command is not plain.
 const MAX_DIRS: usize = 16;
+/// Past this many commands or written files a script is not judged in time.
+const MAX_SEGMENTS: usize = 1024;
+const MAX_WRITES: usize = 256;
+/// The longest text a known name stands for.
+const MAX_VALUE: usize = 4096;
 
 const CD: &[&str] = &["cd", "chdir", "set-location", "sl"];
 /// Moves whose directory is not followed, and commands that run a text not read here.
@@ -122,6 +127,7 @@ pub fn read_shell(command: &str, home: &str) -> Result<Reading, Doubt> {
     let mut reader = Reader {
         home,
         sets_home: command.contains("HOME="),
+        segments: 0,
         found: Reading::default(),
     };
     reader.script(command, &DirState::Current, &BTreeMap::new(), 0)?;
@@ -131,6 +137,7 @@ pub fn read_shell(command: &str, home: &str) -> Result<Reading, Doubt> {
 struct Reader<'a> {
     home: &'a str,
     sets_home: bool,
+    segments: usize,
     found: Reading,
 }
 
@@ -140,7 +147,7 @@ struct Scope {
     /// Every value the text gives a name, for the commands that may run.
     values: BTreeMap<String, Vec<String>>,
     /// The one value a name surely has, for the files that are written.
-    sure: BTreeMap<String, String>,
+    sure: BTreeMap<String, Vec<String>>,
     depth: usize,
 }
 
@@ -161,6 +168,10 @@ impl Reader<'_> {
             .any(|segment| segment.unanalyzable.is_some())
         {
             return Err("doubt_unreadable");
+        }
+        self.segments += segments.len();
+        if self.segments > MAX_SEGMENTS {
+            return Err("doubt_long");
         }
         let unsure = unsure_names(&segments);
         let mut scope = Scope {
@@ -265,6 +276,9 @@ impl Reader<'_> {
                 continue;
             };
             let read = expand(value, &scope.values)?;
+            if read.iter().any(|text| text.len() > MAX_VALUE) {
+                return Err("doubt_long");
+            }
             scope
                 .values
                 .entry(name.to_owned())
@@ -274,7 +288,7 @@ impl Reader<'_> {
                 && !segment.conditional
                 && unsure.is_some_and(|names| !names.contains(name));
             match sure.then(|| self.sure_value(scope, value)).flatten() {
-                Some(value) => scope.sure.insert(name.to_owned(), value),
+                Some(value) => scope.sure.insert(name.to_owned(), vec![value]),
                 None => scope.sure.remove(name),
             };
         }
@@ -291,12 +305,7 @@ impl Reader<'_> {
 
     /// `text` with its sure names and a leading home written out, or a doubt when a `$` is left.
     fn text_of(&self, scope: &Scope, text: &str) -> Result<String, Doubt> {
-        let single: BTreeMap<String, Vec<String>> = scope
-            .sure
-            .iter()
-            .map(|(name, value)| (name.clone(), vec![value.clone()]))
-            .collect();
-        let read = expand(text, &single)?.pop().unwrap_or_default();
+        let read = expand(text, &scope.sure)?.pop().unwrap_or_default();
         let read = home_expanded(&read, self.home, self.sets_home)?;
         if read.contains(['$', '`', '\u{0}']) {
             return Err("doubt_expansion");
@@ -345,6 +354,9 @@ impl Reader<'_> {
                 return Err(doubt);
             }
         };
+        if self.found.writes.len() >= MAX_WRITES {
+            return Err("doubt_long");
+        }
         self.found.writes.push(Write {
             file: Some(file),
             dir: scope.dir.clone(),
@@ -1000,6 +1012,22 @@ mod tests {
             lines("for t in build test; do npm run $t; done"),
             ["npm run build", "npm run test", "done"]
         );
+    }
+
+    #[test]
+    fn given_a_script_too_long_to_judge_in_time_when_read_then_it_is_doubted() {
+        let doubled: String = (0..40)
+            .map(|at| format!("A{}=$A{at}$A{at}\n", at + 1))
+            .collect();
+        for script in [
+            "A=x; ls > f\n".repeat(6000),
+            "ls\n".repeat(6000),
+            "echo $(ls)\n".repeat(6000),
+            "ls > f\n".repeat(300),
+            format!("A0=xxxxxxxx\n{doubled}"),
+        ] {
+            assert_eq!(read_shell(&script, "/home/u"), Err("doubt_long"));
+        }
     }
 
     #[test]
