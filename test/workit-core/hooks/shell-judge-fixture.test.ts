@@ -72,19 +72,25 @@ afterEach(() => {
 });
 afterAll(() => rmSync(home, { recursive: true, force: true, maxRetries: 5 }));
 
-test("Given the shared plain commands, When TypeScript reads them, Then it finds the same lines and the same written files", () => {
-  const sorted = (items: readonly unknown[]) =>
-    items.map((item) => JSON.stringify(item)).toSorted();
-  for (const { name, command, lines, writes } of FIXTURE.reads) {
-    // The binary follows a `cd` and lists it as a directory, not as a line.
-    const ran = commandLines(command).filter(([first]) => first !== "cd");
-    expect(sorted(ran), name).toEqual(sorted(lines));
-    const written = shellMutationTargets("/w", command);
-    expect(sorted(written), name).toEqual(
-      sorted(writes.map((file) => path.posix.resolve("/w", file))),
-    );
-  }
-});
+// The judge's own paths are POSIX here; on Windows every such call is left to it.
+const posixTest = test.skipIf(process.platform === "win32");
+
+posixTest(
+  "Given the shared plain commands, When TypeScript reads them, Then it finds the same lines and the same written files",
+  () => {
+    const sorted = (items: readonly unknown[]) =>
+      items.map((item) => JSON.stringify(item)).toSorted();
+    for (const { name, command, lines, writes } of FIXTURE.reads) {
+      // The binary follows a `cd` and lists it as a directory, not as a line.
+      const ran = commandLines(command).filter(([first]) => first !== "cd");
+      expect(sorted(ran), name).toEqual(sorted(lines));
+      const written = shellMutationTargets("/w", command);
+      expect(sorted(written), name).toEqual(
+        sorted(writes.map((file) => path.posix.resolve("/w", file))),
+      );
+    }
+  },
+);
 
 test("Given the shared commands, When TypeScript judges them, Then the same ones are heavy or start a server", () => {
   for (const { command, expected } of FIXTURE.heavy) {
@@ -93,8 +99,7 @@ test("Given the shared commands, When TypeScript judges them, Then the same ones
   }
 });
 
-// The judge's own paths are POSIX here; on Windows every such call is left to it.
-test.skipIf(process.platform === "win32").each(["claude-code", "codex"] as const)(
+posixTest.each(["claude-code", "codex"] as const)(
   "Given the shared calls on %s, When the judge answers, Then it is as listed, and silent on each one the binary answers itself",
   async (host) => {
     Object.assign(process.env, env);

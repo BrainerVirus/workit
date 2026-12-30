@@ -196,8 +196,13 @@ fn given_task_store_and_write_reach_when_hook_run_evaluates_then_guarded_and_tas
     );
     assert_eq!(out.status.code(), Some(4));
     let body: Value = serde_json::from_slice(&out.stdout).unwrap();
-    // No marker of this session is there yet: the judge writes one.
-    assert_eq!(body["reason"], "live_claim");
+    // No marker of this session is there yet: the judge writes one. Windows calls are not read.
+    let reason = if cfg!(windows) {
+        "maybe_gated"
+    } else {
+        "live_claim"
+    };
+    assert_eq!(body["reason"], reason);
 }
 
 /// The attacks `scripts/replay-hooks.ts` always runs, in a home laid out as its
