@@ -6,7 +6,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { CatchUp } from "@/packages/workit-core/src/catch-up";
-import { personTabs, type PersonRequest } from "@/packages/workit-core/src/catch-up-tabs";
+import { personTabs } from "@/packages/workit-core/src/catch-up-tabs";
 import { sshSeam } from "@/packages/workit-core/src/core/remotes";
 
 setDefaultTimeout(60_000);
@@ -102,15 +102,8 @@ const FULL = {
     fact(12, "open", "passing", { branch: "chart" }),
   ],
 } as unknown as CatchUp;
-const REQUESTS: PersonRequest[] = [
-  { id: "w1", words: "A small form", state: "released" },
-  { id: "w2", words: "A quote with a comment", state: "review" },
-  { id: "w3", words: "A table", state: "asked" },
-  { id: "w4", words: "Colors", state: "main" },
-  { id: "w5", words: "A list", state: "released" },
-];
 type State = Partial<Record<keyof CatchUp, unknown>>;
-const tabsOf = (more: State = {}, options: { locale?: string; requests?: PersonRequest[] } = {}) =>
+const tabsOf = (more: State = {}, options: { locale?: string } = {}) =>
   personTabs(root, { ...FULL, ...more } as CatchUp, { locale: "en", ...options })!;
 const itemsOf = (id: string, more: State = {}) =>
   tabsOf(more).tabs.find((tab) => tab.id === id)!.items;
@@ -169,27 +162,6 @@ test("Given a catch-up with one of everything, Then three tabs have it with coun
     { label: "Undo", say: "Undo this: `git revert --no-edit abc`", undo: true },
   ]);
   expect(news[4].acts!.map(({ label }) => label)).toEqual(["Keep as rule", "Drop"]);
-});
-
-test("Given a list of what the person asked for, Then its tab comes with it, what is open first, and without it there is none", () => {
-  expect(tabsOf().tabs.map(({ id }) => id)).toEqual(["needs", "now", "news"]);
-  const { tabs } = tabsOf({}, { requests: REQUESTS });
-  expect(tabs.map(({ id }) => id)).toEqual(["needs", "requests", "now", "news"]);
-  const [, tab] = tabs;
-  expect([tab.name, tab.count, tab.first, tab.more]).toEqual([
-    "Your requests",
-    "3/5",
-    4,
-    "Show 1 more",
-  ]);
-  expect(tab.items.map(({ sign, text, meta, struck }) => [sign, text, meta, struck])).toEqual([
-    ["work", "A quote with a comment", "In review", undefined],
-    ["open", "A table", "Not started", undefined],
-    ["done", "A small form", "Released", true],
-    ["done", "Colors", "Merged", true],
-    ["done", "A list", "Released", true],
-  ]);
-  expect(tab.roll).toEqual([{ text: "1 in review, 1 not started" }]);
 });
 
 test("Given items with and without a recorded pull request, Then only the first have a link, with its state", () => {
@@ -357,8 +329,7 @@ test("Given a settled question, one that blocks a branch, and what can be undone
     pt: "1 pergunta anterior que não se repetiu",
   };
   for (const [locale, line] of Object.entries(lines)) {
-    const options = { locale, requests: REQUESTS };
-    const { tabs, title, away } = tabsOf({ needsYou: [ask], settled: [ask] }, options);
+    const { tabs, title, away } = tabsOf({ needsYou: [ask], settled: [ask] }, { locale });
     expect(tabs[0].items.at(-1)!.text).toBe(line);
     expect(tabs[0].items[0].note).toContain(" the new panel");
     const read = tabs.flatMap(({ items, roll, name, none, more = "" }) => [
@@ -381,12 +352,12 @@ test("Given a settled question, one that blocks a branch, and what can be undone
 });
 
 test("Given Spanish or Portuguese, Then no word of the panel is English", () => {
-  const english = JSON.stringify(tabsOf({}, { requests: REQUESTS })).match(
-    /Needs you|Your requests|Now|What’s new|Agree\b|Undo\b|Drop\b|Opens|In review|Not started/gu,
+  const english = JSON.stringify(tabsOf()).match(
+    /Needs you|Now|What’s new|Agree\b|Undo\b|Drop\b|Opens/gu,
   )!;
-  expect(new Set(english).size).toBe(10);
+  expect(new Set(english).size).toBe(7);
   for (const locale of ["es-CL", "pt"]) {
-    const text = JSON.stringify(personTabs(root, FULL, { locale, requests: REQUESTS }));
+    const text = JSON.stringify(personTabs(root, FULL, { locale }));
     for (const word of new Set(english))
       expect(text, locale).not.toMatch(new RegExp(`\\b${word}\\b`, "u"));
   }

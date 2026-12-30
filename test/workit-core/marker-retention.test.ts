@@ -106,6 +106,44 @@ test("Given old markers, When gc runs as a dry run, Then it counts them and remo
   expect(existsSync(file)).toBe(true);
 });
 
+test("Given the words that `workit requests` of 5.0 kept, When gc prunes, Then an open request stays however old with the messages it names, all else goes after its 14 days, and a dry run only counts", () => {
+  const state = stateDir();
+  const root = path.join(state, "requests");
+  const app = path.join(root, "app-0123456789ab");
+  const said = (...messages: string[]) =>
+    JSON.stringify(messages.map((message) => ({ message, kind: "asked", words: "an export" })));
+  const kept = [
+    marker(path.join(app, "store"), 400 * DAY),
+    marker(path.join(app, "4b1f0c9d27ae.open"), 400 * DAY, said("9ac41be07d35", "2f7be4419c08")),
+    marker(path.join(app, "9ac41be07d35.txt"), 400 * DAY),
+    marker(path.join(app, "2f7be4419c08.txt"), 390 * DAY),
+    marker(path.join(app, "58d3a6c0f41e.txt"), 13 * DAY),
+    marker(path.join(app, "a90c11d2e7b4.closed"), 13 * DAY, said("e1270f8bb964")),
+  ];
+  const gone = [
+    // Only a closed request names it.
+    marker(path.join(app, "e1270f8bb964.txt"), 15 * DAY),
+    marker(path.join(app, "c03e58a1f6d2.closed"), 15 * DAY, said("9ac41be07d35")),
+    marker(path.join(app, "opencode.unread"), 15 * DAY),
+    marker(path.join(root, "web-ba9876543210", "store"), 15 * DAY),
+  ];
+  age(app, 400 * DAY);
+
+  const dry = pruneMarkers(state, { now: NOW, dryRun: true });
+  expect(dry.dirs.requests).toEqual({ removed: 4, kept: 6 });
+  for (const file of [...kept, ...gone]) expect(existsSync(file)).toBe(true);
+
+  expect(pruneMarkers(state, { now: NOW }).dirs.requests).toEqual({ removed: 4, kept: 6 });
+  for (const file of kept) expect(existsSync(file), file).toBe(true);
+  for (const file of gone) expect(existsSync(file), file).toBe(false);
+  expect(existsSync(path.join(root, "web-ba9876543210"))).toBe(false);
+
+  // The person closed nothing but deleted the open one: the rest ends by its time, and the folders with it.
+  rmSync(kept[1]);
+  pruneMarkers(state, { now: NOW + 14 * DAY });
+  expect(existsSync(root)).toBe(false);
+});
+
 test("Given a live session whose issued ids are all past the retention, When gc prunes, Then its ids and tokens are kept", () => {
   const state = stateDir();
   const old = ISSUED_RETENTION_MS + DAY;

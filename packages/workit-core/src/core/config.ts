@@ -31,8 +31,6 @@ export type ToolkitConfig = {
   updates?: UpdatesMode;
   /** Whether the catch-up shows by itself when the person is back (default `auto`). */
   catchUp?: CatchUpMode;
-  /** Whether what the person asks for is taken down (default `off`; docs/specs/requests.md). */
-  requests?: RequestsMode;
   /** Nested subagent delegation settings (default maxDepth 2; opt out with 1). */
   delegation?: DelegationConfig;
   /** Optional cross-machine anonymous counter sync settings (`workit stats sync --setup`). */
@@ -77,11 +75,6 @@ const parseDelegation = (value: unknown): DelegationConfig | null => {
   return isDelegationMaxDepth(maxDepth) ? { maxDepth } : null;
 };
 
-/** `silent`: a small model takes down what the person asks for, and only `workit requests` shows it. */
-export type RequestsMode = "off" | "silent";
-export const REQUESTS_MODES = ["off", "silent"] as const satisfies readonly RequestsMode[];
-const isRequestsMode = (value: unknown): value is RequestsMode =>
-  REQUESTS_MODES.includes(value as RequestsMode);
 /** `auto`: at the first message after 30 minutes away with 20 of work, a result or a question; `off`: never. */
 export type CatchUpMode = "auto" | "off";
 export const CATCH_UP_MODES = ["auto", "off"] as const satisfies readonly CatchUpMode[];
@@ -245,7 +238,6 @@ const parseConfigResult = (raw: string | null, file: string): ReaderResult<Toolk
     },
     ...(isUpdatesMode(input.updates) ? { updates: input.updates } : {}),
     ...(isCatchUpMode(input.catchUp) ? { catchUp: input.catchUp } : {}),
-    ...(isRequestsMode(input.requests) ? { requests: input.requests } : {}),
     ...(delegation ? { delegation } : {}),
     ...(telemetry ? { telemetry } : {}),
   };
@@ -296,7 +288,6 @@ export const mergeConfigValues = (input: ConfigInput, current: ToolkitConfig): T
     // Set only by `workit catch-up --set`.
     ...(current.catchUp ? { catchUp: current.catchUp } : {}),
     // Set only by hand.
-    ...(current.requests ? { requests: current.requests } : {}),
     ...(current.delegation ? { delegation: current.delegation } : {}),
     ...(current.telemetry ? { telemetry: current.telemetry } : {}),
   };
@@ -464,7 +455,6 @@ export const CONFIG_KEYS = [
   "catchUp",
   "breaks",
   "breaksSetAt",
-  "requests",
   "idleServers",
   "delegation",
   "telemetry",
@@ -522,29 +512,6 @@ export const writeTelemetryConfig = (
     const data = JSON.parse(raw ?? "{}") as Record<string, unknown>;
     write(JSON.stringify({ ...data, telemetry }, null, 2) + "\n");
   });
-};
-
-/** The `requests` setting; off when it is missing or cannot be read. */
-export const requestsSetting = (dir?: string): { mode: RequestsMode } => ({
-  mode: readConfigTyped(dir).config?.requests ?? "off",
-});
-
-/**
- * What config.json itself says of `requests`: `off` only in that word, `unset`
- * without the file or the key, `damaged` when it cannot be read. What was kept is
- * erased for `off` alone.
- */
-export const requestsSaid = (dir?: string): "off" | "unset" | "damaged" | "other" => {
-  const file = path.join(dir ?? configDir(), "config.json");
-  if (!existsSync(file)) return "unset";
-  try {
-    const data: unknown = JSON.parse(readSafe(file) ?? "");
-    if (!isConfigObject(data)) return "damaged";
-    const { requests: said } = data as { requests?: unknown };
-    return said === undefined ? "unset" : said === "off" ? "off" : "other";
-  } catch {
-    return "damaged";
-  }
 };
 
 /** Set `catchUp` in config.json, keeping every other key; throws when it cannot. */

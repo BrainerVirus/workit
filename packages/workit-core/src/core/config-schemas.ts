@@ -10,14 +10,7 @@
 import { z } from "zod";
 import { DEFAULT_ENDPOINTS } from "../autonomy";
 import { BREAK_MODES } from "../breaks";
-import {
-  CATCH_UP_MODES,
-  COMMIT_PRESETS,
-  LOCALE_RE,
-  PRESETS,
-  REQUESTS_MODES,
-  UPDATES_MODES,
-} from "./config";
+import { CATCH_UP_MODES, COMMIT_PRESETS, LOCALE_RE, PRESETS, UPDATES_MODES } from "./config";
 import { IDLE_MODES } from "./procs-idle";
 import { MODEL_ROLES, MODEL_TIERS, REVIEW_TIERS, WHEN_USED_UP } from "./role-models";
 import {
@@ -76,15 +69,19 @@ export const withSchemaRef = <T extends Record<string, unknown>>(
 
 type JsonSchema = Record<string, unknown>;
 
+const NO_REQUESTS = "the verb `requests` is gone since 5.1";
+
 /** Settings that nothing reads any more, by the end of their path, and why. */
 const REMOVED_SETTINGS: Partial<Record<ConfigSchemaFile, Record<string, string>>> = {
   "workspaces.json": {
+    requests: NO_REQUESTS,
     "models.enforce": "a model named on a spawn always wins",
     "models.allowLeadOverride": "a model named on a spawn always wins",
     "fanout.tierModels": "models.roles.implementer.<tier> names a tier's model",
   },
   "config.json": {
-    requestsModels: "`requests` reads with the small model that Workit knows for the provider",
+    requests: NO_REQUESTS,
+    requestsModels: NO_REQUESTS,
   },
 };
 
@@ -191,7 +188,8 @@ const DEFINITIONS: Record<string, JsonSchema> = {
 
 // The workspaces schemas with their editor descriptions (core/workspace-descriptions.ts).
 const workspacesFileSchema = describedWorkspacesFileSchema();
-const entry = workspacesFileSchema.shape.workspaces._zod.def.innerType._zod.def.element.shape;
+const entryObject = workspacesFileSchema.shape.workspaces._zod.def.innerType._zod.def.element;
+const entry = entryObject.shape;
 
 /** `models`: the roles (from `modelRoles`), the lead's own model and what a usage limit does. */
 const ROLES_EDITOR = closed(
@@ -426,12 +424,6 @@ const configFileSchema = z
       .describe(
         "When `workit breaks --set` last ran; it writes this. A session where Workit stopped after two failed compactions tries again after it.",
       ),
-    requests: z
-      .enum(REQUESTS_MODES)
-      .optional()
-      .describe(
-        "Whether what you ask an agent for is taken down for `workit requests`: off (default) or silent, where a small model of the session's own provider reads each message you type, masked, and nothing is shown.",
-      ),
     idleServers: z
       .enum(IDLE_MODES)
       .optional()
@@ -616,6 +608,8 @@ export const configJsonSchema = (file: ConfigSchemaFile): JsonSchema => {
       if (def === nonBlank._zod.def) Object.assign(jsonSchema, { pattern: String.raw`\S` });
       if (def.type === "object" && !open && !OPEN_OBJECTS.has(def))
         jsonSchema.additionalProperties = false;
+      if (def === entryObject._zod.def)
+        Object.assign(jsonSchema.properties ?? {}, removedUnder("workspaces.json", ""));
       if (def === entry.fanout._zod.def.innerType._zod.def)
         Object.assign(jsonSchema.properties ?? {}, removedUnder("workspaces.json", "fanout"));
     },

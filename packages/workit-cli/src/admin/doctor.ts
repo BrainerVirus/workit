@@ -73,6 +73,7 @@ import {
   configSchemaIssues,
   type ConfigSchemaFile,
 } from "@workit-dev/core/src/core/config-schemas";
+import { openWords } from "@workit-dev/core/src/core/old-requests";
 import { hookNodeReport } from "./hook-node";
 import { resolveStateDir } from "@workit-dev/core/src/core/logger";
 import {
@@ -98,8 +99,6 @@ import {
   type PressureReading,
 } from "@workit-dev/core/src/core/pressure";
 import { repoDir } from "@workit-dev/core/src/core/repo-paths";
-import { whyNotRead } from "@workit-dev/core/src/requests";
-import { endOld as endOldWords } from "@workit-dev/core/src/requests-texts";
 import { strayEntries } from "@workit-dev/core/src/store/folder-store";
 import { CHECKOUT_LEFTOVERS } from "@workit-dev/core/src/core/checkout-leftovers";
 import { REMOVED_FILES, REMOVED_NAMES } from "../removed-names";
@@ -284,8 +283,8 @@ type DoctorCheckId =
   | "checks_config"
   | "workit_notes"
   | "removed_settings"
+  | "removed_requests"
   | "stray_workit"
-  | "requests"
   | "config_schema"
   | "release_packages"
   | "changelog_released"
@@ -3100,6 +3099,17 @@ const checkRemovedSettings = (res: Resolved): DoctorCheck | null => {
   };
 };
 
+/** What the removed verb `requests` still keeps for the person; silent once nothing open is left. */
+const checkRemovedRequests = (res: Resolved): DoctorCheck | null => {
+  const { root, open } = openWords(res.stateDir);
+  if (open === 0) return null;
+  return {
+    id: "removed_requests",
+    status: "info",
+    detail: `${open} open request${open === 1 ? "" : "s"} of yours, kept by the verb \`requests\` (gone since ${REMOVED_NAMES.requests.since}), ${open === 1 ? "is" : "are"} in ${root}: open the files that end in .open there with any editor, "words" is what you asked for, and the file "store" beside them names the repository. Workit never deletes them; delete the folder when you no longer need it`,
+  };
+};
+
 // Outside every git repository Workit keeps a folder's store in the state dir
 // (`<state>/folders/<slug>`); an older Workit wrote it into `<folder>/.workit`
 // (#892). Any Workit call in that folder moves it once; until then this row
@@ -3139,15 +3149,6 @@ const checkStrayWorkit = (res: Resolved): DoctorCheck => {
       found.map((row) => workitWords(path.dirname(row.dir), "dir notes")),
     )}`,
   };
-};
-
-/** Why `workit requests` takes nothing down here, when it does not. */
-const checkRequests = (res: Resolved): DoctorCheck => {
-  endOldWords(res.env);
-  const why = whyNotRead(res.cwd, { configDir: res.configDir, env: res.env });
-  return why.length
-    ? { id: "requests", status: "info", detail: why.join("; ") }
-    : { id: "requests", status: "pass", detail: "what the user asks for is taken down" };
 };
 
 export type WorkitNotesFix = {
@@ -4454,8 +4455,8 @@ const RUN_CHECKS: Array<(res: Resolved) => DoctorCheck | null> = [
   checkChecksConfig,
   checkWorkitNotes,
   checkRemovedSettings,
+  checkRemovedRequests,
   checkStrayWorkit,
-  checkRequests,
   checkUpdates,
   checkNativeDeny,
   checkUnstagedBackups,

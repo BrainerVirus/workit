@@ -110,11 +110,6 @@
       "description": "When `workit breaks --set` last ran; it writes this. A session where Workit stopped after two failed compactions tries again after it.",
       "type": "string"
     },
-    "requests": {
-      "description": "Whether what you ask an agent for is taken down for `workit requests`: off (default) or silent, where a small model of the session's own provider reads each message you type, masked, and nothing is shown.",
-      "type": "string",
-      "enum": ["off", "silent"]
-    },
     "idleServers": {
       "description": "What happens to a server or stack of an agent's session that nobody used for 2 hours, its session idle too: report (default) names it, on stops it, off does not look.",
       "type": "string",
@@ -162,9 +157,13 @@
       },
       "additionalProperties": false
     },
+    "requests": {
+      "deprecated": true,
+      "description": "No longer read, ignored: the verb `requests` is gone since 5.1."
+    },
     "requestsModels": {
       "deprecated": true,
-      "description": "No longer read, ignored: `requests` reads with the small model that Workit knows for the provider."
+      "description": "No longer read, ignored: the verb `requests` is gone since 5.1."
     }
   },
   "additionalProperties": false

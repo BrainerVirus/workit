@@ -1,7 +1,7 @@
 // Who is at work, against a plain model, over random histories: what runs must
 // show, and what was stopped or is done and has nobody else there must not
 // (docs/specs/catch-up.md). WORKIT_FUZZ_SEEDS runs more of them.
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import {
   cpSync,
   mkdirSync,
@@ -23,6 +23,10 @@ import {
 } from "@/packages/workit-core/src/core/procs-stamp";
 import { processStartOf } from "@/packages/workit-core/src/core/store-lock";
 import type { StoredRow } from "@/packages/workit-core/src/ledger";
+import { spawnHeavyTimeout } from "@/test/shared/timeouts";
+
+// Thousands of histories, each with files of its own: over 5 s on a busy machine.
+setDefaultTimeout(spawnHeavyTimeout());
 
 const SEEDS = Number(process.env.WORKIT_FUZZ_SEEDS ?? 2000);
 const states: string[] = [];
