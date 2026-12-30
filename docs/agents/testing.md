@@ -233,11 +233,11 @@ durations in `test/timings/<leg>.json`. Ubuntu runs the unit tier as six
 shards plus a separate packaging job; macOS (six shards) and Windows (sixteen)
 run `test/workit-core` and `test/artifacts`. Bounded PRs run only the affected
 tests (`scripts/test-affected.ts --ci-plan` + `bun scripts/test.ts ci-affected`)
-on a single runner per affected OS leg. Ubuntu and macOS shards spread
-their files across workers (`bun test --parallel`); Windows shards run serially,
-since its spawn-heavy tests timed out under parallel load (#415), with
-`--isolate`: every file gets a fresh `process.env`, cwd and globals, as
-`--parallel` gives each worker's files. Without it a file's leftover env (a
+on a single runner per affected OS leg. Every shard spreads its files across
+workers (`bun test --parallel`); Windows ran serially until Bun 1.5, since its
+spawn-heavy tests timed out under parallel load (#415). `--parallel` includes
+`--isolate`: every file gets a fresh `process.env`, cwd and globals.
+Without it a file's leftover env (a
 `WORKIT_CONFIG`, `PATH` or `HOME`) failed later, unrelated files by shard
 order. The local `unit` and `packaging` tiers isolate too. The test preload
 also drops every inherited `GIT_*` variable except `GIT_TERMINAL_PROMPT` (an
@@ -280,7 +280,7 @@ any file that changed (#859). Drive a verb that writes host or config state
 (`upgrade`, `setup`, `install`, `uninstall`, `doctor --fix`, `workspace`) with
 a temp `HOME` in `io.env` or its deps, never the real home.
 
-No file may dominate a Windows shard, since those run serially: the forge suites
+No file may dominate a Windows shard, since one file never splits across workers: the forge suites
 are split by area under `test/workit-core/forge/` (shared harness in
 `forge/shared.ts`), and the cleanup claim and trash suites into
 `cleanup-claim*.test.ts` and `cleanup-trash*.test.ts` (`cleanup-claim-world.ts`,
