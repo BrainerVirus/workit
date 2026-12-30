@@ -1,7 +1,7 @@
 # After a compaction
 
 Status: built for OpenCode, Claude Code and Codex. When a long session compacts is the host's own setting: Workit sets no size and starts none, except [before a usage limit](next-model.md).
-Until 5.0 it did on OpenCode, at a moment of its own (`workit breaks`, #1365). That went with #1511: the smaller context brought the saving, not the moment, and the host's setting covers helpers too.
+Until 5.0 it did on OpenCode, at a moment of its own (`workit breaks`, #1365). That went with #1511: each host has a setting of its own for it.
 
 | Host | Setting |
 | --- | --- |
