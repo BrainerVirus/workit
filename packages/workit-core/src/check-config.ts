@@ -43,6 +43,11 @@ import { askGit } from "./git/run";
 export const SCRIPT_CHECKS = ["test", "lint", "typecheck", "check"] as const;
 /** Scripts run as a check under another name: `test:packaging` is `workit check packaging` (#509). */
 const SCRIPT_CHECK_ALIASES = { packaging: "test:packaging" } as const;
+/** Every name a check can have without a checks config. */
+export const DEFAULT_CHECK_NAMES: ReadonlySet<string> = new Set([
+  ...SCRIPT_CHECKS,
+  ...Object.keys(SCRIPT_CHECK_ALIASES),
+]);
 export const CHECKS_FILE = ".workit/checks.json";
 export const LEGACY_CHECKS_FILE = "workit.checks.json";
 

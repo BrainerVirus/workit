@@ -8,7 +8,14 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { SYNC_MANIFEST_PATHS } from "@/packages/workit-core/scripts/sync-release-manifests";
-import { behindRelease, bringUpToDate, ownRemoteTip, tryOut } from "@/scripts/after-release";
+import { checkPrBody, resolvePrTemplate } from "@/packages/workit-core/src/core/pr-template";
+import {
+  behindRelease,
+  bodyOf,
+  bringUpToDate,
+  ownRemoteTip,
+  tryOut,
+} from "@/scripts/after-release";
 import { REPO_ROOT } from "@/test/shared/helpers/packages";
 
 setDefaultTimeout(60_000);
@@ -136,4 +143,14 @@ test("Given the release's own commands and scripts, Then its last step names the
   expect(readFileSync(summary, "utf8")).toContain("Run: `bun run after-release`");
   const { scripts } = JSON.parse(readFileSync(path.join(REPO_ROOT, "package.json"), "utf8"));
   expect(scripts["after-release"]).toBe("bun scripts/after-release.ts");
+});
+
+test("Given the PR text this command sends, When pr create holds it to this repository's template, Then nothing is unfilled", () => {
+  const found = resolvePrTemplate(REPO_ROOT, "repo");
+  if (!found.ok) throw new Error(found.reason);
+  expect(found.template.enforced).toBe(true);
+  expect(checkPrBody(bodyOf("1.1.0"), found.template)).toEqual({
+    missingHeadings: [],
+    leftComments: [],
+  });
 });

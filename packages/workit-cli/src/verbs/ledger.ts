@@ -68,6 +68,9 @@
 // `--branch` is refused while the checkout is on another branch.
 import { randomBytes } from "node:crypto";
 import { parseArgs } from "node:util";
+import { proofOf, withProof } from "@workit-dev/core/src/core/pr-proof";
+import { editPullRequest } from "@workit-dev/core/src/forge/pr-edit";
+import { failure, success } from "@workit-dev/core/src/forge/types";
 import { prStatusReport } from "@workit-dev/core/src/forge/report";
 import {
   VERDICT_KINDS,
@@ -156,7 +159,7 @@ import {
 } from "@workit-dev/core/src/forge/pr-branch";
 import { defaultBase } from "@workit-dev/core/src/git/default-base";
 import { closest } from "../help";
-import { connect } from "./forge-common";
+import { connect, forgeDeps } from "./forge-common";
 import { agentMarker } from "./grant";
 import { inlineAskSession } from "@workit-dev/core/src/approvals/ask-session";
 import { consumeInlineAsk, INLINE_TICKET_ENV } from "@workit-dev/core/src/approvals/store";
@@ -167,6 +170,7 @@ import { ledgerKeys } from "@workit-dev/core/src/ledger-file";
 import {
   branchRecorded,
   checksAt,
+  pieceRows,
   rowNamed,
   standingRows,
   tailListedRows,
@@ -773,15 +777,22 @@ function headRequired(io: Io, branch: string, tip: string | null): number {
 
 /** The refs a verdict borrows are given back however the command ends. */
 export async function run(argv: string[], io: Io): Promise<number> {
-  const filing: Held = { recorded: false, done: null };
+  const filing: Held = { recorded: false, done: null, after: null };
   try {
-    return await runLedger(argv, io, filing);
+    const code = await runLedger(argv, io, filing);
+    filing.after?.();
+    return code;
   } finally {
     filing.done?.(filing.recorded);
   }
 }
 
-type Held = { recorded: boolean; done: ((recorded: boolean) => void) | null };
+type Held = {
+  recorded: boolean;
+  done: ((recorded: boolean) => void) | null;
+  /** What waits until the answer is printed. */
+  after: (() => void) | null;
+};
 
 async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number> {
   let io = ioIn;
@@ -1289,6 +1300,7 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
       `warning: no passing \`workit check test\` observed on ${(verdict.value.head ?? "this head").slice(0, 12)}; run it before a --self verdict\n`,
     );
   filing.recorded = verdict.ok;
+  if (verdict.ok) filing.after = () => refreshProof(io, verdict.value, pr);
   if (verdict.ok && commit?.ok && commit.note) io.stderr(`workit: ${commit.note}\n`);
   // A set verdict (#891): the same row, shared by its set hash with every repository here.
   const shared =
@@ -1341,6 +1353,57 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
         : []),
     ].join("\n"),
   );
+}
+
+/** The PR of `branch` the ledger last saw open; null when it knows none, or saw it merged or closed since. */
+function knownOpenPr(cwd: string, branch: string): number | null {
+  const rows = pieceRows(cwd, new Set([branch]));
+  const last = rows.ok
+    ? rows.value.findLast((row) => typeof row.pr === "number" && row.type !== "verdict")
+    : undefined;
+  const open = last?.type === "pr.created" || (last?.type === "pr.status" && last.state === "open");
+  return open ? (last.pr ?? null) : null;
+}
+
+/** All forge calls of one refresh together: a forge that hangs holds a verdict no longer. */
+const PROOF_BUDGET_MS = 6_000;
+
+/**
+ * Write the proof block of the judged head's open PR again, now that the
+ * verdict is stored and printed. Whatever goes wrong is one line: the verdict stands.
+ */
+function refreshProof(io: Io, verdict: VerdictRow, named: number | undefined): void {
+  const { branch, head } = verdict;
+  if (!branch || !head) return;
+  const attempt = (pr: number): string | null => {
+    const connected = connect(io, branch, { deadline: forgeDeps.now() + PROOF_BUDGET_MS });
+    if (!connected.ok) return connected.error;
+    const edited = editPullRequest(io.cwd, connected.data, {
+      pr,
+      edit: { addLabels: [], removeLabels: [], addReviewers: [] },
+      // The ledger is read after the forge's body, so a verdict recorded meanwhile counts.
+      rewrite: (now) =>
+        now.headSha === head
+          ? success(withProof(now.body, proofOf(io.cwd, { branch, head })))
+          : failure(
+              "blocked",
+              `the PR is at ${(now.headSha ?? "an unknown head").slice(0, 12)}, not ${head.slice(0, 12)}`,
+            ),
+    });
+    return edited.ok ? null : edited.error;
+  };
+  let number: number | null = null;
+  let why: string | null = null;
+  try {
+    number = named ?? knownOpenPr(io.cwd, branch);
+    if (number !== null) why = attempt(number);
+  } catch (error) {
+    why = error instanceof Error ? error.message : String(error);
+  }
+  if (why)
+    io.stderr(
+      `note: the verdict is stored; the proof block of PR ${number ?? "?"} may be out of date: ${why.split("\n")[0]} (once that is solved: workit pr edit --pr ${number ?? "<n>"})\n`,
+    );
 }
 
 type HeadCi = { green: boolean; state: string; pr: number | null };

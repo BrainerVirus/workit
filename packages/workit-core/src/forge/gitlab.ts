@@ -26,6 +26,7 @@ type GlUser = { username?: string; bot?: boolean } | null;
 type GlMr = {
   iid: number;
   title?: string;
+  description?: string | null;
   reviewers?: Array<{ id: number }>;
   web_url: string;
   state: string;
@@ -735,6 +736,8 @@ export function createGitLabForge(options: {
         title: value.title ?? "",
         base: value.target_branch,
         headBranch: value.source_branch,
+        headSha: value.sha ?? null,
+        body: value.description ?? "",
         author: value.author?.username ?? null,
         fork:
           value.source_project_id === undefined || value.target_project_id === undefined

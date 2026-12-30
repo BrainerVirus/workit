@@ -124,7 +124,7 @@ test("Given no repo template, When workit pr template runs, Then it prints Worki
     "template: Workit's (prTemplate auto: this repo has no PR template;",
   );
   expect(result.stdout).toContain("a suggestion: fill every heading");
-  expect(result.stdout).toContain("## Merge danger");
+  expect(result.stdout).toContain("## Not tried");
 });
 
 test("Given GitLab Default.md and Feature.md, When prTemplate is auto, Then Default.md is printed; When it names Feature.md, Then Feature.md is", async () => {
@@ -213,17 +213,17 @@ test("Given no repo template and prTemplate unset, When pr create --body or --fi
   expect(opened(runner.calls).length).toBeGreaterThanOrEqual(1);
 });
 
-test("Given prTemplate workit and no repo template, When the body lacks Summary, Evidence and Merge danger, Then pr_template_unfilled; When it has them, Then the PR opens", async () => {
+test("Given prTemplate workit and no repo template, When the body lacks Proof and Not tried, Then pr_template_unfilled; When it has them, Then the PR opens", async () => {
   const { repo, runner } = setup({}, { prTemplate: "workit" });
   const refused = await create(repo, "Why: y", "--json");
   expect(refused.code).toBe(3);
   expect(refused.json().data).toMatchObject({
     reason: "pr_template_unfilled",
     template: "workit",
-    missingHeadings: ["Summary", "Evidence", "Merge danger"],
+    missingHeadings: ["Proof", "Not tried"],
   });
   expect(opened(runner.calls)).toHaveLength(0);
-  const filled = await create(repo, "## Summary\nx\n\n## Evidence\ny\n\n## Merge danger\nz\n");
+  const filled = await create(repo, "x\n\n## Proof\ny\n\n## Not tried\nz\n");
   expect(filled.code).toBe(0);
   expect(opened(runner.calls)).toHaveLength(1);
 });
