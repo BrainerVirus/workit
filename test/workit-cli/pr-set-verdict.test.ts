@@ -102,12 +102,15 @@ const repoWith = (files: Record<string, string>, trailer?: string): ForgeRepo =>
     writeFileSync(path.join(repo.cwd, file), text);
   }
   repo.git("add", "-A");
+  // The repositories are copies of one: without a number of its own, two amended in the
+  // same second would have the same HEAD, and a verdict of one would name the other's.
+  const subject = `feature ${repos.length}`;
   repo.git(
     "commit",
     "-q",
     "--amend",
     "-m",
-    trailer ? `feature\n\nWorkit-Session: ${trailer}` : "feature",
+    trailer ? `${subject}\n\nWorkit-Session: ${trailer}` : subject,
   );
   repo.subs["{{HEAD}}"] = repo.git("rev-parse", "HEAD");
   return repo;

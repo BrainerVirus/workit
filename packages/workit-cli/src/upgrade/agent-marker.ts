@@ -1,12 +1,18 @@
 // The agent-shell marker the user-only verbs check (grant raises, workspace
-// seal, the setup wizard's reseal). Kept free of imports so a light module
-// such as admin/setup.ts reads it without the grant verb's import graph.
+// seal, the setup wizard's reseal). It imports only the shared list of host
+// variables, so a light module such as admin/setup.ts reads it without the
+// grant verb's import graph.
+import { HOST_SHELL_VARS } from "@workit-dev/core/src/core/host-shell-vars";
 
-/** Agent hosts that export a marker into the shells they run (best effort). */
+/**
+ * Best effort: every host's own variable, and the general names agents export.
+ * OPENCODE stays before the host variables: pr, ledger and release compare that name.
+ * WORKIT_SESSION_ID is left out: a person's own terminal may carry it.
+ */
 const AGENT_ENV = [
-  "CLAUDECODE",
+  HOST_SHELL_VARS.claude_code,
   "OPENCODE",
-  "CURSOR_AGENT",
+  ...Object.values(HOST_SHELL_VARS),
   "PI_CODING_AGENT",
   "AI_AGENT",
   "AGENT",

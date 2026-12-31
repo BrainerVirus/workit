@@ -17,7 +17,7 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { hideUnstaged, stillRuns } from "@/packages/workit-core/src/git/hide-unstaged";
+import { commitTurn, hideUnstaged, stillRuns } from "@/packages/workit-core/src/git/hide-unstaged";
 import { sweepUnstagedBackups } from "@/packages/workit-core/src/git/unstaged-backups";
 import { useConfigHome, type ConfigHome } from "../shared/grant-home";
 import { makeRemoteRepo, type RemoteRepo } from "@/test/shared/helpers/git-remote";
@@ -335,6 +335,47 @@ test.if(STEADY)(
       ]);
       expect(repo.text()).toBe(ORIGINAL);
     }),
+);
+
+test.if(STEADY)(
+  "Given another process got the pid of the killed commit and ends while its start is read, Then the commit does not count as running",
+  () => {
+    // Windows takes a good part of a second for the answer, longer than this process lives.
+    const { pid } = spawn(process.execPath, ["-e", ""]);
+    expect(stillRuns(pid!, Date.now() - 10 * 60_000)).toBe(false);
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "Given a commit that ends, its folder gone, while the next one asks for its start, Then it is not named as killed",
+  () => {
+    const repo = partly();
+    // Not a child of this process, so its number is free once it is gone.
+    const pid = spawnSync("sh", ["-c", "sleep 60 >/dev/null 2>&1 & echo $!"], {
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 30_000,
+    }).stdout;
+    const dir = path.join(repo.store, `unstaged-${String(pid).trim()}-${Date.now()}`);
+    mkdirSync(dir, { recursive: true });
+    const bin = path.join(repo.root, "bin");
+    mkdirSync(bin);
+    const ps = path.join(bin, "ps");
+    writeFileSync(ps, `#!/bin/sh\nrm -r '${dir}'\nkill -9 ${String(pid).trim()}\nsleep 0.3\n`);
+    chmodSync(ps, 0o755);
+    const { PATH } = process.env;
+    const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+    process.env.PATH = `${bin}:${PATH}`;
+    Object.defineProperty(process, "platform", { ...platform, value: "darwin" });
+    try {
+      const turn = commitTurn(repo.cwd);
+      expect(existsSync(dir)).toBe(false);
+      expect(turn).toMatchObject({ killed: [] });
+      if ("leave" in turn) turn.leave();
+    } finally {
+      Object.defineProperty(process, "platform", platform);
+      process.env.PATH = PATH;
+    }
+  },
 );
 
 test.if(!STEADY)(
