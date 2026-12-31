@@ -18,7 +18,9 @@ import { resolveStore } from "./store/paths";
 
 export type HostSession = { host: string | null; session: string | null };
 
-const HOST_SESSION_VARS: ReadonlyArray<readonly [string, (env: NodeJS.ProcessEnv) => string]> = [
+export const HOST_SESSION_VARS: ReadonlyArray<
+  readonly [string, (env: NodeJS.ProcessEnv) => string]
+> = [
   ["OPENCODE_SESSION_ID", () => "opencode"],
   [
     "CODEX_THREAD_ID",

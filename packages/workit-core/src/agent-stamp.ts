@@ -18,6 +18,7 @@
 import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { HOST_SHELL_VARS } from "./core/host-shell-vars";
 import { hostSessionFromEnv, realHostSession } from "./host-session";
 import { unwrapped } from "./hooks/delivery-verbs";
 import { segmentsOf, type ShellDialect } from "./hooks/shell-words";
@@ -105,14 +106,9 @@ export const dropAgentStamps = (
 /**
  * Variables a host itself puts in its shell, so clearing WORKIT_HOST alone
  * does not read as no host (clearing them all, `env -i`, the hook denies).
+ * CLAUDE_CODE_ENTRYPOINT counts here only: it is Claude Code's second mark.
  */
-const HOST_SET = [
-  "CLAUDECODE",
-  "CLAUDE_CODE_ENTRYPOINT",
-  "CODEX_THREAD_ID",
-  "OPENCODE_SESSION_ID",
-  "ANTIGRAVITY_CONVERSATION_ID",
-];
+const HOST_SET = [...Object.values(HOST_SHELL_VARS), "CLAUDE_CODE_ENTRYPOINT"];
 
 /**
  * Whether this shell runs under an agent host. There only a claimed stamp

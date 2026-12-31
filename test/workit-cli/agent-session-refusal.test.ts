@@ -2,8 +2,8 @@
 // session on one shared marker list, so the two cannot drift: an agent that
 // could remove Workit's hooks and permission blocks could remove the guards
 // themselves (#423). The user-only verbs (grant, approve, ledger void, release
-// notes approve) keep their own marker set: there WORKIT_SESSION_ID names the
-// acting session, which a user's own terminal may carry.
+// notes approve) read the same hosts' list, without WORKIT_SESSION_ID: there it
+// names the acting session, which a user's own terminal may carry.
 import { afterAll, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
@@ -13,6 +13,10 @@ import type { Io } from "@/packages/workit-cli/src/output";
 import { agentMarker } from "@/packages/workit-cli/src/verbs/grant";
 import { run as setup } from "@/packages/workit-cli/src/verbs/setup";
 import { run as uninstall } from "@/packages/workit-cli/src/verbs/uninstall";
+import { agentIdFromHostOnly } from "@/packages/workit-core/src/agent-stamp";
+import { HOST_SHELL_VARS } from "@/packages/workit-core/src/core/host-shell-vars";
+import { HOST_DESCRIPTORS } from "@/packages/workit-core/src/hooks/standing";
+import { HOST_SESSION_VARS } from "@/packages/workit-core/src/host-session";
 
 const scratch = mkdtempSync(path.join(realpathSync.native(os.tmpdir()), "wk-agent-session-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
@@ -96,7 +100,30 @@ for (const [host, marker] of Object.entries(MARKERS)) {
   });
 }
 
-test("Given only a session id, Then the user-only verbs' agent check does not refuse (release notes approve, #832)", () => {
-  for (const marker of ["WORKIT_SESSION_ID", "OPENCODE_SESSION_ID", "PI_SESSION_ID"])
-    expect(agentMarker({ [marker]: "1" })).toBeUndefined();
+test("one list of agent shell markers: every described host has its variable there, and every host session variable is one of them", () => {
+  const listed: Record<string, string | undefined> = HOST_SHELL_VARS;
+  expect(Object.keys(HOST_DESCRIPTORS).filter((host) => !listed[host])).toEqual([]);
+  const names: readonly string[] = Object.values(HOST_SHELL_VARS);
+  expect(HOST_SESSION_VARS.map(([name]) => name).filter((name) => !names.includes(name))).toEqual(
+    [],
+  );
+});
+
+for (const [host, marker] of Object.entries(MARKERS).filter(([name]) => name !== "workit"))
+  test(`Given ${marker} (${host}), Then the user-only verbs and the agent stamp read an agent's shell, and an empty value is none`, () => {
+    expect(agentMarker({ [marker]: "1" })).toBe(marker);
+    expect(agentIdFromHostOnly({ [marker]: "1" })).toBe(true);
+    expect(agentMarker({ [marker]: "" })).toBeUndefined();
+    expect(agentIdFromHostOnly({ [marker]: "" })).toBe(false);
+  });
+
+test("Given a plain terminal, with or without a Workit session id, Then the user-only verbs' agent check does not refuse (#832)", () => {
+  expect(agentMarker({ TERM: "xterm-256color", SHELL: "/bin/zsh" })).toBeUndefined();
+  expect(agentMarker({ WORKIT_SESSION_ID: "1" })).toBeUndefined();
+});
+
+test("Given OpenCode started by T3 Code, Then its OPENCODE name still answers first (pr merge compares it)", () => {
+  expect(agentMarker({ T3CODE_THREAD_ID: "t", OPENCODE_SESSION_ID: "s", OPENCODE: "1" })).toBe(
+    "OPENCODE",
+  );
 });
