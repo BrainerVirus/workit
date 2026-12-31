@@ -20,6 +20,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - On Antigravity the start of a helper is judged in both forms of the call, and `workit doctor` names the `agy` version and warns below 1.5.30
 - On Claude Code, Codex and OpenCode Workit's checks also judge a call whose folder no longer exists
 
+### Added
+
+- Where Workit cannot tell you from an agent, as in T3 Code's terminal, it asks you in a small window of your system instead of refusing; an agent can ask you there too
+
 ## [5.1.0] - 2026-12-31
 
 ### Added
