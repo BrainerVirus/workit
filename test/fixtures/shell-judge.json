@@ -1017,6 +1017,25 @@
       "command": "F=/dev/null; ls > $F",
       "native": "doubt_climbs",
       "judge": "refuse"
+    },
+    {
+      "name": "a stream added to",
+      "command": "ls >>&1",
+      "native": "doubt_target"
+    },
+    {
+      "name": "a stream closed as it is copied",
+      "command": "ls 2>&1-",
+      "native": "doubt_target"
+    },
+    {
+      "name": "streams put together",
+      "command": "ls missing 2>&1 | head -1; ls >&2"
+    },
+    {
+      "name": "a word behind a closed stream",
+      "command": "ls <&-a",
+      "native": "doubt_input"
     }
   ]
 }

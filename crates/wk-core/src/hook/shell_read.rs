@@ -728,8 +728,23 @@ fn known_signs(text: &str) -> Result<(), Doubt> {
             return Err("doubt_target");
         }
     }
-    // The shell reads what `<&` is given twice, and the tokenizer passes over it.
-    let is_stream = |after: &str| after.starts_with(|c: char| c.is_ascii_digit() || c == '-');
+    // To every shell only `>&1` alone is a stream: zsh takes `>>&1` and `>&1-` for files, and
+    // what `<&` is given may be read twice.
+    let is_stream = |after: &str| {
+        let mut rest = after.trim_start_matches([' ', '\t']).chars();
+        rest.next().is_some_and(|c| c.is_ascii_digit() || c == '-')
+            && rest.next().is_none_or(|c| " \t\n;|&)\"'`".contains(c))
+    };
+    for (at, _) in text.match_indices(">&") {
+        let (before, after) = text.split_at(at);
+        let after = after.get(2..).unwrap_or("");
+        let is_file = !after
+            .trim_start()
+            .starts_with(|c: char| c.is_ascii_digit() || c == '-');
+        if !(is_file || is_stream(after) && !before.ends_with('>')) {
+            return Err("doubt_target");
+        }
+    }
     if !text.split("<&").skip(1).all(is_stream) {
         return Err("doubt_input");
     }
