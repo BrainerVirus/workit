@@ -97,8 +97,10 @@ refuses, asks or notes (`judge_shell` in `hook.rs`):
 1. `runtime_rule` hands over what TypeScript has to say or write down: `workit` calls,
    user-only verbs, `ytrack`, bypass flags. So does a caller the payload does not settle.
 2. `hook/shell_read.rs` is an allow-list. Every program, subcommand, option and name set
-   must be in its tables, in a spelling known there. No program in them runs another,
-   delivers, builds or installs, so what is left is the list of files written.
+   must be in its tables, and every word and sign of the shell in a form known there. A
+   rule says what is allowed, never what is not. No program in the tables runs another
+   because of what it is told, delivers, builds or installs, so what is left is the list
+   of files written.
 3. `shell_state.rs` resolves each of those files on disk and holds it to the guarded
    places, the agent's worktree or scratch dir and the live-session marker. So a command
    may name a store or a config file, and only a write to it is handed over.
@@ -106,7 +108,8 @@ refuses, asks or notes (`judge_shell` in `hook.rs`):
 An unknown program is not harmless, it is unknown: a missing entry only costs time.
 Before you add one, read its manual for every option that writes a file, runs
 something or reads a configuration that does, and list only the options you checked.
-A program goes in `READS`, where any option passes, only if it has none of those.
+A program goes in `READS`, where any option passes, only if it has none of those. Add
+only what stored commands use: a form nobody types is one more thing to get wrong.
 
 Each `doubt_…` reason that `--json` names has a command in
 `test/fixtures/shell-judge.json` or `crates/workit-native/tests/shell_judge.rs` that
@@ -127,7 +130,20 @@ bun scripts/fuzz-hooks.ts --native target/release/workit-native --seed 7 --count
 ```
 
 CI runs seed 1. A difference is a hole in the reader: fix the reader, and keep the
-command in the fixture. It cannot see a write that TypeScript misses too.
+command in the fixture. It cannot see a write that TypeScript misses too. So **every
+later fix of a TypeScript guard adds its command to `test/fixtures/shell-judge.json`**:
+the binary answers before that guard is asked, and only the fixture holds both to it.
+
+Open, since the reader looks at the text of a command and at the files it writes:
+
+- **A repository's configuration.** Git may start a program that the configuration names
+  when it only reads: `diff.external`, a `textconv`, a pager, `core.fsmonitor`. The
+  reader does not look at it; neither does the TypeScript judge.
+- **What only zsh expands.** The host decides which shell runs a command, and the payload
+  does not say which. Known zsh forms are handed over (`=name`, `$F:h`, `$F[1]`), but the
+  tokenizer follows bash.
+- **A skill file read by a pattern.** The launchers send a command that names `SKILL.md`
+  to the runtime, which notes the skill. `cat skills/*/*.md` does not name it.
 
 The TypeScript side of these rules (`raw-git.ts`, `core/heavy.ts`, `write-gate.ts`,
 `worktree-confine.ts`, `core/live-session.ts`) stays: it refuses and notes, and it is
