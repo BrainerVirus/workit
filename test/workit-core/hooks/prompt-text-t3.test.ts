@@ -50,6 +50,21 @@ describe("Given a message that T3 Code sent for somebody else", () => {
     });
 });
 
+for (const host of HOSTS)
+  for (const isAnnounced of [true, false])
+    test(`Given ${host.host} in T3 Code and a question that waits, When the person leaves (${isAnnounced ? "announced" : "unannounced"}) and a delegated task ends 70 minutes later with its result, Then they see the question when they are back`, () => {
+      const cwd = repo([seen(75), merged(65), ask(60, "Pick a color")]);
+      if (isAnnounced) setAway(process.env, null);
+      setSystemTime(new Date(Date.now() + 70 * MINUTE));
+      const prompt = fixture.labels["delegated task with its result"];
+      expect(types(cwd, "s-a", { prompt }, host).screen ?? "").not.toContain("Pick a color");
+      expect(readAway() !== null).toBe(isAnnounced);
+      // Under four hours after the task, over four after the person.
+      setSystemTime(new Date(Date.now() + 200 * MINUTE));
+      expect(types(cwd, "s-a", {}, host).screen).toContain("Pick a color");
+      expect(readAway()).toBeNull();
+    });
+
 test("Given one prompt that joins the person's words behind another's, Then those are theirs, and it ends the absence", () => {
   for (const label of Object.values(fixture.labels)) {
     const prompt = `${label}\n\nUser message:\nUse blue.\n\nAnd ship it.`;
@@ -85,6 +100,12 @@ test("Given the person's own words, When they quote a label or write of delegate
     "Delegated task finished, what is next?",
     "The thread you launched, is it done?",
     "Your steer to thread 4 was right",
+    'Delegated task "Fix the parser" [completed] in child thread thread:child (…sk-1): what does it mean?',
+    'Delegated task "Fix the parser" is [completed] (…sk-1):\nlook at it',
+    'Delegated task "Fix the parser" [running] in child thread thread:child (…sk-1):\nis it stuck?',
+    'I read: Delegated task "Fix the parser" [completed] in child thread thread:child (…sk-1):\nDone.',
+    "Update on pull request #7: which checks are red?",
+    "Pull request #7 was merged into main, so stop watching it.",
   ]) {
     expect(relayedMessage(text), text).toBe(false);
     expect(typedText(text), text).toBe(text);

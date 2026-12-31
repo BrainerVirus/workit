@@ -1,14 +1,16 @@
 // The catch-up in a T3 Code thread on OpenCode: T3 Code draws only what the agent writes there, so the
 // agent says it, and it counts as told only once its answer has it. The ids are the ones that
 // T3 Code 0.1.18 gave its prompts in a throwaway server.
-import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, beforeEach, expect, setDefaultTimeout, setSystemTime, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { t3AntigravityPluginDirs } from "@/packages/workit-cli/src/admin/antigravity-install";
-import { setAway } from "@/packages/workit-core/src/catch-up-away";
+import { readAway, setAway } from "@/packages/workit-core/src/catch-up-away";
 import { t3StateDbPath } from "@/packages/workit-core/src/hooks/t3-state";
 import { spawnHeavyTimeout } from "@/test/shared/timeouts";
+import fixture from "../fixtures/t3-code/not-the-person.json";
+import { MINUTE, clockAt, wasHere } from "../workit-core/hooks/catch-up-fixture";
 import { LEAD, cleanup } from "../workit-core/hooks/standing-fixture";
 import { MODEL, awayHost } from "../workit-opencode/away-host";
 
@@ -27,6 +29,7 @@ beforeEach(() => {
   process.env.WORKIT_STATE_DIR = path.join(dir, "state");
 });
 afterEach(() => {
+  setSystemTime();
   for (const stop of stops.splice(0)) stop();
   cleanup();
   for (const key of ["WORKIT_CONFIG_DIR", "WORKIT_STATE_DIR"])
@@ -41,9 +44,10 @@ const steer = (nth: number): string => `msg_t3_steer_${LEAD}:message:${nth}`;
 
 /** A person who left five hours ago (away-host.ts). */
 const setup = async (...given: Parameters<typeof awayHost>) => {
-  const { host } = await awayHost(...given);
+  const { root, host } = await awayHost(...given);
   stops.push(host.stop);
   return {
+    root,
     host,
     /** What the agent was asked to say, each time. */
     asked: () =>
@@ -134,6 +138,62 @@ test("Given a message of another agent, Then it brings no catch-up, and the pers
   expect(asked()).toHaveLength(0);
   await host.prompt("hello", turn(2));
   expect(asked()).toHaveLength(1);
+});
+
+for (const isAnnounced of [true, false])
+  test(`Given a question that waits, When the person leaves (${isAnnounced ? "announced" : "unannounced"}) and a delegated task ends 70 minutes later with its result, Then they are told the question when they are back`, async () => {
+    clockAt(12);
+    const { root, host, asked, answers } = await setup();
+    wasHere(root, 75);
+    if (isAnnounced) setAway(process.env, null);
+    setSystemTime(new Date(Date.now() + 70 * MINUTE));
+    await host.prompt(fixture.labels["delegated task with its result"], turn(1));
+    await answers("The parser is done.");
+    expect(asked()).toHaveLength(0);
+    expect(readAway() !== null).toBe(isAnnounced);
+    // Under four hours after the task, over four after the person.
+    setSystemTime(new Date(Date.now() + 200 * MINUTE));
+    await host.prompt("hello", turn(2));
+    expect(asked()).toHaveLength(1);
+    expect(asked()[0].text).toContain("Pick a color");
+    expect(readAway()).toBeNull();
+  });
+
+test("Given an older answer with the very same lines, When the agent leaves them out now, Then it is still owed", async () => {
+  const { host, asked, answers } = await setup();
+  await host.prompt("hello", turn(1));
+  const time = { created: Date.now() - MINUTE, completed: Date.now() - MINUTE };
+  const content = [{ type: "text", text: linesOf(asked()[0].text) }];
+  host.state.stored.push({ type: "assistant", time, content });
+  await answers("Hello.");
+  await host.prompt("go on", turn(2));
+  expect(asked()).toHaveLength(2);
+});
+
+test("Given a run whose end never came, When the person writes again, Then what the agent said counts as told, and what it left out is owed", async () => {
+  for (const isSaid of [true, false]) {
+    const { host, asked } = await setup();
+    await host.prompt("hello", turn(1));
+    const time = { created: Date.now(), completed: Date.now() };
+    const text = isSaid ? linesOf(asked()[0].text) : "Hello.";
+    host.state.stored.push({ type: "assistant", time, content: [{ type: "text", text }] });
+    await host.prompt("go on", turn(2));
+    expect(asked(), String(isSaid)).toHaveLength(isSaid ? 1 : 2);
+    const back = readFileSync(path.join(process.env.WORKIT_STATE_DIR!, "person.back"), "utf8");
+    expect(back === "", String(isSaid)).toBe(isSaid);
+  }
+});
+
+test("Given a thread of T3 Code that the person opens in OpenCode Desktop, When they give the command there, Then its window gets the card, and the agent is asked nothing", async () => {
+  const cards: unknown[] = [];
+  const { host, asked, answers } = await setup(undefined, MODEL, async ({ id }, rpc) => {
+    if (id) cards.push(await rpc.take({ id }));
+  });
+  await host.prompt("hello", turn(1));
+  await answers(linesOf(asked()[0].text));
+  await host.rpc!.back({ session: LEAD });
+  await host.command(COMMAND);
+  expect([cards.length, asked().length]).toEqual([1, 1]);
 });
 
 test("Given a window of OpenCode Desktop beside it, Then a prompt from T3 Code offers it no card, and one from Desktop does", async () => {

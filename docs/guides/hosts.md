@@ -627,8 +627,10 @@ What works in its threads:
 - The [catch-up](concepts.md#catch-up) shows as a notice in Claude Code and Codex threads.
   In OpenCode threads the agent begins its answer with it, and `/wk-catch-up` brings all of it.
 - [Away](concepts.md#i-am-away) stays on when another agent, a scheduled task or a tool
-  writes into a thread. A few automatic messages carry no label and still end it, such as
-  an update of a watched pull request.
+  writes into a thread, also when a delegated task ends or a watched pull request changes.
+  Some look like yours and still end it: "Continue where you left off.", which T3 Code
+  also sends by itself after a usage limit, another agent's message that begins with a
+  slash command or a `$skill`, and the first message after a thread changed its provider.
 - An agent started with `delegate_task` is a thread and a session of its own.
 
 What does not:

@@ -2,18 +2,32 @@
 // relayed agent-message detection, and context-line composition).
 import type { HookDecision } from "./protocol";
 
+/** How T3 Code's server tells of a delegated task without its result: one line for each open question, then for each task. */
+const T3_TASK = [
+  String.raw`Delegated task (?:\(….{4}\) left a question open|\S+ has an open question)\. Use t3_pending_request with [^\n]* Otherwise ask the user first\.`,
+  String.raw`Delegated task (?:[^\n]* \(….{4}\)|\S+ reached a terminal state)\. Use task_status with taskId \S+ to read the result\.`,
+].join("|");
 /**
- * T3 Code's label for a message of another agent, a scheduled task or a tool (`withMessageSenderNote`
- * in its source). It leaves out the label before a slash command, so such a one counts as the person's.
+ * The line with which T3 Code begins a text that nobody typed; behind it all is another's:
+ * - a message of another agent, a scheduled task or a tool (`withMessageSenderNote` in its source). It
+ *   leaves out this label before a slash command, so such a one counts as the person's.
+ * - a delegated task that ended, with its result (`delegatedCompletionWakeDetail`).
+ * - an update of a pull request that it watches, or the end of that (`pullRequestWatch.ts`).
  */
-const T3_LABEL = /^\s*\[T3 Code: [^\n]*?\bnot (?:from )?the user\b/;
-/** What its server writes to an agent by itself, without a label: known by the whole of it, so no word of the person is taken for it. */
+const T3_LABEL = new RegExp(
+  String.raw`^\s*(?:(?:${T3_TASK})\n\n)*(?:${[
+    String.raw`\[T3 Code: [^\n]*?\bnot (?:from )?the user\b`,
+    String.raw`Delegated task (?:"[^\n]*" )?\[(?:completed|failed|cancelled|interrupted)\](?: in child thread \S+)? \(….{4}\):\n`,
+    String.raw`Update on pull request #\d+ \(\S+\), which T3 Code is watching for you:\n`,
+    String.raw`Pull request #\d+ \(\S+\) was (?:merged into [^\n]+|closed without merging), so T3 Code stopped watching it\.`,
+  ].join("|")})`,
+);
+/** What its server writes besides: known by the whole of it, so no word of the person is taken for it. */
 const T3_NOTICE = [
+  T3_TASK,
   String.raw`Delegated task finished\. Read the result with task_status \{[^\n]*\}`,
   String.raw`Delegated tasks finished\. Call task_status once per taskId in \[[^\n]*\]`,
-  String.raw`Delegated task (?:[^\n]* \(….{4}\)|\S+ reached a terminal state)\. Use task_status with taskId \S+ to read the result\.`,
   String.raw`Delegated task \S+ (?:asked a question and is still working|is blocked on a question and cannot continue until it is answered)\. Read it with t3_pending_request [^\n]* it was answered or dismissed\.`,
-  String.raw`Delegated task (?:\(….{4}\) left a question open|\S+ has an open question)\. Use t3_pending_request with [^\n]* Otherwise ask the user first\.`,
   String.raw`The thread you launched, [^\n]+, ended: \w+\. Read it with t3_thread_read threadId [^\n]+\.`,
   String.raw`Your steer to thread \S+ may not have been delivered: [^\n]* before you send it again with t3_thread_send: "[^]*"`,
   String.raw`Continue where you left off\. Your last turn was cut short, [^\n]* say so instead of repeating it\.`,
