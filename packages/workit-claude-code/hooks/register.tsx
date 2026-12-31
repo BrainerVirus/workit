@@ -121,13 +121,11 @@ export const register: Register = (on) => {
       description: "Show the whole Workit catch-up in a pane",
       immediate: true,
     });
-    for (const [name, now, immediate] of [
-      [OLD_COMMAND, COMMAND, false],
-      [OLD_CATCH_UP, CATCH_UP, true],
-    ] as const)
-      await $.command
-        .register({ name, description: `Now /${now}`, immediate, isHidden: true })
-        .catch(() => {});
+    for (const old of [
+      { name: OLD_COMMAND, description: `Now /${COMMAND}` },
+      { name: OLD_CATCH_UP, description: `Now /${CATCH_UP}`, immediate: true as const },
+    ])
+      await $.command.register({ ...old, isHidden: true }).catch(() => {});
     return next(e);
   });
 
