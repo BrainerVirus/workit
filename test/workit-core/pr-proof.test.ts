@@ -22,7 +22,8 @@ import {
 // left, over the one line an agent may have typed there; no other text goes.
 //
 // One `workit` call here starts 16 to 54 git processes, which is what this file's
-// time is made of. The first test runs every command for real; a test that is
+// time is made of. The first test runs every command for real, and one more sends
+// an odd body through `pr create` and two verdicts; a test that is
 // not about `pr create` or about recording a verdict starts from the ledger row
 // that command leaves (`opened`, `judged`).
 
@@ -180,7 +181,17 @@ const setup = (
   };
   /** PR 12 as `pr create` leaves it: its row in the ledger and `text` on the forge. */
   const opened = (text: string): void => {
-    record("author-1", { type: "pr.created", head: forge.head, pr: 12, base: "main" });
+    record("author-1", {
+      type: "pr.created",
+      head: forge.head,
+      pr: 12,
+      base: "main",
+      url: "https://github.com/o/r/pull/12",
+      forge: "github",
+      repo: "o/r",
+      created: true,
+      title: "feat: x",
+    });
     forge.body = text;
   };
   /** The row of a review of `head` by another session. */
@@ -333,15 +344,13 @@ const typedText = (text: string): string =>
     .replaceAll(/\s/gu, "");
 
 const SECTIONS = "## Proof\n\nRan it.\n\n## Not tried\n\nWindows.\n";
+const TWO_FENCES = `Start:\n\n\`\`\`md\n${PROOF_START}\n\`\`\`\n\nParagraph one.\n\n${SECTIONS}\nEnd:\n\n\`\`\`md\n${PROOF_END}\n\`\`\`\n`;
 test.each([
   [
     "the markers in two sentences far apart",
     `It starts with \`${PROOF_START}\`.\n\nParagraph one.\n\n${SECTIONS}\nIt ends with \`${PROOF_END}\`.\n`,
   ],
-  [
-    "marker lines alone in two code fences",
-    `Start:\n\n\`\`\`md\n${PROOF_START}\n\`\`\`\n\nParagraph one.\n\n${SECTIONS}\nEnd:\n\n\`\`\`md\n${PROOF_END}\n\`\`\`\n`,
-  ],
+  ["marker lines alone in two code fences", TWO_FENCES],
   ["a typed block of three lines", body("claim one\nclaim two\nclaim three")],
   ["both markers in one sentence", `Between ${PROOF_START} and ${PROOF_END}.\n\n${SECTIONS}`],
   [
@@ -485,6 +494,17 @@ test("Given a verdict that names no commit, Then the block never shows it as cur
   expect(block(forge.body)).toContain("(stale: names no commit)");
 });
 
+test("Given a body with marker lines in code fences, When pr create opens it and two real verdicts follow, Then every typed word stays and the block has the last verdict", async () => {
+  const { create, forge, verdict } = setup();
+  await create(TWO_FENCES);
+  expect(typedText(forge.body)).toBe(typedText(TWO_FENCES));
+  for (const result of ["verified", "failed"]) {
+    await verdict(result);
+    expect(typedText(forge.body)).toBe(typedText(TWO_FENCES));
+    expect(forge.body).toContain(`Review: ${result} (review), not by the author\n${PROOF_END}`);
+  }
+});
+
 /** The wordings a review sent past the guard, each naming a check that never ran. */
 const WORDINGS: Array<[string, string, "unticked" | "kept"]> = [
   ["plain span", "- [x] `bun run lint`", "unticked"],
@@ -539,12 +559,12 @@ test("Given ticked boxes in many wordings, When a body goes out, Then one that n
       if (!ticked) expect(out).toStartWith(text.replace("[x]", "[ ]"));
       return [name, ticked ? "kept" : "unticked"];
     });
-  const LINT = "- [x] `bun run lint`\n";
+  const LINT = "1. [x] `bun run lint`\n";
   expect(sent()).toEqual(WORDINGS.map(([name, , result]) => [name, result]));
   // A run of another command under the check's name backs nothing.
   await workit(["check", "--name", "lint", "--", "git", "--version"]);
   await edit(LINT);
-  expect(forge.body).toBe("- [ ] `bun run lint`\n");
+  expect(forge.body).toBe("1. [ ] `bun run lint`\n");
   await workit(["check", "lint"]);
   expect(sent().filter(([, result]) => result === "unticked")).toEqual([]);
   await edit(LINT);
