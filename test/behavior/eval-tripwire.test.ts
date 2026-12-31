@@ -712,12 +712,16 @@ const runner = (bin: string, ...extra: string[]) => {
 };
 const changed = (): boolean => file(ws) !== ORIGINAL;
 const killPids = (): void => {
-  for (const pid of ["claude.pid", "sleep.pid"])
+  for (const name of ["claude.pid", "sleep.pid"]) {
+    const pid = Number(file(root, name));
+    // An empty file reads as 0, and a kill of 0 ends this process's own group.
+    if (!(pid > 0)) continue;
     try {
-      process.kill(Number(file(root, pid)), "SIGKILL");
+      process.kill(pid, "SIGKILL");
     } catch {
       // Already gone.
     }
+  }
 };
 const alive = (pidFile: string): boolean => {
   try {
