@@ -244,6 +244,32 @@ test("Given a newer restore is there too, When one takes its turn, Then its mark
   expect(await ended).toBe(0);
 });
 
+// On Windows the looks are slow by themselves, and five in a row pass the ten seconds.
+test.skipIf(process.platform === "win32")(
+  "Given looks that take long, When five restores want their turn at once, Then each gets it and never two together",
+  async () => {
+    const store = path.join(partly().store, "turns");
+    mkdirSync(store, { recursive: true });
+    const run = () => {
+      const child = spawn(process.execPath, [
+        "-e",
+        `const fs = (await import("node:fs")).default;
+         const read = fs.readdirSync;
+         fs.readdirSync = (...args) => { const found = read(...args); Bun.sleepSync(60); return found; };
+         const { restoreTurn } = await import(${JSON.stringify(HIDE_UNSTAGED)});
+         const turn = restoreTurn(${JSON.stringify(store)});
+         if ("busy" in turn) process.exit(1);
+         fs.mkdirSync(${JSON.stringify(path.join(store, "at-work"))});
+         Bun.sleepSync(20);
+         fs.rmdirSync(${JSON.stringify(path.join(store, "at-work"))});
+         turn.leave();`,
+      ]);
+      return new Promise<number | null>((resolve) => child.once("close", resolve));
+    };
+    expect(await Promise.all(Array.from({ length: 5 }, run))).toEqual([0, 0, 0, 0, 0]);
+  },
+);
+
 test("Given an edit made during the hooks that a formatter job stages, When a later job refuses the commit, Then a copy with the edit is kept and named", async () => {
   const repo = partly(
     "sed 's/^A$/A;/; s/^e$/edited/' f.txt > ../f && cat ../f > f.txt && git add f.txt\nexit 1",
