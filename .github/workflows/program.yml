@@ -16,7 +16,7 @@ jobs:
   program:
     name: program ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 20
+    timeout-minutes: 30
     permissions:
       contents: read
     strategy:
@@ -55,34 +55,22 @@ jobs:
 
       - name: Compile
         run: |
-          bun --version; bun -p 'process.arch'
-          time bun packages/workit-cli/scripts/build-program.ts "$EXE"
+          bun packages/workit-cli/scripts/build-program.ts "$EXE"
           "$EXE" --program-version
-          gzip -9c "$EXE" | wc -c
 
       - name: Compare with Node
         if: ${{ !cancelled() }}
         run: bun scripts/prove-program.ts "$EXE"
 
-      # For the interim report: what the system does with an unsigned one.
-      - name: npm, quarantine, SmartScreen
+      # Upgrade, uninstall, a program that is damaged or blocked, and all of it without Node.
+      - name: Install, break and remove
         if: ${{ !cancelled() }}
-        run: |
-          # shellcheck disable=SC2016 # the backticks are JavaScript in the edited script
-          sed 's/workit-native/workit-program/g; s/"--version"/"--program-version"/g; s/ --version`/ --program-version`/g' \
-            crates/workit-native/scripts/npm-delivery.mjs > "$RUNNER_TEMP/delivery.mjs"
-          node "$RUNNER_TEMP/delivery.mjs" "$EXE"
-          if [[ "$RUNNER_OS" == macOS ]]; then codesign -dvv "$EXE" 2>&1 || true; codesign --verify --strict "$EXE" 2>&1 || true; fi
+        run: bun scripts/prove-program-install.ts "$EXE"
 
-      - name: Defender
-        if: ${{ !cancelled() && runner.os == 'Windows' }}
-        shell: pwsh
-        run: |
-          Get-MpComputerStatus | Select-Object AMServiceEnabled, RealTimeProtectionEnabled, AntivirusSignatureLastUpdated | Format-List
-          $exe = (Resolve-Path $env:EXE).Path
-          & "$env:ProgramFiles\Windows Defender\MpCmdRun.exe" -Scan -ScanType 3 -File $exe -DisableRemediation
-          "scan exit $LASTEXITCODE (0 clean, 2 a finding or an error)"
-          exit 0
+      # The arm64 and Intel twins run the same code; the comparison above covers them.
+      - name: Tests of the shipped code
+        if: ${{ !cancelled() && contains(fromJSON('["linux-x64", "darwin-arm64", "win32-x64"]'), matrix.name) }}
+        run: bun scripts/test-program.ts "$EXE"
 
       - name: Without Node, on other distributions
         if: ${{ !cancelled() && runner.os == 'Linux' }}

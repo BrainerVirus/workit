@@ -898,6 +898,53 @@ describe("native optional platform packages (@workit-dev/native-*)", () => {
     }
   });
 
+  test("Given the compiled program's switch naming two systems, When publishChanged runs, Then their packages go out with Rust's before workit-cli; without their files nothing does", () => {
+    const programTargets = ["linux-x64", "win32-x64"];
+    const r = repo({ tagged: false });
+    const native = makeNativeReleaseDir();
+    const manifests: Record<string, { libc?: string[]; files?: string[]; version: string }> = {};
+    const publish = () =>
+      publishChanged({
+        root: r.root,
+        nativeReleaseDir: native.dir,
+        programTargets,
+        run: (_cmd, args, opts) => {
+          if (args[0] === "view") return visible(args);
+          const manifest = JSON.parse(readFileSync(path.join(opts.cwd, "package.json"), "utf8"));
+          manifests[manifest.name] = manifest;
+          return "";
+        },
+      });
+    try {
+      expect(publish).toThrow(/linux-x64 .*win32-x64 /);
+      expect(manifests).toEqual({});
+      for (const [target, exe] of [
+        ["linux-x64", "workit-program"],
+        ["win32-x64", "workit-program.exe"],
+      ]) {
+        mkdirSync(path.join(native.dir, `program-${target}`));
+        writeFileSync(path.join(native.dir, `program-${target}`, exe), "program");
+      }
+      const { published } = publish();
+      const programs = published.filter((name) => name.startsWith("@workit-dev/program-"));
+      expect(programs.toSorted()).toEqual([
+        "@workit-dev/program-linux-x64",
+        "@workit-dev/program-win32-x64",
+      ]);
+      expect(published.at(-1)).toBe("workit-cli");
+      // glibc alone: `bun compile` makes no program for musl, so npm leaves it out there.
+      expect(manifests["@workit-dev/program-linux-x64"]).toMatchObject({
+        version: "0.8.10",
+        libc: ["glibc"],
+        files: ["bin/workit-program"],
+      });
+      expect(manifests["@workit-dev/program-win32-x64"].libc).toBeUndefined();
+    } finally {
+      native.cleanup();
+      r.cleanup();
+    }
+  });
+
   test("Given a native package publish failure, When publishChanged runs, Then retries run and workit-cli is held back", () => {
     const r = repo({ tagged: false });
     const native = makeNativeReleaseDir();

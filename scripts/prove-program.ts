@@ -115,7 +115,7 @@ const steps: Step[] = [
   cli("nonsense"),
   cli("launch"),
   ...VERBS.map((verb) => cli(verb.name, "--help")),
-  cli("task", "start", "--objective", "Prove the program"),
+  cli("task", "start", "Prove the program"),
   cli("task", "inspect"),
   cli("task", "list", "--json"),
   cli("ledger", "ruling", "one", "--why", "two", "--cost-if-wrong", "three"),

@@ -112,10 +112,9 @@ export const askProgram = ({ script, version, payload, limitMs, env = process.en
     // Not JSON: the answer still has to be.
   }
   const event = String(call?.hook_event_name ?? call?.hookEventName ?? "");
-  // It may answer before it has read everything.
-  const broken =
-    run.error && !((/** @type {any} */ (run.error).code === "EPIPE" && run.status === 0));
-  if (broken) return { failed: `${found.file}: ${run.error?.message}` };
+  // EPIPE: it ended before it had read everything, and how it ended says the rest.
+  if (run.error && /** @type {any} */ (run.error).code !== "EPIPE")
+    return { failed: `${found.file}: ${run.error.message}` };
   if (run.signal) return { failed: `${found.file} was stopped by ${run.signal}` };
   if (run.status !== 0) return { failed: `${found.file} exited ${run.status}` };
   if (!answers(run.stdout, event)) return { failed: `${found.file} gave no answer` };

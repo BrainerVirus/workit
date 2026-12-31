@@ -5,8 +5,8 @@
 //
 //   bun scripts/prove-program-install.ts <workit-program> [--previous <version>]
 //
-// Build the packages first (`bun run build`). The program must be of the packages' version,
-// and that version must be newer than --previous, the release people come from.
+// Build the packages first (`bun run build`); the program must be of the packages' version.
+// --previous is the release people come from: the newest on npm before that version.
 import { spawn, spawnSync } from "node:child_process";
 import {
   copyFileSync,
@@ -45,7 +45,7 @@ import {
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
-  options: { previous: { type: "string", default: "5.0.1" } },
+  options: { previous: { type: "string" } },
 });
 if (!positionals[0]) {
   console.error("usage: bun scripts/prove-program-install.ts <workit-program> [--previous <v>]");
@@ -313,12 +313,22 @@ const BROKEN: Record<string, (file: string) => void> = {
       }),
 };
 
+const releaseBefore = async (candidate: string): Promise<string> => {
+  const answer = await fetch("https://registry.npmjs.org/@workit-dev%2fcli");
+  const { versions } = (await answer.json()) as { versions: Record<string, unknown> };
+  return Object.keys(versions)
+    .filter((one) => !one.includes("-") && Bun.semver.order(one, candidate) < 0)
+    .toSorted((a, b) => Bun.semver.order(a, b))
+    .at(-1)!;
+};
+
 const main = async (): Promise<void> => {
   const packs = packReleaseCandidate();
   const packed = (name: string) => packs.find((pack) => pack.packageName === name)!;
   const cli = packed("@workit-dev/cli");
   const manifest = JSON.parse(readTarballFile(cli.tarball, "package.json"));
   const candidate = String(manifest.version);
+  const previous = values.previous ?? (await releaseBefore(candidate));
   const plugin = extractTarball(packed("@workit-dev/claude-code").tarball).packageDir;
   await step("switch off: the packed CLI names no compiled program", () => {
     need(!JSON.stringify(manifest).includes("workit-dev/program-"), "it does");
@@ -365,16 +375,16 @@ const main = async (): Promise<void> => {
     `packed ${programPack.packageName}: ${(statSync(programPack.tarball).size / 1024 / 1024).toFixed(1)} MB, ${(program.bytes / 1024 / 1024).toFixed(1)} MB unpacked`,
   );
 
-  const off = await startCandidateRegistry({ packs: [cli], previous: values.previous });
+  const off = await startCandidateRegistry({ packs: [cli], previous });
   const on = await startCandidateRegistry({
     packs: [cliOn, programPack],
-    previous: values.previous,
+    previous,
   });
   try {
     const plain = await makeHome("off", off.url, true);
-    await step(`switch off: upgrade from ${values.previous}`, async () => {
-      await npxUpgrade(plain, false, values.previous);
-      await version(plain, values.previous);
+    await step(`switch off: upgrade from ${previous}`, async () => {
+      await npxUpgrade(plain, false, previous);
+      await version(plain, previous);
       off.release();
       await must("workit upgrade", run(plain.env, plain.workit, ["upgrade", "--cli", "--yes"]));
       await version(plain, candidate);
@@ -391,9 +401,9 @@ const main = async (): Promise<void> => {
     await step("switch off: uninstall", () => uninstall(plain));
 
     const both = await makeHome("on", on.url, true);
-    const installed = await step(`switch on: upgrade from ${values.previous}`, async () => {
-      await npxUpgrade(both, true, values.previous);
-      await version(both, values.previous);
+    const installed = await step(`switch on: upgrade from ${previous}`, async () => {
+      await npxUpgrade(both, true, previous);
+      await version(both, previous);
       on.release();
       const env = { ...both.env, WORKIT_PROGRAM: "1" };
       // The old release writes the old launcher; its successor's own upgrade writes the new one.
