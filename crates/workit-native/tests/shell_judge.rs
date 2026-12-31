@@ -286,7 +286,14 @@ fn given_a_long_script_when_the_hook_runs_then_the_judge_answers() {
         .zip('a'..)
         .map(|(name, from)| format!("{name}=${from}${from}\n"))
         .collect();
+    let folders: String = (0..9)
+        .map(|at| {
+            fs::create_dir(home.at("plain").join(at.to_string())).unwrap();
+            format!("cd ~/plain/{at}\n")
+        })
+        .collect();
     for (script, reason) in [
+        (format!("{folders}ls > a.txt"), "doubt_directory"),
         ("ls\n".repeat(1100), "doubt_long"),
         ("echo $(ls)\n".repeat(600), "doubt_long"),
         ("ls > a.txt\n".repeat(300), "doubt_long"),

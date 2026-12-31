@@ -552,8 +552,7 @@
     },
     {
       "name": "a folder moved to if the command before went well",
-      "command": "[ -d a ] && cd ~/plain; echo x > a.txt",
-      "native": "doubt_directory"
+      "command": "[ -d a ] && cd ~/plain; echo x > a.txt"
     },
     {
       "name": "a folder moved to in a loop",
@@ -686,9 +685,20 @@
       "native": "doubt_program"
     },
     {
+      "name": "a file seen from the folder before a `cd` that may fail",
+      "as": "implementer",
+      "at": "bound",
+      "command": "cd ~/plain; echo x > link/a.txt",
+      "native": "confined"
+    },
+    {
+      "name": "a target set behind `!`",
+      "command": "! F=a.txt; ls > $F",
+      "native": "doubt_target"
+    },
+    {
       "name": "a folder that is gone by then",
-      "command": "rm -rf src; cd src; ls > a.txt",
-      "native": "doubt_directory"
+      "command": "rm -rf src; cd src; ls > a.txt"
     }
   ]
 }

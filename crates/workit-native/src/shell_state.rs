@@ -76,8 +76,7 @@ pub fn answer_shell(
     };
     let mut files = Vec::new();
     for write in read_shell(command, &setting)? {
-        let dir = write.dir.as_deref().unwrap_or("/");
-        let file = placed(Path::new(dir), &write.file).ok_or("doubt_climbs")?;
+        let file = placed(Path::new(&write.dir), &write.file).ok_or("doubt_climbs")?;
         // A link is written through, and removed itself.
         let real = real_path(&file);
         if let (Some(parent), Some(name)) = (file.parent(), file.file_name()) {

@@ -23,6 +23,8 @@ const MAX_SEGMENTS: usize = 1024;
 const MAX_WRITES: usize = 256;
 /// The words of a loop, and the lines one line with loop names stands for.
 const MAX_LINES: usize = 16;
+/// The folders a script may stand in.
+const MAX_DIRS: usize = 8;
 /// The longest text a known name stands for.
 const MAX_VALUE: usize = 4096;
 
@@ -246,10 +248,10 @@ const OPENS: &[&str] = &["if", "while", "until", "{"];
 const GOES_ON: &[&str] = &["then", "elif", "else", "do", "!", "time"];
 const CLOSES: &[&str] = &["fi", "done", "}"];
 
-/// A file a command writes, and the directory it stands in then.
+/// A file a command writes, and a directory it may stand in then.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Write {
-    pub dir: Option<String>,
+    pub dir: String,
     pub file: String,
 }
 
@@ -273,10 +275,9 @@ pub fn read_shell(command: &str, setting: &Setting<'_>) -> Result<Vec<Write>, Do
         setting,
         segments: 0,
         writes: Vec::new(),
-        removes: false,
     };
     let values = Values::from([("HOME".to_owned(), vec![setting.home.to_owned()])]);
-    reader.script(command, Some(setting.cwd.to_owned()), values)?;
+    reader.script(command, Some(vec![setting.cwd.to_owned()]), values)?;
     Ok(reader.writes)
 }
 
@@ -295,17 +296,14 @@ struct Reader<'a> {
     setting: &'a Setting<'a>,
     segments: usize,
     writes: Vec<Write>,
-    /// A folder may be gone, so a `cd` may fail.
-    removes: bool,
 }
 
+/// Every folder a script may stand in: a `cd` that fails or is passed over stays where it
+/// was. `None` when one of them is not known.
+type Dirs = Option<Vec<String>>;
+
 impl Reader<'_> {
-    fn script(
-        &mut self,
-        text: &str,
-        mut dir: Option<String>,
-        mut values: Values,
-    ) -> Result<(), Doubt> {
+    fn script(&mut self, text: &str, mut dirs: Dirs, mut values: Values) -> Result<(), Doubt> {
         let options = SegmentOptions {
             spans: true,
             budget: None,
@@ -332,7 +330,7 @@ impl Reader<'_> {
             }
             for sub in &segment.subs {
                 if !is_arithmetic(sub) {
-                    self.script(sub, dir.clone(), values.clone())?;
+                    self.script(sub, dirs.clone(), values.clone())?;
                 }
             }
             // `/dev/null` and the like are not files, but only a redirect says that.
@@ -345,7 +343,7 @@ impl Reader<'_> {
                 let expands = raw.contains(['$', '`', '*', '?', '[']);
                 let files = self.settle(file, raw, expands, &values);
                 for file in files {
-                    self.write(dir.as_ref(), &file)?;
+                    self.write(&dirs, &file)?;
                 }
             }
             if self.is_heavy(&segment.words) {
@@ -385,7 +383,7 @@ impl Reader<'_> {
                 around.push(Some(name));
                 continue;
             }
-            let certain = around.is_empty() && !segment.conditional;
+            let certain = at == 0 && around.is_empty() && !segment.conditional;
             let exports = usize::from(first == "export");
             let line = segment.words.get(at + exports..).unwrap_or(&[]);
             let assigns = assignments(line, |word| raw_of(at + exports + word))?;
@@ -401,12 +399,16 @@ impl Reader<'_> {
                 continue;
             }
             if first == "cd" {
-                dir = self.moved(dir, &words, certain, !around.is_empty())?;
+                // In a loop it moves the lines before it too.
+                if !around.is_empty() {
+                    return Err("doubt_directory");
+                }
+                dirs = self.moved(dirs, &words);
                 continue;
             }
             // After `export` a word that sets nothing is no known program either.
             for line in lines_of(words.get(assigns..).unwrap_or(&[]))? {
-                self.run(&line, dir.as_ref())?;
+                self.run(&line, &dirs)?;
             }
         }
         Ok(())
@@ -464,17 +466,7 @@ impl Reader<'_> {
         })
     }
 
-    fn moved(
-        &self,
-        dir: Option<String>,
-        words: &[Vec<Word>],
-        certain: bool,
-        nested: bool,
-    ) -> Result<Option<String>, Doubt> {
-        // In a loop it moves the lines before it too.
-        if nested {
-            return Err("doubt_directory");
-        }
+    fn moved(&self, dirs: Dirs, words: &[Vec<Word>]) -> Dirs {
         let target = match words {
             [_] => Some(self.setting.home),
             [_, target] => match target.as_slice() {
@@ -482,31 +474,38 @@ impl Reader<'_> {
                 _ => None,
             },
             _ => None,
-        };
-        Ok(dir
-            .filter(|_| certain && !self.removes)
-            .and_then(|dir| (self.setting.enter)(&dir, target?)))
+        }?;
+        let mut dirs = dirs?;
+        for at in 0..dirs.len() {
+            let to = (self.setting.enter)(dirs.get(at)?, target)?;
+            if !dirs.contains(&to) {
+                dirs.push(to);
+            }
+        }
+        (dirs.len() <= MAX_DIRS).then_some(dirs)
     }
 
-    fn write(&mut self, dir: Option<&String>, file: &Word) -> Result<(), Doubt> {
+    fn write(&mut self, dirs: &Dirs, file: &Word) -> Result<(), Doubt> {
         if file.open || !is_path(&file.text) {
             return Err("doubt_target");
         }
-        if dir.is_none() && !file.text.starts_with('/') {
-            return Err("doubt_directory");
-        }
-        if self.writes.len() >= MAX_WRITES {
+        let at = if file.text.starts_with('/') {
+            vec!["/".to_owned()]
+        } else {
+            dirs.clone().ok_or("doubt_directory")?
+        };
+        if self.writes.len() + at.len() > MAX_WRITES {
             return Err("doubt_long");
         }
-        self.writes.push(Write {
-            dir: dir.cloned(),
+        self.writes.extend(at.into_iter().map(|dir| Write {
+            dir,
             file: file.text.clone(),
-        });
+        }));
         Ok(())
     }
 
     /// One program with its words, past the wrappers that only bound it.
-    fn run(&mut self, line: &[Word], dir: Option<&String>) -> Result<(), Doubt> {
+    fn run(&mut self, line: &[Word], dirs: &Dirs) -> Result<(), Doubt> {
         let mut line = line;
         while let Some(wrapper) = line
             .first()
@@ -533,7 +532,7 @@ impl Reader<'_> {
         match &*program.text {
             "sed" => {
                 for file in sed_writes(args)? {
-                    self.write(dir, file)?;
+                    self.write(dirs, file)?;
                 }
                 return Ok(());
             }
@@ -576,7 +575,7 @@ impl Reader<'_> {
             .find_map(|known| Some((known, past_name(&line, known.name)?)))
             .ok_or("doubt_program")?;
         let operands = operands_of(args, known.options)?;
-        self.does(known, args, &operands, dir)
+        self.does(known, args, &operands, dirs)
     }
 
     fn does(
@@ -584,7 +583,7 @@ impl Reader<'_> {
         known: &Known,
         args: &[Word],
         operands: &[&Word],
-        dir: Option<&String>,
+        dirs: &Dirs,
     ) -> Result<(), Doubt> {
         let allowed = match known.does {
             Does::Reads => true,
@@ -598,9 +597,8 @@ impl Reader<'_> {
             Does::Formats => operands.iter().all(|word| word.text.starts_with('+')),
             Does::Fetches => operands.iter().all(|word| !word.text.contains(':')),
             Does::Writes => {
-                self.removes |= known.name.starts_with("rm");
                 for file in operands {
-                    self.write(dir, file)?;
+                    self.write(dirs, file)?;
                 }
                 true
             }
@@ -612,7 +610,7 @@ impl Reader<'_> {
                 for file in from {
                     let name = file.text.rsplit('/').next().unwrap_or("");
                     let text = format!("{}/{name}", into.text);
-                    self.write(dir, &Word { text, open: false })?;
+                    self.write(dirs, &Word { text, open: false })?;
                 }
                 true
             }
