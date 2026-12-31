@@ -503,3 +503,34 @@ linux(
   },
   120_000,
 );
+
+posix(
+  "given a session of any host, when the watcher starts, then it carries no session of it",
+  async () => {
+    const bin = temp("wk-idle-bin-");
+    const out = path.join(bin, "env");
+    writeFileSync(
+      path.join(bin, "sh"),
+      `#!/bin/sh\n/usr/bin/env > "${out}.part" && /bin/mv "${out}.part" "${out}"\n`,
+      { mode: 0o755 },
+    );
+    const session = [
+      "WORKIT_SESSION_ID",
+      "WORKIT_HOST",
+      "WORKIT_AGENT_ID",
+      "OPENCODE_SESSION_ID",
+      "CODEX_THREAD_ID",
+      "ANTIGRAVITY_CONVERSATION_ID",
+    ];
+    const own: NodeJS.ProcessEnv = { ...env, PATH: bin, WK_KEPT: "1" };
+    for (const name of session) own[name] = "s-1";
+    delete own.WORKIT_TEST_RUN;
+    expect(savedDeps.watch(own)).toBeGreaterThan(0);
+    for (let i = 0; i < 200 && !existsSync(out); i += 1) await Bun.sleep(25);
+    const names = readFileSync(out, "utf8")
+      .split("\n")
+      .map((line) => line.split("=")[0]);
+    expect(names).toContain("WK_KEPT");
+    expect(names.filter((name) => session.includes(name))).toEqual([]);
+  },
+);

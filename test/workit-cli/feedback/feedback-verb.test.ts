@@ -14,7 +14,7 @@ import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
 import type { Io } from "@/packages/workit-cli/src/output";
 import { forgeDeps } from "@/packages/workit-cli/src/verbs/forge-common";
-import { redactDraft } from "@/packages/workit-cli/src/verbs/feedback";
+import { hostOf, redactDraft } from "@/packages/workit-cli/src/verbs/feedback";
 import { useConfigHome, type ConfigHome } from "../../shared/grant-home";
 import { replayRunner, replyError, type Reply } from "@/test/shared/helpers/forge-replay";
 
@@ -489,4 +489,21 @@ test("Given a verb failed earlier in this session, When feedback runs without --
   const explicit = (await feedback(session, "--verb", "workit x")).json().data;
   expect(explicit.lastFailure).toBeNull();
   expect(explicit.body).toContain("- Verb: `workit x`");
+});
+
+test("given each host's own variable, then the report names that host; one started by T3 Code keeps its name", () => {
+  const names = {
+    CLAUDECODE: "claude-code",
+    CODEX_THREAD_ID: "codex",
+    OPENCODE_SESSION_ID: "opencode",
+    ANTIGRAVITY_CONVERSATION_ID: "antigravity",
+    CURSOR_AGENT: "cursor",
+    PI_SESSION_ID: "pi",
+  };
+  for (const [marker, name] of Object.entries(names)) {
+    expect(hostOf({ [marker]: "1" })).toBe(name);
+    expect(hostOf({ T3CODE_THREAD_ID: "t", [marker]: "1" })).toBe(name);
+  }
+  expect(hostOf({ T3CODE_THREAD_ID: "t" })).toBe("t3-code");
+  expect(hostOf({ CODEX_HOME: "/x", PI_CODING_AGENT_DIR: "/y" })).toBe("terminal");
 });

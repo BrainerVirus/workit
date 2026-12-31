@@ -43,6 +43,7 @@ import { randomBytes } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { HOST_SESSION_ID_VARS } from "./core/host-shell-vars";
 import { leadOf } from "./core/procs-stamp";
 import { gitBranch } from "./git/ops";
 import { GIT_TIMEOUTS, gitCommonDir, pushRemoteName, resolveRef } from "./git/rev";
@@ -1177,12 +1178,9 @@ function ensureScratch(dir: string, cwd: string): string | Error {
   if (problem) return new Error(problem);
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   fs.chmodSync(dir, 0o700);
-  const session =
-    process.env.WORKIT_SESSION_ID?.trim() ||
-    process.env.OPENCODE_SESSION_ID?.trim() ||
-    process.env.CODEX_THREAD_ID?.trim() ||
-    process.env.ANTIGRAVITY_CONVERSATION_ID?.trim() ||
-    "";
+  const session = ["WORKIT_SESSION_ID", ...Object.values(HOST_SESSION_ID_VARS)]
+    .map((name) => process.env[name]?.trim())
+    .find(Boolean);
   if (session) {
     let missing = false;
     try {

@@ -25,6 +25,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { HOST_SESSION_ID_VARS } from "./host-shell-vars";
 import { activityDir, idleDir } from "./procs-stamp";
 import { identity, procTree } from "./proc-tree";
 import { configDir } from "./workit-paths.mjs";
@@ -528,9 +529,13 @@ const ownCall = (): string[] => [process.execPath, process.argv[1] ?? "", "stop"
 function startWatcher(env: NodeJS.ProcessEnv): number | null {
   // It outlives the session that started it, and acts for none.
   const own: NodeJS.ProcessEnv = { ...env };
-  for (const key of Object.keys(own))
-    if (/^(?:WORKIT_(?:SESSION_ID|HOST|AGENT_ID)|OPENCODE_SESSION_ID|CODEX_THREAD_ID)$/u.test(key))
-      delete own[key];
+  for (const key of [
+    "WORKIT_SESSION_ID",
+    "WORKIT_HOST",
+    "WORKIT_AGENT_ID",
+    ...Object.values(HOST_SESSION_ID_VARS),
+  ])
+    delete own[key];
   const [command, ...args] = watcherArgv(env, ownCall());
   const child = spawn(command, args, {
     cwd: idleDir(env),

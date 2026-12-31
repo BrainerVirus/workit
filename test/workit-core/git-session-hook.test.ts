@@ -72,6 +72,7 @@ const SESSION_VARS = new Set([
   "OPENCODE_SESSION_ID",
   "PI_SESSION_ID",
   "CODEX_THREAD_ID",
+  "ANTIGRAVITY_CONVERSATION_ID",
   "WORKIT_TRAILERS",
 ]);
 const baseEnv = (): NodeJS.ProcessEnv => {
@@ -331,6 +332,14 @@ test("Given host session variables, When committing, Then the hook picks the ses
   expect(
     commitWith({ WORKIT_SESSION_ID: "mine", WORKIT_HOST: "codex_cli", CODEX_THREAD_ID: "in" }),
   ).toEqual(["Workit-Session: mine"]);
+  expect(commitWith({ ANTIGRAVITY_CONVERSATION_ID: "conv-1" })).toEqual(["Workit-Session: conv-1"]);
+  expect(
+    commitWith({
+      WORKIT_SESSION_ID: "mine-2",
+      WORKIT_HOST: "antigravity_t3",
+      ANTIGRAVITY_CONVERSATION_ID: "in",
+    }),
+  ).toEqual(["Workit-Session: mine-2"]);
   expect(commitWith({ WORKIT_SESSION_ID: "bad id; rm -rf /" })).toEqual([]);
   expect(commitWith({ WORKIT_SESSION_ID: "x".repeat(129) })).toEqual([]);
 });
