@@ -88,6 +88,9 @@ export function stageNativePackage({ target, binary, version, outDir, kind = "na
   const destBin = path.join(binDir, exe);
   copyFileSync(src, destBin);
   if (spec.os !== "win32") chmodSync(destBin, 0o755);
+  // The Windows launcher compares it before it starts the program (install/launcher.ts).
+  const size = kind === "program" && spec.os === "win32" ? [`bin/${exe}.size`] : [];
+  for (const file of size) writeFileSync(path.join(stageDir, file), `${statSync(destBin).size}\n`);
 
   const manifest = {
     name: pkgName,
@@ -102,7 +105,7 @@ export function stageNativePackage({ target, binary, version, outDir, kind = "na
     os: [spec.os],
     cpu: [spec.cpu],
     ...(libc && spec.os === "linux" ? { libc } : {}),
-    files: [`bin/${exe}`],
+    files: [`bin/${exe}`, ...size],
     bin: {
       [KINDS[kind].exe]: `bin/${exe}`,
     },

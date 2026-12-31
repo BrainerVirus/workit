@@ -30,14 +30,24 @@ case \${${PROGRAM_ENV}:-} in 0|false|off|no) ;; *)
 esac
 `;
 
+/**
+ * cmd.exe hands a file that is no program to the desktop, whose dialog waits for a click: an
+ * empty or cut-short one must be found by its size, never by starting it.
+ */
 const programCmd = (program: string): string[] => [
   `set "WORKIT_EXE=${program.replaceAll("/", "\\")}"`,
   `if "%${PROGRAM_ENV}%"=="0" goto node`,
+  'set "WORKIT_SIZE="',
+  'set "WORKIT_WANT=?"',
+  'for %%F in ("%WORKIT_EXE%") do set "WORKIT_SIZE=%%~zF"',
+  'if exist "%WORKIT_EXE%.size" set /p WORKIT_WANT=<"%WORKIT_EXE%.size"',
+  'if not "%WORKIT_SIZE%"=="%WORKIT_WANT%" goto noprogram',
   '"%WORKIT_EXE%" --program-version >nul 2>&1',
   "if not errorlevel 1 (",
   '  set "WORKIT_PICK=%WORKIT_EXE%"',
   "  goto run",
   ")",
+  ":noprogram",
   "echo workit: the compiled program does not start; Node runs Workit instead (workit doctor says more) 1>&2",
   ":node",
 ];

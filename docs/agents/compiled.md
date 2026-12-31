@@ -37,6 +37,10 @@ Node goes on with the same call. `workit` says so in one line; a hook does too a
 installed is not worth a line in every hook, so there only `doctor` speaks. Inside the program a hook
 that cannot run exits 70 and leaves the call to Node; a YouTrack guard that cannot load refuses.
 
+On Windows `cmd.exe` answers a file that is not a program with a dialog that waits for a click. The
+package therefore holds the program's size, and `workit.cmd` compares it before it starts anything;
+a file damaged without a change of size can still open that dialog.
+
 `BUN_OPTIONS` with `--preload` in the user's environment stops the program at its start (Bun
 refuses it there), so Node runs Workit for them.
 

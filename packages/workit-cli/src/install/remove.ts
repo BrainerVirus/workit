@@ -311,6 +311,8 @@ export const applyOwnedRemoval = (
         break;
       }
       case "current": {
+        // The program was started through this link: its own path leads nowhere once it is gone.
+        moveOwnProgramAway(paths.versions, platform);
         // A symlink on POSIX, a junction on Windows: remove the link, never its target.
         try {
           unlinkSync(step.path);

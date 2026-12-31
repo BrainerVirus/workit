@@ -89,9 +89,13 @@ test("Given no program installed, Then the launcher of either system says nothin
   const sh = launcherScript({ ...options, program: "/r/p" });
   expect(sh.indexOf('exec "$program" "$entry" "$@"')).toBeGreaterThan(0);
   expect(sh.indexOf('exec "$program"')).toBeLessThan(sh.indexOf('exec "$pick"'));
-  expect(launcherCmd({ ...options, program: "/r/p" })).toContain(
-    '"%WORKIT_EXE%" --program-version >nul 2>&1',
-  );
+  const cmd = launcherCmd({ ...options, program: "/r/p" });
+  const start = cmd.indexOf('"%WORKIT_EXE%" --program-version >nul 2>&1');
+  expect(start).toBeGreaterThan(0);
+  // A damaged file opens a dialog that waits: its size is compared before it is started.
+  const size = cmd.indexOf('if not "%WORKIT_SIZE%"=="%WORKIT_WANT%" goto noprogram');
+  expect(size).toBeGreaterThan(0);
+  expect(size).toBeLessThan(start);
 });
 
 let homes = 0;

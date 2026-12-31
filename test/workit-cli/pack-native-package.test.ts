@@ -63,6 +63,27 @@ test("Given all six #1254 targets, When stageNativePackage runs, Then each stage
   }
 });
 
+test("Given the compiled program, When it is staged, Then only Windows gets its size beside it, for the launcher", () => {
+  const binary = path.join(tmp, "sample-program");
+  writeFileSync(binary, "twelve bytes");
+  const files = (target: string) => {
+    const outDir = path.join(tmp, `program-${target}`);
+    const staged = stageNativePackage({
+      target,
+      binary,
+      version: "4.5.0",
+      outDir,
+      kind: "program",
+    });
+    for (const file of staged.manifest.files)
+      if (file.endsWith(".size"))
+        expect(readFileSync(path.join(staged.stageDir, file), "utf8")).toBe("12\n");
+    return staged.manifest.files;
+  };
+  expect(files("win32-x64")).toEqual(["bin/workit-program.exe", "bin/workit-program.exe.size"]);
+  expect(files("linux-x64")).toEqual(["bin/workit-program"]);
+});
+
 test("Given an invalid target or semver, When stageNativePackage runs, Then it throws a clear validation error", () => {
   const sampleBin = path.join(tmp, "sample-invalid");
   writeFileSync(sampleBin, "bytes");
