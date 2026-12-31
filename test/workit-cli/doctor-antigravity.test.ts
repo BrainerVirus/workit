@@ -112,10 +112,11 @@ describe("G the plugin is installed, W doctor runs", () => {
   test.skipIf(process.platform === "win32")(
     "T an agy that ignores the stop signal does not hold doctor",
     () => {
-      const start = Date.now();
-      const found = row(["#!/bin/sh", "trap '' TERM", "/bin/sleep 14 & wait; /bin/sleep 14"]);
+      const survived = path.join(scratch, "agy-survived");
+      const found = row(["#!/bin/sh", "trap '' TERM", "/bin/sleep 8", `echo > '${survived}'`]);
       expect(found.detail).toContain("could not be read");
-      expect(Date.now() - start).toBeLessThan(13_000);
+      // Doctor waits for a program that it only asked to stop, so this one would have gone on.
+      expect(existsSync(survived)).toBe(false);
     },
     60_000,
   );

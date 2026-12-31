@@ -4129,7 +4129,8 @@ const checkHookRuns = (res: Resolved): DoctorCheck => {
 /**
  * The oldest `agy` the plugin works in, from its changelog: 1.5.30 stops
  * refusing a call that a hook answers with `{}`, as Workit answers each one it
- * lets run; 1.5.29 stops failing on `user_markdown`, which every catch-up carries.
+ * lets run; 1.5.29 stops failing on `user_markdown`, which every catch-up carries
+ * (https://github.com/google-antigravity/antigravity-cli/issues/1845).
  */
 const AGY_MINIMUM = "1.5.30";
 

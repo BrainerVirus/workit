@@ -6,7 +6,7 @@
   "hookEventName": "PostToolUse",
   "lastUserInput": "(the user's message)",
   "modelName": "gemini-helium-low",
-  "result": "A1: Blue\nA2: Apple, Pear, green\nA3: Zoe, or Ann",
+  "result": "Duration: 28s\nA1: Blue\nA2: Apple, Pear, green\nA3: Zoe, or Ann",
   "rootConversationId": "00000000-0000-4000-8000-00000000000a",
   "stepIdx": 6,
   "toolCall": {
