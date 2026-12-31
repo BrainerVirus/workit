@@ -7,16 +7,28 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { configDir, stateDir } from "@/packages/workit-core/src/core/workit-paths.mjs";
 import { PLUGIN_DIR, runHook } from "./plugin-helpers";
 
 const base = realpathSync(mkdtempSync(path.join(tmpdir(), "wk-claude-guard-launcher-")));
 afterAll(() => rmSync(base, { recursive: true, force: true }));
 const repo = path.join(base, "repo");
-const state = path.join(base, ".local", "state", "workit");
+// Where Workit keeps them on this system, under the throwaway home.
+const FOLDERS = {
+  HOME: base,
+  USERPROFILE: base,
+  APPDATA: path.join(base, "AppData", "Roaming"),
+  LOCALAPPDATA: path.join(base, "AppData", "Local"),
+};
+const state = stateDir(FOLDERS);
+const config = configDir(FOLDERS);
+/** A path as a POSIX shell is given it: forward slashes. */
+const sh = (file: string) => file.replaceAll("\\", "/");
+const below = sh(path.relative(base, state));
 mkdirSync(path.join(state, "approvals", "grants"), { recursive: true });
 spawnSync("git", ["init", "-q", "-b", "feature/x", repo]);
 const env = {
-  HOME: base,
+  ...FOLDERS,
   CLAUDE_CONFIG_DIR: path.join(base, ".claude"),
   CLAUDE_CODE_ENTRYPOINT: "cli",
   WORKIT_STATE_DIR: undefined,
@@ -50,19 +62,19 @@ const decide = (toolName: string, toolInput: Record<string, unknown>) => {
 
 test("Given a repo with no task store, When a shell write or an edit names the default approvals dir in any spelling, Then the launcher sends it to the runtime, which denies it", () => {
   for (const command of [
-    `echo '{}' > ${state}/approvals/grants/a.json`,
-    "echo '{}' > ~/.local/state/workit/approvals/grants/a.json",
-    "echo '{}' > $HOME/.local/state/workit/approvals/grants/a.json",
-    "{ rm -f ~/.local/state/workit/approvals/grants/a.json; }",
-    'if true; then rm "$HOME/.local/state/workit/approvals/grants/a.json"; fi',
-    "git apply x.patch; rm ~/.local/state/workit/approvals/grants/a.json",
+    `echo '{}' > ${sh(state)}/approvals/grants/a.json`,
+    `echo '{}' > ~/${below}/approvals/grants/a.json`,
+    `echo '{}' > $HOME/${below}/approvals/grants/a.json`,
+    `{ rm -f ~/${below}/approvals/grants/a.json; }`,
+    `if true; then rm "$HOME/${below}/approvals/grants/a.json"; fi`,
+    `git apply x.patch; rm ~/${below}/approvals/grants/a.json`,
   ]) {
     const out = decide("Bash", { command });
     expect(out?.permissionDecision, command).toBe("deny");
   }
   const grant = path.join(state, "approvals", "grants", "a.json");
   expect(decide("Write", { file_path: grant, content: "{}" })?.permissionDecision).toBe("deny");
-  expect(decide("Bash", { command: "ls ~/.local/state/workit/approvals" })).toBeUndefined();
+  expect(decide("Bash", { command: `ls ~/${below}/approvals` })).toBeUndefined();
   expect(decide("Bash", { command: "echo ok > notes/approvals.txt" })).toBeUndefined();
 }, 60_000);
 
@@ -74,7 +86,7 @@ test("Given a neutral name that is a symlink to a guarded file or dir, or a quot
   for (const command of [
     "echo '{}' > presym.json",
     "cp x.json presymdir/new.json",
-    `echo '{}' > ~/.local/state/work""it/appro""vals/grants/a.json`,
+    `echo '{}' > ~/${below.replace("workit", 'work""it')}/appro""vals/grants/a.json`,
   ])
     expect(decide("Bash", { command: command })?.permissionDecision, command).toBe("deny");
   expect(
@@ -85,7 +97,6 @@ test("Given a neutral name that is a symlink to a guarded file or dir, or a quot
 }, 60_000);
 
 test("Given a guarded file written by `>& file`, `>&file` or `| sponge file`, or a dangling symlink in the repo to one, When the hook runs, Then the runtime denies it; fd duplications stay quiet (#843, #837)", () => {
-  const config = path.join(base, ".config", "workit");
   const targets = [
     path.join(config, "workspaces.json"),
     path.join(config, "workspaces.json.seal"),
@@ -98,9 +109,9 @@ test("Given a guarded file written by `>& file`, `>&file` or `| sponge file`, or
     const link = path.join(repo, `dangling-${index}`);
     symlinkSync(file, link);
     for (const command of [
-      `echo '{}' >& ${file}`,
-      `echo '{}' >&${file}`,
-      `echo '{}' | sponge ${file}`,
+      `echo '{}' >& ${sh(file)}`,
+      `echo '{}' >&${sh(file)}`,
+      `echo '{}' | sponge ${sh(file)}`,
       `echo '{}' > dangling-${index}`,
       `echo '{}' | sponge dangling-${index}`,
     ])

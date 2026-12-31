@@ -110,7 +110,96 @@ const guardedForms = (text: string) => {
   ]);
 };
 
-/** The guarded dirs' tests: `canon` a file's real path, `at` a guarded path or below it. */
+/** What a variable holds: `null` when the command sets it to something not read here, `undefined` when nobody knows. */
+type ValueOf = (name: string) => string | null | undefined;
+
+/**
+ * `text` with each variable a shell replaces (`$X`, `${X}`, `${X:-default}`, PowerShell's
+ * `$env:X`) given its `value`, else its default; one with neither stays as written.
+ */
+const expandPath = (text: string, value: ValueOf): string => {
+  const variable = /\$(?:(?:env:)?([a-z_]\w*)|\{(?:env:)?([a-z_]\w*)(?:\}|(:?[-=])))/giy;
+  let out = "";
+  for (let at = 0; at < text.length;) {
+    const next = text.indexOf("$", at);
+    if (next < 0) return out + text.slice(at);
+    out += text.slice(at, next);
+    variable.lastIndex = next;
+    const found = variable.exec(text);
+    let end = found ? variable.lastIndex : next + 1;
+    let known = found ? value(found[1] ?? found[2] ?? "") : null;
+    if (found?.[3]) {
+      const from = end;
+      for (let depth = 1; end < text.length && depth > 0; end++)
+        depth += text[end] === "{" ? 1 : text[end] === "}" ? -1 : 0;
+      if (known === undefined) known = expandPath(text.slice(from, end - 1), value);
+    }
+    out += known ?? text.slice(next, end);
+    at = end;
+  }
+  return out;
+};
+
+/** A variable's value in the hook's environment, but for the ones a `cd` changes. */
+const valueIn =
+  (dirs: ReachDirs): ValueOf =>
+  (name) =>
+    /^(?:OLD)?PWD$/.test(name)
+      ? undefined
+      : dirs.env[name] || (name === "HOME" ? dirs.home : undefined);
+
+/** `file` with a leading `~` as the home. */
+const fromTilde = (file: string, home: string) => file.replace(/^~(?=[\\/]|$)/, () => home);
+
+/** Whether a path step holds a character the shell matches names with. */
+const PATTERN = /[*?[]/;
+/** Whether `step`, a name or a pattern, stands for `name`; as in a shell, no pattern finds a leading dot. */
+const standsFor = (step: string, name: string): boolean => {
+  if (!PATTERN.test(step)) return step === name;
+  if (name.startsWith(".") && !step.startsWith(".")) return false;
+  const rule = step
+    .replace(/[\\^$.+(){}|]/g, "\\$&")
+    .replace(/\[!/g, "[^")
+    .replace(/\*+/g, ".*")
+    .replace(/\?/g, ".");
+  try {
+    return new RegExp(`^${rule}$`).test(name);
+  } catch {
+    return false;
+  }
+};
+
+/** A path as its steps; a guarded one's are STATE_STORES names. */
+const stepsOf = (file: string) => file.split(/[\\/]+/).filter((step) => step && step !== ".");
+const STORE_STEPS = STATE_STORES.map(stepsOf);
+const CONFIG_STEPS = [["workspaces.json"], ["workspaces.json.seal"]];
+/** Whether `step` stands for a name that the STATE_STORES step `want` does. */
+const isStore = (step: string, want: string) =>
+  want === "*" || standsFor(step, want.replace("*", "").replaceAll("#", "1"));
+/** The first of `ways` that `steps` lead to or into or, with `takes`, that lies below them. */
+const wayOf = (steps: readonly string[], ways: string[][], takes: boolean) =>
+  ways.find(
+    (way) =>
+      (takes || steps.length >= way.length) &&
+      way.every((want, at) => at >= steps.length || isStore(steps[at], want)),
+  );
+
+/**
+ * The guarded path that `text` names after a variable without a known value: only the
+ * tail tells, so it counts when it is a store's or a config file's own (`…/workit/<it>`).
+ */
+const unknownReach = (text: string): string | null => {
+  const steps = stepsOf(/\$(?:\{[^{}]*\}|[\w:]+)([\\/][^$`]*)$/.exec(text)?.[1] ?? "");
+  const below = steps.slice(steps.indexOf("workit") + 1);
+  if (below.length === steps.length || /^[*?]+$/.test(below[0] ?? "")) return null;
+  return wayOf(below, [...STORE_STEPS, ...CONFIG_STEPS], false)?.[0] ?? null;
+};
+
+/**
+ * The guarded dirs' tests: `canon` a file's real path, `at` a guarded path or below it,
+ * `covers` the guarded path a pattern can stand for or, with `takes` (a delete or a move
+ * of a folder), one that goes with it.
+ */
 const reachTests = (dirs: ReachDirs) => {
   const fold = (value: string) => (dirs.fold ? value.toLowerCase() : value);
   // write-gate.ts canonical: the nearest existing ancestor's real path, then the
@@ -171,7 +260,33 @@ const reachTests = (dirs: ReachDirs) => {
     configs.some((dir) => within(dir, file)) ||
     (within(state, file) && inStateStore(path.relative(state, file).split(path.sep))) ||
     repoLedger(file);
-  return { canon, at };
+  const covers = (file: string, takes: boolean): string | null => {
+    const top = path.parse(file).root;
+    const steps = path.resolve(file).slice(top.length).split(path.sep);
+    const first = steps.findIndex((step) => PATTERN.test(step));
+    if (first < 0 && !takes) return null;
+    const plain = first < 0 ? file : top + steps.slice(0, first).join(path.sep);
+    const all = [...stepsOf(canon(plain)), ...(first < 0 ? [] : steps.slice(first).map(fold))];
+    const below = (dir: string, ways: string[][]) => {
+      const lead = stepsOf(dir);
+      if (!lead.every((want, step) => step >= all.length || standsFor(all[step], want)))
+        return null;
+      if (all.length < lead.length) return takes ? ways[0][0] : null;
+      return wayOf(all.slice(lead.length), ways, takes)?.[0] ?? null;
+    };
+    const [store = "", name = ""] = all.slice(all.lastIndexOf(".git") + 1);
+    return (
+      below(state, STORE_STEPS) ??
+      // A config file is no folder: nothing lies in it.
+      configs
+        .map((dir) => (all.length > stepsOf(dir).length + 1 ? null : below(dir, CONFIG_STEPS)))
+        .find(Boolean) ??
+      (first >= 0 && all.includes(".git") && store === "workit" && standsFor(name, "ledger")
+        ? "ledger"
+        : null)
+    );
+  };
+  return { canon, at, covers };
 };
 
 /** A `..` after a named step: from a symlink it climbs to another place than the text says. */
@@ -185,7 +300,7 @@ const fileReaches = (file: string, cwd: string, dirs: ReachDirs): boolean => {
 
 /** Whether shell `text` run in `cwd` may write a guarded path: one of its words names one. */
 const mayReachWith = (text: string, cwd: string, dirs: ReachDirs): boolean => {
-  const { canon, at } = reachTests(dirs);
+  const { canon, at, covers } = reachTests(dirs);
   const joined = text.replace(/\\\r?\n/g, "");
   const bare = joined.replace(/['"\\]/g, "");
   // Left to the runtime: an ANSI-C quote, a brace list, and any path beside a guarded dir whose
@@ -200,19 +315,17 @@ const mayReachWith = (text: string, cwd: string, dirs: ReachDirs): boolean => {
     )
   )
     return true;
-  const words = new Set(bare.split(/[\s;&|()<>=:,]+/).filter(Boolean));
+  const expanded = expandPath(bare, valueIn(dirs));
+  // A folder counts too where it goes with a delete or a move.
+  const takes = /\b(?:rm|mv)\b/.test(bare);
+  const words = new Set(expanded.split(/[\s;&|()<>=:,]+/).filter(Boolean));
   if (words.size > 64) return true;
   const home = dirs.env.HOME || dirs.home;
-  const reaches = (word: string) =>
-    climbs(word) ||
-    at(
-      canon(
-        path.resolve(
-          cwd,
-          word.replace(/^(?:~|\$HOME|\$\{HOME\})(?=\/|$)/, () => home),
-        ),
-      ),
-    );
+  const reaches = (word: string) => {
+    if (climbs(word) || unknownReach(word)) return true;
+    const file = path.resolve(cwd, fromTilde(word, home));
+    return at(canon(file)) || covers(file, takes) !== null;
+  };
   // `-t<dir>`, `-o<file>`: a path glued to its option is read too.
   return [...words].some(
     (word) => reaches(word) || (word.startsWith("-") && reaches(word.replace(/^-+[a-zA-Z]*/, ""))),
@@ -282,4 +395,16 @@ export const hasYouTrackConfig = (env: NodeJS.ProcessEnv = process.env): boolean
   }
 };
 
-export { guardedForms, hasTaskStore, inStateStore, mayReachWith, STATE_STORES };
+export {
+  expandPath,
+  fromTilde,
+  guardedForms,
+  hasTaskStore,
+  inStateStore,
+  mayReachWith,
+  reachTests,
+  STATE_STORES,
+  unknownReach,
+  type ValueOf,
+  valueIn,
+};
