@@ -294,7 +294,7 @@ test("fail policy: pre-tool parse errors deny only on fail-closed hosts; start e
     // A start event keeps a visible diagnostic instead of failing silently.
     const start = dispatchHook(
       codexAdapter,
-      fixture("codex", "session-start", root, { cwd: `${root}/missing` }),
+      fixture("codex", "session-start", root, { cwd: "missing" }),
       {},
     );
     expect(JSON.stringify(start.json)).toContain(

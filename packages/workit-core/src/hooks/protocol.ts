@@ -124,7 +124,10 @@ export const HOOK_EVENT_KINDS = [
 
 export type HookInput = {
   host: HostId;
+  /** A folder that exists: the session's, or the nearest one above it when that is gone. */
   cwd: string;
+  /** The session's folder as the host names it, only when it is gone: what a relative path starts from. */
+  goneCwd?: string;
   session: Session;
   permissionMode: string | null;
   transcriptPath: string | null;

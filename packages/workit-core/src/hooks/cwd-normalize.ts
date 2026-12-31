@@ -6,13 +6,37 @@
 // filters after it. Anything else is left alone. Pure string work.
 // Under Claude Code auto mode, which refuses a hook-rewritten call (#908),
 // the hook denies with the rewrite as `Retry as:` instead (hooks/handle.ts).
+// `hookFolder` below, the folder a hook works in, is the one part that reads the disk.
 //
 // The verb goes first (issue #297): Workit's enumerated host rules, such as
 // `Bash(workit git *)`, cannot match a variable directory before the verb.
 // `--cwd` and `--json` mean the same anywhere before `--` (main.ts
 // parseGlobals), so moving them never changes what runs.
+import path from "node:path";
 import { WORKIT_ALLOWED_VERBS } from "./delivery-verbs";
+import { existingDirectory, nonEmpty } from "./hosts/fields";
+import type { HookInput } from "./protocol";
 import { segmentsOf, type Segment } from "./shell-words";
+
+/**
+ * The folder a hook works in, from the one its payload names. A session outlives
+ * its folder (a removed worktree), and its calls are judged all the same: in the
+ * nearest folder above that still exists, with the named one kept in `goneCwd`.
+ * With none above (a drive that is gone) the named one stays, where git finds no
+ * repository. Null for what is no absolute path.
+ */
+export const hookFolder = (value: unknown): Pick<HookInput, "cwd" | "goneCwd"> | null => {
+  const cwd = existingDirectory(value);
+  if (cwd) return { cwd };
+  if (!nonEmpty(value) || !path.isAbsolute(value)) return null;
+  const named = path.resolve(value);
+  for (let at = named; path.dirname(at) !== at;) {
+    at = path.dirname(at);
+    const above = existingDirectory(at);
+    if (above) return { cwd: above, goneCwd: path.join(above, path.relative(at, named)) };
+  }
+  return { cwd: named, goneCwd: named };
+};
 
 // A directory spelled as one literal word: bare, '…' or "…" with no expansion.
 // Windows (Git Bash): a `~` only after a letter or digit (a short name such as
