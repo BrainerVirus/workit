@@ -18,6 +18,7 @@ maps common symptoms to those ids.
 | "git did not answer in time", from a command or on a refused push | `git_answers` | A local git call was stopped at its limit, so Workit knows nothing about the repository: the computer or the disk may be busy, or a `git` hangs. Run `git status`; once it answers, run the same thing again |
 | A partly staged file shows only its staged hunks after a `workit git commit` was killed | `unstaged_backups` | The rest is kept under the git dir's `workit/unstaged-*`: `workit gc --unstaged` lists it, `--apply` puts back each file nobody edited since; an edited file is never overwritten, so copy it back from the folder by hand |
 | `fanout worktree create` or `release` was killed, or failed part way | none | Run the same command again; see [A slice worktree was left half made or half removed](#a-slice-worktree-was-left-half-made-or-half-removed) |
+| Worktrees of old fan-out slices are never cleaned up | `open_slices` | A slice stays open until its work lands or someone ends it. For each one that is over, run the `workit fanout worktree release <slice> --name <plan>` that doctor names |
 | Store grows large | none | `workit gc --dry-run`, then `workit gc` |
 | `recovery` copies from 2.x reported | none | `workit gc --prune-recovery --yes` |
 | The CLI and the host plugins are on different versions | `version_mix` | `workit upgrade`; see [Parts on different versions](#parts-on-different-versions) |
