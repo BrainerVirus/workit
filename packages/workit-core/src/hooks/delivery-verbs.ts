@@ -342,7 +342,8 @@ export const asksInWindow = (
   program: string | null = windowProgram(),
 ): boolean =>
   program !== null &&
-  segmentsOf(command, dialect).filter(({ words }) => words.some(isWorkitWord)).length === 1 &&
+  segmentsOf(command, dialect).filter(({ words }) => words[0] !== "cd" && words.some(isWorkitWord))
+    .length === 1 &&
   WINDOW_CALLS.has(userOnlyWorkitCall(command, dialect)?.join(" ") ?? "") &&
   typeof userOnlyArgs(command, dialect)?.from("/") === "string";
 
