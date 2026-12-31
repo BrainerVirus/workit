@@ -654,7 +654,9 @@ export function commitTurn(cwd: string): (Turn & { killed: string[] }) | { error
   const killed = names(store).filter((name) => {
     const match = BACKUP_DIR.exec(name);
     if (!match || stillRuns(Number(match[1]), Number(match[2]))) return false;
-    return !readManifest(path.join(store, name))?.settled;
+    const dir = path.join(store, name);
+    // Gone when that commit ended by itself just now.
+    return fs.existsSync(dir) && !readManifest(dir)?.settled;
   });
   return { killed: killed.map((name) => path.join(store, name)), leave };
 }
