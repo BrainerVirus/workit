@@ -18,6 +18,12 @@ import { isRecord } from "./hosts/fields";
 /** A lead's folder goes so long after its last helper: a conversation can be taken up again. */
 const KEEP_MS = 30 * 86_400_000;
 
+/**
+ * A call that nothing settled by then started nobody: the person declined it, or the app was
+ * closed. Its roles must not hold the helpers of a later call.
+ */
+const OPEN_MS = 10 * 60_000;
+
 const safe = (id: string): string => id.replace(/[^A-Za-z0-9_-]/g, "-").slice(0, 100) || "none";
 const root = (): string => path.join(stateDir(process.env), "antigravity-helpers");
 const file = (lead: string, kind: "call" | "role" | "told", id: string): string =>
@@ -78,16 +84,20 @@ export const settleHelperCall = (
   fs.rmSync(file(lead, "call", call), { force: true });
 };
 
-/** The role of `helper`; `open` while calls with different roles wait, null when nobody noted it. */
-export const helperRole = (lead: string, helper: string): { role: string } | "open" | null => {
+/** The role of `helper`; `open` the ones it may have while calls with different roles wait; null when nobody noted it. */
+export const helperRole = (
+  lead: string,
+  helper: string,
+): { role: string } | { open: string[] } | null => {
   const calls = ((): string[] => {
     try {
       const dir = path.dirname(file(lead, "role", helper));
       return fs
         .readdirSync(dir)
-        .flatMap((name) =>
-          name.startsWith("call-") ? (read(path.join(dir, name)) ?? "").split("\n") : [],
-        );
+        .filter((name) => name.startsWith("call-"))
+        .map((name) => path.join(dir, name))
+        .filter((name) => Date.now() - fs.statSync(name).mtimeMs < OPEN_MS)
+        .flatMap((name) => (read(name) ?? "").split("\n"));
     } catch {
       return [];
     }
@@ -96,7 +106,7 @@ export const helperRole = (lead: string, helper: string): { role: string } | "op
   const role = read(file(lead, "role", helper));
   if (role !== null) return { role };
   const roles = [...new Set(calls.filter(Boolean))];
-  return roles.length > 1 ? "open" : roles.length ? { role: roles[0] } : null;
+  return roles.length > 1 ? { open: roles } : roles.length ? { role: roles[0] } : null;
 };
 
 export const helperTold = (lead: string, helper: string): void =>

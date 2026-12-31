@@ -286,6 +286,8 @@ const resolveSession = (
   worktreePath: string | null;
   /** A helper of Antigravity itself whose role is not known yet, or whose orders it has not read. */
   start?: "open" | "due";
+  /** The roles it may have, while that is open. */
+  openTypes?: string[];
   /** It is one of those, not a delegate of T3 Code. */
   isNative?: true;
 } => {
@@ -295,17 +297,15 @@ const resolveSession = (
   if (convId && rootConvId && convId !== rootConvId) {
     const known = helperRole(rootConvId, convId);
     return {
-      ...(known === "open"
-        ? { start: "open" }
+      ...(known && "open" in known
+        ? { start: "open", openTypes: known.open }
         : helperIsDue(rootConvId, convId)
           ? { start: "due" }
           : {}),
       id: rootConvId,
       agentId: convId,
       agentType:
-        known !== null && known !== "open"
-          ? known.role
-          : inferWorkitAgentType(null, input.lastUserInput),
+        known && "role" in known ? known.role : inferWorkitAgentType(null, input.lastUserInput),
       parentId: rootConvId,
       worktreePath: null,
       isNative: true,
@@ -543,6 +543,7 @@ export const createAntigravityAdapter = (t3State: T3StateReader = NO_T3_STATE): 
           agentType: session.agentType,
           parentId: session.parentId,
           ...(session.worktreePath ? { worktreePath: session.worktreePath } : {}),
+          ...(session.openTypes ? { openTypes: session.openTypes } : {}),
         },
         permissionMode: null,
         transcriptPath: input.transcriptPath,

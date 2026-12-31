@@ -191,6 +191,34 @@ const agentRole = (input: HookInput, descriptor: HostDescriptor): WorkitRole | n
     : null;
 
 /**
+ * What the confinement of a subagent's role says of its call. While the host has not said which
+ * of several roles it has, the call must pass each one: a moment later it is judged by its own.
+ */
+const confinedBy = (
+  input: HookInput,
+  descriptor: HostDescriptor,
+  confine: Record<WorkitRole, () => HookDecision>,
+): HookDecision => {
+  const role = agentRole(input, descriptor);
+  if (role) return confine[role]();
+  const open = new Set((input.session.openTypes ?? []).map((type) => workitRole(descriptor, type)));
+  for (const [may, name] of [
+    ["judge", "a verifier or reviewer"],
+    ["implementer", "an implementer"],
+  ] as const)
+    if (open.has(may) && confine[may]().kind === "deny") {
+      const unblock =
+        "Try the same call again in a few seconds: your role is known by then. If it stays refused, tell the lead.";
+      return {
+        kind: "deny",
+        reason: `Workit does not know your role yet: several helpers were started at once, and one of them is ${name}, who may not write there.\n${unblock}`,
+        unblock,
+      };
+    }
+  return NONE;
+};
+
+/**
  * W2.19: a subagent that stops on a provider usage limit marks that provider
  * exhausted at once, so the next spawn of its role already runs on the next
  * model in the role's list (model-fallback). The stop is never blocked.
@@ -570,14 +598,13 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
         };
       // An implementer stays in its Workit worktree (#310), a judge in its scratch dir (#790).
       const role = canDeny ? agentRole(input, descriptor) : null;
-      if (role) {
-        const confined = (role === "implementer" ? confineImplementerShell : confineJudgeShell)(
-          input,
-          event.command,
-          event.dialect,
-        );
-        if (confined.kind === "deny") return confined;
-      }
+      const confined = canDeny
+        ? confinedBy(input, descriptor, {
+            implementer: () => confineImplementerShell(input, event.command, event.dialect),
+            judge: () => confineJudgeShell(input, event.command, event.dialect),
+          })
+        : NONE;
+      if (confined.kind === "deny") return confined;
       // After confinement: an implementer outside its worktree first hears where to work.
       const raw = canDeny ? rawGitPre(input, event.command, { nudge: false }) : NONE;
       if (raw.kind === "deny") return raw;
@@ -702,14 +729,12 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
       if (event.text && namesTicket(event.text))
         return { kind: "deny", reason: TICKET_DENY, unblock: null };
       const role = agentRole(input, descriptor);
-      if (role) {
-        const targets = liveTargets(input.cwd, event.paths);
-        const confined =
-          role === "implementer"
-            ? confineImplementer(input, targets)
-            : confineJudge(input, targets);
-        if (confined.kind === "deny") return confined;
-      }
+      const targets = () => liveTargets(input.cwd, event.paths);
+      const confined = confinedBy(input, descriptor, {
+        implementer: () => confineImplementer(input, targets()),
+        judge: () => confineJudge(input, targets()),
+      });
+      if (confined.kind === "deny") return confined;
       return writeGate(
         input.cwd,
         event.paths,
