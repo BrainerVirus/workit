@@ -521,8 +521,8 @@ use yet), L = host limit (the host has no mechanism for it).
 
 ### Antigravity and T3 Code
 
-What the table above has no column for. Read in the code on 2026-12-31; the
-descriptor is `hooks/hosts/antigravity-descriptor.ts`, the adapter
+What the table above has no column for. Read in the code on
+2026-12-31, unless a row says tried; the descriptor is `hooks/hosts/antigravity-descriptor.ts`, the adapter
 `hooks/hosts/antigravity.ts`, the registration `packages/workit-antigravity/hooks.json`.
 
 | Feature | Antigravity (`antigravity_cli`, in T3 Code `antigravity_t3`) |
@@ -540,7 +540,8 @@ descriptor is `hooks/hosts/antigravity-descriptor.ts`, the adapter
 | Usage limit, next model, password field, compaction notes and recap | none |
 | Session index and words | none (`READERS` in `index-db/sync.ts`, `collectWords`); `sessions continue-in --host antigravity` starts `agy -i` (`sessions/launch.ts`) |
 | Setup's permission block, native deny rules | none (`SETUP_PERMISSION_HOSTS`) |
-| T3 Code | N on its Antigravity provider only (`admin/antigravity-install.ts` links the plugin there). `hooks/t3-state.ts` reads `statev2.sqlite`, read-only: who is a delegate, its worktree, and which delegates run, so the session's stamp stays busy. `delegate_task` to any provider passes the spawn gate. L: other providers get nothing from this plugin |
+| T3 Code, Claude Code, Codex and OpenCode threads | Tried 2026-12-31 on a throwaway T3 Code server 0.1.18 with no window open (Claude Code 2.1.358, Codex 0.180 alpha, OpenCode 2.7.0): it starts the person's own hosts and their Workit plugins load. A push onto a protected branch is refused in all three; host and session are named right; a `delegate_task` child is a thread and a session of its own. The catch-up is a notice in Claude Code and Codex threads. L: none in OpenCode threads, and no password field there (the command is not run); Codex skips untrusted hooks and T3 Code shows nothing (`codex_hooks` warns); a message from another agent or a scheduled task ends `workit away` (tried on Claude Code; read in code for the others). No extension point yet: #1563 |
+| T3 Code, Antigravity threads | Read in code, not tried (needs a sign-in): `admin/antigravity-install.ts` links the plugin into its Antigravity providers. `hooks/t3-state.ts` reads `statev2.sqlite`, read-only: who is a delegate, its worktree, and which delegates run, so the session's stamp stays busy. `delegate_task` to any provider passes the spawn gate |
 
 Live-session guard limits:
 

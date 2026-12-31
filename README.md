@@ -49,12 +49,12 @@ Run `workit setup` in your own terminal: it shows the change and asks once.
 | [Claude Code](docs/guides/claude-code.md) | a plugin: hooks, skills, and agents that build, verify and review | a band [above the prompt](docs/guides/claude-code.md#the-catch-up-above-the-prompt) (2.1.326+; older: text in the conversation) |
 | [OpenCode](docs/guides/hosts.md#opencode) (2.0.18+) | a plugin: hooks, `workit_*` tools, skills, agents and approvals in its own prompt | a [card above the message box](docs/guides/hosts.md#the-catch-up-in-opencode) in Desktop, which opens by itself and has a box for your comments; text in the conversation in the terminal; `/wk-catch-up` any time |
 | [Codex](docs/guides/hosts.md#codex-cli--desktop) CLI and desktop | a plugin: hooks, skills and agents, plus the CLI | text in the conversation |
-| [Antigravity](docs/guides/hosts.md#antigravity--t3-code) (`agy`), also in T3 Code | a plugin: hooks, skills and read-only tools, plus the CLI | text in the conversation |
+| [Antigravity](docs/guides/hosts.md#antigravity--t3-code) (`agy`) | a plugin: hooks, skills and read-only tools, plus the CLI | text in the conversation |
 | [No host](docs/guides/install.md) | the `workit` CLI alone; every verb works without one | `workit catch-up` |
 
-In T3 Code, Workit works in the threads that run on Antigravity, also when such a
-thread hands work to an agent of another provider. What each host cannot do is in
-[the hosts guide](docs/guides/hosts.md).
+T3 Code starts your own Claude Code, Codex and OpenCode, and the Workit you installed
+for them works in its threads. Some things do not work there yet:
+[Workit in T3 Code](docs/guides/hosts.md#t3-code).
 
 Every host updates with `workit upgrade` and comes out with `workit uninstall`.
 More, also by hand: [quickstart in depth](docs/guides/quickstart.md).

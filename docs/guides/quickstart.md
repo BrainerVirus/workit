@@ -126,7 +126,7 @@ Skills are invoked as `$workit-<name>` or from the `/skills` picker.
 </details>
 
 <details>
-<summary><strong>Antigravity, also in T3 Code</strong></summary>
+<summary><strong>Antigravity</strong></summary>
 
 ```bash
 npx -y @workit-dev/cli@latest install --hosts=antigravity --yes
@@ -137,6 +137,15 @@ Antigravity provider of T3 Code. Start a new session afterwards. Update:
 `workit upgrade`. Uninstall: `workit uninstall --hosts=antigravity --yes`. Name a skill in
 your message to use it. What works there and what does not:
 [the hosts guide](hosts.md#antigravity--t3-code).
+
+</details>
+
+<details>
+<summary><strong>T3 Code</strong></summary>
+
+Install Workit for the agents that T3 Code starts: Claude Code, Codex, OpenCode or
+Antigravity, as above. For Codex, trust the hooks in Codex itself first. What works
+in its threads and what does not: [the hosts guide](hosts.md#t3-code).
 
 </details>
 

@@ -610,12 +610,40 @@ On macOS and Linux the MCP server reads the folder of the `agy` process that
 started it; on Windows set `WORKIT_WORKSPACE_ROOT` when Antigravity starts it
 outside the repository.
 
-**In T3 Code** Workit works in the threads that run on Antigravity, with all of the
-above. When such a thread hands work to an agent of any provider
-(`delegate_task`), an implementer needs a worktree: one that Workit made, or T3
-Code's own (`isolation: "worktree"`). While those agents work, the session counts as
-busy. For this the hooks read T3 Code's local database and never write to it.
-Workit installs nothing into T3 Code's other providers.
+## T3 Code
+
+T3 Code starts your own Claude Code, Codex and OpenCode, and the Workit plugins you
+installed for them load there. Workit installs nothing into T3 Code itself, except
+the links for its [Antigravity](#antigravity--t3-code) providers.
+
+What works in its threads:
+
+- Workit refuses what it refuses in the host itself, such as a push onto a protected
+  branch, and records the right host and session.
+- The [catch-up](concepts.md#catch-up) shows as a notice in Claude Code and Codex threads.
+- An agent started with `delegate_task` is a thread and a session of its own.
+
+What does not:
+
+- **Codex** runs the hooks only after you trusted them in Codex itself
+  ([Codex](#codex-cli--desktop)). Until then they are skipped and T3 Code shows
+  nothing; `workit doctor` warns with `codex_hooks`.
+- **OpenCode** threads do not show the catch-up: run `workit catch-up` in a terminal.
+  The [password field](#a-password-for-one-command) does not come up either, and the
+  command is not run.
+- **Away** ends when another agent or a scheduled task sends a message into a
+  thread, as if you had written it. Say again that you [leave](concepts.md#i-am-away).
+- **A terminal inside T3 Code** counts as an agent's shell, so what only you may run,
+  such as `workit grant set`, is refused. Use a terminal outside T3 Code.
+
+**Antigravity** threads were not tried in T3 Code. By the code, they get what is
+listed under [Antigravity](#antigravity--t3-code). When such a thread hands work to
+an agent of any provider, an implementer needs a worktree: one that Workit made, or
+T3 Code's own (`isolation: "worktree"`). For this the hooks read T3 Code's local
+database and never write to it.
+
+T3 Code has no place for extensions yet. Workit as a host of its own there is
+planned: [#1563](https://github.com/BrainerVirus/workit/issues/1563).
 
 ## Read-only context
 
