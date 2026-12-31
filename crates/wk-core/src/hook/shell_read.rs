@@ -1,19 +1,20 @@
 //! The shell commands the binary answers for itself, and what they write (#1254).
 //!
-//! An allow-list: a command is read only when every program in it, every option
-//! and every name it sets is in the tables below, in a spelling known here.
+//! An allow-list: a command is read only when every program in it, every option,
+//! every name it sets and every sign of the shell is in a form known below.
 //! Everything else is a [`Doubt`], and the call goes to the TypeScript judge:
 //! an unknown program is not harmless, it is unknown. So a rule that is missing
-//! here can only cost time.
+//! here can only cost time. Each rule says what is allowed, never what is not.
 //!
-//! None of the programs below runs another one, commits, pushes, builds or
-//! installs. What is left to judge is where a command writes, and that is in
-//! `workit-native` (`shell_state.rs`).
+//! No program below runs another one because of what it is told, commits, pushes,
+//! builds or installs. Its own configuration is not looked at: git may run a helper
+//! that a repository names (`docs/agents/native.md`). What is left to judge is where
+//! a command writes, and that is in `workit-native` (`shell_state.rs`).
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::shell_words::{Segment, SegmentOptions, ShellDialect, segments_of};
-use super::shell_wrappers::{lookup_wrapper, parse_assignment};
+use super::shell_words::{Segment, SegmentOptions, ShellDialect, segments_of, substitution_close};
+use super::shell_wrappers::parse_assignment;
 
 /// Why a command is left to the TypeScript judge.
 pub type Doubt = &'static str;
@@ -30,10 +31,8 @@ const MAX_VALUE: usize = 4096;
 
 /// Programs that only read, whatever they are told: no option or operand makes them
 /// write a file or run something.
-const READS: &str = " cat head tail wc ls echo cut tr grep egrep fgrep pwd stat du df basename \
-dirname readlink realpath test [ [[ sleep seq true false : exit break continue wait type which \
-cmp diff comm paste nl tac fold rev od strings expr column jq ps pgrep free uptime nproc \
-whoami id uname md5sum sha1sum sha256sum cksum printenv ";
+const READS: &str = " cat head tail wc ls echo cut tr grep pwd du df dirname readlink sleep seq : \
+which cmp nl od strings jq ps pgrep free uptime nproc md5sum sha1sum sha256sum ";
 
 /// `sub` words, then what they may be told: the short options as one word (`:` takes a
 /// value, `#` is any number, `-` is none), then the long ones.
@@ -52,11 +51,12 @@ enum Does {
     Copies,
     /// Its second operand would be written, or would create something.
     ReadsAtMost(usize),
-    /// Its operands create something unless it is told to list.
+    /// Its operands create something unless its first word says to list.
     Lists,
     /// `+format` alone: any other operand sets the clock.
     Formats,
-    /// `a:b` would write a branch, and an address may name a program.
+    /// A remote and branches by their plain names: `a:b` would write a branch, and an
+    /// address may name a program.
     Fetches,
 }
 
@@ -77,7 +77,6 @@ const KNOWN: &[Known] = &[
     known("git diff", LOG, Does::Reads),
     known("git rev-list", LOG, Does::Reads),
     known("git stash list", LOG, Does::Reads),
-    known("git stash show", LOG, Does::Reads),
     known(
         "git grep",
         "#niEFPlLcohHwvqIaWA:B:C:e:m: name-only files-with-matches ignore-case line-number count \
@@ -120,16 +119,6 @@ const KNOWN: &[Known] = &[
     ),
     known("git cat-file", "tspe", Does::Reads),
     known("git blame", "L:wslep porcelain date", Does::Reads),
-    known(
-        "git describe",
-        "- tags always abbrev long dirty match exact-match all contains first-parent",
-        Does::Reads,
-    ),
-    known(
-        "git show-ref",
-        "sdq heads tags hash verify head quiet",
-        Does::Reads,
-    ),
     known(
         "git worktree list",
         "vz porcelain verbose",
@@ -207,9 +196,12 @@ const KNOWN: &[Known] = &[
         "uIRd:r: date: utc iso-8601 rfc-3339 reference:",
         Does::Formats,
     ),
-    known("file", "biLh brief mime-type mime", Does::Reads),
-    known("tree", "adfihsL:I:P: noreport dirsfirst", Does::Reads),
     known("ss", "tulnpaHx4", Does::Reads),
+    known(
+        "diff",
+        "#urNqwbBaiyU: unified brief recursive new-file side-by-side ignore-all-space color",
+        Does::Reads,
+    ),
     known(
         "rg",
         "#nilcowvFSsuUNHIhg:t:T:A:B:C:e:m: files hidden no-ignore glob: type: count only-matching \
@@ -218,10 +210,7 @@ const KNOWN: &[Known] = &[
         Does::Reads,
     ),
     known("mkdir", "pv parents", Does::Writes),
-    known("touch", "camd:r:t: date: reference:", Does::Writes),
-    known("rm", "rRfvd recursive force", Does::Writes),
-    known("rmdir", "pv", Does::Writes),
-    known("tee", "a append", Does::Writes),
+    known("rm", "fv force", Does::Writes),
     known("cp", "pfvnu", Does::Copies),
 ];
 
@@ -236,16 +225,19 @@ const fn known(name: &'static str, options: &'static str, does: Does) -> Known {
 const FIND: &str = " -H -L -name -iname -path -ipath -wholename -regex -regextype -type -maxdepth \
 -mindepth -size -mtime -mmin -ctime -cmin -newer -newermt -empty -user -perm -links -samefile -xdev \
 -prune -quit -depth -not -o -or -a -and -true -false -print -print0 -printf -ls ";
-const SET: &str = " -e -u -x -o pipefail -eu -eo -uo -euo -ex -eux -euxo +e +u +x ";
+/// What a test may ask: no name is looked up, and nothing is worked out as a number.
+const ASKS: &str = " -n -z -e -f -d -s ";
+const COMPARES: &str = " = != ";
 
 /// Names a script may set: no program and no shell reads one of them. A name of one or
 /// two characters is known to be one too.
-const NAMES: &str = " LC_ALL LANG TZ NO_COLOR COLUMNS OUT SRC BASE IDX REF LOG sha pid base kind run \
-tmp tree tag name file dir line msg rest repo branch slug first ";
+const NAMES: &str = " BASE LOG SRC ";
+
+const DEVICES: &str = " /dev/null /dev/stdout /dev/stderr ";
 
 /// Words that open or go on with a compound command, and the ones that end it.
 const OPENS: &[&str] = &["if", "while", "until", "{"];
-const GOES_ON: &[&str] = &["then", "elif", "else", "do", "!", "time"];
+const GOES_ON: &[&str] = &["then", "else", "do"];
 const CLOSES: &[&str] = &["fi", "done", "}"];
 
 /// A file a command writes, and a directory it may stand in then.
@@ -276,7 +268,10 @@ pub fn read_shell(command: &str, setting: &Setting<'_>) -> Result<Vec<Write>, Do
         segments: 0,
         writes: Vec::new(),
     };
-    let values = Values::from([("HOME".to_owned(), vec![setting.home.to_owned()])]);
+    let mut values = Values::new();
+    if is_plain(setting.home) {
+        values.insert("HOME".to_owned(), vec![setting.home.to_owned()]);
+    }
     reader.script(command, Some(vec![setting.cwd.to_owned()]), values)?;
     Ok(reader.writes)
 }
@@ -290,6 +285,15 @@ struct Word {
     text: String,
     /// Part of it is only known to the shell.
     open: bool,
+    /// It may be more words than one, or none.
+    wide: bool,
+}
+
+impl Word {
+    /// Whether it is `text` and nothing more: what only the shell knows is not in `text`.
+    fn is(&self, text: &str) -> bool {
+        !self.open && self.text == text
+    }
 }
 
 struct Reader<'a> {
@@ -304,6 +308,7 @@ type Dirs = Option<Vec<String>>;
 
 impl Reader<'_> {
     fn script(&mut self, text: &str, mut dirs: Dirs, mut values: Values) -> Result<(), Doubt> {
+        known_signs(text)?;
         let options = SegmentOptions {
             spans: true,
             budget: None,
@@ -315,6 +320,11 @@ impl Reader<'_> {
         }
         let set = names_set(&segments);
         values.retain(|name, _| !set.assigned.contains(name) && !set.loops.contains(name));
+        // A line that ends in `&&` or `||` goes on: the tokenizer forgets that.
+        let goes_on = text.split(['&', '|']).skip(1).any(|after| {
+            let after = after.trim_start_matches([' ', '\t', '\\']);
+            after.starts_with(['\n', '#'])
+        });
         // The compound commands around a segment, each with the name its loop sets.
         let mut around: Vec<Option<String>> = Vec::new();
         for segment in &segments {
@@ -325,29 +335,23 @@ impl Reader<'_> {
             if segment.group.is_some() {
                 return Err("doubt_group");
             }
-            if !segment.stdin.is_empty() && opens_heredoc(text, segment) {
+            if !segment.stdin.is_empty() && (text.contains("<<<") || opens_heredoc(text, segment)) {
                 return Err("doubt_heredoc");
             }
+            if !known_inputs(&segment.inputs) {
+                return Err("doubt_input");
+            }
             for sub in &segment.subs {
-                if !is_arithmetic(sub) {
-                    self.script(sub, dirs.clone(), values.clone())?;
-                }
+                self.script(sub, dirs.clone(), values.clone())?;
             }
-            // `/dev/null` and the like are not files, but only a redirect says that.
-            let device = |file: &str| matches!(file, "/dev/null" | "/dev/stdout" | "/dev/stderr");
             for (file, span) in segment.redirects.iter().zip(&segment.redirect_spans) {
-                if device(file) {
-                    continue;
-                }
                 let raw = text.get(span.0..span.1).unwrap_or("");
-                let expands = raw.contains(['$', '`', '*', '?', '[']);
-                let files = self.settle(file, raw, expands, &values);
-                for file in files {
-                    self.write(&dirs, &file)?;
+                for file in self.word(raw, file, &values)? {
+                    // Not files, but only a redirect says that.
+                    if file.open || !listed(DEVICES, &file.text) {
+                        self.write(&dirs, &file)?;
+                    }
                 }
-            }
-            if self.is_heavy(&segment.words) {
-                return Err("heavy");
             }
             let raw_of = |at: usize| {
                 let span = segment.spans.get(at).copied().unwrap_or_default();
@@ -371,9 +375,9 @@ impl Reader<'_> {
             let words: Vec<Vec<Word>> = (at..segment.words.len())
                 .map(|at| {
                     let word = segment.words.get(at).map_or("", String::as_str);
-                    self.settle(word, raw_of(at), segment.expands.contains(&at), &values)
+                    self.word(raw_of(at), word, &values)
                 })
-                .collect();
+                .collect::<Result<_, _>>()?;
             let first = segment.words.get(at).map_or("", String::as_str);
             if first == "for" && raw_of(at) == first {
                 let (name, turns) = loop_of(segment.words.get(at..).unwrap_or(&[]), &words)?;
@@ -383,17 +387,22 @@ impl Reader<'_> {
                 around.push(Some(name));
                 continue;
             }
-            let certain = at == 0 && around.is_empty() && !segment.conditional;
-            let exports = usize::from(first == "export");
-            let line = segment.words.get(at + exports..).unwrap_or(&[]);
-            let assigns = assignments(line, |word| raw_of(at + exports + word))?;
+            let certain = around.is_empty() && !segment.conditional && !goes_on;
+            let line = segment.words.get(at..).unwrap_or(&[]);
+            let assigns = assignments(line, |word| raw_of(at + word))?;
             if assigns == line.len() {
-                for (word, at) in line.iter().zip(at + exports..) {
-                    let name = parse_assignment(word).map_or("", |(name, _)| name);
+                for (word, at) in line.iter().zip(at..) {
+                    let Some((name, value)) = parse_assignment(word) else {
+                        continue;
+                    };
                     if certain && set.once(name) {
-                        let expands = segment.expands.contains(&at);
-                        let value = self.value(word, raw_of(at), expands, &values);
-                        values.extend(value.map(|value| (name.to_owned(), vec![value])));
+                        let raw = raw_of(at).split_once('=').map_or("", |(_, raw)| raw);
+                        if let [value] = self.word(raw, value, &values)?.as_slice()
+                            && !value.open
+                            && is_plain(&value.text)
+                        {
+                            values.insert(name.to_owned(), vec![value.text.clone()]);
+                        }
                     }
                 }
                 continue;
@@ -406,7 +415,6 @@ impl Reader<'_> {
                 dirs = self.moved(dirs, &words);
                 continue;
             }
-            // After `export` a word that sets nothing is no known program either.
             for line in lines_of(words.get(assigns..).unwrap_or(&[]))? {
                 self.run(&line, &dirs)?;
             }
@@ -414,55 +422,117 @@ impl Reader<'_> {
         Ok(())
     }
 
-    /// What `word` stands for: its text with every known name written out.
-    fn settle(&self, word: &str, raw: &str, expands: bool, values: &Values) -> Vec<Word> {
-        let closed = |text: String| Word { text, open: false };
-        if let Some(rest) = raw.strip_prefix('~') {
-            let settled = !expands && (rest.is_empty() || rest.starts_with('/'));
-            let rest = word.get(1..).unwrap_or("");
-            return vec![Word {
-                text: format!("{}{rest}", self.setting.home),
-                open: !settled,
-            }];
+    /// What `raw`, a word as it was typed, stands for: one text, or one for each value of
+    /// the names in it. Only the forms below are known, and the tokenizer has to have read
+    /// it as `word` too.
+    fn word(&self, raw: &str, word: &str, values: &Values) -> Result<Vec<Word>, Doubt> {
+        let mut texts = vec![String::new()];
+        // The word as the tokenizer gives it: with the names in it.
+        let mut typed = String::new();
+        let (mut open, mut wide, mut quoted, mut runs) = (false, false, false, false);
+        let mut rest = raw;
+        while let Some(c) = rest.chars().next() {
+            let (at_start, before) = (rest.len() == raw.len(), typed.chars().next_back());
+            let after = rest.get(c.len_utf8()..).unwrap_or("");
+            let mut put = |text: &str| {
+                typed.push_str(text);
+                texts.iter_mut().for_each(|to| to.push_str(text));
+            };
+            rest = after;
+            match c {
+                '"' => quoted = !quoted,
+                '\'' if !quoted => {
+                    let (text, end) = after.split_once('\'').ok_or("doubt_unreadable")?;
+                    put(text);
+                    rest = end;
+                }
+                '\\' => {
+                    let next = after.chars().next().ok_or("doubt_unreadable")?;
+                    let escapes = !quoted || "\"\\$`\n".contains(next);
+                    if escapes {
+                        rest = after.get(next.len_utf8()..).unwrap_or("");
+                    }
+                    match next {
+                        '\n' => {}
+                        _ if escapes => put(next.encode_utf8(&mut [0; 4])),
+                        _ => put("\\"),
+                    }
+                }
+                '`' => {
+                    let (inner, end) = after.split_once('`').ok_or("doubt_unreadable")?;
+                    // The shell takes some of them away before it reads the command.
+                    if inner.contains('\\') {
+                        return Err("doubt_expansion");
+                    }
+                    (open, wide, runs, rest) = (true, wide || !quoted, true, end);
+                }
+                '$' if after.starts_with('(') => {
+                    let end = substitution_close(after).ok_or("doubt_unreadable")?;
+                    (open, wide, runs) = (true, wide || !quoted, true);
+                    rest = after.get(end + 1..).unwrap_or("");
+                }
+                // `$'…'` has escapes of its own.
+                '$' if !quoted && after.starts_with(['\'', '"']) => return Err("doubt_expansion"),
+                '$' => {
+                    let (name, end) = name_of(after);
+                    typed.push('$');
+                    typed.push_str(after.strip_suffix(end).unwrap_or(""));
+                    rest = end;
+                    // zsh reads on after a name: a part of it, or a modifier.
+                    let known = values.get(name).filter(|_| !end.starts_with(['[', ':']));
+                    match known {
+                        _ if name.is_empty() => texts.iter_mut().for_each(|to| to.push('$')),
+                        Some(known) if texts.len() * known.len() <= MAX_LINES => {
+                            texts = texts
+                                .iter()
+                                .flat_map(|text| {
+                                    known.iter().map(move |value| format!("{text}{value}"))
+                                })
+                                .collect();
+                        }
+                        _ => (open, wide) = (true, wide || !quoted),
+                    }
+                }
+                _ if quoted => put(c.encode_utf8(&mut [0; 4])),
+                '~' if at_start && (after.is_empty() || after.starts_with('/')) => {
+                    typed.push('~');
+                    texts
+                        .iter_mut()
+                        .for_each(|to| to.push_str(self.setting.home));
+                }
+                '{' if !after.trim_start_matches(is_name_char).starts_with('}') => {
+                    let (open, text) = (!has_plain_braces(raw), word.to_owned());
+                    // The tokenizer gives a text that comes twice only once.
+                    let wide = true;
+                    return Ok(vec![Word { text, open, wide }]);
+                }
+                '*' | '?' | '[' if raw != "[" => {
+                    put(c.encode_utf8(&mut [0; 4]));
+                    (open, wide) = (true, true);
+                }
+                _ if c.is_alphanumeric() || !c.is_ascii() || "_./:@%+,=-~^#![]{}".contains(c) => {
+                    put(c.encode_utf8(&mut [0; 4]));
+                    // A home after `:` or `=`, and what zsh makes of `=name`.
+                    open |= c == '~' && (at_start || matches!(before, Some(':' | '=')));
+                    open |= c == '=' && at_start && after.starts_with(char::is_alphanumeric);
+                }
+                _ => return Err("doubt_unreadable"),
+            }
         }
-        if !expands || matches!(word, "[" | "[[") {
-            return vec![closed(word.to_owned())];
+        if quoted || !(runs || typed == word) {
+            return Err("doubt_unreadable");
         }
-        let as_written = vec![Word {
-            text: word.to_owned(),
-            open: true,
-        }];
-        // Beside a quote a `$` may be meant as it is.
-        if word.contains('$') && raw.contains(['\'', '\\']) {
-            return as_written;
-        }
-        let Some(texts) = expanded(word, values) else {
-            return as_written;
-        };
-        let open = |text: &str| text.contains(['$', '`', '*', '?', '[', '(']);
-        texts
-            .into_iter()
-            .map(|text| Word {
-                open: open(&text),
-                text,
-            })
-            .collect()
+        let words = texts.into_iter().map(|text| Word { text, open, wide });
+        Ok(words.collect())
     }
 
-    /// The value the assignment `word` gives, when it is one plain text.
-    fn value(&self, word: &str, raw: &str, expands: bool, values: &Values) -> Option<String> {
-        let (_, value) = parse_assignment(word)?;
-        let raw = raw.split_once('=')?.1;
-        let [word] = self.settle(value, raw, expands, values).try_into().ok()?;
-        is_plain(&word).then_some(word.text)
-    }
-
-    fn is_heavy(&self, words: &[String]) -> bool {
+    /// Whether a word of `line` begins one of the user's own heavy commands.
+    fn is_heavy(&self, line: &[Word]) -> bool {
         self.setting.heavy.iter().any(|pattern| {
-            pattern
-                .split_whitespace()
-                .next()
-                .is_some_and(|first| first.contains('*') || words.iter().any(|word| word == first))
+            let first = pattern.split_whitespace().next();
+            first.is_none_or(|first| {
+                first.contains('*') || line.iter().any(|word| word.text == first)
+            })
         })
     }
 
@@ -470,7 +540,7 @@ impl Reader<'_> {
         let target = match words {
             [_] => Some(self.setting.home),
             [_, target] => match target.as_slice() {
-                [target] if !target.open && !target.text.starts_with('-') => Some(&*target.text),
+                [target] if !target.open && is_path(&target.text) => Some(&*target.text),
                 _ => None,
             },
             _ => None,
@@ -504,31 +574,21 @@ impl Reader<'_> {
         Ok(())
     }
 
-    /// One program with its words, past the wrappers that only bound it.
+    /// One program with its words, past a `timeout` that only bounds it.
     fn run(&mut self, line: &[Word], dirs: &Dirs) -> Result<(), Doubt> {
-        let mut line = line;
-        while let Some(wrapper) = line
-            .first()
-            .filter(|word| matches!(&*word.text, "nice" | "timeout"))
-            .and_then(|word| lookup_wrapper(&word.text))
-        {
-            let mut at = 1;
-            while let Some(option) = line.get(at).filter(|word| word.text.starts_with('-')) {
-                if !wrapper.values.contains(&&*option.text) {
-                    return Err("doubt_option");
-                }
-                at += 2;
-            }
-            at += wrapper.operands;
-            let skipped = line.get(1..at).ok_or("doubt_program")?;
-            if skipped.iter().any(|word| word.open) {
-                return Err("doubt_expansion");
-            }
-            line = line.get(at..).unwrap_or(&[]);
+        if self.is_heavy(line) {
+            return Err("heavy");
         }
+        let line = match line {
+            [first, bounds @ ..] if first.is("timeout") => past_timeout(bounds)?,
+            _ => line,
+        };
         let Some((program, args)) = line.split_first() else {
             return Ok(());
         };
+        if program.open {
+            return Err("doubt_program");
+        }
         match &*program.text {
             "sed" => {
                 for file in sed_writes(args)? {
@@ -536,29 +596,21 @@ impl Reader<'_> {
                 }
                 return Ok(());
             }
-            "awk" => return awk(args),
             "find" => return find(args),
-            // `-v` would set a name.
+            // Any other conversion works its argument out, or sets a name.
             "printf" => {
                 return match args.first() {
-                    Some(first) if !first.open && !first.text.starts_with('-') => Ok(()),
+                    Some(format) if !format.open && only_texts(&format.text) => Ok(()),
                     _ => Err("doubt_option"),
                 };
             }
-            "command" if args.first().is_some_and(|word| word.text == "-v") => return Ok(()),
-            // It sets names, which `names_set` took for unknown.
-            "read" => {
-                let names = operands_of(args, "rst:n:d:p:")?;
-                return if names.iter().all(|name| is_harmless(&name.text)) {
-                    Ok(())
-                } else {
-                    Err("doubt_environment")
-                };
-            }
-            "set" => {
-                let plain = |word: &Word| !word.open && listed(SET, &word.text);
-                return if !args.is_empty() && args.iter().all(plain) {
-                    Ok(())
+            "command" if args.first().is_some_and(|word| word.is("-v")) => return Ok(()),
+            "exit" | "break" if args.iter().all(is_number) => return Ok(()),
+            "test" => return asks(args),
+            "[" => {
+                let (end, asked) = args.split_last().ok_or("doubt_option")?;
+                return if end.is("]") {
+                    asks(asked)
                 } else {
                     Err("doubt_option")
                 };
@@ -585,17 +637,22 @@ impl Reader<'_> {
         operands: &[&Word],
         dirs: &Dirs,
     ) -> Result<(), Doubt> {
+        let counted = !args.iter().any(|word| word.wide);
         let allowed = match known.does {
             Does::Reads => true,
-            Does::ReadsAtMost(most) => operands.len() <= most,
+            Does::ReadsAtMost(most) => counted && operands.len() <= most,
             Does::Lists => {
-                operands.is_empty()
-                    || args
-                        .iter()
-                        .any(|word| matches!(&*word.text, "-l" | "--list"))
+                let first = args.first().map_or("", |word| &*word.text);
+                operands.is_empty() || (counted && matches!(first, "-l" | "--list"))
             }
             Does::Formats => operands.iter().all(|word| word.text.starts_with('+')),
-            Does::Fetches => operands.iter().all(|word| !word.text.contains(':')),
+            Does::Fetches => operands.iter().all(|word| {
+                word.text.starts_with(|c: char| c.is_ascii_alphanumeric())
+                    && word
+                        .text
+                        .chars()
+                        .all(|c| is_name_char(c) || "./-".contains(c))
+            }),
             Does::Writes => {
                 for file in operands {
                     self.write(dirs, file)?;
@@ -603,14 +660,18 @@ impl Reader<'_> {
                 true
             }
             Does::Copies => {
-                let Some((into, from)) = operands.split_last() else {
-                    return Ok(());
+                let Some((into, from)) = operands
+                    .split_last()
+                    .filter(|(_, from)| counted && !from.is_empty())
+                else {
+                    return Err("doubt_operand");
                 };
                 // As a file or as a folder: what is in `into` is where `into` is.
                 for file in from {
                     let name = file.text.rsplit('/').next().unwrap_or("");
                     let text = format!("{}/{name}", into.text);
-                    self.write(dirs, &Word { text, open: false })?;
+                    let (open, wide) = (false, false);
+                    self.write(dirs, &Word { text, open, wide })?;
                 }
                 true
             }
@@ -627,9 +688,128 @@ fn listed(list: &str, word: &str) -> bool {
     !word.contains(' ') && list.contains(&format!(" {word} "))
 }
 
+fn is_name_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '_'
+}
+
+/// Every sign of the shell that `text` holds is one whose meaning is known here, quoted
+/// or not.
+fn known_signs(text: &str) -> Result<(), Doubt> {
+    // A sum runs the commands in it, and in what its names hold.
+    if text.contains("((") || text.contains("$[") {
+        return Err("doubt_sum");
+    }
+    // Any other space parts words for the tokenizer and not for the shell.
+    let is_space = |c: char| c.is_whitespace() || c.is_control() || c == '\u{feff}';
+    if text.chars().any(|c| is_space(c) && !" \t\n".contains(c)) {
+        return Err("doubt_unreadable");
+    }
+    for after in text.split('$').skip(1) {
+        let known = match after.strip_prefix('{') {
+            Some(name) => name
+                .split_once('}')
+                .is_some_and(|(name, _)| !name.is_empty() && name.chars().all(is_name_char)),
+            None => after
+                .chars()
+                .next()
+                .is_none_or(|c| is_name_char(c) || "(?!#@*-\"' \t\n|/).,".contains(c)),
+        };
+        if !known {
+            return Err("doubt_expansion");
+        }
+    }
+    // The tokenizer takes a quoted digit for the number of a stream.
+    for (at, _) in text.match_indices('>') {
+        let before = text.get(..at).unwrap_or("");
+        let bare = before
+            .strip_suffix(|c: char| c.is_ascii_digit())
+            .unwrap_or(before);
+        if bare.ends_with(['\'', '"']) || (bare != before && bare.ends_with('\\')) {
+            return Err("doubt_target");
+        }
+    }
+    // The shell reads what `<&` is given twice, and the tokenizer passes over it.
+    let is_stream = |after: &str| after.starts_with(|c: char| c.is_ascii_digit() || c == '-');
+    if !text.split("<&").skip(1).all(is_stream) {
+        return Err("doubt_input");
+    }
+    let is_heredoc = |at: usize| {
+        let (before, after) = text.split_at(at);
+        !before.ends_with('<') && !after.starts_with("<<<")
+    };
+    for (at, _) in text.match_indices("<<").filter(|(at, _)| is_heredoc(*at)) {
+        if !known_heredoc(text, text.get(at + 2..).unwrap_or("")) {
+            return Err("doubt_heredoc");
+        }
+    }
+    Ok(())
+}
+
+/// Whether a heredoc that `opening` goes on after `<<` has a plain end word, and every line
+/// that could end it is one that does for the shell too.
+fn known_heredoc(text: &str, opening: &str) -> bool {
+    let tabs = opening.starts_with('-');
+    let opening = opening
+        .strip_prefix('-')
+        .unwrap_or(opening)
+        .trim_start_matches([' ', '\t']);
+    let quote = opening.chars().next().filter(|c| "'\"".contains(*c));
+    let inner = quote.map_or(opening, |_| opening.get(1..).unwrap_or(""));
+    let rest = inner.trim_start_matches(is_name_char);
+    let end = inner.strip_suffix(rest).unwrap_or("");
+    let rest = quote.map_or(Some(rest), |quote| rest.strip_prefix(quote));
+    !end.is_empty()
+        && rest.is_some_and(|rest| {
+            rest.is_empty() || rest.starts_with([' ', '\t', '\n', ';', '&', '|', '>', ')'])
+        })
+        && text.lines().all(|line| {
+            let ends = line.trim().strip_prefix(end).map(str::trim_start);
+            let line = if tabs {
+                line.trim_start_matches('\t')
+            } else {
+                line
+            };
+            line == end || !ends.is_some_and(|rest| rest.is_empty() || rest.starts_with(')'))
+        })
+}
+
+/// Whether each file read by `<` is a path or a name: no sign in it that the tokenizer and
+/// the shell may read otherwise.
+fn known_inputs(inputs: &[String]) -> bool {
+    let known = |c: char| is_name_char(c) || "./:@%+,=- ~${}".contains(c);
+    inputs.iter().all(|file| file.chars().all(known))
+}
+
+/// The name that a `$` before `text` stands for, and what comes after it. An empty name: the
+/// `$` is one.
+fn name_of(text: &str) -> (&str, &str) {
+    if let Some((name, end)) = text.strip_prefix('{').and_then(|text| text.split_once('}')) {
+        return (name, end);
+    }
+    let one = text.starts_with(|c: char| c.is_ascii_digit() || "?!$#@*-".contains(c));
+    let len = text.chars().take_while(|c| is_name_char(*c)).count();
+    text.split_at_checked(if one { 1 } else { len })
+        .unwrap_or(("", text))
+}
+
+/// Whether the braces of `raw` hold only plain texts with commas between them, and no other
+/// braces: the tokenizer writes these out in the shell's order.
+fn has_plain_braces(raw: &str) -> bool {
+    let is_list = |after: &str| {
+        let list = after.split(['{', '}']).next().unwrap_or("");
+        after
+            .get(list.len()..)
+            .is_some_and(|end| end.starts_with('}'))
+            && (list.contains(',') || !list.contains(".."))
+    };
+    raw.chars()
+        .all(|c| is_name_char(c) || "./@%+=,{}-".contains(c))
+        && raw.split('{').skip(1).all(is_list)
+}
+
 /// Whether a script may set `name`, and nothing else reads it.
 fn is_harmless(name: &str) -> bool {
-    let word = !name.is_empty() && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+    let word = !name.is_empty() && name.chars().all(is_name_char);
     word && (name.len() <= 2 || listed(NAMES, name))
 }
 
@@ -665,11 +845,6 @@ fn names_set(segments: &[Segment]) -> NamesSet {
                 }
             } else if word == "for" {
                 set.loops.extend(words.next().cloned());
-            } else if word == "read" {
-                for name in words.by_ref() {
-                    set.add(name);
-                    set.add(name);
-                }
             }
         }
     }
@@ -684,7 +859,8 @@ fn assignments<'a>(line: &[String], raw_of: impl Fn(usize) -> &'a str) -> Result
             break;
         };
         // Quoted, it is the name of a program.
-        if !raw_of(count).starts_with(name) {
+        let sets = raw_of(count).strip_prefix(name);
+        if !sets.is_some_and(|sets| sets.starts_with(['=', '+'])) {
             break;
         }
         if !is_harmless(name) {
@@ -708,7 +884,8 @@ fn loop_of(line: &[String], words: &[Vec<Word>]) -> Result<(String, Option<Vec<S
         return Err("doubt_environment");
     }
     let turns: Vec<&Word> = turns.iter().flatten().collect();
-    let plain = turns.len() <= MAX_LINES && turns.iter().all(|word| is_plain(word));
+    let plain =
+        turns.len() <= MAX_LINES && turns.iter().all(|word| !word.open && is_plain(&word.text));
     let texts = turns.iter().map(|word| word.text.clone()).collect();
     Ok((name.clone(), plain.then_some(texts)))
 }
@@ -735,64 +912,16 @@ fn lines_of(words: &[Vec<Word>]) -> Result<Vec<Vec<Word>>, Doubt> {
 }
 
 /// Whether a known text stays one word wherever it is put.
-fn is_plain(word: &Word) -> bool {
-    !word.open && word.text.len() <= MAX_VALUE && is_path(&word.text) && !word.text.contains(' ')
+fn is_plain(text: &str) -> bool {
+    text.len() <= MAX_VALUE && is_path(text) && !text.contains(' ')
 }
 
-/// A path with nothing in it that a shell may read otherwise.
+/// A path that no shell reads otherwise.
 fn is_path(text: &str) -> bool {
-    !text.is_empty()
-        && !text.starts_with(['=', '-'])
+    text.starts_with(|c: char| is_name_char(c) || "./".contains(c))
         && text
             .chars()
-            .all(|c| c.is_alphanumeric() || "_./:@%+,=- ~".contains(c))
-}
-
-/// Every text of `word` with its `$NAME` and `${NAME}` written out; one that is not known stays.
-fn expanded(word: &str, values: &Values) -> Option<Vec<String>> {
-    let mut texts = vec![String::new()];
-    let mut rest = word;
-    while let Some(at) = rest.find('$') {
-        let (before, tail) = rest.split_at(at);
-        let after = tail.get(1..)?;
-        let inner = after.strip_prefix('{').unwrap_or(after);
-        let len = inner
-            .bytes()
-            .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_')
-            .count();
-        let (name, mut end) = inner.split_at(len);
-        if inner.len() != after.len() {
-            end = end.strip_prefix('}')?;
-        }
-        let known = values.get(name)?;
-        if texts.len() * known.len() > MAX_LINES {
-            return None;
-        }
-        texts = texts
-            .iter()
-            .flat_map(|text| {
-                known
-                    .iter()
-                    .map(move |value| format!("{text}{before}{value}"))
-            })
-            .collect();
-        rest = end;
-    }
-    for text in &mut texts {
-        text.push_str(rest);
-    }
-    Some(texts)
-}
-
-/// Whether the inside of `$(…)` is a sum: `$((…))` that sets no name.
-fn is_arithmetic(sub: &str) -> bool {
-    sub.starts_with('(')
-        && sub.ends_with(')')
-        && !sub.contains("++")
-        && !sub.contains("--")
-        && sub
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || "_ +-*/%()$".contains(c))
+            .all(|c| is_name_char(c) || "./:@%+,=- ".contains(c))
 }
 
 /// Whether a text given on standard input may hold a command: the shell reads it unless
@@ -815,7 +944,7 @@ fn past_name<'a>(line: &'a [Word], name: &str) -> Option<&'a [Word]> {
     let mut at = 0;
     for part in name.split(' ') {
         let word = line.get(at)?;
-        if word.open || word.text != part {
+        if !word.is(part) {
             return None;
         }
         at += 1;
@@ -827,14 +956,64 @@ fn past_name<'a>(line: &'a [Word], name: &str) -> Option<&'a [Word]> {
 fn past_git_options(line: &[Word]) -> Result<Vec<Word>, Doubt> {
     let mut at = 1;
     while let Some(word) = line.get(at) {
-        at += match &*word.text {
-            "-C" if line.get(at + 1).is_some_and(|dir| !dir.open) => 2,
-            "--no-pager" => 1,
+        at += match line.get(at + 1) {
+            Some(dir) if word.is("-C") && !dir.open => 2,
+            _ if word.is("--no-pager") => 1,
             _ => break,
         };
     }
     let (git, rest) = line.split_at_checked(at).ok_or("doubt_option")?;
     Ok(git.iter().take(1).chain(rest).cloned().collect())
+}
+
+/// What `timeout` runs, after its times.
+fn past_timeout(words: &[Word]) -> Result<&[Word], Doubt> {
+    let is_time = |word: &Word| {
+        !word.open
+            && word.text.starts_with(|c: char| c.is_ascii_digit())
+            && word
+                .text
+                .chars()
+                .all(|c| c.is_ascii_digit() || ".smhd".contains(c))
+    };
+    let words = match words {
+        [option, time, rest @ ..] if option.is("-k") && is_time(time) => rest,
+        _ => words,
+    };
+    match words {
+        [time, rest @ ..] if is_time(time) => Ok(rest),
+        _ => Err("doubt_option"),
+    }
+}
+
+fn is_number(word: &Word) -> bool {
+    !word.open && !word.text.is_empty() && word.text.bytes().all(|b| b.is_ascii_digit())
+}
+
+/// `test` with one question whose sign is known: any other form may look up a name.
+fn asks(words: &[Word]) -> Result<(), Doubt> {
+    let is = |list: &str, word: &Word| !word.open && listed(list, &word.text);
+    let known = match words {
+        [ask, _] => is(ASKS, ask),
+        [_, compare, _] => is(COMPARES, compare),
+        _ => false,
+    };
+    if known && !words.iter().any(|word| word.wide) {
+        Ok(())
+    } else {
+        Err("doubt_option")
+    }
+}
+
+/// Whether a format of `printf` has no conversion but `%s`, with a width of digits, and `%%`.
+fn only_texts(format: &str) -> bool {
+    !format.starts_with('-')
+        && format.replace("%%", "").split('%').skip(1).all(|after| {
+            let width = after
+                .trim_start_matches('-')
+                .trim_start_matches(|c: char| c.is_ascii_digit());
+            width.starts_with('s')
+        })
 }
 
 /// The operands of a program whose every option is in `options`.
@@ -918,23 +1097,17 @@ fn find(args: &[Word]) -> Result<(), Doubt> {
     Ok(())
 }
 
-/// awk writes and runs only by `>`, `|`, `system` and what `@` loads.
-fn awk(args: &[Word]) -> Result<(), Doubt> {
-    let operands = operands_of(args, "F:v:")?;
-    let program = operands.first().ok_or("doubt_option")?;
-    let acts = ["system", ">", "|", "@", "getline"]
-        .iter()
-        .any(|part| program.text.contains(part));
-    if acts { Err("doubt_script") } else { Ok(()) }
-}
-
 /// The files `sed` edits, when its scripts only print, delete and substitute.
 fn sed_writes(args: &[Word]) -> Result<Vec<&Word>, Doubt> {
+    if args.iter().any(|word| word.open || word.wide) {
+        return Err("doubt_expansion");
+    }
     let mut words = args.iter();
     let (mut in_place, mut scripts, mut files) = (false, Vec::new(), Vec::new());
     while let Some(word) = words.next() {
         match &*word.text {
-            "-i" => in_place = true,
+            // On macOS it takes the next word, and the script is another one.
+            "-i" if cfg!(not(target_os = "macos")) => in_place = true,
             "-e" => scripts.push(words.next().ok_or("doubt_option")?),
             option if option.starts_with('-') => {
                 let known = option.bytes().skip(1).all(|b| b"nErsuz".contains(&b));
@@ -948,10 +1121,7 @@ fn sed_writes(args: &[Word]) -> Result<Vec<&Word>, Doubt> {
     if scripts.is_empty() && !files.is_empty() {
         scripts.push(files.remove(0));
     }
-    if files.iter().any(|file| file.open) {
-        return Err("doubt_expansion");
-    }
-    if !scripts.iter().all(|script| only_edits(script)) {
+    if !scripts.iter().all(|script| only_edits(&script.text)) {
         return Err("doubt_script");
     }
     Ok(if in_place { files } else { Vec::new() })
@@ -959,21 +1129,8 @@ fn sed_writes(args: &[Word]) -> Result<Vec<&Word>, Doubt> {
 
 /// Whether a sed script has no command but `p`, `d`, `q`, `=` and `s`, and none of its
 /// flags write (`w`) or run (`e`).
-fn only_edits(script: &Word) -> bool {
-    let mut text = script.text.clone();
-    if script.open {
-        // A sum is a number; any other text of the shell's may be a command.
-        while let Some((before, after)) = text.split_once("$((") {
-            let Some((_, after)) = after.split_once("))") else {
-                return false;
-            };
-            text = format!("{before}1{after}");
-        }
-        if text.contains(['$', '`']) {
-            return false;
-        }
-    }
-    let mut chars = text.chars().peekable();
+fn only_edits(script: &str) -> bool {
+    let mut chars = script.chars().peekable();
     while let Some(c) = chars.next() {
         match c {
             '/' => {
@@ -1025,6 +1182,17 @@ fn past_delimiter(chars: &mut std::iter::Peekable<std::str::Chars<'_>>, delimite
                 chars.next();
             }
             _ if c == delimiter => return !bracket,
+            // `[:alpha:]` in brackets; the other names there are left.
+            '[' if bracket => {
+                if chars.next_if_eq(&':').is_some() {
+                    while chars.next_if(char::is_ascii_lowercase).is_some() {}
+                    if chars.next() != Some(':') || chars.next() != Some(']') {
+                        return false;
+                    }
+                } else if matches!(chars.peek(), Some('.' | '=')) {
+                    return false;
+                }
+            }
             '[' => {
                 chars.next_if_eq(&'^');
                 // `[]…]` holds the bracket itself.

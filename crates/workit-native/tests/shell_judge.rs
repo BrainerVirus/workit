@@ -220,15 +220,15 @@ fn given_a_write_near_what_workit_keeps_when_the_hook_runs_then_the_judge_answer
     let home = Home::lay("Near");
     fs::create_dir_all(home.at(".config/workit")).unwrap();
     for command in [
-        "rm -rf ~/.local/state",
-        "rm -rf ~/.local/state/workit/scratch",
-        "touch ~/.local/state/workit/new.txt",
-        "rm -rf ~/.config",
-        "cd ~/.config && touch workit/a.txt",
-        "touch .git/a",
-        "rm -rf .git/workit/notes",
-        "rm -rf ~/plain/nested",
-        "cd ~/shelf && rm -rf ledger",
+        "rm ~/.local/state",
+        "rm ~/.local/state/workit/scratch",
+        "echo x > ~/.local/state/workit/new.txt",
+        "rm ~/.config",
+        "cd ~/.config && echo x > workit/a.txt",
+        "mkdir .git/a",
+        "rm .git/workit/notes",
+        "rm ~/plain/nested",
+        "cd ~/shelf && rm ledger",
     ] {
         let found = home.ask("codex", "lead", "repo", command);
         assert_eq!(found, "write_reach", "{command}");
@@ -256,14 +256,12 @@ fn given_another_spelling_of_a_guarded_path_when_a_command_writes_it_then_the_ju
         let [name, tail] = texts(variable).try_into().unwrap();
         for spelling in texts(&list["spellings"]) {
             let file = spelling.replace("NAME", &name).replace("TAIL", &tail);
-            for write in [
-                "rm", "echo x >", "touch", "cp a.txt", "ls | tee", "sed -i p",
-            ] {
+            for write in ["rm", "echo x >", "mkdir", "cp a.txt", "sed -i p"] {
                 calls.push(format!("{write} {file}"));
             }
         }
     }
-    assert!(calls.len() > 150);
+    assert!(calls.len() > 120, "{}", calls.len());
     let above = home.at(".local/state");
     let env = [("XDG_STATE_HOME", above.as_os_str())];
     for command in &calls {
@@ -413,7 +411,9 @@ fn given_a_heavy_pattern_of_the_user_when_the_hook_runs_then_the_judge_answers()
         r#"{ "resources": { "heavyCommands": ["cat big.txt"] } }"#,
     );
     assert_eq!(home.ask("codex", "lead", "repo", "ls"), Value::Null);
-    assert_eq!(home.ask("codex", "lead", "repo", "cat a.txt"), "heavy");
+    for command in ["cat a.txt", "F=cat; $F a.txt"] {
+        assert_eq!(home.ask("codex", "lead", "repo", command), "heavy");
+    }
     write(
         &checks,
         r#"{ "resources": { "heavyCommands": ["c* big.txt"] } }"#,

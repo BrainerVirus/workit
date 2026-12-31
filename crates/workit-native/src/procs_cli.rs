@@ -1311,7 +1311,7 @@ fn civil_from_days(days: i64) -> (i64, u32, u32) {
     (year, m as u32, d as u32)
 }
 
-fn parse_iso_ms(text: &str) -> Option<i64> {
+pub(crate) fn parse_iso_ms(text: &str) -> Option<i64> {
     let (date_part, rest) = text.split_once('T')?;
     let mut date_it = date_part.split('-');
     let year: i64 = date_it.next()?.parse().ok()?;

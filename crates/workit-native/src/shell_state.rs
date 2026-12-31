@@ -20,9 +20,13 @@ use crate::hook_state::{
     HookDirs, canon, file_reaches, fold_case, holds_guarded, read_json, real_path, session_safe,
     within,
 };
+use crate::procs_cli::parse_iso_ms;
 
 /// A marker of one's own is written again after this long.
 const HEARTBEAT_MS: i64 = 30_000;
+/// Folders whose files are not files: a name in them stands for another place, or for a
+/// connection.
+const SYSTEM: &[&str] = &["/proc", "/dev", "/sys"];
 /// Environment that changes how git finds a repository.
 const DISCOVERY_ENV: &[&str] = &[
     "GIT_DIR",
@@ -104,7 +108,8 @@ pub fn answer_shell(
 }
 
 /// `to` as the system opens it from `from`; `None` after a `..` whose step before may be a
-/// link: the shell and the system climb from it to different places.
+/// link: the shell and the system climb from it to different places. A place of the system's
+/// own is not known either.
 fn placed(from: &Path, to: &str) -> Option<PathBuf> {
     let mut at = from.to_path_buf();
     for step in Path::new(to).components() {
@@ -118,7 +123,8 @@ fn placed(from: &Path, to: &str) -> Option<PathBuf> {
             Component::ParentDir | Component::Prefix(_) => return None,
         }
     }
-    Some(at)
+    let place = fold_case(at.clone());
+    (!SYSTEM.iter().any(|dir| place.starts_with(dir))).then_some(at)
 }
 
 /// Nothing that only Workit or the user writes is at, in or above `file`. In the state
@@ -156,6 +162,7 @@ fn in_work_folder(real: &Path) -> bool {
     let at = steps.iter().position(|step| *step == ".git");
     at.and_then(|at| steps.get(at + 1..)).is_some_and(|below| {
         below.len() > 2
+            && !below.iter().any(|step| *step == ".git")
             && below.first().is_some_and(|step| *step == "workit")
             && below.get(1).is_some_and(|step| {
                 ["notes", "handoffs", "plans", "retros"]
@@ -198,10 +205,14 @@ fn implementer(file: &Path, cwd: &Path, dirs: &HookDirs, caller: &Caller<'_>) ->
     }
 }
 
-/// A file is in the scratch dir of the judged repository, or in the session's own temp dir.
+/// A file is in the scratch dir of the judged repository, or in the session's own temp dir,
+/// and in no git dir there.
 fn judged(file: &Path, cwd: &Path, caller: &Caller<'_>) -> Result<(), Doubt> {
     let repository = checkout_root(&real_path(cwd)).and_then(|root| common_dir(&root));
-    if in_scratch(file, repository.as_deref()) || in_session_temp(file, caller) {
+    let in_git = fold_case(file.to_path_buf())
+        .components()
+        .any(|part| part.as_os_str() == ".git");
+    if !in_git && (in_scratch(file, repository.as_deref()) || in_session_temp(file, caller)) {
         Ok(())
     } else {
         Err("confined")
@@ -326,7 +337,7 @@ fn is_fresh(marker: &Value, session: &str, leads: &[String]) -> bool {
             lead == owner
                 || listed.is_some_and(|all| all.iter().any(|item| item.as_str() == Some(lead)))
         });
-    let Some(beat) = text("heartbeatAt").and_then(utc_ms) else {
+    let Some(beat) = text("heartbeatAt").and_then(parse_iso_ms) else {
         return false;
     };
     let now = SystemTime::now()
@@ -336,47 +347,10 @@ fn is_fresh(marker: &Value, session: &str, leads: &[String]) -> bool {
     own && now.is_some_and(|now| (0..HEARTBEAT_MS).contains(&(now - beat)))
 }
 
-/// `2026-12-30T21:05:59.123Z`, as `Date.toISOString` writes it, in epoch milliseconds.
-fn utc_ms(text: &str) -> Option<i64> {
-    let digits = text.strip_suffix('Z')?;
-    let (date, time) = digits.split_once('T')?;
-    let number = |part: Option<&str>| part?.parse::<i64>().ok();
-    let mut date = date.split('-');
-    let (year, month, day) = (
-        number(date.next())?,
-        number(date.next())?,
-        number(date.next())?,
-    );
-    let (clock, millis) = time.split_once('.')?;
-    let mut clock = clock.split(':');
-    let (hour, minute, second) = (
-        number(clock.next())?,
-        number(clock.next())?,
-        number(clock.next())?,
-    );
-    // Days since 1970-01-01 of a civil date (years start in March).
-    let (year, month) = if month > 2 {
-        (year, month - 3)
-    } else {
-        (year - 1, month + 9)
-    };
-    let days =
-        365 * year + year / 4 - year / 100 + year / 400 + (153 * month + 2) / 5 + day - 1 - 719_468;
-    (millis.len() == 3).then_some(())?;
-    Some((((days * 24 + hour) * 60 + minute) * 60 + second) * 1000 + number(Some(millis))?)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
-
-    #[test]
-    fn given_an_iso_date_when_read_then_it_is_the_epoch_time() {
-        assert_eq!(utc_ms("1970-01-01T00:00:00.000Z"), Some(0));
-        assert_eq!(utc_ms("2024-02-29T12:00:00.250Z"), Some(1_709_208_000_250));
-        assert_eq!(utc_ms("2024-02-29 12:00"), None);
-    }
 
     #[test]
     fn given_a_marker_when_it_is_old_ended_or_another_s_then_it_is_not_fresh() {

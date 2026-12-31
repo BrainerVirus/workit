@@ -1172,9 +1172,11 @@ fn judge_shell(
     caller: Option<&Caller<'_>>,
 ) -> PreFilterDecision {
     if ctx.is_windows || ctx.is_powershell {
+        if hook_state::mentions_guarded_dirs(ctx.command, dirs) {
+            return PreFilterDecision::NeedsRuntime("guarded_mention");
+        }
         let looked = classify_pre_tool_shell(ctx);
-        let reaches = hook_state::mentions_guarded_dirs(ctx.command, dirs)
-            || hook_state::may_reach_shell(ctx.command, cwd, dirs);
+        let reaches = hook_state::may_reach_shell(ctx.command, cwd, dirs);
         return if looked == PreFilterDecision::FastAllow && reaches {
             PreFilterDecision::NeedsRuntime("write_reach")
         } else {
