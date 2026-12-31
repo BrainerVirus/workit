@@ -13,6 +13,8 @@ const LEAST = 60;
 const REST = 290;
 /** The field of a question. */
 const WIDE = 360;
+/** The field opens at this key; the app's own `quote-0` is a quote in a message that was sent. */
+const quoteKey = (at) => `catch-up-quote-${at}`;
 /** The app's sizes: a heading, a text of the conversation's box, a description. */
 const HEAD = { size: 13, weight: 530, lineHeight: 20, color: "text-strong" };
 const BODY = { size: 13, lineHeight: 20 };
@@ -117,7 +119,7 @@ module.exports = (ctx) => {
     if (!Composer.Quotable()) return;
     const editor = fieldOf(ask);
     answering = { session, ask, editor, words };
-    Popover.Open({ id: FIELD, anchorKey: `quote-${at}`, align: "end", gap: 4 });
+    Popover.Open({ id: FIELD, anchorKey: quoteKey(at), align: "end", gap: 4 });
     editor.Focus();
   };
   ctx.AddPopover({
@@ -210,7 +212,7 @@ module.exports = (ctx) => {
       ]),
       // Always there: on a touch screen nothing is ever under the pointer.
       ui.iconButton({
-        key: `quote-${at}`,
+        key: quoteKey(at),
         icon: "outline-quote",
         variant: "ghost-muted",
         size: "small",

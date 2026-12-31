@@ -348,7 +348,7 @@ const alone = (emit: () => Promise<void>) =>
   createPart(
     { rpc: { register: async () => ({ events: { emit } }) } } as never,
     () => {},
-    () => {},
+    async () => {},
   );
 
 test("Given an event that the server cannot send, or a plugin that stops, Then nobody waits for a window any longer", async () => {

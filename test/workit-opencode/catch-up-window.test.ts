@@ -297,10 +297,10 @@ const LEAD = { id: "ses_a", directory: "/made/up" };
 test("Given the open card, When the person quotes two questions, Then each has the field at its place, Enter adds the question with their words, and the message box has the keyboard", async () => {
   const at = open({ 1: { ...CARD, id: "1" } });
   await at.offer({ session: "ses_a", id: "1" });
-  expect(at.find("quote-0")!.props).toMatchObject({ help: "Quote", label: "Quote" });
-  expect(at.find("quote-0")!.props.revealOnHover).toBeUndefined();
-  at.press("quote-0");
-  expect(at.field()).toBe("quote-0");
+  expect(at.find("catch-up-quote-0")!.props).toMatchObject({ help: "Quote", label: "Quote" });
+  expect(at.find("catch-up-quote-0")!.props.revealOnHover).toBeUndefined();
+  at.press("catch-up-quote-0");
+  expect(at.field()).toBe("catch-up-quote-0");
   // Shift+Enter is not taken from the app's field: there it is a line break.
   expect(at.keys()).toMatchObject({
     multiline: true,
@@ -310,8 +310,8 @@ test("Given the open card, When the person quotes two questions, Then each has t
   at.types("green\nor red ");
   at.key("Enter");
   expect([at.field(), at.live.focus]).toEqual([null, 1]);
-  at.press("quote-1");
-  expect([at.field(), at.fieldText()]).toEqual(["quote-1", ""]);
+  at.press("catch-up-quote-1");
+  expect([at.field(), at.fieldText()]).toEqual(["catch-up-quote-1", ""]);
   at.types("no");
   at.key("Enter");
   expect(at.noted).toEqual([
@@ -325,15 +325,15 @@ test("Given the open card, When the person quotes two questions, Then each has t
 test("Given an empty field, Then Enter adds the question alone; and Escape adds nothing and drops the words", async () => {
   const at = open({ 1: { ...CARD, id: "1" } });
   await at.offer({ session: "ses_a", id: "1" });
-  at.press("quote-0");
+  at.press("catch-up-quote-0");
   at.types("  ");
   at.key("Enter");
   expect([at.quoted, at.noted]).toEqual([["Pick a color\nI recommend: blue"], []]);
-  at.press("quote-1");
+  at.press("catch-up-quote-1");
   at.types("no");
   at.key("Escape");
   expect([at.field(), at.quoted.length, at.noted]).toEqual([null, 1, []]);
-  at.press("quote-1");
+  at.press("catch-up-quote-1");
   expect(at.fieldText()).toBe("");
 });
 
@@ -343,12 +343,16 @@ test("Given words in an open field, When the card is redrawn, replaced or taken 
     2: { ...CARD, id: "2", title: "Needs you (1)" },
   });
   await at.offer({ session: "ses_a", id: "1" });
-  at.press("quote-1");
+  at.press("catch-up-quote-1");
   at.types("not ");
   at.resizes(440);
   await at.offer({ session: "ses_a", id: "2" });
   await at.offer({ session: "ses_a" });
-  expect([at.field(), at.fieldText(), at.texts()[0]]).toEqual(["quote-1", "not ", "Needs you (2)"]);
+  expect([at.field(), at.fieldText(), at.texts()[0]]).toEqual([
+    "catch-up-quote-1",
+    "not ",
+    "Needs you (2)",
+  ]);
   at.types("yet");
   at.key("Enter");
   expect(at.noted).toEqual([{ title: "Tabs?", text: "not yet" }]);
@@ -358,13 +362,13 @@ test("Given words in an open field, When the card is redrawn, replaced or taken 
 test("Given a press beside the field, Then its words are there when it opens again", async () => {
   const at = open({ 1: { ...CARD, id: "1" } });
   await at.offer({ session: "ses_a", id: "1" });
-  at.press("quote-1");
+  at.press("catch-up-quote-1");
   at.types("maybe");
   at.pressBeside();
-  at.press("quote-0");
+  at.press("catch-up-quote-0");
   expect(at.fieldText()).toBe("");
   at.pressBeside();
-  at.press("quote-1");
+  at.press("catch-up-quote-1");
   expect(at.fieldText()).toBe("maybe");
 });
 
@@ -500,6 +504,6 @@ test("Given a message box that takes no quote, Then the button opens no field", 
     isQuotable: false,
   });
   await offer({ session: "ses_a", id: "1" });
-  press("quote-0");
+  press("catch-up-quote-0");
   expect(field()).toBeNull();
 });
