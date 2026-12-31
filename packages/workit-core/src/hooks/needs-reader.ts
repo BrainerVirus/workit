@@ -27,12 +27,9 @@ const BARE_NEEDS_YOU = /^[\W_]{0,20}needs you[\W_]{0,20}(?:\d+[\W_]{0,20})?$/i;
 /** The same in Spanish and Portuguese, where it is also a sentence: a heading only right above its items. */
 const BARE_OTHER =
   /^[^\p{L}\p{N}?¿*+•-]{0,20}(?:te necesita|precisa de você)[^\p{L}\p{N}?]{0,20}(?:\d+[^\p{L}\p{N}?]{0,20})?$/iu;
-/** "[a1b2c3] Pick a…": the id that the note gave begins an item, as a marker does. A link does not. */
-const ID_FIRST = String.raw`(?:\*\*)?\[\x60?[0-9a-f]{6}\x60?\](?!\()`;
-const NO_MARKER = new RegExp(String.raw`^\s*${ID_FIRST}`);
-const BULLET = new RegExp(
-  String.raw`^(\s*)(?:#{1,6}\s+)?(?:[-*+•]\s+(?:\*\*)?(?:\d+[.)](?:\*\*)?\s+)?|(?:\*\*)?\d+[.)](?:\*\*)?\s+|(?=${ID_FIRST}))(.*)$`,
-);
+/** The last way is an id without a marker, "[a1b2c3] Pick a…", as the note asks for it; a link is none. */
+const BULLET =
+  /^(\s*)(?:#{1,6}\s+)?(?:[-*+•]\s+(?:\*\*)?(?:\d+[.)](?:\*\*)?\s+)?|(?:\*\*)?\d+[.)](?:\*\*)?\s+|(?=(?:\*\*)?\[[0-9a-f]{6}\](?!\()))(.*)$/;
 const CHECKBOX = /^\[ \]\s+/;
 const TABLE_ROW = /^\s*\|(.*)\|\s*$/;
 /** "nothing", "nothing right now", "nada, the tests run": no ask, so no list. */
@@ -211,8 +208,7 @@ const levelOf = (line: string): Level | null => {
   const hash = /^\s{0,3}(#{1,6})\s*\S/.exec(line);
   if (hash) return { hash: hash[1].length };
   // "**1. Pick a color**" and "**[a1b2c3] Pick a color**" are items, and "__init__" a name.
-  return !NO_MARKER.test(line) &&
-    /^\s{0,3}(\*\*|__(?![a-z\d_]+__))(?!\d+[.)])[^*]{2,70}\1:?\s*$/.test(line)
+  return /^\s{0,3}(\*\*|__(?![a-z\d_]+__))(?!\d+[.)]|\[[0-9a-f]{6}\])[^*]{2,70}\1:?\s*$/.test(line)
     ? { bold: true }
     : null;
 };
@@ -227,7 +223,7 @@ const ends = (own: Level, next: Level): boolean => {
 class Listed {
   /** Paragraphs that belong to no item. */
   private readonly prose: string[] = [];
-  /** How many items have their id alone for a marker. */
+  /** How many items have no marker, only their id. */
   private unmarked = 0;
   private indent = 0;
   private open = false;
@@ -281,15 +277,11 @@ class Listed {
     if (!line.trim() || /^\s*(?:---+|\*\*\*+|___+)\s*$/.test(line)) this.blank = true;
     else if (table) this.row(table[1]);
     else if (bullet && !(this.open && bullet[1].length > this.indent)) {
-      if (NO_MARKER.test(line)) {
-        this.unmarked += 1;
-        // "Still open:" right above it.
-        if (!this.open && !this.blank && /:\W*$/.test(this.prose.at(-1) ?? "")) this.prose.pop();
-      }
       if (!this.open || bullet[1].length < this.indent) this.indent = bullet[1].length;
       // A ticked one is done.
       this.open = !/^\[x\]/i.test(bullet[2]);
       if (this.open) this.items.push(bullet[2].replace(CHECKBOX, ""));
+      if (bullet[0] === bullet[1] + bullet[2]) this.unmarked += 1;
       this.blank = false;
     } else if (levelOf(line)) {
       this.settle();
@@ -299,8 +291,11 @@ class Listed {
     } else {
       if (this.open && (!this.blank || /^\s/.test(line)))
         this.items[this.items.length - 1] += ` ${line.trim()}`;
-      else if (this.blank || !this.prose.length) this.prose.push(line.trim());
-      else this.prose[this.prose.length - 1] += `\n${line.trim()}`;
+      else if (this.blank || !this.prose.length) {
+        this.prose.push(line.trim());
+        // Its next line is no part of the item above.
+        if (this.unmarked) this.open = false;
+      } else this.prose[this.prose.length - 1] += `\n${line.trim()}`;
       this.blank = false;
     }
   }

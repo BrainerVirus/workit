@@ -259,19 +259,47 @@ test("Given lines that start with their id, When the list is read, Then each beg
   for (const [name, lines] of Object.entries(lists))
     for (const heading of ["**Needs you**", "## Needs you", "**Needs you** to decide:"])
       expect(read(heading, ...lines), `${name} under ${heading}`).toEqual([PUBLISH, KEEP]);
-  expect(read("**Needs you**", "Still open:", PUBLISH, KEEP)).toEqual([PUBLISH, KEEP]);
-  expect(read("**Needs you**", "[`a1b2c3`] Pick a color", KEEP)).toHaveLength(2);
   expect(readList(`**Needs you**\n${PUBLISH}\n(I recommend: yes)\n${KEEP}`)).toEqual([
     { text: PUBLISH, recommend: "yes" },
     { text: KEEP },
   ]);
 });
 
-test("Given a new question without an id beside lines that have one, When it stands in a paragraph of its own, Then it is not lost", () => {
-  expect(read("**Needs you**", PUBLISH, "", "Pick a color")).toEqual([PUBLISH, "Pick a color"]);
-  expect(read("**Needs you**", "Pick a color", PUBLISH)).toEqual([PUBLISH, "Pick a color"]);
+test("Given a new question without an id beside lines that have one, When it stands in a paragraph of its own, Then it is whole and an ask, and the items keep their own words", () => {
+  const LICENSE = "Which license, MIT or Apache?";
+  for (const [name, lines, asks] of [
+    ["below", [PUBLISH, KEEP, "", LICENSE], [PUBLISH, KEEP, LICENSE]],
+    ["between", [PUBLISH, "", LICENSE, "", KEEP], [PUBLISH, KEEP, LICENSE]],
+    ["above", [LICENSE, PUBLISH], [PUBLISH, LICENSE]],
+    [
+      "of two lines",
+      [PUBLISH, "", "Which license,", "MIT or Apache?", KEEP],
+      [PUBLISH, KEEP, LICENSE],
+    ],
+    [
+      "two of them",
+      [PUBLISH, "", LICENSE, "", "Tabs or", "one page?"],
+      [PUBLISH, LICENSE, "Tabs or one page?"],
+    ],
+    ["with a colon", ["Pick one, MIT or Apache:", PUBLISH], [PUBLISH, "Pick one, MIT or Apache:"]],
+    // Nothing in its form tells an introduction from a question.
+    [
+      "above an introduction",
+      [LICENSE, "Still open:", PUBLISH],
+      [PUBLISH, `${LICENSE} Still open:`],
+    ],
+    ["indented, so of the item", [PUBLISH, "", `  ${LICENSE}`], [`${PUBLISH} ${LICENSE}`]],
+  ] as const)
+    expect(read("**Needs you**", ...lines), name).toEqual([...asks]);
+  expect(readList(`**Needs you**\n${PUBLISH}\n\n${LICENSE}\n(I recommend: MIT)`)).toEqual([
+    { text: PUBLISH },
+    { text: LICENSE, recommend: "MIT" },
+  ]);
   // Beside a marked item a paragraph is no ask, as before.
   expect(read("**Needs you**", `- ${PUBLISH}`, KEEP, "", "It is late.")).toEqual([PUBLISH, KEEP]);
+  expect(read("**Needs you**", "1. Pick a color", "", "It is the button.", "   - blue")).toEqual([
+    "Pick a color - blue",
+  ]);
 });
 
 test("Given a line that starts with other brackets, or an id in an item, a quote or a code block, When the list is read, Then it begins no item", () => {
