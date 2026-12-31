@@ -1,7 +1,7 @@
 // The catch-up above the message box of OpenCode Desktop, on the server's side: a window that takes it
 // gets it alone, one that does not costs nobody the text, and the person's next message takes it away.
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { createPart } from "@/packages/workit-opencode/src/v2/catch-up-part";
@@ -33,7 +33,7 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-type Card = { title: string; line: string; isOpen: boolean; asks: { quote: string }[] };
+type Card = { title: string; line: string; asks: { quote: string }[] };
 type Does = (event: { session: string; id: string }, rpc: CardRpc) => unknown;
 /** `does`: what each window does with one that is offered. `cards`: what the windows got. */
 const setup = async (
@@ -53,6 +53,11 @@ const setup = async (
   });
   stops.push(host.stop);
   return {
+    /** The person comes back to a window that shows the session. */
+    looks: async (session = LEAD) => {
+      await host.rpc!.back({ session });
+      await Bun.sleep(100);
+    },
     root,
     host,
     events,
@@ -77,7 +82,7 @@ test("Given a window that takes it, When the person runs the command, Then the c
   await host.command(COMMAND);
   expect(events).toEqual([{ session: LEAD, id: expect.any(String) }]);
   expect(cards).toEqual([
-    expect.objectContaining({ title: "Needs you (1)", line: "Pick a color", isOpen: true }),
+    expect.objectContaining({ title: "Needs you (1)", line: "Pick a color" }),
   ]);
   expect(host.state.sent).toEqual([]);
   await host.prompt("hello", "msg_1");
@@ -91,13 +96,11 @@ test("Given a window that takes it, When the person runs the command, Then the c
   expect(cards).toHaveLength(1);
 });
 
-test("Given a person who is back, When they write, Then the closed card is there before the run, and their next message takes it away", async () => {
+test("Given a person who is back, When they write, Then the card is there before the run, and their next message takes it away", async () => {
   for (const model of [MODEL, CLAUDE]) {
     const { host, cards, events, lines, seen, notes } = await setup("takes", undefined, model);
     await host.prompt("hello", "msg_1");
-    expect(cards, model.id).toEqual([
-      expect.objectContaining({ title: "Needs you (1)", isOpen: false }),
-    ]);
+    expect(cards, model.id).toEqual([expect.objectContaining({ title: "Needs you (1)" })]);
     expect(lines(), model.id).toEqual([]);
     expect(notes().match(/the user was away/gu), model.id).toHaveLength(1);
     expect(events, model.id).toHaveLength(1);
@@ -148,6 +151,117 @@ test("Given a run that ends while no window answers, Then the line still comes",
   expect(made.lines()).toHaveLength(1);
 });
 
+test("Given a person who is back at the window, Then the card is there without a word, once for two windows, and the first message brings no second one but tells the model, once", async () => {
+  for (const model of [MODEL, CLAUDE]) {
+    const { host, looks, cards, events, seen, notes } = await setup("takes", undefined, model);
+    await Promise.all([looks(), looks()]);
+    await looks();
+    expect(cards, model.id).toEqual([expect.objectContaining({ title: "Needs you (1)" })]);
+    expect(host.state.sent, model.id).toEqual([]);
+    await host.prompt("hello", "msg_1");
+    await host.prompt("go on", "msg_2");
+    expect(cards, model.id).toHaveLength(1);
+    expect(events.slice(1), model.id).toEqual([{ session: LEAD }]);
+    expect(
+      notes().match(/the user was away 5 h; the catch-up is in a card/gu),
+      model.id,
+    ).toHaveLength(1);
+    expect(seen(), model.id).toEqual([]);
+  }
+});
+
+test("Given a window that hears no event yet, as right after its start, Then the answer to its question names the card", async () => {
+  const { host } = await setup(() => {});
+  const { id } = (await host.rpc!.back({ session: LEAD })) as { id: string };
+  // The answer got lost on its way: the next one names the same card.
+  expect(await host.rpc!.back({ session: LEAD })).toEqual({ id });
+  expect(await host.rpc!.take({ id })).toMatchObject({ title: "Needs you (1)" });
+});
+
+test("Given a card that stands, When the window part starts again, Then it gets the same one, until the person closes it", async () => {
+  const { host, looks, cards, events } = await setup("takes");
+  await looks();
+  const { id } = events[0];
+  expect(await host.rpc!.back({ session: LEAD })).toEqual({ id });
+  expect(await host.rpc!.take({ id: id! })).toMatchObject({ title: "Needs you (1)" });
+  await host.rpc!.close({ id: id! });
+  // Also in a second window.
+  expect(events.at(-1)).toEqual({ session: LEAD });
+  expect(await host.rpc!.back({ session: LEAD })).toEqual({});
+  await host.prompt("hello", "msg_1");
+  expect(cards).toHaveLength(1);
+});
+
+test("Given a card of a look that no window took, When the command shows it, Then only that one is there, and nothing comes after it", async () => {
+  const shown: unknown[] = [];
+  let isBusy = true;
+  const { host, looks, events, seen } = await setup(async ({ id }, rpc) => {
+    if (!isBusy) shown.push(await rpc.take({ id }));
+  });
+  await looks();
+  isBusy = false;
+  await host.command(COMMAND);
+  expect(shown).toHaveLength(1);
+  expect(await host.rpc!.take({ id: events[0].id! })).toEqual({});
+  expect(await host.rpc!.back({ session: LEAD })).toEqual({ id: events[1].id });
+  await host.prompt("hello", "msg_1");
+  await host.prompt("go on", "msg_2");
+  expect(shown).toHaveLength(1);
+  expect(seen()).toEqual([]);
+});
+
+test("Given a run, When the person is back at the window, Then the card is there at once", async () => {
+  const { looks, cards, host } = await setup("takes", RUNNING);
+  await looks();
+  expect(cards).toHaveLength(1);
+  expect(host.state.sent).toEqual([]);
+});
+
+test("Given a helper's session in the window, Then a look brings nothing, and the lead's card still comes", async () => {
+  const { looks, events, cards } = await setup("takes");
+  await looks("ses_helper");
+  expect(events).toEqual([]);
+  await looks();
+  expect(cards).toHaveLength(1);
+});
+
+test("Given an announced absence, When the person looks and then writes, Then the look shows the card and the message ends the absence", async () => {
+  const { host, looks, cards, notes } = await setup("takes");
+  const file = path.join(process.env.WORKIT_STATE_DIR!, "away.json");
+  const since = new Date(Date.now() - 280 * 60_000).toISOString();
+  writeFileSync(file, JSON.stringify({ since, until: null }));
+  await looks();
+  expect(cards).toHaveLength(1);
+  expect(readFileSync(file, "utf8")).toContain(since);
+  await host.prompt("hello", "msg_1");
+  expect(existsSync(file)).toBe(false);
+  expect(cards).toHaveLength(1);
+  expect(notes().match(/the user was away/gu)).toHaveLength(1);
+});
+
+test("Given a card that no window took yet, When the person writes, Then their message brings it at once, and the late window gets nothing", async () => {
+  const { host, looks, lines } = await setup(() => {});
+  const { id } = (await host.rpc!.back({ session: LEAD })) as { id: string };
+  await looks();
+  expect(host.state.sent).toEqual([]);
+  await host.prompt("hello", "msg_1");
+  expect(lines()).toHaveLength(1);
+  expect(await host.rpc!.take({ id })).toEqual({});
+});
+
+test("Given a slow window, When the person is back at it, Then the card waits for it, since no message does", async () => {
+  const cards: unknown[] = [];
+  const { host, looks } = await setup(async ({ id }, rpc) => {
+    await Bun.sleep(900);
+    cards.push(await rpc.take({ id }));
+  });
+  await looks();
+  await Bun.sleep(1_000);
+  expect(cards).toEqual([expect.objectContaining({ title: "Needs you (1)" })]);
+  await host.prompt("hello", "msg_1");
+  expect(host.state.sent.filter(({ description }) => description)).toEqual([]);
+});
+
 test("Given a terminal that shows the session too, Then its line comes beside the card, whichever is first", async () => {
   for (const isFirst of [true, false]) {
     const cards: unknown[] = [];
@@ -177,10 +291,14 @@ test("Given the command again, Then the card is replaced and two windows on the 
   expect(cards.map(({ title }) => title)).toEqual(Array(4).fill("Needs you (1)"));
 });
 
-/** The metadata of a message with this quote alone. */
+/** The metadata of a message with this question alone, as 2.6.7 sends it: a note once something is written on it. */
 const onQuote = (text: string, comment?: string) => ({
   displayText: "",
-  comments: [{ type: "quote", text, ...(comment ? { comment } : {}) }],
+  comments: [
+    comment
+      ? { type: "note", origin: "workit", label: text, subject: text, comment, title: text }
+      : { type: "quote", text },
+  ],
   attachments: [],
 });
 
@@ -260,7 +378,11 @@ test("Given words of leaving, Then only the person's own count, not those of a q
 
 /** The part alone, with a server whose events do as `emit` says. */
 const alone = (emit: () => Promise<void>) =>
-  createPart({ rpc: { register: async () => ({ events: { emit } }) } } as never, () => {});
+  createPart(
+    { rpc: { register: async () => ({ events: { emit } }) } } as never,
+    () => {},
+    async () => {},
+  );
 
 test("Given an event that the server cannot send, or a plugin that stops, Then nobody waits for a window any longer", async () => {
   const card = {} as never;
@@ -270,8 +392,8 @@ test("Given an event that the server cannot send, or a plugin that stops, Then n
   const quiet = await alone(async () => {});
   const soon = (shows: Promise<boolean>) =>
     Promise.race([shows, Bun.sleep(150).then(() => "still waits")]);
-  expect(await soon(fails.show("a", card, true))).toBe(false);
-  const shows = quiet.show("a", card, true);
+  expect(await soon(fails.show("a", card))).toBe(false);
+  const shows = quiet.show("a", card);
   quiet.stop();
   expect(await soon(shows)).toBe(false);
 });

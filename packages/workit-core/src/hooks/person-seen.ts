@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { AWAY_MS, shownStamp } from "../catch-up";
-import { lastAgentEnd, typedWhileAway, type Away } from "../catch-up-away";
+import { lastAgentEnd, readAway, typedWhileAway, type Away } from "../catch-up-away";
 import { pidAlive } from "../core/proc-tree";
 import { stateDir } from "../core/workit-paths.mjs";
 import { appendHookObserved } from "../ledger";
@@ -221,6 +221,18 @@ const noteReturn = (now: number, last: number, left: string | undefined, hasStor
   return true;
 };
 
+/**
+ * Since when an announced absence has to be told, at the message that ends it or at a look, which ends
+ * it for the catch-up alone: since a look that told them, else since they said so. Undefined for a look
+ * within half an hour of that.
+ */
+const leftAt = (away: Away | null, now: number, isLook: boolean): string | undefined => {
+  if (!away) return undefined;
+  const told = owedReturn() === null ? (cameAt() ?? 0) : 0;
+  const since = Math.max(Date.parse(away.since), told);
+  return isLook && now - since < AWAY_MS ? undefined : new Date(since).toISOString();
+};
+
 /** While a command for the catch-up waits here: no short one comes in its place. What ends that. */
 export const holdReturn = (): (() => void) => {
   const owed = owedReturn();
@@ -257,6 +269,16 @@ const ownOwed = (input: HookInput, at: PersonSession): number | null => {
     return null;
   } catch {
     return null;
+  }
+};
+
+/** When this session last told its own questions, or had none (epoch ms); 0 while it owes them. */
+export const toldAt = (input: HookInput, at: PersonSession): number => {
+  try {
+    const stamp = typedStamp(input, at);
+    return fs.readFileSync(stamp, "utf8") === "" ? Math.round(writtenAt(stamp) ?? 0) : 0;
+  } catch {
+    return 0;
   }
 };
 
@@ -344,14 +366,16 @@ export const forgetPersonSeen = (input: HookInput, at: PersonSession): void =>
  * before this message (`isReturn`), had said that they leave, or nobody knows; they were not told yet
  * what their return owes them; or it is their first one here since they came back to another session.
  * `isAnswer: false`: a `!` line or the command for the catch-up. They are here, but said nothing.
+ * `isLook`: they only came to the window. It ends no announced absence, and when they were not away it
+ * counts for nothing.
  */
 export function recordPersonSeen(
   input: HookInput,
   prompt: string | null | undefined,
-  { isAnswer = true }: { isAnswer?: boolean } = {},
+  { isAnswer = true, isLook = false }: { isAnswer?: boolean; isLook?: boolean } = {},
 ): PersonHere | null {
   let back: PersonHere | null = null;
-  const ended = endedBy(input, prompt);
+  const ended = isLook ? null : endedBy(input, prompt);
   try {
     if (!prompt || !atLead(input) || !typed(input, prompt)) return null;
     const now = Date.now();
@@ -364,11 +388,13 @@ export function recordPersonSeen(
     ];
     // All are read before one is written: of two windows at once, one finds them old.
     const last = Math.max(...stamps.map(seenAt));
-    stamps.forEach(sign);
-    const isBack = ended !== null || isReturn(last, now);
+    // Nothing to tell here, or nobody knows how long they were gone: their first message says it.
+    if (isLook && (!at || last === 0)) return null;
+    const left = leftAt(isLook ? readAway() : ended, now, isLook);
+    const isBack = left !== undefined || isReturn(last, now);
+    if (isBack || !isLook) stamps.forEach(sign);
     // Without any stamp nobody knows that they were away.
-    const goesOn =
-      isBack && (ended || last > 0) && noteReturn(now, last, ended?.since, at !== null);
+    const goesOn = isBack && (left || last > 0) && noteReturn(now, last, left, at !== null);
     if (!at) return null;
     const untold = owedReturn();
     const isOwed =
@@ -380,6 +406,7 @@ export function recordPersonSeen(
     if (owed) back = { ...at, came: owed.came, ...(owed.left ? { left: owed.left } : {}) };
     else if (isBack && !goesOn) back = at;
     else if (own !== null) back = { ...at, came: own, isLater: true };
+    if (isLook && !isBack) return back;
     if (ended)
       appendHookObserved(
         input.cwd,

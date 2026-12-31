@@ -16,6 +16,8 @@ const DIALOG = "secret";
 const COMMAND = 160;
 /** So many seconds without a change of the message box, and the person has stopped writing in it. */
 const QUIET = 2;
+/** The shortest absence that a catch-up can follow, in milliseconds. */
+const GONE = 30 * 60_000;
 /** A line break or another control character. */
 const isControl = (char) => char < " " || (char >= "\u007f" && char <= "\u009f");
 
@@ -239,9 +241,43 @@ module.exports = plugin.defineWindow((ctx) => {
   });
 
   // The catch-up above the message box (catch-up.js): its code loads with the first one.
-  let onCatchUp = null;
-  Server.OnEvent("rpc.workit-catch-up.changed").Connect((event) => {
-    onCatchUp ??= require("./catch-up.js")(ctx);
-    return onCatchUp(event);
-  });
+  let catchUp = null;
+  const onCatchUp = (event) => {
+    catchUp ??= require("./catch-up.js")(ctx);
+    return catchUp.onChanged(event);
+  };
+  Server.OnEvent("rpc.workit-catch-up.changed").Connect(onCatchUp);
+  /** When the person last used this window; at its start nobody knows how long they were gone. */
+  let usedAt = 0;
+  const askBack = async ({ id: session, directory }) => {
+    if (catchUp?.stands(session)) return;
+    const { ok, json } = await Server.RpcAsync(
+      "workit-catch-up",
+      "back",
+      { session },
+      { directory },
+    );
+    const { id } = json?.output ?? json ?? {};
+    if (id) await onCatchUp({ data: { session, id, eventLocation: { directory } } });
+    // The server was not ready, or the session was off the screen, as for a moment at the app's start:
+    // the next sign of them asks again.
+    if (!ok || (id && !catchUp.stands(session))) usedAt = 0;
+  };
+  /** They use it now, or (`false`) leave it. After a long gap the server part is asked once whether a catch-up is owed. */
+  const onUsed = (isHere) => {
+    // A clock that was set back makes it long too.
+    if (Math.abs(Date.now() - usedAt) >= GONE) {
+      const session = Sessions.Routed();
+      // It waits for a session that can show one.
+      if (isHere === false || !session || session.parentId) return;
+      void askBack(session);
+    }
+    usedAt = Date.now();
+  };
+  ctx.FocusChanged.Connect(onUsed);
+  ctx.GetService("App").VisibilityChanged.Connect(onUsed);
+  Sessions.RoutedChanged.Connect(onUsed);
+  Composer?.TextChanged?.Connect(onUsed);
+  // No event says that the window is there already.
+  onUsed();
 });

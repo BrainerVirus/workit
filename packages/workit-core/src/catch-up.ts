@@ -1081,10 +1081,16 @@ export const readCatchUp = (cwd: string, options: CatchUpOptions): LedgerResult<
   return read.ok ? { ok: true, value: read.value.build(options.session, options.here) } : read;
 };
 
-/** Whether something the person has to know came while they were away; a question they probably read does not count alone. */
-const hasNews = ({ view, away, decided, done, needsYou, leftOut, elsewhere }: CatchUp): boolean =>
+/**
+ * Whether something the person has to know came while they were away; a question they probably read does
+ * not count alone, nor does work when they were told a moment ago (`isShort`).
+ */
+const hasNews = (
+  { view, away, decided, done, needsYou, leftOut, elsewhere }: CatchUp,
+  isShort: boolean,
+): boolean =>
   away !== null &&
-  (away.workedMs >= WORKED_MS ||
+  ((!isShort && away.workedMs >= WORKED_MS) ||
     [...decided, ...done.merged, ...done.released].some(({ isNew }) => isNew) ||
     leftOut.some(({ outAt }) => outAt !== undefined && ms(outAt) > ms(away.from)) ||
     [...needsYou, ...(view === "repository" ? elsewhere : [])]
@@ -1097,7 +1103,8 @@ const hasNews = ({ view, away, decided, done, needsYou, leftOut, elsewhere }: Ca
 
 /**
  * What to show the person who came back to `session`: `news` is null when they were not away, or
- * nothing they have to know came meanwhile (after an announced absence it is there all the same): the
+ * nothing they have to know came meanwhile (after an announced absence it is there all the same, unless a
+ * look told them within half an hour before its end): the
  * session's own view, or the repository's when only others have news. `tells`: whether a view has more
  * to say than that they were away. `own`: that of the session, whatever there is.
  */
@@ -1109,11 +1116,13 @@ export const readReturn = (
   const read = readWork(cwd, { ...options, isReturn: true });
   if (!read.ok) return read;
   const own = read.value.build(options.session, options.session);
+  const { left, came = 0 } = options;
+  const isShort = left !== undefined && came - left < AWAY_MS;
   for (const session of [options.session, null]) {
     const state = session === null ? read.value.build(null, options.session) : own;
     // A return some messages ago is over.
     if (!state.away || (options.came ?? ms(state.now)) - ms(state.away.to) > MINUTE) break;
-    if (hasNews(state) && tells(state)) return { ok: true, value: { news: state, own } };
+    if (hasNews(state, isShort) && tells(state)) return { ok: true, value: { news: state, own } };
   }
-  return { ok: true, value: { news: options.left === undefined ? null : own, own } };
+  return { ok: true, value: { news: left === undefined || isShort ? null : own, own } };
 };

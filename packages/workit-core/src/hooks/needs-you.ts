@@ -920,18 +920,22 @@ export function recordAnswers(input: HookInput, questions: unknown, answers: unk
   }
 }
 
-/** The quotes of a message of OpenCode Desktop, each with the comment written on it, and the text of the message itself. */
+/**
+ * The quotes of a message of OpenCode Desktop, each with the comment written on it, and the text of the
+ * message itself. A question with a comment from the card's box comes as a note, with the question as its subject.
+ */
 const quotesIn = (metadata: unknown) => {
   const { comments, displayText } = isRecord(metadata) ? metadata : {};
   return {
     body: typeof displayText === "string" ? displayText : "",
     quotes: (Array.isArray(comments) ? comments : [])
       .filter(isRecord)
-      .flatMap(({ type, text, comment }) =>
-        type === "quote" && typeof text === "string"
+      .flatMap(({ type, text: quote, subject, comment }) => {
+        const text = type === "note" ? subject : type === "quote" ? quote : null;
+        return typeof text === "string"
           ? [{ text, comment: typeof comment === "string" ? comment.trim() : "" }]
-          : [],
-      ),
+          : [];
+      }),
   };
 };
 

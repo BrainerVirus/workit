@@ -1,11 +1,26 @@
 // What a return owes the person (docs/specs/catch-up.md, "When it shows"): it stays owed until it
 // was on the screen, so no question is lost to a slow ledger, and none of it shows twice.
 import { afterAll, afterEach, beforeEach, expect, setSystemTime, spyOn, test } from "bun:test";
-import fs, { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import fs, {
+  appendFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { useConfigHome, type ConfigHome } from "@/test/shared/grant-home";
-import { holdReturn } from "@/packages/workit-core/src/hooks/person-seen";
+import { readAway, setAway } from "@/packages/workit-core/src/catch-up-away";
+import {
+  noteAsked,
+  overviewOnReturn,
+  overviewOwed,
+  settleAsked,
+} from "@/packages/workit-core/src/hooks/catch-up-show";
+import { holdReturn, recordPersonSeen } from "@/packages/workit-core/src/hooks/person-seen";
+import { sessionMarkerFile } from "@/packages/workit-core/src/hooks/session-marker";
 import { tempRoot } from "./hook-fixtures";
 import {
   HOSTS,
@@ -13,6 +28,7 @@ import {
   ask,
   askedIn,
   clockAt,
+  input,
   leaves,
   merged,
   repo,
@@ -309,6 +325,8 @@ test("Given a command for the catch-up that waits, When a short break over midni
 test("Given only work and commits during the absence, Then nothing shows; after an announced one the length alone does", () => {
   const rows = [seen(300), ...work(300, 0)];
   expect(types(repo(rows)).screen).toBeUndefined();
+  // They left again after that.
+  later(301);
   announced(300);
   expect(types(repo(rows)).screen).toBe("You were away 5 h.");
 });
@@ -348,4 +366,503 @@ test("Given `codex exec`, also in a session that the person began, Then its prom
   // Nobody can tell without one: a person, as before.
   for (const transcript_path of [null, "/not/there.jsonl"])
     expect(types(repo(NEWS), "s-a", { transcript_path }, codex).screen).toStartWith(OWN);
+});
+
+/** The person comes back to the window of OpenCode Desktop and has written nothing yet. */
+const looks = (cwd: string) =>
+  overviewOnReturn(
+    input(cwd),
+    recordPersonSeen(input(cwd), "!", { isAnswer: false, isLook: true }),
+  );
+const writes = (cwd: string) => overviewOnReturn(input(cwd), recordPersonSeen(input(cwd), "go on"));
+const rowsOf = (cwd: string, type: string) =>
+  readFileSync(path.join(cwd, ".git/workit/ledger/ledger.jsonl"), "utf8")
+    .split("\n")
+    .filter((line) => line.includes(`"${type}"`));
+
+test("Given a look at the window, Then one after three hours changes nothing, and one after five shows the catch-up, answers nothing and leaves none for the first message", () => {
+  const short = repo([seen(180), merged(50), ask(50, "Pick a color")]);
+  expect(looks(short)).toBeNull();
+  expect(rowsOf(short, "person.seen")).toHaveLength(1);
+  // It was no sign of life either: an hour later they are away for four hours.
+  later(60);
+  expect(writes(short)?.text).toStartWith(OWN);
+
+  setSystemTime();
+  clockAt(12);
+  const long = repo(NEWS);
+  expect(looks(long)?.text).toStartWith(OWN);
+  expect(JSON.parse(rowsOf(long, "person.seen").at(-1)!)).toMatchObject({ answers: false });
+  expect(looks(long)).toBeNull();
+  later(1);
+  expect(slowly(0, () => writes(long))).toEqual({ value: null, reads: 0 });
+});
+
+test("Given an announced absence, When they look at the window, Then the catch-up shows once, the absence goes on, and the message that ends it brings no second one", () => {
+  const cwd = repo([seen(65), merged(50), ask(50, "Pick a color")]);
+  setAway(process.env, null);
+  const since = readAway()!.since;
+  later(20);
+  expect(looks(cwd)).toBeNull();
+  later(40);
+  expect(looks(cwd)?.text).toStartWith(OWN);
+  expect(looks(cwd)).toBeNull();
+  expect(readAway()?.since).toBe(since);
+  expect(rowsOf(cwd, "away.ended")).toEqual([]);
+  later(5);
+  expect(writes(cwd)).toBeNull();
+  expect(readAway()).toBeNull();
+  expect(rowsOf(cwd, "away.ended")).toHaveLength(1);
+});
+
+test("Given a look whose card did not arrive, Then the first message has it, also after an announced absence", () => {
+  for (const isAnnounced of [false, true]) {
+    const cwd = repo(isAnnounced ? [seen(5), ask(4, "Pick a color")] : NEWS);
+    if (isAnnounced) setAway(process.env, null);
+    if (isAnnounced) later(60);
+    const at = recordPersonSeen(input(cwd), "!", { isAnswer: false, isLook: true });
+    overviewOwed(input(cwd), at)!.take()!();
+    later(1);
+    expect(writes(cwd)?.text, String(isAnnounced)).toStartWith(OWN);
+  }
+});
+
+test("Given a look that had its catch-up, and hours without a word after it, Then the next one is a new absence", () => {
+  const cwd = repo(NEWS);
+  expect(looks(cwd)).not.toBeNull();
+  later(299);
+  appendFileSync(
+    path.join(cwd, ".git/workit/ledger/ledger.jsonl"),
+    `${JSON.stringify({ v: 1, id: "late", at: new Date(Date.now() - 60 * MINUTE).toISOString(), actor: { host: "opencode", session: "s-a", agentId: null }, branch: null, head: null, observer: "workit_cli", type: "pr.merged", pr: 8, title: "fix: the tide" })}\n`,
+  );
+  expect(looks(cwd)?.text).toStartWith(OWN);
+});
+
+test("Given a look in a folder where Workit keeps nothing, or at a helper's session, Then the person is not here for the others", () => {
+  const cwd = repo(NEWS);
+  const other = tempRoot("workit-look-");
+  roots.push(other);
+  expect(looks(other)).toBeNull();
+  const helper = { ...input(cwd), session: { ...input(cwd).session, agentId: "s-a" } };
+  expect(recordPersonSeen(helper, "!", { isAnswer: false, isLook: true })).toBeNull();
+  expect(looks(cwd)?.text).toStartWith(OWN);
+});
+
+test("Given a machine that never saw the person, Then a look leaves it to their first message", () => {
+  const cwd = repo(NEWS);
+  rmSync(path.join(stateDir(), "person.seen"));
+  rmSync(path.join(cwd, ".git/workit/hooks/person.seen"));
+  expect(looks(cwd)).toBeNull();
+  expect(writes(cwd)?.text).toStartWith(OWN);
+});
+
+/** Another machine, whose clock shows this hour. */
+const startAt = (hours: number) => {
+  for (const file of fs.readdirSync(stateDir()))
+    rmSync(path.join(stateDir(), file), { recursive: true });
+  setSystemTime();
+  clockAt(hours);
+};
+// The orders around a look at the window (docs/specs/catch-up.md, "At the window"). Session `a` asks
+// "Pick a color" ten minutes after the person left; `b` asks nothing. A number is minutes that pass.
+// `all`: the catch-up of the absence; `own`: only what that session asks; null: nothing.
+type Shows = { all: string } | { own: string } | null;
+type Step =
+  | number
+  | ["look" | "write", "a" | "b", Shows]
+  /** That session asks "Which font?" now. */
+  | ["ask", "a" | "b"]
+  /** `a` asked "Which font?" and its newest list left that out. */
+  | "left out"
+  /** A look at `a` whose card no window took yet, and the moment it is given up. */
+  | "offer"
+  | "lose"
+  | ["command", "a" | "b"];
+const COLOR = "Pick a color";
+const FONT = "Which font?";
+const ELSEWHERE = "1 waits in another session";
+const ORDERS: [name: string, isAnnounced: boolean, ...Step[]][] = [
+  // An announced absence: the look is at minute 40.
+  [
+    "look here, nothing new, write here",
+    true,
+    30,
+    ["look", "a", { all: COLOR }],
+    5,
+    ["write", "a", null],
+  ],
+  [
+    "a question just after the look, write here soon",
+    true,
+    30,
+    ["look", "a", { all: COLOR }],
+    5,
+    ["ask", "a"],
+    5,
+    ["write", "a", { own: FONT }],
+    1,
+    ["write", "a", null],
+  ],
+  [
+    "a question long after the look, write here soon",
+    true,
+    30,
+    ["look", "a", { all: COLOR }],
+    12,
+    ["ask", "a"],
+    8,
+    ["write", "a", { all: FONT }],
+    1,
+    ["write", "a", null],
+  ],
+  [
+    "a question just after the look, write here late",
+    true,
+    30,
+    ["look", "a", { all: COLOR }],
+    5,
+    ["ask", "a"],
+    30,
+    ["write", "a", { all: FONT }],
+    1,
+    ["write", "a", null],
+  ],
+  [
+    "a question just after the look, look here soon and late",
+    true,
+    30,
+    ["look", "a", { all: COLOR }],
+    5,
+    ["ask", "a"],
+    15,
+    ["look", "a", null],
+    15,
+    ["look", "a", { all: FONT }],
+    5,
+    ["write", "a", null],
+  ],
+  [
+    "a question just after the look, write elsewhere, then here",
+    true,
+    30,
+    ["look", "a", { all: COLOR }],
+    5,
+    ["ask", "a"],
+    5,
+    ["write", "b", null],
+    1,
+    ["write", "a", { own: FONT }],
+    1,
+    ["write", "a", null],
+  ],
+  [
+    "look elsewhere, write here soon",
+    true,
+    30,
+    ["look", "b", { all: ELSEWHERE }],
+    5,
+    ["write", "a", { own: COLOR }],
+    1,
+    ["write", "a", null],
+  ],
+  [
+    "look elsewhere, write here late",
+    true,
+    30,
+    ["look", "b", { all: ELSEWHERE }],
+    35,
+    ["write", "a", { all: COLOR }],
+    1,
+    ["write", "a", null],
+  ],
+  [
+    "look elsewhere, write there, then here",
+    true,
+    30,
+    ["look", "b", { all: ELSEWHERE }],
+    5,
+    ["write", "b", null],
+    1,
+    ["write", "a", { own: COLOR }],
+    1,
+    ["write", "a", null],
+  ],
+  [
+    "look elsewhere, look here, write here",
+    true,
+    30,
+    ["look", "b", { all: ELSEWHERE }],
+    5,
+    ["look", "a", { own: COLOR }],
+    5,
+    ["write", "a", null],
+  ],
+  [
+    "look elsewhere, look here, a question, write here",
+    true,
+    30,
+    ["look", "b", { all: ELSEWHERE }],
+    3,
+    ["look", "a", { own: COLOR }],
+    2,
+    ["ask", "a"],
+    5,
+    ["write", "a", { own: FONT }],
+    1,
+    ["write", "a", null],
+  ],
+  [
+    "a question that a list left out, asked again just after the look, write here soon",
+    true,
+    "left out",
+    30,
+    ["look", "a", { all: COLOR }],
+    5,
+    ["ask", "a"],
+    5,
+    ["write", "a", { own: `2. ${FONT}` }],
+    1,
+    ["write", "a", null],
+  ],
+  [
+    "a question elsewhere just after the look, write here, then there",
+    true,
+    30,
+    ["look", "a", { all: COLOR }],
+    5,
+    ["ask", "b"],
+    5,
+    ["write", "a", null],
+    1,
+    ["write", "b", { own: FONT }],
+    1,
+    ["write", "b", null],
+  ],
+  [
+    "no window takes the card of the look, write here",
+    true,
+    30,
+    "offer",
+    "lose",
+    1,
+    ["write", "a", { all: COLOR }],
+    1,
+    ["write", "a", null],
+  ],
+  [
+    "look here, then the command here",
+    true,
+    30,
+    ["look", "a", { all: COLOR }],
+    5,
+    ["command", "a"],
+    1,
+    ["write", "a", null],
+  ],
+  // Told twice: the message that ends the absence is a return, and each session that asks tells its own after one.
+  [
+    "look here, write elsewhere, then here",
+    true,
+    30,
+    ["look", "a", { all: COLOR }],
+    3,
+    ["write", "b", null],
+    2,
+    ["write", "a", { own: COLOR }],
+    1,
+    ["write", "a", null],
+  ],
+  ["no look, write here", true, 30, ["write", "a", { all: COLOR }], 1, ["write", "a", null]],
+  [
+    "no look, write elsewhere, then here",
+    true,
+    30,
+    ["write", "b", { all: ELSEWHERE }],
+    1,
+    ["write", "a", { own: COLOR }],
+    1,
+    ["write", "a", null],
+  ],
+  // Nobody said that they leave: the look is after five hours, and from it on they are here, as after a message.
+  ["a look after three hours", false, 170, ["look", "a", null], 60, ["write", "a", { all: COLOR }]],
+  [
+    "look here, a question just after, write here",
+    false,
+    290,
+    ["look", "a", { all: COLOR }],
+    5,
+    ["ask", "a"],
+    5,
+    ["write", "a", null],
+    300,
+    ["write", "a", { own: FONT }],
+  ],
+  [
+    "look elsewhere, write here",
+    false,
+    290,
+    ["look", "b", { all: ELSEWHERE }],
+    5,
+    ["write", "a", { own: COLOR }],
+    1,
+    ["write", "a", null],
+  ],
+  [
+    "look here, write elsewhere, then here",
+    false,
+    290,
+    ["look", "a", { all: COLOR }],
+    3,
+    ["write", "b", null],
+    2,
+    ["write", "a", null],
+  ],
+  // A card on its way to a window, and the command.
+  [
+    "no window takes the card",
+    false,
+    290,
+    "offer",
+    "lose",
+    1,
+    ["write", "a", { all: COLOR }],
+    1,
+    ["write", "a", null],
+  ],
+  [
+    "the command here before a window takes the card",
+    false,
+    290,
+    "offer",
+    0.1,
+    ["command", "a"],
+    "lose",
+    1,
+    ["write", "a", null],
+  ],
+  [
+    "the command elsewhere before a window takes the card",
+    false,
+    290,
+    "offer",
+    0.1,
+    ["command", "b"],
+    "lose",
+    1,
+    ["write", "a", { all: COLOR }],
+    1,
+    ["write", "a", null],
+  ],
+  [
+    "the command elsewhere after a window took the card",
+    false,
+    290,
+    ["look", "a", { all: COLOR }],
+    1,
+    ["command", "b"],
+    1,
+    ["write", "a", null],
+  ],
+  // The command ends the absence there and tells all of it, so here only its own is left.
+  [
+    "an announced absence, the command elsewhere before a window takes the card",
+    true,
+    30,
+    "offer",
+    0.1,
+    ["command", "b"],
+    "lose",
+    1,
+    ["write", "a", { own: COLOR }],
+    1,
+    ["write", "a", null],
+  ],
+];
+
+test.each(ORDERS)(
+  "Given %s (announced: %p), Then no question is lost and none comes twice",
+  (_, isAnnounced, ...steps) => {
+    startAt(9);
+    const cwd = repo([seen(1)]);
+    if (isAnnounced) setAway(process.env, null);
+    const at = (session: string) => ({
+      ...input(cwd),
+      session: { ...input(cwd).session, id: `s-${session}` },
+    });
+    const asks = (item: string, text: string, session = "a") => {
+      appendFileSync(
+        path.join(cwd, ".git/workit/ledger/ledger.jsonl"),
+        `${JSON.stringify({ v: 1, id: item, at: new Date().toISOString(), actor: { host: "opencode", session: `s-${session}`, agentId: null }, branch: null, head: null, observer: "workit_cli", type: "needs.asked", item, text, via: "list" })}\n`,
+      );
+      // What the stop hook leaves once a session asked something.
+      writeFileSync(
+        `${sessionMarkerFile(at(session), `s-${session}`, path.join(cwd, ".git", "workit"))}.asks`,
+        '{"due":true}',
+      );
+    };
+    const looked = (session: string) =>
+      recordPersonSeen(at(session), "!", { isAnswer: false, isLook: true });
+    later(10);
+    asks("a1a2a3a4a5a6", COLOR);
+    let lose = (): unknown => null;
+    const seenSoFar: string[] = [];
+    for (const step of steps) {
+      if (typeof step === "number") later(step);
+      else if (step === "left out") {
+        asks("b1b2b3b4b5b6", FONT);
+        appendFileSync(
+          path.join(cwd, ".git/workit/ledger/ledger.jsonl"),
+          `${JSON.stringify({ v: 1, id: "left", at: new Date().toISOString(), actor: { host: "opencode", session: "s-a", agentId: null }, branch: null, head: null, observer: "workit_cli", type: "needs.settled", item: "b1b2b3b4b5b6", how: "left", keeps: true })}\n`,
+        );
+      } else if (step[0] === "ask") asks("b1b2b3b4b5b6", FONT, step[1]);
+      else if (step === "offer") lose = overviewOwed(at("a"), looked("a"))!.take()!;
+      else if (step === "lose") lose();
+      else if (step[0] === "command") {
+        noteAsked(at(step[1]))();
+        settleAsked(at(step[1]));
+      } else {
+        const [how, session, shows] = step;
+        const text = overviewOnReturn(
+          at(session),
+          how === "look" ? looked(session) : recordPersonSeen(at(session), "go on"),
+        )?.text;
+        const kind = text === undefined ? null : /away/i.test(text) ? "all" : "own";
+        const where = `${seenSoFar.join(", ")} -> ${how} ${session}`;
+        expect(kind, where).toBe(shows ? Object.keys(shows)[0] : null);
+        if (shows) expect(text, where).toContain(Object.values(shows)[0]);
+        seenSoFar.push(`${how} ${session}`);
+      }
+    }
+  },
+);
+
+/** Another question, asked now. */
+const asksNow = (cwd: string, item: string, text: string) =>
+  appendFileSync(
+    path.join(cwd, ".git/workit/ledger/ledger.jsonl"),
+    `${JSON.stringify({ v: 1, id: item, at: new Date().toISOString(), actor: { host: "opencode", session: "s-a", agentId: null }, branch: null, head: null, observer: "workit_cli", type: "needs.asked", item, text, via: "list" })}\n`,
+  );
+
+test("Given a look that showed the catch-up, When a new question comes and they are back hours later, at the window or with a message, Then it is told, once", () => {
+  for (const isAnnounced of [true, false])
+    for (const comes of [looks, writes]) {
+      startAt(9);
+      const name = `${isAnnounced ? "announced" : "not"} ${comes.name}`;
+      const cwd = repo(isAnnounced ? [seen(5), ask(4, "Pick a color")] : NEWS);
+      if (isAnnounced) setAway(process.env, null);
+      later(40);
+      expect(looks(cwd)?.text, name).toStartWith("Needs you (1)");
+      later(60);
+      asksNow(cwd, "b1b2b3b4b5b6", "Which font?");
+      // Three hours after they left; without a word of it only four hours count.
+      later(isAnnounced ? 80 : 200);
+      const { text = "" } = comes(cwd) ?? {};
+      expect(text, name).toContain("Which font?");
+      // It counts from the look, when they were told last.
+      expect(text, name).toContain(isAnnounced ? "2 h 20 min" : "4 h 20 min");
+      expect(looks(cwd), name).toBeNull();
+      later(1);
+      expect(writes(cwd), name).toBeNull();
+      expect(readAway(), name).toBeNull();
+    }
 });

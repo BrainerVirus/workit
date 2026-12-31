@@ -27,8 +27,11 @@ export type CatchUpCard = {
   name: string;
   close: string;
   quote: string;
+  /** What stands in the empty comment box of a question, and the name of its tick. */
+  comment: string;
+  add: string;
   title: string;
-  /** Beside the title while the card is closed. */
+  /** Beside the title while the card is folded. */
   line: string;
   /** "Away 5 h", or empty. */
   away: string;
@@ -83,6 +86,8 @@ const headOf = (state: CatchUp, words: Words): Omit<CatchUpCard, "rows"> => {
     name: words.card.name,
     close: words.card.close,
     quote: words.card.quote,
+    comment: words.card.comment,
+    add: words.card.add,
     asks: needsYou.map((ask) => cardAsk(ask, words)),
   };
   if (!first && away) {

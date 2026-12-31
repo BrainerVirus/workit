@@ -29,7 +29,7 @@ import { createAway } from "./catch-up-away";
 import { createCompactions, roomIn } from "./catch-up-compaction";
 import { CATCH_UP_COMMAND } from "@workit-dev/core/src/hooks/catch-up-show";
 import { createAsked } from "./catch-up-asked";
-import { createPart } from "./catch-up-part";
+import { createPart, LOOK_MS } from "./catch-up-part";
 import { signOf } from "@workit-dev/core/src/catch-up-helpers";
 import { createFailedHelpers } from "./failed-helpers";
 import { createHostWork } from "./host-work";
@@ -282,9 +282,13 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
   };
   // An older host has no RPC, so no window could answer: no tool either.
   const secret = await createSecret(ctx).catch(() => null);
-  const part = await createPart(ctx, (sessionID, line) => {
-    void asked.line(sessionID, line).catch(() => undefined);
-  }).catch(() => null);
+  const part = await createPart(
+    ctx,
+    (sessionID, line) => {
+      void asked.line(sessionID, line).catch(() => undefined);
+    },
+    (sessionID) => onLook(sessionID),
+  ).catch(() => null);
   await ctx.tool.transform((editor) => {
     if (secret && secretFieldOn())
       editor.add({
@@ -431,14 +435,18 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
   };
   /** What to show the person who is back, until a message can carry it without a model call of its own. */
   const overviews = new Map<string, OwedOverview & { at: number }>();
-  const noteBack = (session: V2Session, text: string, isAnswer = true): void => {
+  const noteBack = (
+    session: V2Session,
+    text: string,
+    how: { isAnswer?: boolean; isLook?: boolean } = {},
+  ): void => {
     const waiting = overviews.get(session.id);
     // After ten minutes its times are no longer right: a new one takes its place.
     const waits = waiting !== undefined && Date.now() - waiting.at <= 10 * 60_000;
     const late = waits ? null : waiting?.expire();
     if (!waits) overviews.delete(session.id);
     const back = observePerson(root, session, text, {
-      isAnswer,
+      ...how,
       waits: waits || Boolean(late) || asked.waits(session.id),
     });
     const next = late ?? back;
@@ -482,9 +490,23 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
     const overview = takeOverview(sessionID);
     const heard = asked.note(sessionID);
     const drawn = part && overview?.card?.();
-    if (!drawn || !(await part.show(sessionID, drawn.card, false, overview)))
+    if (!drawn || !(await part.show(sessionID, drawn.card, overview)))
       return { ...overview, notes: [heard, overview?.note], isDrawn: Boolean(heard) };
     return { notes: [heard, drawn.note], isDrawn: true };
+  };
+  /** The person is back at a window and wrote nothing yet. Only a card can tell them: a line would be a message. */
+  const onLook = async (sessionID: string): Promise<void> => {
+    const session = await sessionFacts(ctx, sessionID);
+    if (!session || !sameWorkspace(root, session.directory)) return;
+    noteBack(session, "!", { isAnswer: false, isLook: true });
+    if (!overviews.get(sessionID)?.card) return;
+    const overview = takeOverview(sessionID);
+    const drawn = overview?.card?.();
+    if (!drawn) return;
+    void part!.show(sessionID, drawn.card, overview, LOOK_MS).then((isDrawn) => {
+      if (isDrawn) asked.drawn(sessionID, drawn.note);
+      else overview!.lost();
+    });
   };
   /** What the agent has to hear of the questions that the person quoted, until a message can carry it. */
   const quoteNotes = new Map<string, string>();
@@ -584,7 +606,7 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
   const observeShellLine = async (sessionID: string): Promise<void> => {
     const session = await sessionFacts(ctx, sessionID);
     if (!session || !sameWorkspace(root, session.directory)) return;
-    noteBack(session, "!", false);
+    noteBack(session, "!", { isAnswer: false });
   };
   /** A summary is written: its new lines are saved. `native`: the provider keeps its own window. */
   const observeSummary = async (

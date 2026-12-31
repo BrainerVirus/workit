@@ -26,6 +26,7 @@ import {
   personSession,
   recordPersonSeen,
   settleReturn,
+  toldAt,
   tryToTell,
   type PersonHere,
 } from "./person-seen";
@@ -151,6 +152,7 @@ const findOwed = (
   at: PersonHere,
   until: number,
   hostStart: number | undefined,
+  told: number,
 ): (Overview & { state: CatchUp; name: string; isReturn: boolean }) | null => {
   const { session, left, came, isLater } = at;
   const own = (state: CatchUp, since: number) => ({
@@ -185,8 +187,11 @@ const findOwed = (
     const name = String(Date.parse(news.away.from));
     return { ...overviewOf(news, input.host), state: news, name, isReturn: true };
   }
-  // Without news what waited before still waits.
-  const since = came ?? (wasAway ? Date.parse(away.from) : null);
+  // Without news what waited before still waits. Only a session that told its own since the look, and asks nothing newer, has nothing to say.
+  const looked = left === undefined ? Number.POSITIVE_INFINITY : Date.parse(left);
+  const isTold =
+    told >= looked && mine.needsYou.every((ask) => Date.parse(ask.saidAt ?? ask.at) < looked);
+  const since = isTold ? null : (came ?? (wasAway ? Date.parse(away.from) : null));
   return since === null
     ? { text: "", note: "", state: mine, name: "", isReturn: false }
     : own(mine, since);
@@ -207,10 +212,12 @@ export function overviewOwed(
       settleReturn(input, at);
       return null;
     }
+    // Before a try marks the session as owing.
+    const told = toldAt(input, at);
     const isLast = tryToTell(input, at);
     const failed = () => (isLast && giveUp(input, at) ? failedOverview(input.host) : null);
     const until = Date.now() + limitMs;
-    const found = findOwed(input, at, until, hostStart);
+    const found = findOwed(input, at, until, hostStart, told);
     if (!found || Date.now() > until) return failed();
     const { name, isReturn: isWhole, ...overview } = found;
     if (!overview.text) {
@@ -221,7 +228,10 @@ export function overviewOwed(
       if (!isUntold(input, at)) return null;
       if (!(isWhole ? claimAbsence : claim)(at.store, name)) return null;
       const undo = [settleReturn(input, at), ...(isWhole ? [noteShown(at)] : [])];
+      const shown = toldAt(input, at);
       return () => {
+        // The command told it here since.
+        if (toldAt(input, at) !== shown) return null;
         fs.rmSync(shownFile(at.store, name), { force: true });
         for (const each of undo) each();
         // What puts it on the screen fails, so that line would fail too.

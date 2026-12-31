@@ -16,7 +16,7 @@ test("Given the part's files, Then they are the ones that people enabled: a chan
     hash.update(`${file}\0${readFileSync(path.join(PART, file), "utf8")}\0`);
   // Changed on purpose? Then take the new hash, and say in the changelog that OpenCode Desktop asks again.
   expect(hash.digest("hex")).toBe(
-    "e2147b9d9dc2528cc2dea99a9250feed6a62ed81e4798e83287feecbaa7d2e8a",
+    "6499c0aa061e2ab87cb566154b7343775919dbfdcd9ad4216b62cd648f335802",
   );
 });
 
@@ -73,7 +73,9 @@ const open = ({ routed = "ses_a", local = true, composer = "signals" } = {}) => 
       OnEvent: (type: string) => ({
         Connect: (fn: (event: object) => unknown) => void (listeners[type] = fn),
       }),
-      RpcAsync: async (_id: string, method: string, input: Record<string, unknown>) => {
+      RpcAsync: async (id: string, method: string, input: Record<string, unknown>) => {
+        // The catch-up's own question, which has its own tests.
+        if (id !== "workit-secret") return { ok: true, json: {} };
         calls.push([method, input]);
         const output =
           method === "take"
@@ -90,7 +92,8 @@ const open = ({ routed = "ses_a", local = true, composer = "signals" } = {}) => 
       Close: () => dismiss(),
     },
     Layout: { Focus: (key: string) => void (focused = key) },
-    Sessions: { Routed: () => ({ id: routed }) },
+    Sessions: { Routed: () => ({ id: routed }), RoutedChanged: { Connect: () => {} } },
+    App: { VisibilityChanged: { Connect: () => {} } },
     ...(composer === "none" ? {} : { Composer: composer === "signals" ? signals : {} }),
   };
   /** As a click beside the dialog: it is closed before the part hears of it. */
@@ -131,6 +134,7 @@ const open = ({ routed = "ses_a", local = true, composer = "signals" } = {}) => 
     },
     AddDialog: (given: typeof spec) => void (spec = given),
     Disposing: { Connect: (fn: () => void) => void (onDisposing = fn) },
+    FocusChanged: { Connect: () => {} },
   });
   const view = {
     Memo: (_k: string, _v: string, build: () => Node) => build(),
@@ -142,7 +146,7 @@ const open = ({ routed = "ses_a", local = true, composer = "signals" } = {}) => 
     calls,
     editors,
     /** A key in the message box. */
-    types: () => typed[0](),
+    types: () => typed.forEach((fn) => fn()),
     focused: () => focused,
     nodes,
     dismiss,
