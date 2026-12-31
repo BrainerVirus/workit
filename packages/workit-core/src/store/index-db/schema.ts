@@ -2,12 +2,14 @@
 // opened under the threads store's rules (0600, WAL, forward-only migrations).
 // It holds numbers read from the hosts' own session stores; the only TEXT
 // columns are the native session id, cwd, git branch and model (a repo rule,
-// `sqlite-text-column`, holds the allow-list). No title, prompt, preview or
-// tool input is ever stored.
+// `sqlite-text-column`, holds the allow-list). What was typed and answered is
+// packed in `packs`, secrets masked (docs/specs/session-words.md). No title,
+// thinking, tool input or tool output is ever stored.
 //
 // No hook loads this module.
 import path from "node:path";
 import { stateDir } from "../../core/workit-paths.mjs";
+import { PACK_TABLE } from "../pack";
 import type { SqlDb } from "../threads/sqlite";
 import { type Migration, openSqliteStore, type ThreadsStore } from "../threads/store";
 
@@ -30,7 +32,9 @@ export const SESSION_HOSTS = [
 export type SessionHost = (typeof SESSION_HOSTS)[number];
 export const isSessionHost = (host: string): host is SessionHost =>
   (SESSION_HOSTS as readonly string[]).includes(host);
-export const hostId = (host: HostName): number => HOSTS.indexOf(host) + 1;
+/** 0 for `unknown`: a session that only Workit's own records name. */
+export const hostId = (host: HostName | "unknown"): number =>
+  (HOSTS as readonly string[]).indexOf(host) + 1;
 export const hostName = (id: number): HostName | "unknown" => HOSTS[id - 1] ?? "unknown";
 
 /**
@@ -110,6 +114,25 @@ const MIGRATIONS: readonly Migration[] = [
    ) STRICT;
    CREATE TABLE marks (host INTEGER PRIMARY KEY, mark INTEGER NOT NULL) STRICT;`,
   },
+  {
+    // v2: the words of sessions (docs/specs/session-words.md). `places`: each folder a session was in,
+    // with what was read of it at the time: where it really is, the main work tree of its clone, and the keys
+    // of its origin, one a line. `forgotten`: nothing said there up to `at` is kept.
+    // `words_state`: see words.ts; `words_seq`: the last OpenCode message read. The trigger also runs when
+    // an older Workit deletes a session: a new one could get its id.
+    change: "additive",
+    sql: `${PACK_TABLE}
+   ALTER TABLE sessions ADD COLUMN words_state INTEGER;
+   ALTER TABLE sessions ADD COLUMN words_seq INTEGER;
+   ALTER TABLE sessions ADD COLUMN words_after INTEGER;
+   CREATE TABLE places (session INTEGER NOT NULL, path TEXT NOT NULL, real TEXT, top TEXT, remote TEXT, PRIMARY KEY (session, path)) STRICT, WITHOUT ROWID;
+   CREATE TABLE forgotten (place TEXT PRIMARY KEY, at INTEGER NOT NULL) STRICT;
+   CREATE TABLE records (repo INTEGER PRIMARY KEY, read_ms INTEGER NOT NULL) STRICT;
+   CREATE TRIGGER sessions_gone AFTER DELETE ON sessions BEGIN
+     DELETE FROM packs WHERE owner = old.id;
+     DELETE FROM places WHERE session = old.id;
+   END;`,
+  },
 ];
 
 /** `<state>/index.db` for `env`. */
@@ -120,11 +143,13 @@ export const openIndexDb = (env: NodeJS.ProcessEnv): ThreadsStore => {
   const store = openSqliteStore(indexDbFile(env), MIGRATIONS);
   // A rebuildable index: WAL with NORMAL sync never corrupts, it may only lose the last commits.
   store.db.exec("PRAGMA synchronous = NORMAL");
+  // What is deleted is overwritten.
+  store.db.exec("PRAGMA secure_delete = ON");
   return store;
 };
 
 /** The row id of the host's session `nativeId`, inserted with zero counters when new. */
-export const sessionRow = (db: SqlDb, host: HostName, nativeId: string): number => {
+export const sessionRow = (db: SqlDb, host: HostName | "unknown", nativeId: string): number => {
   const params = { host: hostId(host), native: nativeId };
   const found = db.get(
     "SELECT id FROM sessions WHERE host = $host AND native_id = $native",

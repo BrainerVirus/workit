@@ -7,6 +7,7 @@ import { syncCodex } from "./codex";
 import { syncOpencode } from "./opencode";
 import { hostName, REFUSAL_CODES, type HostName, type RefusalCode } from "./schema";
 import { readIndexSettings } from "./settings";
+import { keeper, type Keeper } from "./words";
 
 /**
  * What one host's sync did: `read` counts bytes (Claude Code) or rows (Codex,
@@ -20,8 +21,14 @@ export type HostSync = {
   disabled?: true;
 };
 
-/** `sinceMs`: the retention cutoff; a reader may skip a source not written since. */
-type Reader = (store: ThreadsStore, env: NodeJS.ProcessEnv, sinceMs?: number) => HostSync;
+export type Run = {
+  /** The retention cutoff; a reader may skip a source not written since. */
+  sinceMs?: number;
+  /** Whether to stop before the next transcript; the next sync goes on there. */
+  isLate?: () => boolean;
+  words: Keeper;
+};
+type Reader = (store: ThreadsStore, env: NodeJS.ProcessEnv, run: Run) => HostSync;
 const READERS: readonly [HostName, Reader][] = [
   ["claude-code", syncClaudeCode],
   ["codex", syncCodex],
@@ -36,9 +43,9 @@ export const INDEXED_HOSTS: readonly HostName[] = READERS.map(([host]) => host);
  * instead of keeping old counts. 2: a hook-deny result is no longer also a
  * refusal. 3: a transcript OpenCode wrote is no longer a Claude Code session.
  * 4: two syncs at once no longer add the same part of a transcript twice; the
- * counts they doubled before are read again.
+ * counts they doubled before are read again. 5: the words of Claude Code's sessions are kept.
  */
-export const READER_VERSION = 4;
+export const READER_VERSION = 5;
 
 /**
  * Drops the watermarks when the rows were read by another reader version, so
@@ -78,14 +85,19 @@ const pruneBefore = (store: ThreadsStore, cutoffMs: number): void => {
  * (see settings.ts); a host whose store cannot be read is a warning, never a
  * failure, and a disabled host is not read at all.
  */
-export const syncIndex = (store: ThreadsStore, env: NodeJS.ProcessEnv): HostSync[] => {
+export const syncIndex = (
+  store: ThreadsStore,
+  env: NodeJS.ProcessEnv,
+  isLate?: () => boolean,
+): HostSync[] => {
   resetStaleIndex(store);
   const { disabledHosts, retentionDays } = readIndexSettings(store);
   const cutoffMs = retentionDays === null ? undefined : Date.now() - retentionDays * DAY_MS;
+  const run = { sinceMs: cutoffMs, isLate, words: keeper(store, env) };
   const synced = READERS.map(([host, reader]): HostSync => {
     if (disabledHosts.includes(host)) return { host, found: false, read: 0, disabled: true };
     try {
-      return reader(store, env, cutoffMs);
+      return reader(store, env, run);
     } catch (error) {
       return { host, found: true, read: 0, warning: `${host}: ${(error as Error).message}` };
     }
@@ -127,8 +139,11 @@ const num = (value: unknown): number | null =>
 const str = (value: unknown): string | null =>
   value === null || value === undefined ? null : String(value);
 
-/** Every indexed session, most recently updated first. */
-export const listSessions = (store: ThreadsStore): SessionSummary[] => {
+/**
+ * Every indexed session, most recently updated first; `isWithWords`: also one no host has a store of any more,
+ * of which only Workit's own records are kept.
+ */
+export const listSessions = (store: ThreadsStore, isWithWords = false): SessionSummary[] => {
   const codes = new Map<number, Partial<Record<RefusalCode, number>>>();
   for (const row of store.db.all("SELECT session_id, code, count FROM session_refusals")) {
     const code = REFUSAL_CODES[Number(row.code) - 1];
@@ -141,7 +156,7 @@ export const listSessions = (store: ThreadsStore): SessionSummary[] => {
     .all(
       `SELECT s.*, l.native_id AS lead_native FROM sessions s
          LEFT JOIN sessions l ON l.id = s.lead_id
-       WHERE s.updated_ms IS NOT NULL
+       WHERE s.updated_ms IS NOT NULL ${isWithWords ? "OR s.id IN (SELECT owner FROM packs)" : ""}
        ORDER BY s.updated_ms DESC, s.id DESC`,
     )
     .map((row) => ({

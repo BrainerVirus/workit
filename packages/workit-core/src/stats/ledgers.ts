@@ -48,12 +48,16 @@ const gitCommonDir = (cwd: string): string | null => {
 /** Where a session ran: a clone (its git common dir) with or without a Workit ledger. */
 export type Clone = { repo: string; common: string; ledger: string | null };
 
+/** The main work tree of the clone (a bare repo itself). */
+export const topOf = (common: string): string =>
+  path.basename(common) === ".git" ? path.dirname(common) : common;
+
 /**
  * The clone's display name: the work tree's folder (a bare repo's own) and its
  * parent, since folder names alone repeat (`timezone/mfe`, `herald/mfe`).
  */
 const repoName = (common: string): string => {
-  const top = path.basename(common) === ".git" ? path.dirname(common) : common;
+  const top = topOf(common);
   return `${path.basename(path.dirname(top))}/${path.basename(top)}`;
 };
 
@@ -116,17 +120,18 @@ export const siblingClones = (
   return [...found];
 };
 
-const CHUNK = 4 * 1024 * 1024;
+const CHUNK = 1024 * 1024;
 
 /** Calls `onLine` with every full line of `file`, read in chunks (ledgers run to tens of MB). */
 export const eachLine = (file: string, onLine: (line: string) => void): void => {
   const fd = fs.openSync(file, "r");
   try {
-    const buffer = Buffer.alloc(CHUNK);
+    // Most logs are small, and there may be hundreds of them.
+    const buffer = Buffer.alloc(Math.min(CHUNK, fs.fstatSync(fd).size + 1));
     // Split on bytes, not decoded text: a chunk may end inside a multi-byte character.
     let carry = Buffer.alloc(0);
     for (;;) {
-      const got = fs.readSync(fd, buffer, 0, CHUNK, null);
+      const got = fs.readSync(fd, buffer);
       if (got <= 0) break;
       const data = Buffer.concat([carry, buffer.subarray(0, got)]);
       const last = data.lastIndexOf(0x0a);

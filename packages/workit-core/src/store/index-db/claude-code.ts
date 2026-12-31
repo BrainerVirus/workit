@@ -6,8 +6,9 @@
 // file or different first bytes (a file replaced in place, or a reused inode)
 // is parsed again from the start. Only counters are kept: token kinds (one count per message
 // id), tool calls, Workit calls, hook denials, refusal codes and hand-offs
-// (assistant text asking the person to run something themselves). No text from
-// a prompt, a tool input or a tool result is stored.
+// (assistant text asking the person to run something themselves), and the words
+// of the person and the agents (words.ts). No text from a tool input or a tool
+// result is stored.
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -16,17 +17,16 @@ import { userHome } from "../../core/workit-paths.mjs";
 import { isHandoffText } from "../../hooks/handoff-spool";
 import type { SqlDb, SqlRow } from "../threads/sqlite";
 import type { ThreadsStore } from "../threads/store";
+import { hash48 } from "./hash";
 import { hostId, REFUSAL_CODES, sessionRow, type RefusalCode } from "./schema";
-import type { HostSync } from "./sync";
+import type { HostSync, Run } from "./sync";
+import { typedText } from "../../hooks/prompt-text";
+import type { Word } from "./words";
 
 /** `WORKIT_CLAUDE_PROJECTS_DIR`, else `<CLAUDE_CONFIG_DIR or ~/.claude>/projects`. */
 export const claudeProjectsDir = (env: NodeJS.ProcessEnv): string =>
   env.WORKIT_CLAUDE_PROJECTS_DIR ||
   path.join(env.CLAUDE_CONFIG_DIR || path.join(userHome(env), ".claude"), "projects");
-
-/** A 48-bit key from a string: an exact JS number, unique enough for one user's files. */
-const hash48 = (text: string): number =>
-  createHash("sha256").update(text).digest().readUIntBE(0, 6);
 
 export type Transcript = { file: string; nativeId: string; leadId?: string };
 
@@ -80,6 +80,8 @@ type Delta = {
   handoffs: number;
   codes: Map<RefusalCode, number>;
   lastMessage: number | null;
+  words: Word[];
+  folders: Set<string>;
 };
 
 const emptyDelta = (lastMessage: number | null): Delta => ({
@@ -99,6 +101,8 @@ const emptyDelta = (lastMessage: number | null): Delta => ({
   handoffs: 0,
   codes: new Map(),
   lastMessage,
+  words: [],
+  folders: new Set(),
 });
 
 const WORKIT_COMMAND = /\bworkit\b/u;
@@ -137,6 +141,7 @@ const resultText = (content: unknown): string => {
 };
 
 const TIMESTAMP = /"timestamp":"([^"]+)"/u;
+const CWD = /"cwd":"((?:[^"\\]|\\.)+)"/u;
 
 const stamp = (delta: Delta, value: unknown): void => {
   const ms = typeof value === "string" ? Date.parse(value) : Number.NaN;
@@ -183,6 +188,26 @@ const readResult = (delta: Delta, block: Block, commands: Map<string, string>): 
   if (other) addCode(delta, "other");
 };
 
+const isPerson = (origin: unknown): boolean => isBlock(origin) && origin.kind === "human";
+
+/** What the person typed in `line`: a message, or one that waited while the agent worked. */
+const typedIn = (line: Block): string => {
+  // A helper's first message is its lead's, and `claude -p` gets its prompt from a program.
+  if (line.isSidechain === true || text(line.entrypoint).startsWith("sdk")) return "";
+  if (line.type === "attachment") {
+    const queued = isBlock(line.attachment) ? line.attachment : {};
+    return queued.type === "queued_command" && isPerson(queued.origin)
+      ? typedText(resultText(queued.prompt))
+      : "";
+  }
+  // Older versions name no origin.
+  const isOwn =
+    line.origin === undefined
+      ? line.isMeta !== true && line.isCompactSummary !== true && line.promptSource === undefined
+      : isPerson(line.origin);
+  return isOwn && isBlock(line.message) ? typedText(resultText(line.message.content)) : "";
+};
+
 const readAssistant = (
   delta: Delta,
   line: Block,
@@ -210,6 +235,13 @@ const readAssistant = (
   for (const block of message.content) {
     if (isBlock(block) && block.type === "text") {
       if (isHandoffText(text(block.text))) delta.handoffs += 1;
+      // What the host itself says in the agent's place, such as an error.
+      if (model !== "<synthetic>")
+        delta.words.push({
+          at: Date.parse(text(line.timestamp)),
+          kind: line.isSidechain === true ? "report" : "answer",
+          text: text(block.text),
+        });
       continue;
     }
     if (!isBlock(block) || block.type !== "tool_use") continue;
@@ -223,6 +255,17 @@ const readAssistant = (
   }
 };
 
+/** The folder of a line that is not read further. One with more than one is parsed: a tool's result may name another. */
+const folderOf = (raw: string): string => {
+  if (raw.indexOf('"cwd"') === raw.lastIndexOf('"cwd"'))
+    return CWD.exec(raw)?.[1].replaceAll("\\\\", "\\") ?? "";
+  try {
+    return text((JSON.parse(raw) as Block).cwd);
+  } catch {
+    return "";
+  }
+};
+
 /** Adds one JSONL line to `delta`. */
 const readLine = (
   delta: Delta,
@@ -231,11 +274,15 @@ const readLine = (
   commands: Map<string, string>,
 ): void => {
   const assistant = raw.includes('"type":"assistant"');
+  const result = raw.includes('"tool_result"');
   const relevant =
     assistant ||
-    (raw.includes('"tool_result"') && PARSE_MARKERS.some((marker) => raw.includes(marker)));
+    (result && PARSE_MARKERS.some((marker) => raw.includes(marker))) ||
+    (!result && (raw.includes('"type":"user"') || raw.includes('"queued_command"')));
   if (!relevant) {
     stamp(delta, TIMESTAMP.exec(raw)?.[1]);
+    const cwd = folderOf(raw);
+    if (cwd) delta.folders.add(cwd);
     return;
   }
   let line: unknown;
@@ -246,8 +293,13 @@ const readLine = (
   }
   if (!isBlock(line)) return;
   stamp(delta, line.timestamp);
-  if (typeof line.cwd === "string" && line.cwd) delta.cwd = line.cwd;
+  if (typeof line.cwd === "string" && line.cwd) {
+    delta.cwd = line.cwd;
+    delta.folders.add(line.cwd);
+  }
   if (typeof line.gitBranch === "string" && line.gitBranch) delta.branch = line.gitBranch;
+  const typed = result || assistant ? "" : typedIn(line);
+  if (typed) delta.words.push({ at: Date.parse(text(line.timestamp)), kind: "typed", text: typed });
   if (line.type === "assistant") readAssistant(delta, line, seen, commands);
   else if (line.type === "user") {
     const message = isBlock(line.message) ? line.message : {};
@@ -257,7 +309,7 @@ const readLine = (
   }
 };
 
-const CHUNK = 8 * 1024 * 1024;
+const CHUNK = 1024 * 1024;
 /** A longer line is skipped unparsed: no message is near that size, and parsing it means holding it whole. */
 const MAX_LINE = 64 * 1024 * 1024;
 /** How many leading bytes identify a transcript: its first line names the session. */
@@ -296,42 +348,34 @@ const eachLine = (
   let end = offset;
   try {
     let position = offset;
+    const buffer = Buffer.alloc(limits.chunk);
     // The unterminated line so far: its chunks and their byte count, or skipping once over the cap.
     let carry: Buffer[] = [];
     let carried = 0;
     let skipping = false;
     while (position < size) {
-      const buffer = Buffer.alloc(Math.min(limits.chunk, size - position));
-      const got = fs.readSync(fd, buffer, 0, buffer.length, position);
+      const got = fs.readSync(fd, buffer, 0, Math.min(limits.chunk, size - position), position);
       if (got <= 0) break;
-      position += got;
       const data = buffer.subarray(0, got);
-      const first = data.indexOf(0x0a);
-      if (first < 0) {
-        if (!skipping) {
-          carry.push(data);
-          carried += got;
-        }
-        if (carried > limits.maxLine) {
-          skipping = true;
-          carry = [];
-          carried = 0;
-        }
-        continue;
-      }
-      if (!skipping && carried + first <= limits.maxLine) {
-        const line = carried ? Buffer.concat([...carry, data.subarray(0, first)]) : data;
-        const raw = line.toString("utf8", 0, carried + first);
-        if (raw && onLine(raw)) return end;
-      }
-      skipping = false;
-      const last = data.lastIndexOf(0x0a);
-      if (last > first)
-        for (const raw of data.toString("utf8", first + 1, last).split("\n"))
+      let start = 0;
+      for (let at = data.indexOf(0x0a); at >= 0; at = data.indexOf(0x0a, start)) {
+        const line = data.subarray(start, at);
+        start = at + 1;
+        if (!skipping && carried + line.length <= limits.maxLine) {
+          // One string for each line: a string of the whole chunk stays in memory far longer.
+          const raw = (carried ? Buffer.concat([...carry, line]) : line).toString("utf8");
           if (raw && onLine(raw)) return end;
-      end = position - (got - last - 1);
-      carry = last + 1 < got ? [data.subarray(last + 1)] : [];
-      carried = got - last - 1;
+        }
+        end = position + start;
+        carry = [];
+        carried = 0;
+        skipping = false;
+      }
+      position += got;
+      carried += got - start;
+      if (carried > limits.maxLine) skipping = true;
+      if (skipping) carry = [];
+      else if (start < got) carry.push(Buffer.from(data.subarray(start)));
     }
   } finally {
     fs.closeSync(fd);
@@ -470,7 +514,7 @@ const watermark = (db: SqlDb, key: number): SqlRow | undefined =>
 const syncTranscript = (
   store: ThreadsStore,
   transcript: Transcript,
-  sinceMs?: number,
+  { sinceMs, words }: Run,
 ): number | null => {
   let stat: fs.Stats;
   try {
@@ -519,6 +563,7 @@ const syncTranscript = (
         lead: sessionRow(db, "claude-code", transcript.leadId),
       });
     applyDelta(db, id, delta);
+    words.take(db, id, { folders: [...delta.folders], words: delta.words });
     db.run(
       `INSERT INTO sources (path_hash, session_id, inode, size, offset, head, last_message)
          VALUES ($key, $id, $inode, $size, $offset, $head, $last)
@@ -531,23 +576,35 @@ const syncTranscript = (
   });
 };
 
+/** Each lead before its helpers, and first the sessions with the oldest file: their host deletes them next. */
+const inOrder = (all: Transcript[]): Transcript[] => {
+  const oldest = new Map<string, number>();
+  const leadOf = ({ leadId, nativeId }: Transcript): string => leadId ?? nativeId;
+  for (const each of all) {
+    const at = fs.statSync(each.file, { throwIfNoEntry: false })?.mtimeMs ?? 0;
+    oldest.set(leadOf(each), Math.min(at, oldest.get(leadOf(each)) ?? at));
+  }
+  const ageOf = (each: Transcript): number => oldest.get(leadOf(each)) ?? 0;
+  return all.toSorted(
+    (a, b) =>
+      ageOf(a) - ageOf(b) || Number(a.leadId !== undefined) - Number(b.leadId !== undefined),
+  );
+};
+
 /**
  * Brings every transcript's session up to date; `read` is the bytes parsed.
  * A transcript not written since `sinceMs` (the retention cutoff) is skipped,
  * and one OpenCode wrote is never a Claude Code session.
  */
-export const syncClaudeCode = (
-  store: ThreadsStore,
-  env: NodeJS.ProcessEnv,
-  sinceMs?: number,
-): HostSync => {
+export const syncClaudeCode = (store: ThreadsStore, env: NodeJS.ProcessEnv, run: Run): HostSync => {
   const root = claudeProjectsDir(env);
   if (!fs.existsSync(root)) return { host: "claude-code", found: false, read: 0 };
   let read = 0;
-  for (const transcript of transcripts(root)) {
+  for (const transcript of inOrder(transcripts(root))) {
+    if (run.isLate?.()) break;
     // Null means another sync committed this transcript first: go on from where it stopped.
-    let added = syncTranscript(store, transcript, sinceMs);
-    while (added === null) added = syncTranscript(store, transcript, sinceMs);
+    let added = syncTranscript(store, transcript, run);
+    while (added === null) added = syncTranscript(store, transcript, run);
     read += added;
   }
   return { host: "claude-code", found: true, read };

@@ -20,6 +20,55 @@ export const relayedMessage = (prompt: string): boolean =>
 export const ownWords = (prompt: string): string =>
   prompt.replace(/<pasted_content(?=[\s>])([^>]*)>[^]*?(?:<\/pasted_content\1>|$)/g, " ");
 
+/** The tag of a block that the host writes itself has two words (`<task-notification>`, `<bash-input>`). */
+export const HOST_TAG = String.raw`[a-z]+[-_][\w-]+`;
+
+/**
+ * The brief that `workit sessions continue-in` starts a host with (up to 5.0.1 `sessions ask` too). Its
+ * own words are the mark: the environment of `opencode run` never reaches the
+ * background service that runs the plugin, and `continue-in` goes on as the
+ * person's own session.
+ */
+const WORKIT_BRIEF =
+  /^(?:Answer a question about|Continue the work of) [\w-]+ session [^]{1,2000}?\nsource: [\w-]+ session /;
+/** The prompt `workit sessions loop` sent to a headless host round: one of 5.0.1 may still run after an upgrade. */
+const WORKIT_LOOP_PROMPT = /^Workit sessions loop [a-z0-9-]+ \(round \d+\/\d+\)\nworktree: /;
+/** Whether Workit itself wrote the whole prompt. */
+export const workitPrompt = (prompt: string): boolean =>
+  WORKIT_BRIEF.test(prompt) || WORKIT_LOOP_PROMPT.test(prompt);
+
+/** What wraps a text that nobody typed. Any other tag is the person's own. */
+const WRITTEN = [
+  // Claude Code
+  "system-reminder|task-notification|local-command-(?:stdout|stderr|caveat)|bash-(?:input|stdout|stderr)",
+  "command-(?:name|message|args)|agent-message|ide_selection|ide_opened_file|new-diagnostics",
+  // OpenCode
+  "skill_content|background-result",
+  // Codex
+  "environment_context|user_instructions|turn_aborted|subagent_notification|user_shell_command",
+  String.raw`skill(?=>\s*<name>)`,
+  // Workit and other plugins
+  String.raw`workit-[\w-]+|[A-Z]+(?:-[A-Z]+)+`,
+].join("|");
+const block = (name: string): string =>
+  String.raw`<(?<${name}>${WRITTEN})(?=[\s>])[^>]*>[^]*?(?:<\/\k<${name}>>|(?![^]))`;
+/** One or more behind each other; the first starts a line. */
+const HOST_BLOCKS = new RegExp(String.raw`^[ \t]*${block("first")}(?:\s*${block("next")})*`, "gmu");
+/** A skill that a command put in: it begins with the line that names its folder, or with a tag for agents. */
+const SKILL = /^\s*(?:Base directory for this skill: |<[A-Z]+(?:-[A-Z]+)+>)/u;
+/** How Claude Code writes `/review the login form`. */
+const COMMAND_BLOCK =
+  /<command-name>(?<name>[^<]*)<\/command-name>[^]*?<command-args>(?<args>[^]+?)<\/command-args>/u;
+
+/** What the person typed themselves in a message: without pasted text and what a host, a plugin or a skill added. */
+export const typedText = (message: string): string => {
+  if (workitPrompt(message) || relayedMessage(message)) return "";
+  if (message.trimStart().startsWith("[Request interrupted by user")) return "";
+  const command = COMMAND_BLOCK.exec(message)?.groups;
+  if (command) return `${command.name} ${command.args}`.trim();
+  return SKILL.test(message) ? "" : ownWords(message).replace(HOST_BLOCKS, "").trim();
+};
+
 /** `decision` with `line` added: a context grows by a line, `none` becomes one. */
 export const withContextLine = (decision: HookDecision, line: string | null): HookDecision => {
   if (!line) return decision;

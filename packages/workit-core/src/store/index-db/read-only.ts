@@ -6,10 +6,16 @@ import type { SqlParams, SqlRow } from "../threads/sqlite";
 
 type ReadOnlyDb = {
   all(sql: string, params?: SqlParams): SqlRow[];
+  /** One row after the other, for what is too much to hold at once; stops when `onRow` answers true. */
+  each(sql: string, params: SqlParams, onRow: (row: SqlRow) => boolean | void): void;
   close(): void;
 };
 
-type Statement = { all(params?: SqlParams): unknown[]; finalize?(): void };
+type Statement = {
+  all(params?: SqlParams): unknown[];
+  iterate(params?: SqlParams): Iterable<unknown>;
+  finalize?(): void;
+};
 type Connection = { exec(sql: string): void; prepare(sql: string): Statement; close(): void };
 
 const builtin = (id: string): unknown => (process.getBuiltinModule as (id: string) => unknown)(id);
@@ -41,6 +47,14 @@ export const openReadOnly = (file: string): ReadOnlyDb => {
       const statement = connection.prepare(sql);
       try {
         return statement.all(params) as SqlRow[];
+      } finally {
+        statement.finalize?.();
+      }
+    },
+    each: (sql, params, onRow) => {
+      const statement = connection.prepare(sql);
+      try {
+        for (const row of statement.iterate(params)) if (onRow(row as SqlRow)) break;
       } finally {
         statement.finalize?.();
       }

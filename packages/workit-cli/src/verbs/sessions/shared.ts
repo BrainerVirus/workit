@@ -9,6 +9,7 @@ import {
   type HostSync,
   type SessionSummary,
 } from "@workit-dev/core/src/store/index-db/sync";
+import type { ThreadsStore } from "@workit-dev/core/src/store/threads/store";
 import { emit, fail, type Envelope, type Io } from "../../output";
 
 /** The parsed `workit sessions` command line (one parser for every subcommand). */
@@ -21,9 +22,20 @@ export type SessionsArgs = {
   filter: Omit<SessionFilter, "query" | "host"> & { host?: SessionHost };
   /** continue-in: print the command instead of running it. */
   print: boolean;
+  /** show: all that was typed and answered. */
+  isWords: boolean;
+  /** forget: everything. */
+  isAll: boolean;
+  /** forget: delete, not only count. */
+  isApplied: boolean;
 };
 
-export type Indexed = { sessions: SessionSummary[]; sync: HostSync[]; warnings: string[] };
+export type Indexed = {
+  store: ThreadsStore;
+  sessions: SessionSummary[];
+  sync: HostSync[];
+  warnings: string[];
+};
 
 /** Syncs index.db, then hands every indexed session to `body`; exits unavailable when it cannot be opened. */
 export const withIndex = (io: Io, body: (index: Indexed) => number): number => {
@@ -37,7 +49,7 @@ export const withIndex = (io: Io, body: (index: Indexed) => number): number => {
     const sync = syncIndex(store, io.env);
     const warnings = sync.flatMap((host) => (host.warning ? [host.warning] : []));
     for (const warning of warnings) io.stderr(`workit: warning: ${warning}\n`);
-    return body({ sessions: listSessions(store), sync, warnings });
+    return body({ store, sessions: listSessions(store), sync, warnings });
   } finally {
     store.close();
   }
@@ -45,15 +57,16 @@ export const withIndex = (io: Io, body: (index: Indexed) => number): number => {
 
 /**
  * The one indexed session `prefix` names (an exact id, else a unique prefix),
- * or the exit code of the refusal emitted for none or several.
+ * or the exit code of the refusal emitted for none or several. `isWithWords`: see listSessions.
  */
 export const findSession = (
   io: Io,
   prefix: string,
+  isWithWords = false,
 ): { session: SessionSummary; warnings: string[] } | number => {
   let found: { session: SessionSummary; warnings: string[] } | undefined;
-  const code = withIndex(io, ({ sessions, warnings }) => {
-    const matched = matchPrefix(sessions, prefix);
+  const code = withIndex(io, ({ store, warnings }) => {
+    const matched = matchPrefix(listSessions(store, isWithWords), prefix);
     if (matched.length === 0)
       return emit(
         io,

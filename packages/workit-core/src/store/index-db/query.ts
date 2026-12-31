@@ -27,10 +27,11 @@ export type SessionFilter = {
   sinceMs?: number;
 };
 
-const under = (cwd: string | null, repo: string): boolean => {
+export const under = (cwd: string | null, repo: string): boolean => {
   if (cwd === null) return false;
-  const root = repo.replace(/\/+$/u, "");
-  return cwd === root || cwd.startsWith(`${root}/`);
+  const [at, dir] = [cwd, repo].map((each) => each.replaceAll("\\", "/"));
+  const root = dir.replace(/\/+$/u, "");
+  return at === root || at.startsWith(`${root}/`);
 };
 
 /** The sessions matching every field of `filter`, in their order. */

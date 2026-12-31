@@ -14,27 +14,13 @@ import type { HookInput } from "./protocol";
 import { sessionMarkerFile } from "./session-marker";
 import { resolveStore } from "../store/paths";
 import { tail } from "./model-limit";
-import { ownWords, relayedMessage } from "./prompt-text";
+import { HOST_TAG, ownWords, relayedMessage, workitPrompt } from "./prompt-text";
 
 const EVERY_MS = 60_000;
 /** So long without the person on this machine, and the catch-up shows by itself. */
 const RETURN_MS = 4 * 60 * 60_000;
 
-/**
- * A block the host writes itself: its tag has two words (`<task-notification>`,
- * `<local-command-stdout>`, `<bash-input>`, `<subagent_notification>`).
- */
-const HOST_BLOCK = /^\s*<[a-z]+[-_][\w-]+[\s>]/;
-/**
- * The brief that `workit sessions continue-in` starts a host with (up to 5.0.1 `sessions ask` too). Its
- * own words are the mark: the environment of `opencode run` never reaches the
- * background service that runs the plugin, and `continue-in` goes on as the
- * person's own session.
- */
-const WORKIT_BRIEF =
-  /^(?:Answer a question about|Continue the work of) [\w-]+ session [^]{1,2000}?\nsource: [\w-]+ session /;
-/** The prompt `workit sessions loop` sent to a headless host round: one of 5.0.1 may still run after an upgrade. */
-const WORKIT_LOOP_PROMPT = /^Workit sessions loop [a-z0-9-]+ \(round \d+\/\d+\)\nworktree: /;
+const HOST_BLOCK = new RegExp(String.raw`^\s*<${HOST_TAG}[\s>]`);
 /** A slash command (`/review 12`), never a path (`/tmp/x`). */
 const COMMAND = /^\s*\/[\w:-]+(?:\s|$)/;
 
@@ -74,8 +60,7 @@ const typed = (input: HookInput, prompt: string): boolean => {
   return (
     prompt.trim() !== "" &&
     !HOST_BLOCK.test(own) &&
-    !WORKIT_BRIEF.test(prompt) &&
-    !WORKIT_LOOP_PROMPT.test(prompt) &&
+    !workitPrompt(prompt) &&
     !relayedMessage(own) &&
     (input.host === "opencode" || !COMMAND.test(prompt)) &&
     !byProgram(input)
