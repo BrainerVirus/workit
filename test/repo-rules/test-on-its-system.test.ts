@@ -84,6 +84,11 @@ test.each([
     `test("a", () => {\n  const x = 1;\n  if (${NOT_WIN}) return;\n  x;\n});`,
     "1 windows",
   ],
+  [
+    "an early return in a block",
+    `test("a", () => {\n  if (${NOT_WIN}) {\n    return;\n  }\n});`,
+    "1 windows",
+  ],
   ["an if around it", `if (${WIN}) {\n  test("a", () => {});\n}`, "2 windows"],
   [
     "a describe, said once",
@@ -110,6 +115,23 @@ test.each([
   [
     "a return after a check for all",
     `test("a", () => {\n  expect(1).toBe(1);\n  if (${NOT_WIN}) return;\n});`,
+  ],
+  [
+    "a check, then a return",
+    `test("a", () => {\n  if (${NOT_WIN}) {\n    expect(1).toBe(1);\n    return;\n  }\n  expect(2).toBe(2);\n});`,
+  ],
+  ["a return of a check", `test("a", () => {\n  if (${NOT_WIN}) return expect(1).toBe(1);\n});`],
+  [
+    "a parameter with a constant's name",
+    `const windows = ${WIN};\ntest.each([true, false])("a %p", (windows) => {\n  if (!windows) return;\n});`,
+  ],
+  [
+    "a parameter taken apart",
+    `const windows = ${WIN};\ntest.each([{ windows: true }])("a", ({ windows = false }) => {\n  if (!windows) return;\n});`,
+  ],
+  [
+    "the platform of something else",
+    `declare const fake: { platform(): string };\ntest.if(fake.platform() === "win32")("a", () => {});`,
   ],
   ["a value by system", `test("a", () => {}, ${WIN} ? 60_000 : 20_000);`],
   ["a test of no system", `test.skip("a", () => {});`],

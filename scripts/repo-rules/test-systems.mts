@@ -32,20 +32,10 @@ const resolve = (node: Node | null, consts: Consts, depth = 0): Node | null => {
   return init ? resolve(init, consts, depth + 1) : node;
 };
 
-/** `process.platform`, `os.platform()` or `platform()`. */
-const isPlatform = (node: Node | null): boolean => {
-  if (node?.type === "CallExpression") {
-    const callee = child(node, "callee");
-    return (
-      name(callee?.type === "MemberExpression" ? child(callee, "property") : callee) === "platform"
-    );
-  }
-  return (
-    node?.type === "MemberExpression" &&
-    name(child(node, "object")) === "process" &&
-    name(child(node, "property")) === "platform"
-  );
-};
+const isPlatform = (node: Node | null): boolean =>
+  node?.type === "MemberExpression" &&
+  name(child(node, "object")) === "process" &&
+  name(child(node, "property")) === "platform";
 
 const truth = (raw: Node | null, consts: Consts, depth = 0): Truth => {
   const node = resolve(raw, consts);
@@ -135,9 +125,11 @@ const maker = (raw: Node | null, consts: Consts, depth = 0): Systems | null => {
   }
 };
 
+/** A bare `return`, alone or first in a block: a test that checks something before it runs there too. */
 const returns = (statement: Node | null): boolean =>
-  statement?.type === "ReturnStatement" ||
-  (statement?.type === "BlockStatement" && children(statement, "body").some(returns));
+  statement?.type === "BlockStatement"
+    ? returns(children(statement, "body")[0] ?? null)
+    : statement?.type === "ReturnStatement" && child(statement, "argument") === null;
 
 /** The systems on which a test's function gets past the `if (…) return` it starts with. */
 const pastReturns = (call: Node, consts: Consts): Systems => {
@@ -151,6 +143,16 @@ const pastReturns = (call: Node, consts: Consts): Systems => {
     systems = both(systems, truth(child(statement, "test"), consts).no);
   }
   return systems;
+};
+
+/** The names that a parameter declares, taken apart or not. */
+const declared = (node: Node | null): string[] => {
+  if (node?.type === "Identifier") return [String(node.name)];
+  const parts = node && [
+    ...["left", "value", "argument"].map((key) => child(node, key)),
+    ...["properties", "elements"].flatMap((key) => children(node, key)),
+  ];
+  return (parts ?? []).flatMap(declared);
 };
 
 /** Reports each outermost test or describe with the systems it can run on, once those are fewer than what is around it. */
@@ -173,7 +175,14 @@ export const systemsOfTests = (report: (node: Node, systems: Systems) => void): 
     }
     return systems;
   };
+  // A parameter may hide a constant of its name, so that name is read as neither.
+  const parameters = (node: Node): void => {
+    for (const known of children(node, "params").flatMap(declared)) consts.set(known, null);
+  };
   return {
+    ArrowFunctionExpression: parameters,
+    FunctionExpression: parameters,
+    FunctionDeclaration: parameters,
     CallExpression: (call) => void calls.push(call),
     VariableDeclarator(declarator) {
       const id = child(declarator, "id");
