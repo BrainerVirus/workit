@@ -1054,9 +1054,9 @@ workit doctor</pre>
               push to a protected branch, a merge without green checks, a verdict from the wrong
               session. Before Workit sends a PR, an issue, a comment, a commit message or a release
               note, it reads the text: with a token, or a real-looking value for a password, it is
-              refused and nothing is sent. On OpenCode a command that needs a password gets it from a
-              hidden field, never from the chat. Each refusal names the way forward, so the agent's next
-              call is the right one.
+              refused and nothing is sent. On OpenCode a command that needs a password gets it from
+              a hidden field, never from the chat. Each refusal names the way forward, so the
+              agent's next call is the right one.
             </p>
             <table class="ledger">
               <thead>
@@ -1225,8 +1225,8 @@ workit grant set my-repo push=true pr=true merge=verified</pre>
               The delivery loop runs on verbs, not on a model watching a spinner.
               <code>workit ci wait</code> polls CI with no model at all; a babysitter agent starts
               only when a check goes red or a reviewer leaves a thread. The merge happens when the
-              grant allows it and is checked against the forge afterwards. The pull request shows its
-              proof: the checks and the review, from Workit's own records.
+              grant allows it and is checked against the forge afterwards. The pull request shows
+              its proof: the checks and the review, from Workit's own records.
             </p>
             <table class="ledger">
               <thead>
@@ -1315,7 +1315,9 @@ workit pr merge --squash</pre>
               <tbody>
                 <tr>
                   <td>OpenCode Desktop</td>
-                  <td class="what">a card above the message box: it opens by itself and has a box for your comments</td>
+                  <td class="what">
+                    a card above the message box: it opens by itself and has a box for your comments
+                  </td>
                 </tr>
                 <tr>
                   <td>Claude Code</td>
