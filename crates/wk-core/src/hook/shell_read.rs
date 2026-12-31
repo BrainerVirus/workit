@@ -732,6 +732,10 @@ fn known_signs(text: &str) -> Result<(), Doubt> {
             return Err("doubt_target");
         }
     }
+    // The tokenizer takes the `|` in it for a pipe, and what follows the file for a program.
+    if text.contains(">|") || text.contains(">&|") {
+        return Err("doubt_target");
+    }
     // To every shell only `>&1` alone is a stream: zsh takes `>>&1` and `>&1-` for files, and
     // what `<&` is given may be read twice.
     let is_stream = |after: &str| {

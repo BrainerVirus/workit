@@ -1066,6 +1066,21 @@
       "name": "a way out that comes twice",
       "command": "exit {1,1}",
       "native": "doubt_program"
+    },
+    {
+      "name": "a file written over",
+      "command": "ls >|a.txt",
+      "native": "doubt_target"
+    },
+    {
+      "name": "a file written over with both streams",
+      "command": "ls >&|a.txt",
+      "native": "doubt_target"
+    },
+    {
+      "name": "a program with more to its quoted name",
+      "command": "\"ls$(echo a)\"",
+      "native": "doubt_program"
     }
   ]
 }
