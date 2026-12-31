@@ -62,8 +62,9 @@ import {
   type LinkedDependencies,
 } from "./worktree-deps";
 import { heldWithin, stopProcesses } from "./core/procs";
-import { personStepsIn } from "./core/person-command";
+import { personLine, personStepsIn } from "./core/person-command";
 import { removeTree } from "./core/remove-tree";
+import { trashScratch } from "./core/scratch-trash";
 import { recordBranchBase } from "./core/release-tracks";
 import { stateDir } from "./core/workit-paths.mjs";
 import { FANOUT_DEPS_MODES, workspaceFanoutDeps, type FanoutDepsMode } from "./core/workspaces";
@@ -79,6 +80,7 @@ import {
   type FanoutFile,
   type FanoutResult,
   type Slice,
+  sliceStates,
 } from "./fanout";
 import { withStackLock, withStackLockSync } from "./stack";
 import { createdWorktrees, fanoutRows } from "./ledger-queries";
@@ -1725,6 +1727,8 @@ export type ReleaseOutcome = {
   dirty: string[];
   forced: boolean;
   removed: boolean;
+  /** Someone had deleted the worktree by hand: the release only says that the slice is over. */
+  wasGone?: true;
   /** The worker's out-of-tree scratch dirs removed with the worktree. */
   scratch: string[];
   /** Local commits not on the remote branch; null when it cannot tell. */
@@ -1746,7 +1750,7 @@ const recordRemoved = (
   plan: FanoutFile,
   slice: Slice,
   target: string,
-  row: Row,
+  row: Record<string, unknown>,
   actor: LedgerActor,
 ): FanoutResult<null> => {
   const recorded = appendObserved(cwd, {
@@ -1948,7 +1952,8 @@ async function releaseWorktree(
   // After stoppedAt: it takes off the lock a finished create was killed with.
   const worktrees = listWorktrees(cwd);
   const index = worktrees.findIndex((entry) => samePath(entry.path, target));
-  if (index < 0) {
+  // Deleted by hand: git's record of it says nothing any more, and `gc --worktrees` prunes that.
+  if (index < 0 || (worktrees[index].prunable && !fs.existsSync(target))) {
     const there = proveOurs(cwd, target, "");
     if (!there.ok && !there.empty)
       return fanoutFail(
@@ -1968,19 +1973,63 @@ async function releaseWorktree(
       if (open.row.dirExisted === true) fs.mkdirSync(target, { recursive: true });
       const recorded = recordRemoved(cwd, plan, slice, target, open.row, input.actor);
       return recorded.ok ? removed(scratch) : failure(recorded);
-    } else out.notes.push(`no worktree at ${target}; nothing to release`);
+    } else {
+      const scratches = workerScratchesOf(cwd, target, env).filter((dir) => fs.existsSync(dir));
+      const rows = fanoutRows(cwd, plan);
+      const isOpen =
+        sliceStates(cwd, plan, rows.ok ? rows.value : []).stateOf(slice) === "open" &&
+        (scratches.length > 0 ||
+          rowsAt(cwd, plan, slice, target).length > 0 ||
+          branchRef(cwd, slice.branch) !== null);
+      if (!isOpen) {
+        out.notes.push(`no worktree at ${target}; nothing to release`);
+        return { ok: true, data: out };
+      }
+      // Whoever deleted it did not say that the slice is over: this does (#1540).
+      const recorded = recordRemoved(
+        cwd,
+        plan,
+        slice,
+        target,
+        { branch: slice.branch },
+        input.actor,
+      );
+      if (!recorded.ok) return failure(recorded);
+      out.head = branchRef(cwd, slice.branch);
+      out.unpushed = unpushedCount(cwd, slice.branch);
+      out.wasGone = true;
+      return removed(
+        scratches.filter((dir) => {
+          if (scratchProblem(dir, env)) return false;
+          try {
+            const entry = trashScratch(dir, env);
+            if (entry)
+              out.notes.push(
+                `its scratch is in the trash; undo: ${personLine(["workit", "gc", "--restore", entry.name])}`,
+              );
+            return true;
+          } catch (error) {
+            out.notes.push(`kept worker scratch ${dir}: ${(error as Error).message}`);
+            return false;
+          }
+        }),
+      );
+    }
     return { ok: true, data: out };
   }
   const entry = worktrees[index];
   if (index === 0)
     return fanoutFail("blocked", `${target} is the main checkout; it is never released`);
   if (inside(cwd, entry.path)) return insideFail(entry.path, slice);
-  if (entry.branch !== null && entry.branch !== `refs/heads/${slice.branch}`)
+  const owned = ownedBy(cwd, plan, slice, entry);
+  // `git branch -m` in it: the very worktree of the slice, and nothing else has the old name.
+  const isRenamed = owned?.exact === true && branchRef(cwd, slice.branch) === null;
+  if (entry.branch !== null && entry.branch !== `refs/heads/${slice.branch}` && !isRenamed)
     return fanoutFail(
       "blocked",
       `${entry.path} is on ${entry.branch.replace(/^refs\/heads\//u, "")}, not slice ${slice.id}'s ${slice.branch}; nothing was removed`,
     );
-  const owned = ownedBy(cwd, plan, slice, entry);
+  if (entry.branch !== null) out.branch = entry.branch.replace(/^refs\/heads\//u, "");
   if (!owned)
     return fanoutFail(
       "blocked",
@@ -2006,7 +2055,7 @@ async function releaseWorktree(
   const dirty = uncommitted(entry.path);
   if (!Array.isArray(dirty)) return dirty;
   out.dirty = dirty;
-  out.unpushed = unpushedCount(cwd, slice.branch);
+  out.unpushed = unpushedCount(cwd, out.branch);
   if (!input.force && hasSubmodules(entry.path, admin))
     return submodulesFail(entry.path, { ...out });
   const loose = looseCommit(cwd, admin);

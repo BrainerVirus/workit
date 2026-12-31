@@ -20,11 +20,9 @@ import { agentMeta, firstPrompt, parseUsageLimit, transcriptModel } from "./mode
 import type { HookInput } from "./protocol";
 import { boundWorktree, hostIsolated } from "./worktree-confine";
 
-/** The branch of the worktree that a prompt names; never that of the lead's own checkout. */
-const promptBranch = (prompt: unknown): string | null => {
-  const worktree = typeof prompt === "string" ? parseWorktreeLine(prompt) : null;
-  return worktree && currentBranch(worktree);
-};
+/** The worktree that a prompt names; never the lead's own checkout. */
+const promptWorktree = (prompt: unknown): string | null =>
+  typeof prompt === "string" ? parseWorktreeLine(prompt) : null;
 
 /** What the host keeps of an agent; null for a new one, and for the host's own (a prompt suggestion, `/btw`), which nobody gave work. */
 const agentAt = (input: HookInput, helper: string) => {
@@ -36,9 +34,10 @@ const agentAt = (input: HookInput, helper: string) => {
   const own =
     boundWorktree({ ...input, session }) ?? (hostIsolated(input.cwd, helper) ? input.cwd : null);
   const prompt = firstPrompt(file);
-  const branch = own ? currentBranch(own) : promptBranch(prompt);
+  const worktree = own ?? promptWorktree(prompt);
+  const branch = worktree && currentBranch(worktree);
   const ran = { ...roleRan(agentMeta(file, "agentType"), prompt), ...transcriptModel(file) };
-  return { host: input.host, lead: input.session.id, helper, title, branch, ran };
+  return { host: input.host, lead: input.session.id, helper, title, branch, worktree, ran };
 };
 
 export const agentFailed = (input: HookInput, helper: string, error: string): void => {
@@ -77,7 +76,7 @@ export const agentPlaced = (input: HookInput): void => {
   if (fs.existsSync(activityFile(process.env, id, besideOf(agentId, PLACED)))) return;
   const agent = whenAnswered(() => agentAt(input, agentId));
   if (!agent) return;
-  if (agent.branch) recordHelperStarted(input.cwd, agent);
+  if (agent.worktree) recordHelperStarted(input.cwd, agent);
   notePlaced(id, agentId);
 };
 
@@ -187,12 +186,13 @@ export const agentSpawned = (
   { description, prompt }: Record<string, unknown>,
 ): void => {
   if (!helperWaits(cwd)) return;
+  const worktree = promptWorktree(prompt);
   takeUpHelper(cwd, {
     host,
     lead: session.id,
     helper: null,
     title: typeof description === "string" ? description : null,
-    branch: promptBranch(prompt),
+    branch: worktree && currentBranch(worktree),
     createdAt: Date.now(),
   });
 };

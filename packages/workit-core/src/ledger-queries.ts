@@ -1021,8 +1021,8 @@ export const fanoutRows = (
 export const createdWorktrees = (cwd: string): LedgerResult<StoredRow[]> =>
   every(cwd, { types: ["fanout.worktree.created", "fanout.worktree.creating"] });
 
-/** Where helpers began and were stopped, and which worktree was made for which branch. */
-export const helperPlaceRows = (cwd: string): LedgerResult<StoredRow[]> =>
+/** What tells whether somebody still needs a worktree: helpers that began and were stopped, slices made and released, merges. */
+export const placeRows = (cwd: string): LedgerResult<StoredRow[]> =>
   every(cwd, {
     types: [
       "helper.started",
@@ -1030,6 +1030,9 @@ export const helperPlaceRows = (cwd: string): LedgerResult<StoredRow[]> =>
       "helper.stopped",
       "helper.failed",
       "fanout.worktree.created",
+      "fanout.worktree.released",
+      "pr.merged",
+      "pr.merge.verified",
     ],
   });
 

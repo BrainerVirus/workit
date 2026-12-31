@@ -53,7 +53,7 @@ import { repoResources, resolveResourceSettings } from "./core/resources";
 import { worktreesDir } from "./core/workit-paths.mjs";
 import { resolveWorkspace, workspaceDelegation, type DelegationMode } from "./core/workspaces";
 import { stackFileName, withRecordLockSync } from "./stack";
-import { fanoutRows, standingRows } from "./ledger-queries";
+import { createdWorktrees, fanoutRows, standingRows } from "./ledger-queries";
 import { gitStep, type GitStepRun } from "./git/run";
 
 export const FANOUT_VERSION = 1;
@@ -1043,65 +1043,90 @@ export function readFanout(cwd: string, name: string): FanoutResult<FanoutFile |
       );
 }
 
-export function listFanouts(cwd: string): FanoutResult<FanoutFile[]> {
+/** The valid plans, and the files that hold none (or the dir itself), which may name slices too. */
+export function readFanouts(
+  cwd: string,
+): FanoutResult<{ plans: FanoutFile[]; unreadable: string[] }> {
   const dir = fanoutsDir(cwd);
   if (!dir.ok) return dir;
   let names: string[] = [];
   try {
     names = fs.readdirSync(dir.data).filter((entry) => entry.endsWith(".json"));
-  } catch {
-    return { ok: true, data: [] };
+  } catch (error) {
+    const isNone = (error as NodeJS.ErrnoException).code === "ENOENT";
+    return { ok: true, data: { plans: [], unreadable: isNone ? [] : [dir.data] } };
   }
-  const out: FanoutFile[] = [];
+  const plans: FanoutFile[] = [];
+  const unreadable: string[] = [];
   for (const entry of names) {
+    const file = path.join(dir.data, entry);
     let parsed: FanoutFile | null = null;
     try {
-      parsed = parseStored(JSON.parse(fs.readFileSync(path.join(dir.data, entry), "utf8")));
+      parsed = parseStored(JSON.parse(fs.readFileSync(file, "utf8")));
     } catch {
       parsed = null;
     }
-    if (parsed && stackFileName(parsed.name) === entry) out.push(parsed);
+    if (parsed && stackFileName(parsed.name) === entry) plans.push(parsed);
+    else unreadable.push(file);
   }
-  return { ok: true, data: out.toSorted((a, b) => a.name.localeCompare(b.name)) };
+  plans.sort((a, b) => a.name.localeCompare(b.name));
+  return { ok: true, data: { plans, unreadable } };
 }
+
+export function listFanouts(cwd: string): FanoutResult<FanoutFile[]> {
+  const read = readFanouts(cwd);
+  return read.ok ? { ok: true, data: read.data.plans } : read;
+}
+
+type Rows = readonly Record<string, unknown>[];
 
 /**
- * Every slice finished in its current run: merged (a `pr.merged` or
+ * Where a slice stands in its current run. `landed`: merged (a `pr.merged` or
  * `pr.merge.verified` row for its branch, at its tip while the branch is still
- * there; `workit pr merge` deletes it by default), landed on the trunk as git
- * alone reads it, or released (`fanout worktree release` removed its worktree)
- * with no commits of its own beyond the trunk. Release keeps the branch and
- * needs no merge, so a released branch with unlanded commits keeps the plan
- * active. No forge call: a gone branch with no merge row, or a squash merge
- * git cannot see, leaves the plan active, never silently retired.
+ * there; `workit pr merge` deletes it by default), or on the trunk as git alone
+ * reads it. `released`: `fanout worktree release` ended it, and it was not made
+ * again since. No forge call: a gone branch with no merge row, or a squash
+ * merge git cannot see, stays `open`, never silently retired.
  */
-function planFinished(
-  cwd: string,
-  plan: FanoutFile,
-  rows: readonly Record<string, unknown>[],
-): boolean {
-  return plan.slices.length > 0 && plan.slices.every(sliceFinished(cwd, plan, rows));
-}
+export type SliceState = "open" | "released" | "landed";
 
-/** planFinished for one slice of the plan. */
-function sliceFinished(
+/** Asks git for the slices of `plan`, unless `known` has the answer: a cleanup reads all branches at once. */
+export function sliceStates(
   cwd: string,
   plan: FanoutFile,
-  rows: readonly Record<string, unknown>[],
-): (slice: Slice) => boolean {
-  const trunk = trunkRef(cwd, plan.trunk);
-  const ctx = trunk ? { cwd, trunk, forge: null } : null;
-  return (slice) => {
-    const head = branchRef(cwd, slice.branch);
-    const merged = rows.some(
+  rows: Rows,
+  known?: {
+    tip: (branch: string) => string | null;
+    /** Its tip is on the trunk, and no commit was made on it: it cannot have landed. */
+    isNew: (branch: string) => boolean;
+  },
+): { stateOf: (slice: Slice) => SliceState; isFinished: (slice: Slice) => boolean } {
+  const tip = known?.tip ?? ((branch: string) => branchRef(cwd, branch));
+  let trunk: string | null | undefined;
+  const isLanded = (slice: Slice, head: string | null): boolean => {
+    if (!head || known?.isNew(slice.branch)) return false;
+    trunk ??= trunkRef(cwd, plan.trunk);
+    if (!trunk) return false;
+    const parent = plan.slices.find((other) => other.branch === slice.base);
+    return detectLanding({ cwd, trunk, forge: null }, slice, {
+      head,
+      createdFrom: sliceStart(cwd, rows, plan.name, slice),
+      parentHead: parent ? tip(parent.branch) : null,
+      fanout: plan.name,
+      since: slice.hashSince || plan.createdAt || null,
+      sliceHash: slice.hash || null,
+      rows,
+    }).landed;
+  };
+  const stateOf = (slice: Slice, head = tip(slice.branch)): SliceState => {
+    const isMerged = rows.some(
       (row) =>
         (row.type === "pr.merged" || row.type === "pr.merge.verified") &&
         row.branch === slice.branch &&
         (head === null || row.head === head) &&
         inSliceRun(row, slice),
     );
-    if (merged) return true;
-    if (!head || !ctx) return false;
+    if (isMerged) return "landed";
     // The newest of the two: a slice released and made again is at work again.
     const last = rows.findLast(
       (row) =>
@@ -1111,41 +1136,46 @@ function sliceFinished(
         row.slice === slice.id &&
         inSliceRun(row, slice),
     );
-    if (last?.type === "fanout.worktree.released") {
-      const ahead = gitRun(cwd, ["rev-list", "--count", `${ctx.trunk}..${head}`]);
-      if (ahead.ok && ahead.stdout.trim() === "0") return true;
-    }
-    const parent = plan.slices.find((other) => other.branch === slice.base);
-    return detectLanding(ctx, slice, {
-      head,
-      createdFrom: sliceStart(cwd, rows, plan.name, slice),
-      parentHead: parent ? branchRef(cwd, parent.branch) : null,
-      fanout: plan.name,
-      since: slice.hashSince || plan.createdAt || null,
-      sliceHash: slice.hash || null,
-      rows,
-    }).landed;
+    if (last?.type === "fanout.worktree.released") return "released";
+    return isLanded(slice, head) ? "landed" : "open";
+  };
+  return {
+    stateOf: (slice) => stateOf(slice),
+    // Release keeps the branch and needs no merge: with work of its own the plan goes on. A merge of the trunk is none.
+    isFinished: (slice) => {
+      const head = tip(slice.branch);
+      const state = stateOf(slice, head);
+      if (state !== "released") return state === "landed";
+      if (!head) return false;
+      trunk ??= trunkRef(cwd, plan.trunk);
+      if (!trunk) return false;
+      const own = gitRun(cwd, ["rev-list", "--count", "--no-merges", `${trunk}..${head}`]);
+      return (own.ok && own.stdout.trim() === "0") || isLanded(slice, head);
+    },
   };
 }
 
+/** Every slice landed, or was released with nothing left to land (sliceStates). */
+function planFinished(cwd: string, plan: FanoutFile, rows: Rows): boolean {
+  return plan.slices.length > 0 && plan.slices.every(sliceStates(cwd, plan, rows).isFinished);
+}
+
 /**
- * The slice `match` takes that is still open, with its plan, or null: its
- * branch is there, and it is not finished (planFinished).
+ * The slice as the ledger row of its worktree has it, as a plan of its own: for
+ * a release whose plan file is gone or cannot be read. Null without such a row.
  */
-export function openSlice(
-  cwd: string,
-  match: (slice: Slice) => boolean,
-): { plan: string; slice: string } | null {
-  const plans = listFanouts(cwd);
-  for (const plan of plans.ok ? plans.data : []) {
-    const mine = plan.slices.filter((slice) => match(slice) && branchRef(cwd, slice.branch));
-    if (!mine.length) continue;
-    const rows = fanoutRows(cwd, plan);
-    const isFinished = sliceFinished(cwd, plan, rows.ok ? rows.value : []);
-    const open = mine.find((slice) => !isFinished(slice));
-    if (open) return { plan: plan.name, slice: open.id };
-  }
-  return null;
+export function recordedSlice(cwd: string, name: string, id: string): FanoutFile | null {
+  const made = createdWorktrees(cwd);
+  const row = made.ok
+    ? made.value.findLast((entry) => entry.fanout === name && entry.slice === id)
+    : undefined;
+  if (!row || typeof row.branch !== "string" || typeof row.path !== "string") return null;
+  return parseStored({
+    name,
+    trunk: defaultTrunk(cwd),
+    createdAt: row.at,
+    slices: [{ id, branch: row.branch, worktree: row.path, hash: row.sliceHash }],
+  });
 }
 
 /** A one-slice plan named after its slice, as `adhocPlan` (fanout-adhoc.ts) records one. */

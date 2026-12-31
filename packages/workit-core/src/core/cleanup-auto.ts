@@ -28,7 +28,7 @@ import { resolveStore } from "../store/paths";
 import { sweepWorktrees } from "./cleanup";
 import { SCRATCH_ATTENTION_BYTES, sweepScratch } from "./cleanup-scratch";
 import { pruneMarkers } from "./markers";
-import { personStepsIn } from "./person-command";
+import { personLine, personStepsIn } from "./person-command";
 import { stateDir, worktreesDir } from "./workit-paths.mjs";
 import { workspaceCleanup } from "./workspaces";
 
@@ -45,10 +45,12 @@ export type AutoGcCounts = {
   ledgerChecksPruned: number;
   scratchRemoved: number;
   scratchReclaimedBytes: number;
+  /** Scratch dirs with something in them, which the trash has now. */
+  scratchTrashed: number;
   unknownScratchCount: number;
   unknownScratchBytes: number;
   attentionNotes: string[];
-  /** For each trashed worktree, the command that brings it back with its scratch dir. */
+  /** For each trashed worktree (with its scratch dir) and scratch dir, the command that brings it back. */
   undo: string[];
 };
 
@@ -77,6 +79,7 @@ const emptyCounts = (): AutoGcCounts => ({
   ledgerChecksPruned: 0,
   scratchRemoved: 0,
   scratchReclaimedBytes: 0,
+  scratchTrashed: 0,
   unknownScratchCount: 0,
   unknownScratchBytes: 0,
   attentionNotes: [],
@@ -164,8 +167,14 @@ const plural = (n: number, singular: string, pluralForm = `${singular}s`): strin
 const formatAutoGcSummary = (counts: AutoGcCounts): string | null => {
   const cleaned: string[] = [];
   if (counts.worktreesTrashed > 0)
+    cleaned.push(`trashed ${plural(counts.worktreesTrashed, "merged worktree")}`);
+  if (counts.scratchTrashed > 0)
     cleaned.push(
-      `trashed ${plural(counts.worktreesTrashed, "merged worktree")} (undo: ${counts.undo.slice(0, UNDO_SHOWN).join(" | ")}${counts.undo.length > UNDO_SHOWN ? ` | and ${counts.undo.length - UNDO_SHOWN} more: workit gc --trash` : ""})`,
+      `trashed ${plural(counts.scratchTrashed, "scratch dir")} (${formatSize(counts.scratchReclaimedBytes)})`,
+    );
+  if (counts.undo.length > 0)
+    cleaned.push(
+      `${cleaned.pop()} (undo: ${counts.undo.slice(0, UNDO_SHOWN).join(" | ")}${counts.undo.length > UNDO_SHOWN ? ` | and ${counts.undo.length - UNDO_SHOWN} more: workit gc --trash` : ""})`,
     );
   if (counts.trashPurged > 0)
     cleaned.push(
@@ -176,9 +185,7 @@ const formatAutoGcSummary = (counts: AutoGcCounts): string | null => {
       `deleted ${plural(counts.goneBranchesDeleted, "merged branch", "merged branches")}`,
     );
   if (counts.scratchRemoved > 0)
-    cleaned.push(
-      `cleared ${plural(counts.scratchRemoved, "ended scratch dir")} (${formatSize(counts.scratchReclaimedBytes)})`,
-    );
+    cleaned.push(`cleared ${plural(counts.scratchRemoved, "empty scratch dir")}`);
   if (counts.markersRemoved > 0)
     cleaned.push(`pruned ${plural(counts.markersRemoved, "expired marker")}`);
   if (counts.ledgerChecksPruned > 0)
@@ -234,10 +241,11 @@ export function runAutoGc(cwd: string, options: AutoGcOptions): AutoGcReport {
           env,
         });
         counts.undo.push(
-          ...wt.trashed.map(({ name }) =>
+          ...[...wt.trashed.map(({ name }) => name), ...wt.trashedScratch].map((name) =>
             personStepsIn(repo, [["workit", "gc", "--restore", name]]),
           ),
         );
+        counts.scratchTrashed += wt.trashedScratch.length;
         counts.worktreesTrashed += wt.trashed.length;
         counts.goneBranchesDeleted += wt.deletedBranches.length;
         counts.trashPurged += (wt.purge?.purged.length ?? 0) + (wt.purge?.branches.length ?? 0);
@@ -274,8 +282,13 @@ export function runAutoGc(cwd: string, options: AutoGcOptions): AutoGcReport {
         now,
         skipCheckout,
       });
-      counts.scratchRemoved += scratch.removed.length;
+      counts.scratchRemoved += scratch.removed.length - scratch.trashed.length;
       counts.scratchReclaimedBytes += scratch.reclaimedBytes;
+      counts.scratchTrashed += scratch.trashed.length;
+      counts.undo.push(
+        ...scratch.trashed.map((name) => personLine(["workit", "gc", "--restore", name])),
+      );
+      counts.trashPurged += scratch.purged.length;
       for (const entry of scratch.entries) {
         if (entry.ownerState === "unknown") {
           counts.unknownScratchCount += 1;

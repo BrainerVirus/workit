@@ -249,10 +249,10 @@ test("Given a merged worktree, expired marker, ended scratch, PLUS uncommitted w
   expect(report.ran).toBe(true);
   expect(report.counts.worktreesTrashed).toBe(1);
   expect(report.counts.markersRemoved).toBeGreaterThanOrEqual(1);
-  expect(report.counts.scratchRemoved).toBe(1);
+  expect(report.counts.scratchTrashed).toBe(1);
   expect(report.summary).toContain("Workit auto-cleanup:");
   expect(report.summary).toContain("trashed 1 merged worktree");
-  expect(report.summary).toContain("cleared 1 ended scratch dir");
+  expect(report.summary).toContain("trashed 1 scratch dir");
 
   // Safety invariants verified on disk:
   expect(existsSync(doneWt)).toBe(false);

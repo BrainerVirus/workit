@@ -253,7 +253,10 @@ test("Given an open slice whose worktree is detached on the trunk, Then it stays
   const world = setup();
   const [open, loose] = [added(world, "open"), added(world, "loose")];
   planned(world, "open", open);
-  for (const dir of [open, loose]) git(dir, "switch", "-q", "--detach");
+  for (const dir of [open, loose]) {
+    git(dir, "switch", "-q", "--detach");
+    unused(dir);
+  }
   expect(sweep(world).removed).toEqual([loose]);
 });
 

@@ -64,11 +64,22 @@ import {
 import { resolveStore } from "../store/paths";
 import { gitFlowOf, isProtectedTarget, resolveBranchPolicyFor } from "./branch";
 import { activeSession } from "./live-session";
-import { helperHold, newBranchHold, openSliceHold, ownWork } from "./cleanup-new-work";
+import { FRESH_MS, helperHold, sliceFacts, type SliceFacts } from "./cleanup-new-work";
 import { workspaceReleaseTracks, trackBranches } from "./release-tracks";
 import { heldWithin, stopProcesses } from "./procs";
 import { removeTree } from "./remove-tree";
 import { leaseDir, parseLease, staleReason } from "./resources";
+import {
+  DAY_MS,
+  directoryBytes,
+  holdsKeep,
+  isRestoredScratch,
+  KEEP_FILE,
+  purgeScratches,
+  TRASH_BYTES,
+  TRASH_DAYS,
+  trashScratch,
+} from "./scratch-trash";
 import {
   classifyLockOwner,
   localLockHost,
@@ -565,6 +576,8 @@ export function liveHold(
     session?: string | null;
     automatic?: boolean;
     now?: number;
+    /** A checkout of its repository, whose ledger is read already. */
+    repo?: string;
   } = {},
 ): string | null {
   const env = options.env ?? process.env;
@@ -594,7 +607,12 @@ export function liveHold(
   );
   return active
     ? `another live session works in it (${active.session}${active.pid ? `, pid ${active.pid}` : ""})`
-    : helperHold(worktree, { env, session, now: options.now ?? Date.now() });
+    : helperHold(worktree, {
+        env,
+        session,
+        now: options.now ?? Date.now(),
+        repo: options.repo ?? worktree,
+      });
 }
 
 /** In the worktree's own git dir, so it goes with the worktree: the state its merge left it in. */
@@ -661,7 +679,7 @@ function removalCheck(
   worktree: string,
   at: Omit<Landed, "merged">,
   regenerable: readonly string[],
-  use: { env: NodeJS.ProcessEnv; session: string | null; automatic?: boolean },
+  use: { env: NodeJS.ProcessEnv; session: string | null; automatic?: boolean; repo: string },
 ): string | null {
   if (!fs.existsSync(worktree)) return GONE;
   const head = gitRun(worktree, ["rev-parse", "--verify", "--quiet", "HEAD"]);
@@ -676,29 +694,6 @@ function removalCheck(
     liveHold(worktree, use)
   );
 }
-
-/** A file of this name anywhere in a worker's scratch dir keeps the whole dir. */
-const KEEP_FILE = "KEEP";
-
-/** `dir` holds a KEEP file, or a directory that cannot be read; dependencies and git dirs are not searched. */
-const holdsKeep = (dir: string): boolean => {
-  let entries: fs.Dirent[];
-  try {
-    entries = fs.readdirSync(dir, { withFileTypes: true });
-  } catch (error) {
-    return (error as NodeJS.ErrnoException).code !== "ENOENT";
-  }
-  return (
-    entries.some((entry) => entry.name === KEEP_FILE) ||
-    entries.some(
-      (entry) =>
-        entry.isDirectory() &&
-        entry.name !== "node_modules" &&
-        entry.name !== ".git" &&
-        holdsKeep(path.join(dir, entry.name)),
-    )
-  );
-};
 
 /** Why a worker's scratch dir stays where it is, as the end of a line that names it; or null. */
 const scratchHold = (dir: string): string | null => {
@@ -716,32 +711,6 @@ const freeScratches = (dirs: readonly string[], notes: string[]): string[] =>
     if (held) notes.push(`kept worker scratch ${dir}${held.replace(/^ /u, ": it ")}`);
     return !held;
   });
-
-/** Bytes under a directory, symlinks not followed. */
-export function directoryBytes(dir: string): number {
-  let total = 0;
-  const pending = [dir];
-  while (pending.length) {
-    const current = pending.pop() as string;
-    let entries: fs.Dirent[];
-    try {
-      entries = fs.readdirSync(current, { withFileTypes: true });
-    } catch {
-      continue;
-    }
-    for (const entry of entries) {
-      const file = path.join(current, entry.name);
-      if (entry.isDirectory()) pending.push(file);
-      else
-        try {
-          total += fs.lstatSync(file).size;
-        } catch {
-          // gone meanwhile
-        }
-    }
-  }
-  return total;
-}
 
 /**
  * Patches in one form whatever the user's config says: no external diff,
@@ -891,11 +860,6 @@ export function remoteBranchGone(cwd: string, branch: string): boolean {
   return found.status === 2;
 }
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-/** How long a merged worktree and a deleted branch can be restored. */
-const TRASH_DAYS = 14;
-/** The size one repository's trash may reach before its oldest entries go early. */
-const TRASH_BYTES = 5 * 1024 ** 3;
 /** Beside the worktree, so the move never crosses volumes (it would fail). */
 const TRASH_DIR = ".trash";
 /** `<TRASH_REFS>/<yyyymmdd>[_<n>]/<branch>`: a deleted branch's tip. Local: Workit pushes and fetches named refs only. */
@@ -1483,10 +1447,10 @@ const unpin = (cwd: string, pins: string): void => {
   for (const ref of refs.stdout.split("\n").filter(Boolean)) gitRun(cwd, ["update-ref", "-d", ref]);
 };
 
-/** Delete the ignored files a tool rebuilds: nearly all of a trashed tree's size. */
+/** Delete the ignored files a tool rebuilds: nearly all of a trashed tree's size. A worker's notes in it go with the tree. */
 const dropRegenerable = (tree: string, globs: readonly string[]): void => {
   for (const { code, file } of statusOf(tree, ["--ignored=matching"]) ?? [])
-    if (code === "!!" && regenerablePath(file, globs))
+    if (code === "!!" && file.split("/")[0] !== SCRATCH_DIR && regenerablePath(file, globs))
       try {
         // Without the slash: a link goes, never what it points at.
         removeTree(path.join(tree, file.replace(/\/+$/u, "")));
@@ -1842,6 +1806,8 @@ export function emptyTrash(
   env: NodeJS.ProcessEnv = process.env,
 ): TrashPurge & { recorded: { id: string } | { error: string } | null } {
   const purge = purgeTrash(cwd, -1, env);
+  const today = new Date().toISOString();
+  purge.purged.push(...purgeScratches(env, -1).map((name) => ({ name, at: today })));
   const row = recordPurge(cwd, purge, actor, "gc --trash --purge-now");
   return {
     ...purge,
@@ -2764,6 +2730,7 @@ async function cleanMergedBranch(
     const late = removalCheck(entry.path, { branch: ref, head }, regenerable, {
       env,
       session: options.actor.session,
+      repo: cwd,
     });
     if (late) {
       out.notes.push(`worktree ${entry.path}: ${late}; kept it and local ${branch}`);
@@ -2834,15 +2801,12 @@ export function cleanupLines(cleanup: MergeCleanup, branch: string | null): stri
   ];
 }
 
-/** A worktree with no commits of its own is left alone this long after its last use. */
-const FRESH_MS = 24 * 60 * 60 * 1000;
-
 /**
  * When the worktree last moved: its admin dir's HEAD (written on checkout) and
  * the log of it (a commit, a merge). `git status` may rewrite the index, so
  * that is not used. 0 when unknown.
  */
-const lastUsedMs = (worktree: string): number => {
+export const lastUsedMs = (worktree: string): number => {
   const dir = gitDirOf(worktree);
   if (dir === null) return 0;
   return Math.max(
@@ -2886,6 +2850,8 @@ export type WorktreeSweep = {
   emptyLegacyDirs: string[];
   /** --apply only: the removed worktrees' out-of-tree worker scratch dirs that went with them, to the trash too. */
   removedScratch: string[];
+  /** --apply only: the trash entries of those whose worktree was gone already. */
+  trashedScratch: string[];
   notes: string[];
   recorded: { id: string } | { error: string } | null;
 };
@@ -2895,7 +2861,7 @@ const shortBranch = (ref: string | null): string | null =>
 
 /**
  * Local branches whose upstream is configured but gone: name → tip. `own`: those
- * whose upstream has their name. Another name is what the branch was cut from.
+ * whose upstream has their full name. Another name is what the branch was cut from.
  */
 function goneUpstreams(cwd: string): {
   gone: Map<string, string>;
@@ -2908,7 +2874,7 @@ function goneUpstreams(cwd: string): {
     cwd,
     [
       "for-each-ref",
-      "--format=%(refname:lstrip=2)%09%(objectname)%09%(upstream:track)%09%(upstream)",
+      "--format=%(refname:lstrip=2)%09%(objectname)%09%(upstream:track)%09%(upstream:remoteref)",
       "refs/heads",
     ],
     {
@@ -2937,7 +2903,7 @@ function goneUpstreams(cwd: string): {
     const [name, sha, track, upstream] = line.split("\t");
     if (!name || !sha || track !== "[gone]") continue;
     out.set(name, sha);
-    if (upstream?.endsWith(`/${name}`)) own.add(name);
+    if (upstream === `refs/heads/${name}`) own.add(name);
   }
   return { gone: out, own, error: null };
 }
@@ -2962,7 +2928,7 @@ export function sweepWorktrees(
 ): WorktreeSweep {
   const env = options.env ?? process.env;
   const { landed } = options;
-  const use = { env, session: options.actor.session, automatic: options.automatic };
+  const use = { env, session: options.actor.session, automatic: options.automatic, repo: cwd };
   const trunkName = defaultTrunk(cwd);
   const trunk = trunkRef(cwd, trunkName);
   const out: WorktreeSweep = {
@@ -2978,6 +2944,7 @@ export function sweepWorktrees(
     removedDirs: [],
     emptyLegacyDirs: [],
     removedScratch: [],
+    trashedScratch: [],
     notes: [],
     recorded: null,
   };
@@ -2992,9 +2959,10 @@ export function sweepWorktrees(
     return out;
   }
   const gone = upstreams.gone;
+  const facts = sliceFacts(cwd);
   /** Work of its own is on the branch, or its own remote branch came and went. The trunk is nobody's new branch. */
   const worked = (branch: string, tip: string): boolean =>
-    branch === trunkName || upstreams.own.has(branch) || ownWork(cwd, branch, tip);
+    branch === trunkName || upstreams.own.has(branch) || facts.hasOwnWork(branch, tip);
   const patches: TrunkPatches = new Map();
   const proven = (tip: string | null): MergeProof | null =>
     tip && trunk ? mergeProof(cwd, tip, trunk, patches) : null;
@@ -3068,8 +3036,9 @@ export function sweepWorktrees(
       continue;
     }
     // Its merge recorded this very tip, on this branch: patch ids miss a squash next to a later trunk change.
-    const mark = branch ? landedState(entry.path) : null;
-    const marked = mark !== null && mark.merged === entry.head && mark.branch === entry.branch;
+    const mark = landedState(entry.path);
+    const isMarked = mark !== null && mark.branch === entry.branch;
+    const marked = isMarked && branch !== null && mark.merged === entry.head;
     const landing = proven(entry.head) ?? (marked ? "merged" : null);
     if (!landing) {
       keep(
@@ -3092,20 +3061,19 @@ export function sweepWorktrees(
       keep(state.reason);
       continue;
     }
-    // A branch without a commit of its own is new, not merged (#1540): its slice
-    // keeps it while it is open, and a recent use for a day. A detached Workit
-    // worktree on a trunk commit is a finished checkout (detached once its
-    // branch merged), unless it is where an open slice works.
-    const detachedOnTrunk =
-      !branch && landing === "merged" && (place === "managed" || isFanoutWorktree(entry.path));
+    // A worktree without a commit of its own is new, not merged (#1540): its
+    // slice keeps it while it is open, and a recent use for a day. A detached
+    // one is finished only where its merge left it: a reviewer's looks the same.
     const finished =
-      Boolean(landed) || marked || (branch !== null && worked(branch, entry.head ?? ""));
-    const open = finished ? null : openSliceHold(cwd, { branch, worktree: entry.path });
+      Boolean(landed) ||
+      marked ||
+      (branch === null ? isMarked && mark.head === entry.head : worked(branch, entry.head ?? ""));
+    const open = finished ? null : facts.hold({ branch, worktree: entry.path });
     if (open) {
       keep(open);
       continue;
     }
-    if (!finished && !detachedOnTrunk && Date.now() - lastUsedMs(entry.path) < FRESH_MS) {
+    if (!finished && Date.now() - lastUsedMs(entry.path) < FRESH_MS) {
       keep("no commits of its own and used in the last 24 hours");
       continue;
     }
@@ -3139,8 +3107,7 @@ export function sweepWorktrees(
       continue;
     }
     const proof = proven(tip);
-    const isNew =
-      proof && !worked(name, tip) ? newBranchHold(cwd, name, branchMovedMs(cwd, name)) : null;
+    const isNew = proof && !worked(name, tip) ? newBranchHold(cwd, facts, name) : null;
     if (isNew) out.kept.push({ path: "", branch: name, reason: isNew });
     else if (proof) out.goneBranches.push({ name, reason: proof });
     else
@@ -3175,13 +3142,27 @@ export function sweepWorktrees(
   const scratches = new Map(
     out.removable.map((candidate) => [candidate.path, workerScratchesOf(cwd, candidate.path, env)]),
   );
-  /** For a worktree whose directory is gone: it has no trash entry to go with. */
-  const dropScratch = (worktree: string) =>
-    out.removedScratch.push(
-      ...freeScratches(scratches.get(worktree) ?? [], out.notes).filter((dir) =>
-        removeWorkerScratch(dir, env),
-      ),
-    );
+  /** For a worktree whose directory is gone: its scratch dirs have no trash entry to go with, and get their own. */
+  const dropScratch = ({ path: worktree, branch }: SweepCandidate) => {
+    const dirs = freeScratches(scratches.get(worktree) ?? [], out.notes);
+    const held = dirs.length ? facts.hold({ branch, worktree }) : null;
+    for (const dir of dirs) {
+      if (held || isRestoredScratch(dir)) {
+        out.notes.push(`kept worker scratch ${dir}: ${held ?? "restored in the last 24 hours"}`);
+        continue;
+      }
+      // Not where cleanup may touch anything.
+      if (trashedScratchOf(dir, "-", env) === null) continue;
+      try {
+        const entry = trashScratch(dir, env);
+        if (entry) out.trashedScratch.push(entry.name);
+        out.removedScratch.push(dir);
+        removeIfEmpty(path.dirname(dir));
+      } catch (error) {
+        out.notes.push(`kept worker scratch ${dir}: ${(error as Error).message}`);
+      }
+    }
+  };
   for (const candidate of out.removable) {
     if (candidate.reason === "stale") {
       stale = true;
@@ -3220,7 +3201,7 @@ export function sweepWorktrees(
     if (failed === null)
       for (const candidate of out.removable.filter((c) => c.reason === "stale")) {
         out.removed.push(candidate.path);
-        dropScratch(candidate.path);
+        dropScratch(candidate);
       }
     else out.notes.push(failed);
   }
@@ -3485,23 +3466,25 @@ function longLived(cwd: string, trunkName: string): (name: string) => boolean {
     isProtectedTarget(cwd, name);
 }
 
-/** When `branch` last moved (its newest reflog entry, else its tip's commit time), in ms. */
-const branchMovedMs = (cwd: string, branch: string): number => {
-  const reflog = gitRun(cwd, [
-    "log",
-    "-g",
-    "-n",
-    "1",
-    "--date=unix",
-    "--format=%gd",
-    `refs/heads/${branch}`,
-    "--",
-  ]);
-  const stamp = reflog.ok ? /@\{(\d+)\}/u.exec(reflog.stdout)?.[1] : undefined;
-  if (stamp) return Number(stamp) * 1000;
+/** When `branch` last moved: its newest reflog entry, else its tip's commit time (epoch ms). */
+const branchMovedMs = (cwd: string, facts: SliceFacts, branch: string): number => {
+  const moved = facts.movedAt(branch);
+  if (moved !== null) return moved;
   const commit = gitRun(cwd, ["log", "-n", "1", "--format=%ct", `refs/heads/${branch}`, "--"]);
   return commit.ok ? Number(commit.stdout.trim()) * 1000 || 0 : 0;
 };
+
+/** Why a branch with no commit of its own stays, or null: a slice may need it, or it moved in the last day. */
+const newBranchHold = (
+  cwd: string,
+  facts: SliceFacts,
+  branch: string,
+  now = Date.now(),
+): string | null =>
+  facts.hold({ branch, worktree: null }) ??
+  (now - branchMovedMs(cwd, facts, branch) < FRESH_MS
+    ? "no commits of its own and created or moved in the last 24 hours (fresh)"
+    : null);
 
 /**
  * Commits on `tip` whose patch, whitespace included, is not on `trunk`; null
@@ -3659,9 +3642,9 @@ export function sweepBranches(
   ]);
   const mergedSet = mergedRefs.ok ? new Set(mergedRefs.stdout.split("\n").filter(Boolean)) : null;
 
-  /** Why a branch without a commit of its own stays. */
+  const facts = sliceFacts(cwd);
   const newHold = (name: string, tip: string): string | null =>
-    ownWork(cwd, name, tip) ? null : newBranchHold(cwd, name, branchMovedMs(cwd, name), now);
+    facts.hasOwnWork(name, tip) ? null : newBranchHold(cwd, facts, name, now);
   /** All that `tip` has beyond the trunk is merges. */
   const onlyMerges = (tip: string): boolean => {
     const own = gitRun(cwd, ["rev-list", "--count", "--no-merges", `${trunk}..${tip}`]);

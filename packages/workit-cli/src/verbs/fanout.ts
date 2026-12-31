@@ -46,6 +46,7 @@ import {
 import {
   isAdhocPlan,
   listFanouts,
+  recordedSlice,
   planFanout,
   selectFanout,
   TIERS,
@@ -138,7 +139,12 @@ function registerPlan(
  * plan has registers the one `workit dir plans` file that starts with it.
  * A failure is emitted here and returns its exit code.
  */
-function pickFanout(io: Io, values: { name?: string }, slice?: string): FanoutFile | number {
+function pickFanout(
+  io: Io,
+  values: { name?: string },
+  slice?: string,
+  isRelease = false,
+): FanoutFile | number {
   const select = (name: string | null): FanoutFile | number => {
     const selected = selectFanout(
       io.cwd,
@@ -146,7 +152,10 @@ function pickFanout(io: Io, values: { name?: string }, slice?: string): FanoutFi
       currentBranch(io.cwd),
       io.env.WORKIT_SESSION_ID?.trim() || null,
     );
-    return selected.ok ? selected.data : failed(io, selected);
+    if (selected.ok) return selected.data;
+    // The plan file is gone or broken: the ledger still knows the slice's worktree.
+    const recorded = isRelease && name && slice ? recordedSlice(io.cwd, name, slice) : null;
+    return recorded ?? failed(io, selected);
   };
   const name = values.name?.trim() || null;
   let file = name && isPlanPath(io.cwd, name) ? locatePlanFile(io.cwd, name) : null;
@@ -621,7 +630,7 @@ async function worktree(argv: string[], io: Io): Promise<number> {
   for (const only of ["branch", "base", "tier", "deps", "install-timeout"])
     if (flags.values[only] !== undefined)
       return usage(io, `--${only} applies to create only`, WORKTREE_USAGE);
-  const selected = pickFanout(io, flags.values, flags.positionals[0]);
+  const selected = pickFanout(io, flags.values, flags.positionals[0], true);
   if (typeof selected === "number") return selected;
   const actor = actorFromEnv(io.env);
   const result = await releaseSliceWorktree(io.cwd, selected, {
@@ -639,7 +648,9 @@ async function worktree(argv: string[], io: Io): Promise<number> {
   }
   return emit(io, ok(result.data), (data: ReleaseOutcome) => [
     data.removed
-      ? `released slice ${data.slice}: removed ${data.path}${data.dirty.length ? ` (dropped ${data.dirty.length} uncommitted change${data.dirty.length === 1 ? "" : "s"}, recorded in the ledger)` : ""}; branch ${data.branch} kept`
+      ? data.wasGone
+        ? `released slice ${data.slice}: its worktree ${data.path} was gone already; branch ${data.branch} kept`
+        : `released slice ${data.slice}: removed ${data.path}${data.dirty.length ? ` (dropped ${data.dirty.length} uncommitted change${data.dirty.length === 1 ? "" : "s"}, recorded in the ledger)` : ""}; branch ${data.branch} kept`
       : `slice ${data.slice}: nothing released`,
     ...data.scratch.map((dir) => `  removed scratch ${dir}`),
     ...data.notes.map((note) => `note: ${note}`),

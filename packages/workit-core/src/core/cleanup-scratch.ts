@@ -24,7 +24,7 @@ import {
 } from "../fanout-worktree";
 import { gitDirs } from "../git/facts";
 import { cwdProbe, type ProcessCwd } from "./cleanup";
-import { openSliceHold } from "./cleanup-new-work";
+import { sliceFacts, type SliceFacts } from "./cleanup-new-work";
 import {
   checkoutKey,
   leadOf,
@@ -33,6 +33,7 @@ import {
   type LiveMarker,
 } from "./live-session";
 import { leaseDir, parseLease, staleReason } from "./resources";
+import { isRestoredScratch, purgeScratches, trashScratch } from "./scratch-trash";
 import { stateDir, worktreesDir } from "./workit-paths.mjs";
 
 export { writeScratchOwner };
@@ -79,7 +80,12 @@ export type ScratchEntry = {
 export type ScratchSweep = {
   apply: boolean;
   entries: ScratchEntry[];
+  /** What went: to the trash, or for good where nothing was in it. */
   removed: string[];
+  /** Their entries in the trash, for `workit gc --restore`. */
+  trashed: string[];
+  /** Entries that were in the trash long enough, or over its size limit, and are gone for good. */
+  purged: string[];
   reclaimedBytes: number;
   /** True on macOS/Windows where Workit cannot probe other processes' working directories via `/proc`. */
   processProbeLimited: boolean;
@@ -586,7 +592,7 @@ const processHoldFrom = (
 };
 
 /**
- * List (and with `apply`, safely remove) scratch subfolders whose owner
+ * List (and with `apply`, move to the trash) scratch subfolders whose owner
  * session has ended or gone idle. Unknown-owner folders, active-owner folders,
  * in-use folders, and `KEEP`-marked folders are always preserved.
  */
@@ -618,6 +624,8 @@ export function sweepScratch(cwd: string, options: ScratchSweepOptions): Scratch
     apply: options.apply,
     entries: [],
     removed: [],
+    trashed: [],
+    purged: [],
     reclaimedBytes: 0,
     processProbeLimited,
     notes: [],
@@ -627,6 +635,13 @@ export function sweepScratch(cwd: string, options: ScratchSweepOptions): Scratch
       `process-cwd probe unavailable on ${process.platform}; relies on live-session markers, heavy leases, KEEP files and idle age`,
     );
 
+  // One read of the plans for each repository that has scratch dirs here.
+  const repos = new Map<string, SliceFacts>();
+  const factsOf = (repo: string): SliceFacts => {
+    const facts = repos.get(repo) ?? sliceFacts(repo);
+    repos.set(repo, facts);
+    return facts;
+  };
   const evaluate = (candidate: CandidateDir, snap: EvalSnapshot): ScratchEntry => {
     const stats = measureDir(candidate.path);
     const ageMs = stats.newestMtimeMs > 0 ? Math.max(0, snap.now - stats.newestMtimeMs) : 0;
@@ -664,12 +679,15 @@ export function sweepScratch(cwd: string, options: ScratchSweepOptions): Scratch
         reason: "worktree still exists (managed by gc --worktrees)",
       };
     if (owner.ownerState !== "ended") return { ...base, action: "keep", reason: owner.detail };
+    if (isRestoredScratch(candidate.path, snap.now))
+      return { ...base, action: "keep", reason: "restored from the trash in the last 24 hours" };
     // Its worktree is gone, but the notes in it are the slice's until that landed.
     const open =
       candidate.worktreePath &&
-      openSliceHold(readScratchOwner(candidate.path)?.repo ?? cwd, {
+      factsOf(readScratchOwner(candidate.path)?.repo ?? cwd).hold({
         branch: null,
         worktree: candidate.worktreePath,
+        isGone: true,
       });
     if (open) return { ...base, action: "keep", reason: open };
     return { ...base, action: "remove", reason: owner.detail };
@@ -697,7 +715,8 @@ export function sweepScratch(cwd: string, options: ScratchSweepOptions): Scratch
       continue;
     }
     try {
-      fs.rmSync(candidate.path, { recursive: true, force: true });
+      const trashed = trashScratch(candidate.path, env);
+      if (trashed) out.trashed.push(trashed.name);
       out.entries.push(freshCheck);
       out.removed.push(candidate.path);
       out.reclaimedBytes += freshCheck.bytes;
@@ -722,5 +741,6 @@ export function sweepScratch(cwd: string, options: ScratchSweepOptions): Scratch
       });
     }
   }
+  if (options.apply) out.purged.push(...purgeScratches(env));
   return out;
 }
