@@ -6,8 +6,10 @@
 import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { PROGRAM_TARGETS } from "../packages/workit-core/src/core/program-bin.mjs";
 import {
-  NATIVE_TARGETS,
+  platformExe,
+  platformPackages,
   stageNativePackage,
 } from "../crates/workit-native/scripts/pack-native-package.mjs";
 import {
@@ -31,9 +33,9 @@ for (const pack of packs) {
 }
 console.log(`verified ${packs.length} local tarballs`);
 
-// When release CI supplies the six native binaries, verify every target stages
+// When release CI supplies the platform binaries, verify every one stages
 // cleanly offline (never touching the registry) and the packed CLI manifest
-// carries exact optionalDependencies for all six targets.
+// carries exact optionalDependencies for all of them.
 const nativeReleaseDir = process.env.WORKIT_NATIVE_RELEASE_DIR?.trim();
 if (nativeReleaseDir) {
   const coreManifest = JSON.parse(
@@ -46,11 +48,9 @@ if (nativeReleaseDir) {
   };
   const stageRoot = mkdtempSync(path.join(os.tmpdir(), "workit-rc-native-"));
   try {
-    const targets = Object.entries(NATIVE_TARGETS) as Array<
-      [keyof typeof NATIVE_TARGETS, (typeof NATIVE_TARGETS)[keyof typeof NATIVE_TARGETS]]
-    >;
-    for (const [target, spec] of targets) {
-      const binary = path.resolve(nativeReleaseDir, `native-${target}`, spec.exe);
+    const targets = platformPackages(PROGRAM_TARGETS);
+    for (const { kind, target, name: expectedDep } of targets) {
+      const binary = path.resolve(nativeReleaseDir, `${kind}-${target}`, platformExe(kind, target));
       let isFile = false;
       try {
         isFile = statSync(binary).isFile();
@@ -61,12 +61,12 @@ if (nativeReleaseDir) {
         throw new Error(`missing native release binary for ${target}: ${binary}`);
       }
       const staged = stageNativePackage({
+        kind,
         target,
         binary,
         version: coreManifest.version,
         outDir: stageRoot,
       });
-      const expectedDep = `@workit-dev/native-${target}`;
       const actualRange = cliManifest.optionalDependencies?.[expectedDep];
       if (actualRange !== coreManifest.version) {
         throw new Error(
@@ -75,7 +75,7 @@ if (nativeReleaseDir) {
       }
       console.log(`staged ${staged.name}@${staged.manifest.version}\t${staged.bytes} bytes`);
     }
-    console.log(`verified ${targets.length} staged native packages`);
+    console.log(`verified ${targets.length} staged platform packages`);
   } finally {
     rmSync(stageRoot, { recursive: true, force: true });
   }

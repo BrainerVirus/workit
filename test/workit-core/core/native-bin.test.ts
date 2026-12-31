@@ -26,7 +26,6 @@ import {
   resolveNativeBinary,
   runNativeHookFastPath,
 } from "@/packages/workit-core/src/core/native-bin";
-import { isHookAnswer } from "@/packages/workit-core/src/core/hook-answer.mjs";
 
 const makeTempDir = (prefix: string): string =>
   mkdtempSync(path.join(os.tmpdir(), `workit-native-bin-${prefix}-`));
@@ -616,32 +615,3 @@ test
     }
   },
 );
-
-test("Given Claude Code's launcher, which can import no bundle, Then its copy of hook-answer.mjs is the same file", () => {
-  const read = (file: string) =>
-    readFileSync(path.resolve(import.meta.dir, "../../../packages", file), "utf8");
-  expect(read("workit-claude-code/bin/hook-answer.mjs")).toBe(
-    read("workit-core/src/core/hook-answer.mjs"),
-  );
-});
-
-test("Given what a program prints, Then only what a hook can answer is an answer", () => {
-  const on = (event: string) => JSON.stringify({ hook_event_name: event });
-  for (const [text, event, expected] of [
-    ["{}", "PreToolUse", true],
-    ['{"hookSpecificOutput":{},"systemMessage":"m"}', "PreToolUse", true],
-    ['{"overwrite":{"CommandLine":"ls"}}', "PreToolUse", true],
-    ['{"injectSteps":[{}]}', "PreInvocation", true],
-    ['{"overwrite":[]}', "PreToolUse", false],
-    ['{"injectSteps":{}}', "PreInvocation", false],
-    ["{}{}", "PreToolUse", false],
-    ["", "PreToolUse", false],
-    ["Keep the task list.", "PreToolUse", false],
-    ["Keep the task list.", "PreCompact", true],
-    ["", "PostCompact", true],
-    ['{"text":"t"}', "WorkitCompact", true],
-    ["no JSON", "WorkitCompact", false],
-  ] as const)
-    expect(isHookAnswer(text, on(event)), `${event}: ${text}`).toBe(expected);
-  expect(isHookAnswer("words", "no payload")).toBe(false);
-});

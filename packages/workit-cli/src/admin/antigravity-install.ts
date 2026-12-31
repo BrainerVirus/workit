@@ -18,7 +18,7 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { ownFile } from "@workit-dev/core/src/core/compiled";
 import { cpSync, mkdirSync, rmSync, symlinkSync } from "./guarded-fs";
 
 const PLUGIN_NAME = "workit";
@@ -188,7 +188,7 @@ export const resolveAntigravitySourceDir = (
   if (Object.hasOwn(env, "WORKIT_ANTIGRAVITY_DIR") && env.WORKIT_ANTIGRAVITY_DIR === "") {
     return null;
   }
-  const here = path.dirname(fileURLToPath(import.meta.url));
+  const here = path.dirname(ownFile(import.meta.url));
   const candidates = [
     env.WORKIT_ANTIGRAVITY_DIR?.trim(),
     path.resolve(here, "..", "..", "..", "workit-antigravity"),

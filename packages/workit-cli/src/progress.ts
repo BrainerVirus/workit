@@ -5,6 +5,7 @@
 
 import { spawn } from "node:child_process";
 import path from "node:path";
+import { isCompiled } from "@workit-dev/core/src/core/compiled";
 import { SPINNER_FRAMES, SPINNER_FRAME_MS, spinnerPaint, terminalMode } from "./style";
 
 export type StepStatus = "done" | "failed" | "skipped";
@@ -97,7 +98,8 @@ const defaultTicker = (
   stream: NonNullable<ProgressOptions["stream"]>,
 ): { stop: () => void } | undefined => {
   if (stream !== process.stderr) return undefined;
-  if (!/^(?:node|nodejs|bun)(?:\.exe)?$/i.test(path.basename(process.execPath))) return undefined;
+  if (!isCompiled() && !/^(?:node|nodejs|bun)(?:\.exe)?$/i.test(path.basename(process.execPath)))
+    return undefined;
   try {
     const child = spawn(process.execPath, ["-e", TICKER_SOURCE], {
       env: {

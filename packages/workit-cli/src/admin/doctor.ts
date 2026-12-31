@@ -92,6 +92,15 @@ import {
   checkRoot,
   ensureWorkitDir,
 } from "@workit-dev/core/src/check-config";
+import { isCompiled } from "@workit-dev/core/src/core/compiled";
+import {
+  findProgram,
+  PROGRAM_ENV,
+  PROGRAM_TARGETS,
+  programOn,
+  programPackage,
+  programTarget,
+} from "@workit-dev/core/src/core/program-bin.mjs";
 import { probeScope, type ScopeProbe } from "@workit-dev/core/src/core/heavy-scope";
 import {
   describeSource,
@@ -295,6 +304,7 @@ type DoctorCheckId =
   | "codex_permissions"
   | "native_deny"
   | "native_runtime"
+  | "compiled_program"
   | "git_answers"
   | "unstaged_backups";
 
@@ -605,6 +615,17 @@ const resolveBun = (env: NodeJS.ProcessEnv): string | null => {
 // different `node` first on PATH (a version manager's default) is reported, not
 // failed: it does not run this CLI.
 const checkRuntime = (res: Resolved): DoctorCheck => {
+  if (isCompiled()) {
+    const node = versionOf("node", res.env);
+    return {
+      id: "runtime",
+      status: node === null ? "warn" : "pass",
+      detail: `workit runs in its compiled program, without Node; ${node === null ? "no node is on PATH, and host hooks need one" : `node on PATH is ${node}`}`,
+      ...(node === null
+        ? { fix: `Put Node ${SUPPORT_MATRIX.node.minimum}+ on PATH (host hooks launch \`node\`)` }
+        : {}),
+    };
+  }
   const running = `v${process.versions.node}`;
   const runningOk = semverAtLeast(running, SUPPORT_MATRIX.node.minimum);
   const pathNode = versionOf("node", res.env);
@@ -751,7 +772,9 @@ const runInstalledHooks = (res: Resolved): { ran: string[]; failed: string[] } =
       });
       // No node on PATH: the base hook_node row already says so.
       if (run.error && "code" in run.error && run.error.code === "ENOENT") return;
-      const failures = readHookRuns(state).filter((row) => row.failure !== undefined);
+      const failures = readHookRuns(state).filter(
+        (row) => row.failure !== undefined && row.event !== PROGRAM_FALLBACK,
+      );
       const problem = hookRunProblem(run, failures);
       if (problem) out.failed.push(`${hook.host} ${hook.entry}: ${problem}`);
       else out.ran.push(hook.host);
@@ -4056,7 +4079,9 @@ const checkHookRuns = (res: Resolved): DoctorCheck => {
   const lastAt = (rows: HookRun[]) => Math.max(...rows.map((row) => Date.parse(row.at)), 0);
   // A host whose newest record is a failure is off now (the launchers fail open).
   const failing = [...new Set(all.map((run) => run.host))].toSorted().flatMap((host) => {
-    const failures = all.filter((run) => run.host === host && run.failure !== undefined);
+    const failures = all.filter(
+      (run) => run.host === host && run.failure !== undefined && run.event !== PROGRAM_FALLBACK,
+    );
     if (failures.length === 0) return [];
     if (lastAt(failures) <= lastAt(runs.filter((run) => run.host === host))) return [];
     const newest = failures.reduce((a, b) => (Date.parse(b.at) > Date.parse(a.at) ? b : a));
@@ -4403,10 +4428,91 @@ const checkNativeRuntime = (res: Resolved): DoctorCheck => {
   };
 };
 
+/** The hook-runs row a launcher leaves when the program did not answer and Node did. */
+const PROGRAM_FALLBACK = "program_fallback";
+
+/** On a Linux of musl (Alpine) no compiled program starts: it needs glibc. */
+const onMusl = (platform: NodeJS.Platform): boolean => {
+  if (platform !== "linux" || isCompiled()) return false;
+  try {
+    return readdirSync("/lib").some((name) => name.startsWith("ld-musl-"));
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * The compiled program (core/program-bin.mjs, docs/agents/compiled.md): no row while its switch
+ * is off, else which of the two runs Workit here and why.
+ */
+const checkProgram = (res: Resolved): DoctorCheck | null => {
+  const id = "compiled_program" as const;
+  // Only the CLI knows its version, and no program of another one runs.
+  const version = res.cliVersion;
+  if (version === null) return null;
+  const env: NodeJS.ProcessEnv = { ...res.env, HOME: res.home, PATH: res.env.PATH ?? "" };
+  const target = programTarget(res.platform);
+  if (!programOn(env, target)) {
+    if (PROGRAM_TARGETS.length === 0) return null;
+    const why = PROGRAM_TARGETS.includes(target)
+      ? `off (${PROGRAM_ENV}=${env[PROGRAM_ENV]})`
+      : `none for this system (${target})`;
+    return { id, status: "info", detail: `${why}: Node runs Workit` };
+  }
+  if (onMusl(res.platform))
+    return {
+      id,
+      status: "info",
+      detail: `none for this system (${target} with musl): Node runs Workit`,
+    };
+  const found = findProgram(version, env, res.platform);
+  const reinstall = "workit upgrade";
+  if (!found)
+    return {
+      id,
+      status: "info",
+      detail: `${programPackage(target)}@${version} is not installed: Node runs Workit`,
+      fix: reinstall,
+    };
+  const probe = spawnSync(found.file, ["--program-version"], {
+    encoding: "utf8",
+    timeout: 10_000,
+    windowsHide: true,
+  });
+  const said = (probe.stdout ?? "").trim();
+  if (said !== `workit-program ${version}`) {
+    const why =
+      probe.error?.message ??
+      (probe.signal ? `stopped by ${probe.signal}` : `exit ${probe.status}`);
+    return {
+      id,
+      status: "warn",
+      detail: `${found.file} does not start (${said || why}): Node runs Workit`,
+      fix: reinstall,
+    };
+  }
+  const missed = readHookRuns(res.hookStateDir).filter(
+    (run) => run.failure && run.event === PROGRAM_FALLBACK,
+  );
+  if (missed.length > 0)
+    return {
+      id,
+      status: "warn",
+      detail: `${said} starts, but Node answered hooks in its place: ${missed.map((run) => `${run.host} ${run.count}x (${run.failure})`).join("; ")}`,
+      fix: reinstall,
+    };
+  return {
+    id,
+    status: "pass",
+    detail: `${said} runs the command and, started by Node, the hooks`,
+  };
+};
+
 const RUN_CHECKS: Array<(res: Resolved) => DoctorCheck | null> = [
   checkRuntime,
   checkHookNode,
   checkNativeRuntime,
+  checkProgram,
   checkLegacyDirs,
   checkVersions,
   checkCodexPin,

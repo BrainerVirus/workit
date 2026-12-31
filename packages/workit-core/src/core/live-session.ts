@@ -105,9 +105,9 @@ const processInfo = (pid: number): { ppid: number; command: string } | null => {
   }
 };
 
-/** A process that only launches the hook and exits with it: a shell, npx. */
+/** A process that only launches the hook and exits with it: a shell, npx, the hook launcher before the compiled program. */
 const WRAPPER =
-  /^(?:\S*\/)?(?:sh|bash|dash|zsh|ash|ksh|fish|env|timeout|npx|npm|bunx|cmd\.exe|pwsh|powershell)(?:\s|$)|npx-cli\.js/u;
+  /^(?:\S*\/)?(?:sh|bash|dash|zsh|ash|ksh|fish|env|timeout|npx|npm|bunx|cmd\.exe|pwsh|powershell)(?:\s|$)|npx-cli\.js|[\\/]workit-hook\.m?js(?:\s|$)/u;
 
 const PIDS = new Map<string, number | null>();
 

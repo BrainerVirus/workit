@@ -40,7 +40,7 @@ import { OPENCODE_V1_FIX } from "../admin/doctor";
 import { SUPPORT_MATRIX } from "@workit-dev/core/src/core/support-matrix";
 import { describeInstall, isOwnedWrapper } from "../install/discover";
 import { migrationCopies } from "../install/migrate";
-import { isOwnedLauncher } from "../install/owned";
+import { isOwnedLauncher, lacksProgram } from "../install/owned";
 import { entryOf, ownedPaths, ownedVersion, realpathOr, versionDir } from "../install/paths";
 import { CLI_PACKAGE } from "../update-check";
 import { codexMigrationFix, codexMigrationSteps } from "./codex-marketplace";
@@ -639,6 +639,7 @@ export const planCli = (
   // A hand-written wrapper at the launcher's place that execs the launcher is ready too.
   const launcherReady =
     isOwnedLauncher(paths.launcher) &&
+    !lacksProgram(paths.launcher, env) &&
     (realpathOr(paths.linked) === realpathOr(paths.launcher) || isOwnedWrapper(paths.linked, env));
   if (!install && !copies.length && launcherReady) {
     plan.skipped.push({ host: "cli", reason: `already current (${owned})` });

@@ -2,12 +2,13 @@
 // the agent once, on SessionStart or the first PreToolUse; the fast path stays
 // a fast path once it has said so.
 import { afterAll, expect, test } from "bun:test";
-import { cpSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { installedPlugin, runHook } from "./plugin-helpers";
 
-const base = mkdtempSync(path.join(tmpdir(), "wk-stale-plugin-"));
+// The real path, as the launcher knows its own: macOS has its temp folder behind a link.
+const base = realpathSync(mkdtempSync(path.join(tmpdir(), "wk-stale-plugin-")));
 afterAll(() => rmSync(base, { recursive: true, force: true }));
 
 /** A cache-layout copy of the plugin running as `running`, with `installed` in the registry. */

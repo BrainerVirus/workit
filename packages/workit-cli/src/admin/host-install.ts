@@ -2,6 +2,8 @@ import { spawnSync } from "node:child_process";
 import { accessSync, constants, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { isCompiled } from "@workit-dev/core/src/core/compiled";
+import { NPM_STAND_IN } from "../install/node";
 import { mkdirSync } from "./guarded-fs";
 import {
   CODEX_MARKETPLACE,
@@ -57,6 +59,13 @@ export function hostCommand(
   options: HostInstallOptions = {},
 ): HostInstallCommand {
   const executable = findHostExecutable(name, options);
+  if (!executable && name === "npm" && isCompiled())
+    return {
+      command: process.execPath,
+      args: [NPM_STAND_IN, ...args],
+      cwd: options.cwd,
+      purpose: "npm's registry",
+    };
   if (!executable) throw new Error(missingExecutable(name));
   if (process.platform === "win32" && /\.(?:cmd|bat)$/i.test(executable)) {
     // Volta's .cmd hands the command's own name to volta.exe.

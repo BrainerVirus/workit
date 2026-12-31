@@ -30,6 +30,7 @@ jobs:
       contents: read
     outputs:
       version: ${{ steps.compute.outputs.version }}
+      programs: ${{ steps.compute.outputs.programs }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -46,6 +47,9 @@ jobs:
           set -euo pipefail
           ver="$(bun packages/workit-core/scripts/analyze-release-scope.ts --next-version)"
           echo "version=$ver" >> "$GITHUB_OUTPUT"
+          # The systems that get the compiled program: its switch, `[]` while it is off.
+          programs="$(bun -p 'JSON.stringify(require("./packages/workit-core/src/core/program-bin.mjs").PROGRAM_TARGETS)')"
+          echo "programs=$programs" >> "$GITHUB_OUTPUT"
 
   native:
     name: native ${{ matrix.name }}
@@ -125,8 +129,56 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
+  # Skipped while no system is switched on (docs/agents/compiled.md).
+  program:
+    name: program ${{ matrix.target }}
+    needs: [version]
+    if: needs.version.outputs.programs != '[]'
+    runs-on: >-
+      ${{ fromJSON('{"linux-x64":"ubuntu-24.04","linux-arm64":"ubuntu-24.04-arm","darwin-arm64":"macos-latest","darwin-x64":"macos-15-intel","win32-x64":"windows-latest","win32-arm64":"windows-11-arm"}')[matrix.target] }}
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: true
+      matrix:
+        target: ${{ fromJSON(needs.version.outputs.programs) }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      EXE: dist/workit-program${{ startsWith(matrix.target, 'win32') && '.exe' || '' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Compile
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          bun packages/workit-cli/scripts/build-program.ts "$EXE" --version "$VERSION"
+          test "$("$EXE" --program-version)" = "workit-program $VERSION"
+
+      - name: Upload the program
+        uses: actions/upload-artifact@v7
+        with:
+          name: program-${{ matrix.target }}
+          path: ${{ env.EXE }}
+          if-no-files-found: error
+          retention-days: 1
+
   release:
-    needs: [native]
+    needs: [version, native, program]
+    if: ${{ !cancelled() && needs.native.result == 'success' && (needs.program.result == 'success' || needs.program.result == 'skipped') }}
     runs-on: ubuntu-latest
     # Two quick merges must not race on tags.
     concurrency:
@@ -146,6 +198,14 @@ jobs:
         uses: actions/download-artifact@v8
         with:
           pattern: native-*
+          path: .native-release
+          merge-multiple: false
+
+      - name: Download the compiled programs
+        if: needs.version.outputs.programs != '[]'
+        uses: actions/download-artifact@v8
+        with:
+          pattern: program-*
           path: .native-release
           merge-multiple: false
 

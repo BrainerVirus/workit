@@ -34,7 +34,13 @@
       "project": ["src/**/*.ts!", "scripts/**/*.ts!"]
     },
     "packages/workit-cli": {
-      "entry": ["src/main.ts!", "scripts/build.ts!", "scripts/doctor-check.ts!"],
+      "entry": [
+        "src/main.ts!",
+        "src/program.ts!",
+        "scripts/build.ts!",
+        "scripts/build-program.ts!",
+        "scripts/doctor-check.ts!"
+      ],
       "project": ["src/**/*.{ts,tsx}!", "scripts/**/*.ts!"],
       "ignoreDependencies": ["@workit-dev/opencode"],
       "ignoreUnresolved": ["scripts/build.ts"]
