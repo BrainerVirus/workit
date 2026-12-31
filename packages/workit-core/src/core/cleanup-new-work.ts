@@ -205,7 +205,7 @@ export const helperHold = (
       stopped: ended ? at : (last?.stopped ?? 0),
     });
   }
-  const booted = use.now - os.uptime() * 1000;
+  const booted = Date.now() - os.uptime() * 1000;
   const branches = lazy(() => {
     // A worktree that is detached meanwhile is still the one made for its branch.
     const made = rows.findLast(

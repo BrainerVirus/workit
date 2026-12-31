@@ -238,7 +238,7 @@ test("Given a helper that last said 13 hours ago that it is busy, Then it holds 
   old(dir, 2);
   recordHelperStarted(world.main, run(dir));
   stampActivity(world.env, { session: "lead-9", agent: "helper-9", busy: true, pid: process.pid });
-  // The clock moves, not the stamp: whether this machine was up then is no part of it.
+  // The clock moves, not the stamp: this machine may be up for minutes only.
   const { helperHold } = await import("@/packages/workit-core/src/core/cleanup-new-work");
   const hold = (hours: number) =>
     helperHold(dir, {
