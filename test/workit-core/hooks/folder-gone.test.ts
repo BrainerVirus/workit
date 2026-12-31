@@ -147,6 +147,10 @@ test("Given a folder that is gone, When an edit names a relative path, Then it i
   const apply = "pre-tool-use-apply-patch";
   expect(hook("claude-code", write, inRepo, edit(ledger)).reason).toContain("ledger guard:");
   expect(hook("codex", apply, inRepo, patch(ledger)).reason).toContain("ledger guard:");
+  // Two folders are gone here: from the nearest one above, this would lead elsewhere.
+  const grant = "../../../approvals/grants/a.json";
+  expect(hook("claude-code", write, inState, edit(grant)).reason).toContain("approvals guard:");
+  expect(hook("codex", apply, inState, patch(grant)).reason).toContain("approvals guard:");
   expect(hook("claude-code", write, inRepo, edit("src/a.ts")).reason).toBeNull();
   expect(hook("codex", apply, inRepo, patch("src/a.ts")).reason).toBeNull();
 });
