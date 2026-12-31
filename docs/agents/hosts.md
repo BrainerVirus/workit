@@ -661,7 +661,9 @@ merge --unreported-ok` (#1038) use it, asked on the call itself where the host c
 mwf752f2 and mwf752sv). One live request per
 hash: a refusal reuses it. Every host keeps the terminal fallback: the user
 runs `workit approve` at a real TTY, with an id only when several requests
-wait (L, D18: a pseudo-terminal passes it). The
+wait (L, D18: a pseudo-terminal passes it). L: a terminal the user opens inside
+T3 Code carries `T3CODE_THREAD_ID` like the agents it starts, so it reads as an
+agent's shell: the user runs these in a terminal outside T3 Code. The
 issued-registry guard covers `<state>/approvals/` too ([Host parity](#host-parity)).
 A host acts only on one plain `workit approve <id>…` call (`approvals/call.ts`):
 a chain, substitution, leading `cd`, env prefix, redirect or `--cwd` is denied
