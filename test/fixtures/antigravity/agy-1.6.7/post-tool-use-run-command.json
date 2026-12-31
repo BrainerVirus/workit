@@ -1,0 +1,23 @@
+{
+  "artifactDirectoryPath": "__HOME__/.gemini/antigravity-cli/brain/00000000-0000-4000-8000-00000000000a",
+  "conversationId": "00000000-0000-4000-8000-00000000000a",
+  "cwd": "__CWD__",
+  "error": "",
+  "hookEventName": "PostToolUse",
+  "lastUserInput": "(the user's message)",
+  "modelName": "gemini-helium-low",
+  "result": "Command exited with code 0.\n\nCommand output:\nREADME.md\r\n",
+  "rootConversationId": "00000000-0000-4000-8000-00000000000a",
+  "stepIdx": 3,
+  "toolCall": {
+    "args": {
+      "CommandLine": "ls",
+      "WaitMsBeforeAsync": 5000,
+      "toolSummary": "List directory contents"
+    },
+    "id": "call_0001",
+    "name": "run_command"
+  },
+  "transcriptPath": "__HOME__/.gemini/antigravity-cli/brain/00000000-0000-4000-8000-00000000000a/.system_generated/logs/transcript_full.jsonl",
+  "workspacePaths": ["__CWD__"]
+}
