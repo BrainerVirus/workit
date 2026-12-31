@@ -86,6 +86,46 @@ const workitRunsOn = (node: string) =>
 
 const target = (home: string) => path.join(home, ".gemini/config/plugins/workit");
 
+/** Antigravity 4.3.0 installed, 4.4.0 on a fake registry; host commands really run. */
+const installed = (m: ReturnType<typeof machine>) => {
+  mkdirSync(path.join(target(m.home), "dist"), { recursive: true });
+  for (const file of ["plugin.json", "hooks.json", "mcp_config.json"])
+    writeFileSync(path.join(target(m.home), file), JSON.stringify({ name: "workit" }));
+  writeFileSync(path.join(target(m.home), "dist/workit-hook.js"), "");
+  writeFileSync(
+    path.join(target(m.home), "package.json"),
+    JSON.stringify({ name: "@workit-dev/antigravity", version: "4.3.0" }),
+  );
+  const ran: string[] = [];
+  const out: string[] = [];
+  const deps: UpgradeDeps = {
+    home: m.home,
+    env: m.env,
+    run: (command, args) => {
+      if (command === "npm") {
+        if (args[2] === "version") return { status: 0, stdout: "4.4.0\n" };
+        if (args[2] === "dist.tarball")
+          return { status: 0, stdout: "https://registry.invalid/a.tgz\n" };
+        const past = new Date(Date.now() - 600 * 60_000).toISOString();
+        return {
+          status: 0,
+          stdout: JSON.stringify({ versions: ["4.4.0"], time: { "4.4.0": past } }),
+        };
+      }
+      ran.push([command, ...args].join(" "));
+      const step = hostCommand(command, args, { home: m.home, env: m.env });
+      const result = runHostCommand(step, { home: m.home, env: m.env });
+      return { status: result.exitCode, stdout: result.stdout, stderr: result.stderr };
+    },
+    processes: () => [],
+    doctor: () => ({ checks: [] }),
+    out: { write: (text) => void out.push(text) },
+    checkTarball: async () => 200,
+    loginPath: () => null,
+  };
+  return { deps, ran, out };
+};
+
 test.skipIf(process.platform === "win32")(
   "Given Node 22 first on PATH and Workit on Node 24, When Antigravity is installed, Then Workit's Node and its npx run it",
   () => {
@@ -111,41 +151,7 @@ test.skipIf(process.platform === "win32")(
   async () => {
     const m = machine();
     workitRunsOn(m.newNode);
-    mkdirSync(path.join(target(m.home), "dist"), { recursive: true });
-    for (const file of ["plugin.json", "hooks.json", "mcp_config.json"])
-      writeFileSync(path.join(target(m.home), file), JSON.stringify({ name: "workit" }));
-    writeFileSync(path.join(target(m.home), "dist/workit-hook.js"), "");
-    writeFileSync(
-      path.join(target(m.home), "package.json"),
-      JSON.stringify({ name: "@workit-dev/antigravity", version: "4.3.0" }),
-    );
-    const ran: string[] = [];
-    const out: string[] = [];
-    const deps: UpgradeDeps = {
-      home: m.home,
-      env: m.env,
-      run: (command, args) => {
-        if (command === "npm") {
-          if (args[2] === "version") return { status: 0, stdout: "4.4.0\n" };
-          if (args[2] === "dist.tarball")
-            return { status: 0, stdout: "https://registry.invalid/a.tgz\n" };
-          const past = new Date(Date.now() - 600 * 60_000).toISOString();
-          return {
-            status: 0,
-            stdout: JSON.stringify({ versions: ["4.4.0"], time: { "4.4.0": past } }),
-          };
-        }
-        ran.push([command, ...args].join(" "));
-        const step = hostCommand(command, args, { home: m.home, env: m.env });
-        const result = runHostCommand(step, { home: m.home, env: m.env });
-        return { status: result.exitCode, stdout: result.stdout, stderr: result.stderr };
-      },
-      processes: () => [],
-      doctor: () => ({ checks: [] }),
-      out: { write: (text) => void out.push(text) },
-      checkTarball: async () => 200,
-      loginPath: () => null,
-    };
+    const { deps, ran, out } = installed(m);
     expect(await runUpgradeCommand(["--hosts=antigravity", "--json"], deps), out.join("")).toBe(0);
     const [planned] = JSON.parse(out.join("")).entries[0].commands;
     expect([planned.command, ...planned.args.slice(0, 2)]).toEqual([m.newNode, m.npxCli, "-y"]);
@@ -169,5 +175,18 @@ test.skipIf(process.platform === "win32")(
     expect(plan).toThrow(
       `Workit needs Node.js 24 or newer, but found Node 22.23.4 at ${path.join(m.oldBin, "node")}: switch this terminal to Node 24 (install it first if you have none) and run this again`,
     );
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "Given only Node 22, When upgrade plans Antigravity, Then its row is that one line and npx never runs",
+  async () => {
+    const m = machine();
+    const { deps, ran, out } = installed(m);
+    expect(await runUpgradeCommand(["--hosts=antigravity", "--yes"], deps)).toBe(1);
+    expect(out.join("")).toMatch(
+      /antigravity +FAILED +Workit needs Node\.js 24 or newer, but found Node 22\.23\.4 at /,
+    );
+    expect(ran).toEqual([]);
   },
 );
