@@ -576,6 +576,9 @@ test
     '"{}"',
     '{"allowed":true}',
     '{"decision":1}',
+    '{"decision":"fast_allow"}',
+    '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":5}}',
+    '{"hookSpecificOutput":{"hookEventName":"PostToolUse"}}',
     '{"hookSpecificOutput":[]}',
   ])(
   "Given a workit-native that prints %s, When either launcher asks it, Then the TypeScript judge answers and the failure is on record",

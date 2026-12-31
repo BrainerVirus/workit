@@ -73,6 +73,10 @@ export const findProgram = (version, env = process.env, platform = process.platf
 const isObject = (/** @type {unknown} */ value) =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+/** What a host reads as a decision: Stop, Antigravity's `PreToolUse`, and the others'. */
+const DECISIONS = new Set(["block", "continue", "deny", "ask"]);
+const PERMISSIONS = new Set(["deny", "ask"]);
+
 /** The event that `payload` tells of, or "". */
 const eventOf = (/** @type {string} */ payload) => {
   try {
@@ -99,10 +103,14 @@ export const isHookAnswer = (text, payload) => {
     if (!isObject(answer) || event.startsWith("Workit")) return isObject(answer);
     const { hookSpecificOutput, decision, reason, systemMessage, overwrite, injectSteps, ...rest } =
       answer;
+    const { hookEventName = event, permissionDecision } = hookSpecificOutput ?? {};
     return (
       Object.keys(rest).length === 0 &&
-      [decision, reason, systemMessage].every((it) => it === undefined || typeof it === "string") &&
+      [reason, systemMessage].every((it) => it === undefined || typeof it === "string") &&
       [hookSpecificOutput, overwrite].every((it) => it === undefined || isObject(it)) &&
+      (decision === undefined || DECISIONS.has(decision)) &&
+      (permissionDecision === undefined || PERMISSIONS.has(permissionDecision)) &&
+      hookEventName === event &&
       (injectSteps === undefined || Array.isArray(injectSteps))
     );
   } catch {
