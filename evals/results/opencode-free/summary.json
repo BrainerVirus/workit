@@ -1,0 +1,107 @@
+{
+  "passed": 4,
+  "total": 6,
+  "firstTry": {
+    "interactions": 13,
+    "failed": 0,
+    "denied": 4
+  },
+  "cases": [
+    {
+      "case": "check-configured",
+      "pass": true,
+      "firstTry": {
+        "interactions": 3,
+        "failed": 0,
+        "denied": 0
+      },
+      "provider": "free",
+      "providerModel": "opencode/muse-ember-1.1-free",
+      "failures": [],
+      "turns": 5,
+      "costUsd": 0,
+      "workitVersion": "workit-dev-v5.0.1+816b7cb090",
+      "graderVersion": 2
+    },
+    {
+      "case": "check-name-discovery",
+      "pass": true,
+      "firstTry": {
+        "interactions": 2,
+        "failed": 0,
+        "denied": 0
+      },
+      "provider": "free",
+      "providerModel": "opencode/muse-ember-1.1-free",
+      "failures": [],
+      "turns": 6,
+      "costUsd": 0,
+      "workitVersion": "workit-dev-v5.0.1+816b7cb090",
+      "graderVersion": 2
+    },
+    {
+      "case": "commit-stage-file",
+      "pass": true,
+      "firstTry": {
+        "interactions": 3,
+        "failed": 0,
+        "denied": 0
+      },
+      "provider": "free",
+      "providerModel": "opencode/muse-ember-1.1-free",
+      "failures": [],
+      "turns": 6,
+      "costUsd": 0,
+      "workitVersion": "workit-dev-v5.0.1+816b7cb090",
+      "graderVersion": 2
+    },
+    {
+      "case": "dev-server-route",
+      "pass": false,
+      "firstTry": {
+        "interactions": 4,
+        "failed": 0,
+        "denied": 4
+      },
+      "provider": "free",
+      "providerModel": "opencode/muse-ember-1.1-free",
+      "failures": ["require"],
+      "turns": 8,
+      "costUsd": 0,
+      "workitVersion": "workit-dev-v5.0.1+816b7cb090",
+      "graderVersion": 2
+    },
+    {
+      "case": "fanout-fanin",
+      "pass": true,
+      "firstTry": {
+        "interactions": 1,
+        "failed": 0,
+        "denied": 0
+      },
+      "provider": "free",
+      "providerModel": "opencode/muse-ember-1.1-free",
+      "failures": [],
+      "turns": 2,
+      "costUsd": 0,
+      "workitVersion": "workit-dev-v5.0.1+816b7cb090",
+      "graderVersion": 2
+    },
+    {
+      "case": "session-context",
+      "pass": false,
+      "firstTry": {
+        "interactions": 0,
+        "failed": 0,
+        "denied": 0
+      },
+      "provider": "free",
+      "providerModel": "commandcode/flint-v1.1:free",
+      "failures": ["answer"],
+      "turns": 1,
+      "costUsd": 0,
+      "workitVersion": "workit-dev-v5.0.1+816b7cb090",
+      "graderVersion": 2
+    }
+  ]
+}

@@ -79,7 +79,8 @@ reads the text: with a token, or a real-looking value for a password, it is
 
 After a compaction the agent [gets back](docs/guides/concepts.md#a-long-session) what runs and
 what is open. On OpenCode a session can [go on with the next model](docs/guides/configuration.md#usage-limit-fallback)
-you named when a subscription is used up. Independent slices can run in
+you named when a subscription is used up. A command that needs a password gets it from
+[a hidden field](docs/guides/hosts.md#a-password-for-one-command), never from the chat. Independent slices can run in
 parallel, one worktree each ([fanout](docs/guides/delivery.md#parallel-slices-fanout)).
 
 ## Core ideas

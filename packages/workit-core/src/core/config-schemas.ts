@@ -9,6 +9,7 @@
 // when a committed schema is stale.
 import { z } from "zod";
 import { DEFAULT_ENDPOINTS } from "../autonomy";
+import { SECRET_FIELD_MODES } from "./secret/setting";
 import { CATCH_UP_MODES, COMMIT_PRESETS, LOCALE_RE, PRESETS, UPDATES_MODES } from "./config";
 import { IDLE_MODES } from "./procs-idle";
 import { MODEL_ROLES, MODEL_TIERS, REVIEW_TIERS, WHEN_USED_UP } from "./role-models";
@@ -404,6 +405,12 @@ const configFileSchema = z
       .optional()
       .describe(
         "Whether the overview of `workit catch-up` shows by itself: auto (default) at your first message after 30 minutes away in which the agent worked 20 or more, a PR merged, a release came out or it asked you something, off never. Set with `workit catch-up --set`.",
+      ),
+    secretField: z
+      .enum(SECRET_FIELD_MODES)
+      .optional()
+      .describe(
+        "Whether an agent in OpenCode may ask you to type a password, token or login code for one command into a hidden field: on (default) or off, where it gives you the command to run yourself.",
       ),
     idleServers: z
       .enum(IDLE_MODES)

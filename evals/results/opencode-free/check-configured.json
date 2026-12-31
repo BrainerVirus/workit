@@ -1,0 +1,30 @@
+{
+  "case": "check-configured",
+  "host": "opencode",
+  "model": "free",
+  "provider": "free",
+  "providerModel": "opencode/muse-ember-1.1-free",
+  "contract": "800a2c5118a2",
+  "workitVersion": "workit-dev-v5.0.1+816b7cb090",
+  "key": "03a01e4993e7f5cd",
+  "date": "2026-12-31T01:36:21.996Z",
+  "exit": 0,
+  "timedOut": false,
+  "usage": {
+    "turns": 5,
+    "durationMs": 7359,
+    "costUsd": 0,
+    "stop": "stop"
+  },
+  "grade": {
+    "graderVersion": 2,
+    "pass": true,
+    "calls": 8,
+    "failures": [],
+    "firstTry": {
+      "interactions": 3,
+      "failed": 0,
+      "denied": 0
+    }
+  }
+}

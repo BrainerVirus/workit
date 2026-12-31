@@ -52,6 +52,11 @@ for (const [entry, out] of [
       "node",
       "--format",
       "esm",
+      // The terminal app puts its own copy in the place of this import (src/tui/secret.ts).
+      "--define",
+      'HOST_DRAWING="@opentui/core"',
+      "--external",
+      "@opentui/core",
     ],
     { encoding: "utf8" },
   );

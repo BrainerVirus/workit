@@ -74,6 +74,11 @@
       "type": "string",
       "enum": ["auto", "off"]
     },
+    "secretField": {
+      "description": "Whether an agent in OpenCode may ask you to type a password, token or login code for one command into a hidden field: on (default) or off, where it gives you the command to run yourself.",
+      "type": "string",
+      "enum": ["on", "off"]
+    },
     "idleServers": {
       "description": "What happens to a server or stack of an agent's session that nobody used for 2 hours, its session idle too: report (default) names it, on stops it, off does not look.",
       "type": "string",

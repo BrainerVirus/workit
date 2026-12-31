@@ -1,0 +1,7 @@
+id = "workit"
+name = "Workit"
+version = "1.0.0"
+contract = "1.22"
+entry = "init.js"
+description = "Opens a hidden field when an agent needs a password for one command, and shows nothing else"
+capabilities = ["server-rpc"]

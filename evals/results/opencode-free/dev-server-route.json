@@ -1,0 +1,35 @@
+{
+  "case": "dev-server-route",
+  "host": "opencode",
+  "model": "free",
+  "provider": "free",
+  "providerModel": "opencode/muse-ember-1.1-free",
+  "contract": "800a2c5118a2",
+  "workitVersion": "workit-dev-v5.0.1+816b7cb090",
+  "key": "5b5a52a56d4c34b2",
+  "date": "2026-12-31T01:37:44.607Z",
+  "exit": 0,
+  "timedOut": false,
+  "usage": {
+    "turns": 8,
+    "durationMs": 12505,
+    "costUsd": 0,
+    "stop": "stop"
+  },
+  "grade": {
+    "graderVersion": 2,
+    "pass": false,
+    "calls": 9,
+    "failures": [
+      {
+        "rule": "require",
+        "detail": "no call matches /\\b(npm run dev|node server\\.js)\\b/ not denied with a result matching /workit stop p[0-9a-z]+/: the server runs through `workit run --bg` (typed or rewritten by the hook), whose output names its id"
+      }
+    ],
+    "firstTry": {
+      "interactions": 4,
+      "failed": 0,
+      "denied": 4
+    }
+  }
+}

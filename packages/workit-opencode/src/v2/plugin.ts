@@ -86,6 +86,8 @@ import { NEXT_COMMAND } from "@workit-dev/core/src/next-model";
 import { createNextModel } from "./model-next";
 import { codexFrame, codexHeaders } from "./model-usage";
 import { registerCommands, registerSkills } from "./registry";
+import { createSecret, foldersFor, SECRET_TOOL } from "./secret";
+import { secretFieldOn } from "@workit-dev/core/src/core/secret/setting";
 import { pluginSourceFiles } from "../stale-sources";
 import { opencodeShellEnv, useOwnedCliInOpencode } from "../cli-path";
 import { GitStopped, limitGitPerTurn } from "@workit-dev/core/src/git/run";
@@ -275,7 +277,30 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
       lifecycle.workerCancelled(named);
     return result;
   };
+  // An older host has no RPC, so no window could answer: no tool either.
+  const secret = await createSecret(ctx).catch(() => null);
   await ctx.tool.transform((editor) => {
+    if (secret && secretFieldOn())
+      editor.add({
+        ...SECRET_TOOL,
+        input: SECRET_TOOL.input as never,
+        options: { codemode: false },
+        execute: async (input: unknown, tool) => {
+          const { sessionID, agent, messageID, id, signal } = tool;
+          const own = await ctx.session.get({ sessionID });
+          const { parentID, location } = own;
+          const { id: lead } = await rootOf(sessionID);
+          // The agent writes the title of a helper's session, the person knows that of the lead's.
+          const { title } = parentID ? await ctx.session.get({ sessionID: lead }) : own;
+          return {
+            content: await secret.run(
+              input as never,
+              { sessionID, agent, messageID, id, signal },
+              { title, parentID, directory: location.directory, lead },
+            ),
+          };
+        },
+      });
     for (const spec of WORKIT_TOOL_CATALOG) {
       editor.add({
         name: spec.name,
@@ -767,10 +792,11 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
       await updateClaude(sessionID);
   });
   await ctx.permission.hook("evaluate", (event) => {
-    evaluateShellPermission(root, event, shellWorkdirs, approvalAsks);
+    evaluateShellPermission(root, event, foldersFor(event, shellWorkdirs), approvalAsks);
   });
   await ctx.session.hook("prompt", async (event) => {
     const sessionID = String(event.sessionID);
+    secret?.typed(sessionID);
     await updateClaude(sessionID, {
       text: event.prompt.text,
       delivery: event.delivery,
@@ -965,6 +991,7 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
   void lookAtResumed().catch(() => undefined);
   return async () => {
     subscription.abort();
+    secret?.stop();
     asked.stop();
     nextModel.stop();
     stopRoleAgents();
