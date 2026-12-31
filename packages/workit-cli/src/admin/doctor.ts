@@ -4154,23 +4154,36 @@ const agyVersion = (bin: string | null, env: NodeJS.ProcessEnv): { says: string;
   };
 };
 
+/** What every hook of the plugin runs: hooks.json in packages/workit-antigravity (a test holds them equal). */
+export const ANTIGRAVITY_HOOK_COMMAND =
+  "node ./dist/workit-hook.js || sh ./bin/run-node.sh ./dist/workit-hook.js || agy-node ./dist/workit-hook.js";
+
+/** Whether each hook of the installed plugin runs that command: doctor runs its own, never one it read. */
+const antigravityCommandsAreOurs = (plugin: string): boolean => {
+  const commands: unknown[] = [];
+  JSON.stringify(readJson(path.join(plugin, "hooks.json")), (key, value: unknown) => {
+    if (key === "command") commands.push(value);
+    return value;
+  });
+  return commands.length > 0 && commands.every((command) => command === ANTIGRAVITY_HOOK_COMMAND);
+};
+
 /**
  * What a hook of the plugin meets in an app that has no `node` on its PATH, as one started from
- * a desktop menu can be: the installed command runs once with the system PATH only and a scratch
- * state dir that holds the recorded node.json. Null when it answers, and on Windows, where the
- * command runs in cmd.exe and only the PATH and the app's own Node count.
+ * a desktop menu can be: its command runs once with the system PATH only and a scratch state dir
+ * that holds the recorded node.json. Null when it answers, and on Windows, where the command runs
+ * in cmd.exe and only the PATH and the app's own Node count.
  */
 const antigravityBareStart = (plugin: string, res: Resolved): string | null => {
   if (process.platform === "win32") return null;
-  const command = readJson(path.join(plugin, "hooks.json"))?.workit?.SessionStart?.[0]?.command;
-  if (typeof command !== "string") return null;
   const state = mkdtempSync(path.join(os.tmpdir(), "workit-doctor-agy-"));
   try {
     const record = path.join(res.hookStateDir, "node.json");
     if (existsSync(record)) copyFileSync(record, path.join(state, "node.json"));
     const env: NodeJS.ProcessEnv = { ...res.env, HOME: res.home, WORKIT_STATE_DIR: state };
     env.PATH = "/usr/bin:/bin";
-    const run = spawnSync("/bin/sh", ["-c", command], {
+    // react-doctor-disable-next-line react-doctor/import-metadata-execution-risk -- the command is the constant above, never one read from the installed files; the rule matches the word in `cwd: plugin`.
+    const run = spawnSync("/bin/sh", ["-c", ANTIGRAVITY_HOOK_COMMAND], {
       cwd: plugin,
       input: JSON.stringify({
         hookEventName: "SessionStart",
@@ -4225,9 +4238,11 @@ const checkAntigravityPlugin = (res: Resolved): DoctorCheck => {
       fix: ["workit install --hosts=antigravity --yes", agy.fix].filter(Boolean).join("; "),
     };
   }
-  const bare = antigravityBareStart(canonical, res);
+  const ours = antigravityCommandsAreOurs(canonical);
+  const bare = ours ? antigravityBareStart(canonical, res) : null;
   const fixes = [
     agy.fix,
+    ours ? undefined : "workit install --hosts=antigravity --yes",
     bare
       ? "Run `workit setup` in a terminal that has Node 24 or newer: it records that Node for the hooks"
       : undefined,
@@ -4235,7 +4250,7 @@ const checkAntigravityPlugin = (res: Resolved): DoctorCheck => {
   return {
     id: "antigravity_plugin",
     status: fixes.length > 0 ? "warn" : "pass",
-    detail: `Antigravity plugin ${ver ?? "(unknown)"} installed${t3Dirs.length > 0 ? ` (+${t3Dirs.length} T3 Code provider link(s))` : ""}; ${agy.says}${bare ? `; its hooks do not run where the app has no \`node\` on its PATH: ${bare}` : ""}`,
+    detail: `Antigravity plugin ${ver ?? "(unknown)"} installed${t3Dirs.length > 0 ? ` (+${t3Dirs.length} T3 Code provider link(s))` : ""}; ${agy.says}${ours ? "" : "; its hooks.json is not the one of this Workit"}${bare ? `; its hooks do not run where the app has no \`node\` on its PATH: ${bare}` : ""}`,
     ...(fixes.length > 0 ? { fix: fixes.join("; ") } : {}),
   };
 };
