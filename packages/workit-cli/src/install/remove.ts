@@ -3,7 +3,7 @@
 // exact paths ownedPaths() derives are ever touched; a file at the launcher's
 // place that does not point into the owned install is foreign and stays.
 import { spawn } from "node:child_process";
-import { lstatSync, readdirSync, readlinkSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync, readlinkSync, realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { isCompiled } from "@workit-dev/core/src/core/compiled";
@@ -227,6 +227,8 @@ export const planOwnedRemoval = (
  */
 const moveOwnProgramAway = (versions: string, platform: NodeJS.Platform): void => {
   if (platform !== "win32" || !isCompiled()) return;
+  // Already moved, or there is nothing to move it out of.
+  if (!existsSync(process.execPath) || !existsSync(versions)) return;
   // The native one: only it turns a short name (`C:\\Users\\JOHNSM~1`) into the long one that
   // Windows gives for the running program.
   const own = realpathSync.native(process.execPath);
@@ -313,6 +315,8 @@ export const applyOwnedRemoval = (
         break;
       }
       case "current": {
+        // Now: the program was started through this link, and is not found once it is gone.
+        moveOwnProgramAway(paths.versions, platform);
         // A symlink on POSIX, a junction on Windows: remove the link, never its target.
         try {
           unlinkSync(step.path);
