@@ -107,7 +107,12 @@ const open = (cards: Record<string, object>, routed: object = { id: "ses_a" }) =
     Disposing: { Connect: () => {} },
     GetService: (name: string) => services[name],
     CreateSignal: () => ({ Fire: () => void (live.fires += 1), Version: () => live.fires }),
-    CreateEditor: () => ({ Version: () => 0, Text: () => "", SetText: () => {} }),
+    CreateEditor: () => ({
+      KeyPressed: { Connect: () => {} },
+      Version: () => 0,
+      Text: () => "",
+      SetText: () => {},
+    }),
     AddDialog: (dialog: { render: (view: object) => Node | null }) => void (field = dialog.render),
     AddSlot: (slot: Slot) => {
       slots.add(slot);
