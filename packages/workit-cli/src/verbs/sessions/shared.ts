@@ -57,15 +57,16 @@ export const withIndex = (io: Io, body: (index: Indexed) => number): number => {
 
 /**
  * The one indexed session `prefix` names (an exact id, else a unique prefix),
- * or the exit code of the refusal emitted for none or several.
+ * or the exit code of the refusal emitted for none or several. `isWithWords`: see listSessions.
  */
 export const findSession = (
   io: Io,
   prefix: string,
+  isWithWords = false,
 ): { session: SessionSummary; warnings: string[] } | number => {
   let found: { session: SessionSummary; warnings: string[] } | undefined;
-  const code = withIndex(io, ({ sessions, warnings }) => {
-    const matched = matchPrefix(sessions, prefix);
+  const code = withIndex(io, ({ store, warnings }) => {
+    const matched = matchPrefix(listSessions(store, isWithWords), prefix);
     if (matched.length === 0)
       return emit(
         io,

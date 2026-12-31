@@ -32,7 +32,9 @@ export const SESSION_HOSTS = [
 export type SessionHost = (typeof SESSION_HOSTS)[number];
 export const isSessionHost = (host: string): host is SessionHost =>
   (SESSION_HOSTS as readonly string[]).includes(host);
-export const hostId = (host: HostName): number => HOSTS.indexOf(host) + 1;
+/** 0 for `unknown`: a session that only Workit's own records name. */
+export const hostId = (host: HostName | "unknown"): number =>
+  (HOSTS as readonly string[]).indexOf(host) + 1;
 export const hostName = (id: number): HostName | "unknown" => HOSTS[id - 1] ?? "unknown";
 
 /**
@@ -139,7 +141,7 @@ export const openIndexDb = (env: NodeJS.ProcessEnv): ThreadsStore => {
 };
 
 /** The row id of the host's session `nativeId`, inserted with zero counters when new. */
-export const sessionRow = (db: SqlDb, host: HostName, nativeId: string): number => {
+export const sessionRow = (db: SqlDb, host: HostName | "unknown", nativeId: string): number => {
   const params = { host: hostId(host), native: nativeId };
   const found = db.get(
     "SELECT id FROM sessions WHERE host = $host AND native_id = $native",

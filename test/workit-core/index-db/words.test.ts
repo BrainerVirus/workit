@@ -479,3 +479,20 @@ test("Given more to read than one run has time for, When runs follow each other,
   await w.collect();
   expect(w.find("words").found).toHaveLength(5);
 });
+
+test("Given a session of each host's store that cannot be read, When words are collected, Then the ones behind it are", async () => {
+  const w = world();
+  w.session("ses_a");
+  w.session("ses_b");
+  w.message("ses_a", 1, "user", { text: "broken" });
+  w.message("ses_b", 1, "user", { text: "whole" });
+  w.opencode((db) => db.exec("UPDATE session_message SET data = '{' WHERE session_id = 'ses_a'"));
+  w.codexThread("t-broken");
+  writeFileSync(`${w.rollout}.zst`, "not zstd");
+  const next = path.join(w.root, "codex", "rollout-2.jsonl");
+  w.codexThread(CODEX, "cli", next);
+  writeFileSync(next, w.lines([w.codex.typed("sort it")]));
+  await w.collect();
+  expect(w.words("opencode", "ses_b")).toEqual(["typed: whole"]);
+  expect(w.words("codex", CODEX)).toEqual(["typed: sort it"]);
+});

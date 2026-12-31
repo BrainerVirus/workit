@@ -239,7 +239,7 @@ export const wordsOf = (store: ThreadsStore, host: HostName | "unknown", native:
   store.db
     .all(
       "SELECT body FROM packs JOIN sessions ON sessions.id = owner WHERE host = $host AND native_id = $native ORDER BY month",
-      { host: host === "unknown" ? 0 : hostId(host), native },
+      { host: hostId(host), native },
     )
     .flatMap(({ body }) => unpack(body));
 
@@ -267,7 +267,7 @@ export const forgetWords = (
       : "repo" in what
         ? store.db.all(SESSIONS).filter(inRepo(what.repo))
         : store.db.all(WITH_HELPERS, {
-            host: what.host === "unknown" ? 0 : hostId(what.host),
+            host: hostId(what.host),
             native: what.session,
           });
   const ids = rows.map(({ id }) => Number(id));

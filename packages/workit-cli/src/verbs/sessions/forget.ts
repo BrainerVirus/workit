@@ -10,7 +10,7 @@ const meant = (args: SessionsArgs, io: Io): Forget | number => {
   const { repo } = args.filter;
   if (args.isAll) return "all";
   if (repo !== undefined) return { repo };
-  const found = findSession(io, args.words[0]);
+  const found = findSession(io, args.words[0], true);
   return typeof found === "number"
     ? found
     : { host: found.session.host, session: found.session.id };

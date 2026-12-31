@@ -139,8 +139,11 @@ const num = (value: unknown): number | null =>
 const str = (value: unknown): string | null =>
   value === null || value === undefined ? null : String(value);
 
-/** Every indexed session, most recently updated first. */
-export const listSessions = (store: ThreadsStore): SessionSummary[] => {
+/**
+ * Every indexed session, most recently updated first; `isWithWords`: also one no host has a store of any more,
+ * of which only Workit's own records are kept.
+ */
+export const listSessions = (store: ThreadsStore, isWithWords = false): SessionSummary[] => {
   const codes = new Map<number, Partial<Record<RefusalCode, number>>>();
   for (const row of store.db.all("SELECT session_id, code, count FROM session_refusals")) {
     const code = REFUSAL_CODES[Number(row.code) - 1];
@@ -153,7 +156,7 @@ export const listSessions = (store: ThreadsStore): SessionSummary[] => {
     .all(
       `SELECT s.*, l.native_id AS lead_native FROM sessions s
          LEFT JOIN sessions l ON l.id = s.lead_id
-       WHERE s.updated_ms IS NOT NULL
+       WHERE s.updated_ms IS NOT NULL ${isWithWords ? "OR s.id IN (SELECT owner FROM packs)" : ""}
        ORDER BY s.updated_ms DESC, s.id DESC`,
     )
     .map((row) => ({

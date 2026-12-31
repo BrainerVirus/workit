@@ -32,7 +32,23 @@ type Take = (
   env: NodeJS.ProcessEnv,
   words: Keeper,
   isLate: () => boolean,
-) => void | Promise<void>;
+) => Promise<void>;
+
+/** Takes one after the other while there is time. One that cannot be read never keeps the others out. */
+const takeEach = async <T>(
+  all: Iterable<T>,
+  isLate: () => boolean,
+  take: (each: T) => void | Promise<void>,
+): Promise<void> => {
+  for (const each of all) {
+    if (isLate()) return;
+    try {
+      await take(each);
+    } catch {
+      // Its mark did not move, so the next run tries it again.
+    }
+  }
+};
 
 const textOf = (value: unknown): string => (typeof value === "string" ? value : "");
 
@@ -53,7 +69,7 @@ const typedInOpencode = ({ text, metadata = {} }: OpencodeMessage): string =>
     ? ""
     : typedText(textOf(metadata.displayText ?? text));
 
-const takeOpencode: Take = (store, env, words, isLate) => {
+const takeOpencode: Take = async (store, env, words, isLate) => {
   const file = path.join(opencodeDataDir(env), "opencode.db");
   if (!fs.existsSync(file)) return;
   const source = openReadOnly(file);
@@ -63,46 +79,53 @@ const takeOpencode: Take = (store, env, words, isLate) => {
       `SELECT s.id, s.parent_id, s.directory, m.seq FROM session_v2 s JOIN
          (SELECT session_id, max(seq) AS seq FROM session_message GROUP BY session_id) m ON m.session_id = s.id`,
     );
-    for (const { id: native, parent_id: parent, directory, seq: newest } of sessions) {
-      if (isLate()) return;
-      const known = store.db.get(
-        "SELECT words_seq FROM sessions WHERE host = $host AND native_id = $native",
-        { host: hostId("opencode"), native },
-      );
-      const from = Number(known?.words_seq ?? -1);
-      if (from >= Number(newest)) continue;
-      const found: Word[] = [];
-      let seq = from;
-      const rows = source.all(
-        `SELECT m.seq, m.type, m.time_created, m.time_updated, CASE m.type WHEN 'user' THEN m.data END AS typed,
+    await takeEach(
+      sessions,
+      isLate,
+      ({ id: native, parent_id: parent, directory, seq: newest }) => {
+        const known = store.db.get(
+          "SELECT words_seq FROM sessions WHERE host = $host AND native_id = $native",
+          { host: hostId("opencode"), native },
+        );
+        const from = Number(known?.words_seq ?? -1);
+        if (from >= Number(newest)) return;
+        const found: Word[] = [];
+        let seq = from;
+        const rows = source.all(
+          `SELECT m.seq, m.type, m.time_created, m.time_updated, CASE m.type WHEN 'user' THEN m.data END AS typed,
            m.data ->> '$.time.completed' AS completed, p.data ->> '$.text' AS answer
          FROM session_message m LEFT JOIN session_part p ON p.message_id = m.id AND p.type = 'text'
          WHERE m.session_id = $native AND m.seq > $from ORDER BY m.seq, p.ordinal`,
-        { native, from },
-      );
-      for (const row of rows) {
-        const isAnswer = row.type === "assistant";
-        const isOpen = isAnswer && row.completed === null;
-        if (isOpen && Date.now() - Number(row.time_updated) < ABANDONED_MS) break;
-        const at = Number(row.time_created);
-        if (isAnswer)
-          found.push({ at, kind: parent === null ? "answer" : "report", text: textOf(row.answer) });
-        // A helper's messages are its lead's.
-        if (row.typed !== null && parent === null)
-          found.push({
-            at,
-            kind: "typed",
-            text: typedInOpencode(JSON.parse(String(row.typed)) as OpencodeMessage),
-          });
-        seq = Number(row.seq);
-      }
-      if (seq === from) continue;
-      store.write((db) => {
-        const id = sessionRow(db, "opencode", String(native));
-        words.keep(db, id, found, [String(directory)]);
-        db.run("UPDATE sessions SET words_seq = $seq WHERE id = $id", { id, seq });
-      });
-    }
+          { native, from },
+        );
+        for (const row of rows) {
+          const isAnswer = row.type === "assistant";
+          const isOpen = isAnswer && row.completed === null;
+          if (isOpen && Date.now() - Number(row.time_updated) < ABANDONED_MS) break;
+          const at = Number(row.time_created);
+          if (isAnswer)
+            found.push({
+              at,
+              kind: parent === null ? "answer" : "report",
+              text: textOf(row.answer),
+            });
+          // A helper's messages are its lead's.
+          if (row.typed !== null && parent === null)
+            found.push({
+              at,
+              kind: "typed",
+              text: typedInOpencode(JSON.parse(String(row.typed)) as OpencodeMessage),
+            });
+          seq = Number(row.seq);
+        }
+        if (seq === from) return;
+        store.write((db) => {
+          const id = sessionRow(db, "opencode", String(native));
+          words.keep(db, id, found, [String(directory)]);
+          db.run("UPDATE sessions SET words_seq = $seq WHERE id = $id", { id, seq });
+        });
+      },
+    );
   } finally {
     source.close();
   }
@@ -175,17 +198,16 @@ const takeCodex: Take = async (store, env, words, isLate) => {
     const threads = source.all(
       `SELECT id, rollout_path, cwd, ${has.has("source") ? "source" : "'' AS source"} FROM threads`,
     );
-    for (const thread of threads) {
-      if (isLate()) return;
+    await takeEach(threads, isLate, async (thread) => {
       const plain = String(thread.rollout_path).replace(/\.zst$/u, "");
       const rollout = [plain, `${plain}.zst`].find((each) => fs.existsSync(each));
-      if (!rollout) continue;
+      if (!rollout) return;
       const { ino: inode, size } = fs.statSync(rollout);
       const key = hash48(plain);
       const known = store.db.get("SELECT inode, size, offset FROM sources WHERE path_hash = $key", {
         key,
       });
-      if (known && Number(known.inode) === inode && Number(known.size) === size) continue;
+      if (known && Number(known.inode) === inode && Number(known.size) === size) return;
       const isShorter = rollout === plain && size < Number(known?.offset ?? 0);
       let offset = isShorter ? 0 : Number(known?.offset ?? 0);
       const from = String(thread.source);
@@ -204,7 +226,7 @@ const takeCodex: Take = async (store, env, words, isLate) => {
           { key, id, inode, size, offset },
         );
       });
-    }
+    });
   } finally {
     source.close();
   }
@@ -222,7 +244,8 @@ const HOST_OF: Record<string, SessionHost> = {
   opencode: "opencode",
 };
 
-type Recorded = { host: SessionHost; session: string; word: Word };
+/** `host` is unknown when the CLI recorded it: it names itself, and the session by its id. */
+type Recorded = { host: SessionHost | "unknown"; session: string; word: Word };
 
 const sessionOf = ({ host, session }: Recorded): string => `${host} ${session}`;
 
@@ -233,10 +256,11 @@ const recorded = (
   at: unknown,
   texts: unknown[],
 ): Recorded | null => {
-  const host = HOST_OF[textOf(by.host)];
+  const host = HOST_OF[textOf(by.host)] ?? "unknown";
   // A helper's id behind its lead's: `<lead>:<helper>`.
   const session = textOf(by.session).split(":").at(-1);
-  return host && session
+  // The CLI writes `cli` for a person in a terminal, outside any session.
+  return session && session !== "cli"
     ? {
         host,
         session,
@@ -290,29 +314,33 @@ const taskRecords = (top: string, since: number): (Recorded | null)[] => {
     });
 };
 
-const takeRecords: Take = (store, _env, words, isLate) => {
+const takeRecords: Take = async (store, _env, words, isLate) => {
   const cloneOf = cloneResolver();
   const clones = new Set<Clone>();
   for (const { cwd } of store.db.all("SELECT DISTINCT cwd FROM sessions WHERE cwd IS NOT NULL")) {
     const clone = cloneOf(String(cwd));
-    if (clone?.ledger) clones.add(clone);
+    if (clone && fs.existsSync(path.join(clone.common, "workit"))) clones.add(clone);
   }
-  for (const { common, ledger } of clones) {
-    if (isLate()) return;
-    if (!ledger) continue;
+  await takeEach(clones, isLate, ({ common, ledger }) => {
     const top = path.basename(common) === ".git" ? path.dirname(common) : common;
     const repo = hash48(common);
     const now = Date.now();
     const last = store.db.get("SELECT read_ms FROM records WHERE repo = $repo", { repo })?.read_ms;
     const since = Number(last ?? 0) - OVERLAP_MS;
     const found = [
-      ...(fs.statSync(ledger).mtimeMs >= since ? ledgerRecords(ledger) : []),
+      ...(ledger && fs.statSync(ledger).mtimeMs >= since ? ledgerRecords(ledger) : []),
       ...taskRecords(top, since),
     ].filter((each) => each !== null && each.word.at >= since) as Recorded[];
     for (const key of new Set(found.map(sessionOf))) {
       const group = found.filter((each) => sessionOf(each) === key);
       store.write((db) => {
-        const id = sessionRow(db, group[0].host, group[0].session);
+        const [{ host, session: native }] = group;
+        const known =
+          host === "unknown" &&
+          db.get("SELECT id FROM sessions WHERE native_id = $native ORDER BY host DESC", {
+            native,
+          });
+        const id = known ? Number(known.id) : sessionRow(db, host, native);
         db.run("UPDATE sessions SET cwd = COALESCE(cwd, $top) WHERE id = $id", { id, top });
         words.keep(
           db,
@@ -328,7 +356,7 @@ const takeRecords: Take = (store, _env, words, isLate) => {
         { repo, now },
       ),
     );
-  }
+  });
 };
 
 /**
@@ -358,7 +386,7 @@ export const collectWords = async (
         try {
           await take(store, env, words, isLate);
         } catch {
-          // A store that cannot be read now: the others go on, and the next run tries it again.
+          // Its store cannot be opened now: the others go on.
         }
       }
     }

@@ -37,7 +37,7 @@ export const show = (args: SessionsArgs, io: Io): number => {
   const [prefix, ...extra] = args.words;
   if (!prefix || extra.length)
     return emit(io, fail("invalid_input", `show takes one session id or prefix: ${USAGE}`));
-  const found = findSession(io, prefix);
+  const found = findSession(io, prefix, args.isWords);
   if (typeof found === "number") return found;
   const { host, id } = found.session;
   const session = { ...found.session, title: sessionTitle(io.env, host, id) };

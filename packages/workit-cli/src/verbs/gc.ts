@@ -558,9 +558,9 @@ const storeDbLines = (data: StoreDbGc): string[] => {
 
 /** The words of sessions (docs/specs/session-words.md): what is new, slowly. Never the reason that the cleanup fails. */
 const keepWords = async (io: Io, cleaned: string | null): Promise<void> => {
-  // Only the process that a hook started for this: it does nothing else after it.
-  if (io.env.WORKIT_AUTO_GC_CWD) os.setPriority(os.constants.priority.PRIORITY_LOW);
   try {
+    // Only the process that a hook started for this: it does nothing else after it.
+    if (io.env.WORKIT_AUTO_GC_CWD) os.setPriority(os.constants.priority.PRIORITY_LOW);
     const notice = await collectWords(io.env);
     if (notice) writeAutoGcNotice([cleaned, notice].filter(Boolean).join(" "), io.env);
   } catch {
