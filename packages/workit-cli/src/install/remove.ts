@@ -3,8 +3,7 @@
 // exact paths ownedPaths() derives are ever touched; a file at the launcher's
 // place that does not point into the owned install is foreign and stays.
 import { spawn } from "node:child_process";
-import * as DF from "node:fs";
-import { lstatSync, readdirSync, readlinkSync } from "node:fs";
+import { lstatSync, readdirSync, readlinkSync, realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { isCompiled } from "@workit-dev/core/src/core/compiled";
@@ -226,23 +225,14 @@ export const planOwnedRemoval = (
  * `versions`; it does let it move. So it goes to the temp folder, and a last command
  * deletes it there once this process is gone.
  */
-const diag = (versions: string, line: string): void =>
-  DF.appendFileSync(path.join(path.dirname(versions), "..", "diag.txt"), `${line}\n`);
 const moveOwnProgramAway = (versions: string, platform: NodeJS.Platform): void => {
-  diag(
-    versions,
-    `platform ${platform} compiled ${isCompiled()} exec ${process.execPath} argv0 ${process.argv[0]} cwd ${process.cwd()} tmp ${os.tmpdir()}`,
-  );
-  diag(versions, `own ${realpathOr(process.execPath)} versions ${realpathOr(versions)}`);
   if (platform !== "win32" || !isCompiled()) return;
-  const own = realpathOr(process.execPath);
-  if (!inside(own, realpathOr(versions))) return;
+  // The native one: only it turns a short name (`C:\\Users\\JOHNSM~1`) into the long one that
+  // Windows gives for the running program.
+  const own = realpathSync.native(process.execPath);
+  if (!inside(own, realpathSync.native(versions))) return;
   const away = path.join(os.tmpdir(), `workit-program-${process.pid}.exe`);
   renameSync(own, away);
-  diag(
-    versions,
-    `renamed to ${away}: old there ${DF.existsSync(own)}, new there ${DF.existsSync(away)}`,
-  );
   spawn("cmd.exe", ["/d", "/s", "/c", `"ping -n 4 127.0.0.1 >nul & del /f /q "${away}""`], {
     detached: true,
     stdio: "ignore",
@@ -323,8 +313,6 @@ export const applyOwnedRemoval = (
         break;
       }
       case "current": {
-        // The program was started through this link: its own path leads nowhere once it is gone.
-        moveOwnProgramAway(paths.versions, platform);
         // A symlink on POSIX, a junction on Windows: remove the link, never its target.
         try {
           unlinkSync(step.path);
@@ -341,33 +329,7 @@ export const applyOwnedRemoval = (
           return { status: "skipped", detail: noVersion(step.path, kept) };
         moveOwnProgramAway(step.path, platform);
         for (const name of ours)
-          try {
-            rmSync(path.join(step.path, name), { recursive: true, force: true });
-          } catch (error) {
-            diag(step.path, `rmSync: ${errorText(error)}`);
-            const walk = (dir: string): void => {
-              for (const one of DF.readdirSync(dir, { withFileTypes: true })) {
-                const at = path.join(dir, one.name);
-                if (one.isDirectory()) walk(at);
-                else
-                  try {
-                    DF.unlinkSync(at);
-                  } catch (why) {
-                    diag(
-                      step.path,
-                      `FILE ${errorText(why)} mode ${DF.lstatSync(at).mode.toString(8)}`,
-                    );
-                  }
-              }
-              try {
-                DF.rmdirSync(dir);
-              } catch (why) {
-                diag(step.path, `DIR ${errorText(why)} holds ${DF.readdirSync(dir).join(",")}`);
-              }
-            };
-            walk(path.join(step.path, name));
-            throw error;
-          }
+          rmSync(path.join(step.path, name), { recursive: true, force: true });
         if (kept.length)
           return {
             status: "removed",

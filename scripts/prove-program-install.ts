@@ -400,85 +400,80 @@ const main = async (): Promise<void> => {
     previous,
   });
   try {
-    if (process.env.PROBE_ALL) {
-      const plain = await makeHome("off", off.url, true);
-      await step(`switch off: upgrade from ${previous}`, async () => {
-        await npxUpgrade(plain, false, previous);
-        await version(plain, previous);
-        off.release();
-        await must("workit upgrade", run(plain.env, plain.workit, ["upgrade", "--cli", "--yes"]));
-        await version(plain, candidate);
-        need(!existsSync(programDir(plain)), "a compiled program was installed");
-        const { launcher, current } = ownedPaths(plain.env);
-        need(
-          !readFileSync(launcher, "utf8").includes("--program-version"),
-          "the launcher names the program",
-        );
-        need((await runtime(plain, false)) === "node", "Node does not run it");
-        const { files, mb } = sizeOf(current);
-        return `Node runs it; ${files} files, ${mb} MB`;
-      });
-      await step("switch off: uninstall", () => uninstall(plain));
+    const plain = await makeHome("off", off.url, true);
+    await step(`switch off: upgrade from ${previous}`, async () => {
+      await npxUpgrade(plain, false, previous);
+      await version(plain, previous);
+      off.release();
+      await must("workit upgrade", run(plain.env, plain.workit, ["upgrade", "--cli", "--yes"]));
+      await version(plain, candidate);
+      need(!existsSync(programDir(plain)), "a compiled program was installed");
+      const { launcher, current } = ownedPaths(plain.env);
+      need(
+        !readFileSync(launcher, "utf8").includes("--program-version"),
+        "the launcher names the program",
+      );
+      need((await runtime(plain, false)) === "node", "Node does not run it");
+      const { files, mb } = sizeOf(current);
+      return `Node runs it; ${files} files, ${mb} MB`;
+    });
+    await step("switch off: uninstall", () => uninstall(plain));
 
-      const both = await makeHome("on", on.url, true);
-      const installed = await step(`switch on: upgrade from ${previous}`, async () => {
-        await npxUpgrade(both, true, previous);
-        await version(both, previous);
-        on.release();
-        const env = { ...both.env, WORKIT_PROGRAM: "1" };
-        // The old release writes the old launcher; its successor's own upgrade writes the new one.
-        await must("workit upgrade", run(env, both.workit, ["upgrade", "--cli", "--yes"]));
-        await npxUpgrade(both, true);
-        await version(both, candidate);
-        need(existsSync(programIn(both)), "no compiled program was installed");
-        need((await runtime(both, true)) === "program", "Node still runs it");
-        const { files, mb } = sizeOf(ownedPaths(both.env).current);
-        return `the program runs it; ${files} files, ${mb} MB`;
-      });
-      if (installed) {
-        const file = programIn(both);
-        const kept = `${file}.kept`;
-        copyFileSync(file, kept);
-        // Refused in any repository, whatever a person has granted.
-        const guarded = "workit setup --yes";
-        const wanted = await hook(
-          { ...both, env: { ...both.env, WORKIT_PROGRAM_BIN: kept } },
-          plugin,
-          guarded,
+    const both = await makeHome("on", on.url, true);
+    const installed = await step(`switch on: upgrade from ${previous}`, async () => {
+      await npxUpgrade(both, true, previous);
+      await version(both, previous);
+      on.release();
+      const env = { ...both.env, WORKIT_PROGRAM: "1" };
+      // The old release writes the old launcher; its successor's own upgrade writes the new one.
+      await must("workit upgrade", run(env, both.workit, ["upgrade", "--cli", "--yes"]));
+      await npxUpgrade(both, true);
+      await version(both, candidate);
+      need(existsSync(programIn(both)), "no compiled program was installed");
+      need((await runtime(both, true)) === "program", "Node still runs it");
+      const { files, mb } = sizeOf(ownedPaths(both.env).current);
+      return `the program runs it; ${files} files, ${mb} MB`;
+    });
+    if (installed) {
+      const file = programIn(both);
+      const kept = `${file}.kept`;
+      copyFileSync(file, kept);
+      // Refused in any repository, whatever a person has granted.
+      const guarded = "workit setup --yes";
+      const wanted = await hook(
+        { ...both, env: { ...both.env, WORKIT_PROGRAM_BIN: kept } },
+        plugin,
+        guarded,
+      );
+      await step("switch on: a guarded command is refused", () => {
+        need(
+          /"permissionDecision":"(?:deny|ask)"/.test(wanted.stdout),
+          wanted.stdout + wanted.stderr,
         );
-        await step("switch on: a guarded command is refused", () => {
-          need(
-            /"permissionDecision":"(?:deny|ask)"/.test(wanted.stdout),
-            wanted.stdout + wanted.stderr,
-          );
-          need(wanted.stderr === "", wanted.stderr);
+        need(wanted.stderr === "", wanted.stderr);
+      });
+      for (const [how, damage] of Object.entries(BROKEN))
+        await step(`the program is ${how}: Node takes over`, async () => {
+          damage(file);
+          const said = await run(both.env, both.workit, ["--version"]);
+          const hooked = await hook(both, plugin, guarded);
+          renameSync(kept, `${kept}.2`);
+          rmSync(file, { force: true });
+          copyFileSync(`${kept}.2`, file);
+          renameSync(`${kept}.2`, kept);
+          need(hooked.stdout === wanted.stdout, `the hook answered ${hooked.stdout.slice(0, 300)}`);
+          const lines = hooked.stderr.trim().split("\n").filter(Boolean);
+          need(lines.length === (how === "missing" ? 0 : 1), `the hook said:\n${hooked.stderr}`);
+          if (how.startsWith("says")) return `the hook: ${lines[0]}`;
+          need(said.stdout.trim() === candidate, `workit said ${said.stdout}${said.stderr}`);
+          const own = said.stderr.trim().split("\n").filter(Boolean);
+          need(own.length === 1, `workit said:\n${said.stderr}`);
+          return own[0];
         });
-        for (const [how, damage] of Object.entries(BROKEN))
-          await step(`the program is ${how}: Node takes over`, async () => {
-            damage(file);
-            const said = await run(both.env, both.workit, ["--version"]);
-            const hooked = await hook(both, plugin, guarded);
-            renameSync(kept, `${kept}.2`);
-            rmSync(file, { force: true });
-            copyFileSync(`${kept}.2`, file);
-            renameSync(`${kept}.2`, kept);
-            need(
-              hooked.stdout === wanted.stdout,
-              `the hook answered ${hooked.stdout.slice(0, 300)}`,
-            );
-            const lines = hooked.stderr.trim().split("\n").filter(Boolean);
-            need(lines.length === (how === "missing" ? 0 : 1), `the hook said:\n${hooked.stderr}`);
-            if (how.startsWith("says")) return `the hook: ${lines[0]}`;
-            need(said.stdout.trim() === candidate, `workit said ${said.stdout}${said.stderr}`);
-            const own = said.stderr.trim().split("\n").filter(Boolean);
-            need(own.length === 1, `workit said:\n${said.stderr}`);
-            return own[0];
-          });
-        rmSync(kept, { force: true });
-      }
-      await step("switch on: uninstall", () => uninstall(both));
+      rmSync(kept, { force: true });
     }
-    on.release();
+    await step("switch on: uninstall", () => uninstall(both));
+
     const bare = await makeHome("no-node", on.url, false);
     bare.env.WORKIT_PROGRAM = "1";
     const alone = await step("no Node: install", async () => {
@@ -514,8 +509,6 @@ const main = async (): Promise<void> => {
         return again.stdout.trim().split("\n").at(-1);
       });
       await step("no Node: uninstall", () => uninstall(bare));
-      const { root } = ownedPaths(bare.env);
-      console.log("DIAG", readFileSync(path.join(root, "..", "diag.txt"), "utf8"));
     }
   } finally {
     off.stop();
