@@ -50,6 +50,31 @@ describe("Given a message that T3 Code sent for somebody else", () => {
     });
 });
 
+test("Given one prompt that joins the person's words behind another's, Then those are theirs, and it ends the absence", () => {
+  for (const label of Object.values(fixture.labels)) {
+    const prompt = `${label}\n\nUser message:\nUse blue.\n\nAnd ship it.`;
+    expect(relayedMessage(prompt), label).toBe(false);
+    expect(typedText(prompt), label).toBe("Use blue.\n\nAnd ship it.");
+    expect(relayedMessage(`${label}\n\nUser message:\n`), label).toBe(true);
+    // Behind the person's own words the label is no border: nothing of theirs is dropped.
+    expect(typedText(`Use blue.\n\n${label}`), label).toBe(`Use blue.\n\n${label}`);
+    const cwd = repo([seen(300), merged(50), ask(50, "Pick a color")]);
+    setAway(process.env, null);
+    setSystemTime(new Date(Date.now() + 31 * MINUTE));
+    expect(types(cwd, "s-a", { prompt }).screen, label).toContain("Pick a color");
+    expect(readAway(), label).toBeNull();
+  }
+});
+
+test("Given a text of T3 Code's server with a word more, or one that has no fixed form, Then it counts as the person's", () => {
+  for (const text of [
+    ...Object.values(fixture.notices).map((notice) => `${notice}\n\nWhy did I get this?`),
+    ...Object.values(fixture.notices).map((notice) => `See: ${notice}`),
+    ...Object.values(fixture.cannotBeTold),
+  ])
+    expect(relayedMessage(text), text).toBe(false);
+});
+
 test("Given the person's own words, When they quote a label or write of delegated tasks, Then the message is theirs", () => {
   for (const text of [
     `Why does it say ${LABEL}?`,
@@ -60,7 +85,6 @@ test("Given the person's own words, When they quote a label or write of delegate
     "Delegated task finished, what is next?",
     "The thread you launched, is it done?",
     "Your steer to thread 4 was right",
-    "Continue where you left off.",
   ]) {
     expect(relayedMessage(text), text).toBe(false);
     expect(typedText(text), text).toBe(text);

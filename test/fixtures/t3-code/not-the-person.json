@@ -11,12 +11,19 @@
   "notices": {
     "one delegated task": "Delegated task finished. Read the result with task_status {\"taskId\":\"node:task-1\"}",
     "more delegated tasks": "Delegated tasks finished. Call task_status once per taskId in [\"node:task-1\",\"node:task-2\"]",
-    "delegated task with its result": "Delegated task \"Fix the parser\" [completed] in child thread thread:child (…sk-1):\nThe parser is fixed.",
     "delegated task without its result": "Delegated task [failed] (…sk-1). Use task_status with taskId node:task-1 to read the result.",
     "delegated task that is not known": "Delegated task node:task-1 reached a terminal state. Use task_status with taskId node:task-1 to read the result.",
     "question of a delegated task": "Delegated task node:task-1 is blocked on a question and cannot continue until it is answered. Read it with t3_pending_request action read, threadId thread:child, and requestId request-1. Answer it with action respond when the answer follows from the task or the user's instructions; otherwise ask the user, then answer it. If it is no longer pending, it was answered or dismissed.",
-    "question left open": "Delegated task (…sk-1) left a question open. Use t3_pending_request with {\"environmentId\":\"e\",\"threadId\":\"r\",\"requestId\":\"q\"} for both actions. Read it with action read.\n\nDelegated task finished. Read the result with task_status {\"taskId\":\"node:task-1\"}",
+    "question left open": "Delegated task (…sk-1) left a question open. Use t3_pending_request with {\"environmentId\":\"e\",\"threadId\":\"r\",\"requestId\":\"q\"} for both actions. Read it with action read. If still pending, answer with action respond when the answer follows from the task or the user's instructions. Otherwise ask the user first.\n\nDelegated task \"Fix the parser\" [completed] (…sk-1). Use task_status with taskId node:task-1 to read the result.",
     "launched thread": "The thread you launched, thread:child, ended: completed. Read it with t3_thread_read threadId thread:child.",
-    "steer that was not read": "Your steer to thread thread:child may not have been delivered: Stop ended its turn before the agent confirmed reading it, though the agent may already have acted on it. Read that thread with t3_thread_read before you send it again with t3_thread_send: \"go on\""
+    "steer that was not read": "Your steer to thread thread:child may not have been delivered: Stop ended its turn before the agent confirmed reading it, though the agent may already have acted on it. Read that thread with t3_thread_read before you send it again with t3_thread_send: \"go on\"",
+    "question on another machine": "Delegated task node:task-1 has an open question. Use t3_pending_request with {\"environmentId\":\"e\",\"threadId\":\"r\",\"requestId\":\"q\"} for both actions. Read it with action read. If still pending, answer with action respond when the answer follows from the task or the user's instructions. Otherwise ask the user first.",
+    "turn that a restart cut": "Continue where you left off. Your last turn was cut short, so a command or other action it started may have finished or may still be running. Before you repeat one that changes state, confirm it did not take effect and is not still running; if you cannot tell, say so instead of repeating it.",
+    "background task": "Background task completed."
+  },
+  "cannotBeTold": {
+    "the person's own Continue button, or a usage limit that is over": "Continue where you left off.",
+    "delegated task with its result": "Delegated task \"Fix the parser\" [completed] in child thread thread:child (…sk-1):\nThe parser is fixed.",
+    "pull request that is watched": "Update on pull request #7 (https://example.com/pr/7), which T3 Code is watching for you:\n- 1 new comment"
   }
 }

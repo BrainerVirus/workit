@@ -6,18 +6,39 @@ import type { HookDecision } from "./protocol";
  * T3 Code's label for a message of another agent, a scheduled task or a tool (`withMessageSenderNote`
  * in its source). It leaves out the label before a slash command, so such a one counts as the person's.
  */
-const T3_LABEL = String.raw`\[T3 Code: [^\n]*?\bnot (?:from )?the user\b`;
-/** What its server tells an agent of the threads that the agent began; it has no label. */
-const T3_NOTICE = String.raw`(?:Delegated tasks?|The thread you launched,|Your steer to thread) [^\n]*(?:\b(?:task_status|t3_thread_read|t3_pending_request)\b|\(\u2026.{4}\))`;
-const RELAYED = new RegExp(
-  String.raw`^\s*(?:Another Claude session sent a message\b|<agent-message\s+from=|\[SYSTEM NOTIFICATION\b|<task-notification>|${T3_LABEL}|${T3_NOTICE})`,
-);
+const T3_LABEL = /^\s*\[T3 Code: [^\n]*?\bnot (?:from )?the user\b/;
+/** What its server writes to an agent by itself, without a label: known by the whole of it, so no word of the person is taken for it. */
+const T3_NOTICE = [
+  String.raw`Delegated task finished\. Read the result with task_status \{[^\n]*\}`,
+  String.raw`Delegated tasks finished\. Call task_status once per taskId in \[[^\n]*\]`,
+  String.raw`Delegated task (?:[^\n]* \(….{4}\)|\S+ reached a terminal state)\. Use task_status with taskId \S+ to read the result\.`,
+  String.raw`Delegated task \S+ (?:asked a question and is still working|is blocked on a question and cannot continue until it is answered)\. Read it with t3_pending_request [^\n]* it was answered or dismissed\.`,
+  String.raw`Delegated task (?:\(….{4}\) left a question open|\S+ has an open question)\. Use t3_pending_request with [^\n]* Otherwise ask the user first\.`,
+  String.raw`The thread you launched, [^\n]+, ended: \w+\. Read it with t3_thread_read threadId [^\n]+\.`,
+  String.raw`Your steer to thread \S+ may not have been delivered: [^\n]* before you send it again with t3_thread_send: "[^]*"`,
+  String.raw`Continue where you left off\. Your last turn was cut short, [^\n]* say so instead of repeating it\.`,
+  String.raw`Background task completed\.`,
+].join("|");
+const T3_NOTICES = new RegExp(String.raw`^\s*(?:${T3_NOTICE})(?:\n\n(?:${T3_NOTICE}))*\s*$`);
+/** What T3 Code puts before the person's words when they join another's message in one prompt (`restartSteerPrompt`). */
+const T3_THEIRS = "\n\nUser message:\n";
+/** The person's part of a prompt that begins with another's: all behind the first such mark, in doubt too much. */
+const joined = (prompt: string): string | null => {
+  const at = T3_LABEL.test(prompt) ? prompt.indexOf(T3_THEIRS) : -1;
+  return at < 0 ? null : prompt.slice(at + T3_THEIRS.length);
+};
+
 /**
  * A prompt that relays another agent's words, not the user's: Claude Code
  * delivers subagent hand-backs, teammate messages and background-task
- * notifications through UserPromptSubmit, T3 Code all of its messages through the prompt of each host.
+ * notifications through UserPromptSubmit, T3 Code its messages through the prompt of each host.
  */
-export const relayedMessage = (prompt: string): boolean => RELAYED.test(prompt);
+export const relayedMessage = (prompt: string): boolean =>
+  /^\s*(Another Claude session sent a message\b|<agent-message\s+from=|\[SYSTEM NOTIFICATION\b|<task-notification>)/.test(
+    prompt,
+  ) ||
+  (T3_LABEL.test(prompt) && !joined(prompt)?.trim()) ||
+  T3_NOTICES.test(prompt);
 
 /**
  * What the person wrote themselves: Claude Code puts pasted text in
@@ -68,7 +89,8 @@ const COMMAND_BLOCK =
   /<command-name>(?<name>[^<]*)<\/command-name>[^]*?<command-args>(?<args>[^]+?)<\/command-args>/u;
 
 /** What the person typed themselves in a message: without pasted text and what a host, a plugin or a skill added. */
-export const typedText = (message: string): string => {
+export const typedText = (prompt: string): string => {
+  const message = joined(prompt) ?? prompt;
   if (workitPrompt(message) || relayedMessage(message)) return "";
   if (message.trimStart().startsWith("[Request interrupted by user")) return "";
   const command = COMMAND_BLOCK.exec(message)?.groups;
