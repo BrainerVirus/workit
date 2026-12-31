@@ -48,6 +48,7 @@ import { resolveStore, resolveTaskKey, type StoreLocation } from "../store/paths
 import { deniedUnjudged } from "./deadline-class";
 import { hookFolder } from "./cwd-normalize";
 import { mayRunUserOnly } from "./delivery-verbs";
+import { existingDirectory } from "./hosts/fields";
 import type { HookDecision, HookInput } from "./protocol";
 import { readSessionMarker, sessionMarkerFile, updateSessionMarker } from "./session-marker";
 import { segmentsOf, ShellAnalysisError, type Segment, type ShellDialect } from "./shell-words";
@@ -2521,7 +2522,7 @@ type Located = {
 
 /**
  * The raw invocations of a command run in `cwd`. When `cwd` is gone (a removed
- * worktree), each one is placed by itself: in the folder it names, or the
+ * worktree, or a file stands there now), each one is placed by itself: in the folder it names, or the
  * nearest one above that still exists.
  */
 const placedInvocations = (
@@ -2530,7 +2531,7 @@ const placedInvocations = (
   dialect: ShellDialect,
 ): readonly RawInvocation[] => {
   const found = rawInvocations(command, dialect);
-  if (found.length === 0 || fs.existsSync(cwd)) return found;
+  if (found.length === 0 || existingDirectory(cwd)) return found;
   return found.map((raw) =>
     raw.dir === undefined
       ? raw

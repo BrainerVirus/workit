@@ -184,6 +184,16 @@ test.each(HOSTS)(
   },
 );
 
+test.each(HOSTS)(
+  "%s: Given a file where the session's folder was, When a git call is refused in that repository, Then it is refused from there too",
+  (host) => {
+    const file = path.join(repo, `file-${host}`);
+    writeFileSync(file, "a");
+    for (const command of IN_REPO)
+      expect(shell(host, file, command).reason, command).toContain("--no-verify");
+  },
+);
+
 /** OpenCode's permission hook, as the plugin registers it. */
 type Permission = { effect: string; message?: string };
 let evaluate: (event: object) => unknown;
@@ -234,7 +244,17 @@ test("opencode: Given a folder that is gone inside a repository, When a command 
     expect(message, command).toContain("--no-verify");
   }
   // No folder above the one it names is that repository.
-  expect((await permission(`cd ${beside} && git push --no-verify origin x`)).effect).toBe("allow");
+  const elsewhere = `cd ${beside.replaceAll("\\", "/")} && git push --no-verify origin x`;
+  expect((await permission(elsewhere)).effect).toBe("allow");
+});
+
+test("opencode: Given a file where the session's folder was, When a git call is refused in that repository, Then it is refused from there too", async () => {
+  writeFileSync(openFolder, "a");
+  try {
+    for (const command of IN_REPO) expect((await permission(command)).effect, command).toBe("deny");
+  } finally {
+    rmSync(openFolder);
+  }
 });
 
 test("opencode: Given a session whose folder is gone, When it sends a call, Then the always refused one is refused in the usual words and a harmless one runs", async () => {
