@@ -384,10 +384,11 @@ workit sessions show 3f2a --words
   said while it is off is not taken in later. What is there already stays until you delete it:
   `workit sessions forget --all --apply`.
 - **Leave out a workspace.** `"sessionWords": { "except": ["acme"] }` with names from `workspaces.json`. A session that was in
-  such a workspace even once is left out for good, with its helpers and theirs, and what was kept of them before is deleted at the
-  next run. While a workspace is named here, a session whose folder was gone before Workit read it is left
-  out too, because nobody can tell where it belonged. While a file cannot be read, or has a value or a name that Workit does not know, nothing
-  new is kept; it is taken in once the file is right again.
+  such a workspace even once is left out for good, with its helpers, its forks and theirs, and what was kept of them is deleted at
+  the next run, whenever you name the workspace. Workit judges by what it read of each folder while the session was there: its path,
+  its real path, its repository and where that is pushed. While a workspace is named here, a session is left out too when nobody can
+  tell where it or its lead was: the folder was gone before Workit read it, or Workit never read the session or its lead. While a
+  file cannot be read, or has a value or a name that Workit does not know, nothing new is kept; it is taken in once the file is right again.
 - **Delete.** `workit sessions forget <id>`, `--repo <dir>` or `--all` says how many sessions it would take;
   with `--apply` it deletes them for good, and overwrites them in the file. While another process reads the file, that waits for the
   next cleanup, and the command says so. A forked session has its own copy of what was said before the fork: delete it too.

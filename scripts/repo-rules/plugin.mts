@@ -124,6 +124,12 @@ const TEXT_COLUMNS: Record<string, readonly string[]> = {
     "sessions.cwd",
     "sessions.git_branch",
     "sessions.model",
+    // Which workspace a session was in, also once the folder is gone (docs/specs/session-words.md).
+    "places.path",
+    "places.real",
+    "places.top",
+    "places.remote",
+    "forgotten.place",
   ],
   // threads.db v2: a native session id, a YouTrack issue id and the work item id ytrack returned.
   "packages/workit-core/src/store/threads/store.ts": [

@@ -83,11 +83,12 @@ const ASSIGNMENT = new RegExp(
 );
 // `<password>…</password>`, with or without a namespace and attributes.
 const XML_SECRET = new RegExp(
-  String.raw`(<(?=[\w.:-]*?${SECRET_NAME})[\w.:-]+(?:\s[^<>]*)?(?<!\/)>)[^<]+(?=<\/)`,
+  String.raw`(<((?=[\w.:-]*?${SECRET_NAME})[\w.:-]+)(?:\s[^<>]*)?(?<!\/)>)[^<]+(?=<\/\2>)`,
   "giu",
 );
-// Each cookie of the line, not only the first.
+// Each cookie of the line, not only the first; what `Set-Cookie` says about one is no secret.
 const COOKIES = /(?<![\w.-])(?:set-)?cookie\s*:\s*[^\s"'=;]{1,99}=[^\n"']*/giu;
+const COOKIE_VALUE = /(?<!;\s?(?:path|domain|max-age|expires|samesite))=[^\s;]+/giu;
 
 const BEARER = /\b(bearer\s+)[A-Za-z0-9._~+/-]{12,}=*/giu;
 
@@ -179,7 +180,7 @@ export function redactText(
     secret.startsWith(R) ? match : `${lead}${quote}${R}${quote}`,
   );
   out = out.replace(XML_SECRET, `$1${R}`);
-  out = out.replace(COOKIES, (line) => line.replace(/=[^\s;]+/gu, `=${R}`));
+  out = out.replace(COOKIES, (line) => line.replace(COOKIE_VALUE, `=${R}`));
   out = out.replace(NETRC, (match, lead: string, at: number, whole: string) =>
     keeps(lead, match.slice(lead.length), at, whole) ? match : `${lead}${R}`,
   );

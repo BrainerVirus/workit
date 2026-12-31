@@ -703,21 +703,18 @@ export const checkoutsAbove = (cwd: string, seen = new Set<string>()): string[] 
   return out;
 };
 
+/** Whether `glob` claims the path `target`: as it is written, or with its fixed part resolved. */
+export const globClaims = (glob: string, target: string): boolean =>
+  matchWorkspace(glob, target) || matchWorkspace(canonicalGlob(glob.replaceAll("\\", "/")), target);
+
 /**
  * The entries whose glob matches cwd (its logical and real path); for a linked
  * worktree that matches none, the entries matching its main checkout.
  */
 const matchingEntries = <T extends { glob: string }>(cwd: string, entries: readonly T[]): T[] => {
   const match = (where: string): T[] => {
-    const targets = [where, realpathOf(where)].map((value) => value.replaceAll("\\", "/"));
-    return entries.filter((entry) => {
-      const glob = entry.glob.replaceAll("\\", "/");
-      const canonical = canonicalGlob(glob);
-      return targets.some(
-        (target) =>
-          matchWorkspace(glob, target) || (canonical !== glob && matchWorkspace(canonical, target)),
-      );
-    });
+    const targets = [where, realpathOf(where)];
+    return entries.filter(({ glob }) => targets.some((target) => globClaims(glob, target)));
   };
   const direct = match(cwd);
   if (direct.length) return direct;

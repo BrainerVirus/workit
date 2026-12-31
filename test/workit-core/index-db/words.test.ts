@@ -1,6 +1,7 @@
 // #1546: the words of sessions in index.db (docs/specs/session-words.md).
 import { Database } from "bun:sqlite";
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
+import { execFileSync } from "node:child_process";
 import {
   appendFileSync,
   existsSync,
@@ -9,6 +10,7 @@ import {
   renameSync,
   rmSync,
   statSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
@@ -243,11 +245,17 @@ test.each([
   ],
   ["<skill>\n<name>x</name>\nSKILL\n</skill>\nmy words", "my words"],
   ["Base directory for this skill: /x\n\n# Skill\n\nSKILL", ""],
-  [
-    "# Skill\n\nSKILL\n\nBase directory for this skill: file:///x\nRelative paths in this skill (e.g., scripts/) are relative to it.\n\nmy words\n\nmore",
-    "my words\n\nmore",
-  ],
+  ['<skill_content name="x">\nSKILL\n</skill_content>\n\nmy words', "my words"],
+  ["<environment_context>\n<cwd>/x</cwd>\n</environment_context>", ""],
   ["<div>\nwhy is this empty?\n</div>", "<div>\nwhy is this empty?\n</div>"],
+  // The person's words come first: a tag that no host writes is theirs.
+  ...[
+    "<my-element> does not render",
+    '<my-element name="x">\n  <slot></slot>\n</my-element>\nwhy is it empty?',
+    "<skill> is a tag",
+    "<skill>\nname it\n</skill>",
+    "it says:\n\nBase directory for this skill: /x\n\nwhat is that?",
+  ].map((text) => [text, text]),
   ["Continue the work of codex session 12.\nsource: codex session 12, last active", ""],
 ])(
   "Given the message %j, When the typed part of it is asked for, Then it is %j",
@@ -255,6 +263,12 @@ test.each([
     expect(typedText(message)).toBe(typed);
   },
 );
+
+// A scan of the rest from each line took 25 s for 200 KB: the runner's limit bounds it.
+test("Given a message of 2 MB of blank lines, When the typed part of it is asked for, Then it comes back in linear time", () => {
+  const message = `a${"\n".repeat(2_000_000)}b`;
+  expect(typedText(message)).toBe(message);
+});
 
 // --- masked, private, bounded ---------------------------------------------------
 
@@ -415,7 +429,7 @@ const allTexts = (w: World): string[] =>
 
 test("Given a left-out workspace, When Claude Code sessions were in it at any time, Then nothing of them is kept, also what was taken in before, and never again", async () => {
   const w = world();
-  w.leaveOutWork();
+  w.leaveOut();
   const later = w.transcript.replace(CLAUDE, "22222222-2222-4222-8222-222222222222");
   const elsewhere = { cwd: w.blog };
   writeFileSync(
@@ -439,34 +453,49 @@ test("Given a left-out workspace, When Claude Code sessions were in it at any ti
   expect(allTexts(w)).toEqual([]);
 });
 
-test("Given a tool call in a left-out workspace, When only its result names the folder, Then the session is left out", async () => {
-  const w = world();
-  w.leaveOutWork();
-  const elsewhere = { cwd: w.blog };
-  const result = { content: [{ type: "tool_result", tool_use_id: "t1", content: "ok" }] };
-  writeFileSync(
-    w.transcript,
-    w.lines([
-      w.claude.typed("go", START, elsewhere),
-      w.claude.typed("", START + 1, { message: result }),
-      w.claude.answer("done", START + 2, elsewhere),
-    ]),
-  );
-  await w.collect();
-  expect(allTexts(w)).toEqual([]);
-});
+test.each([
+  ["its own", false],
+  ["behind another one", true],
+])(
+  "Given a tool call in a left-out workspace, When only its result names the folder (%s), Then the session is left out",
+  async (_name, isSecond) => {
+    const w = world();
+    w.leaveOut();
+    const elsewhere = { cwd: w.blog };
+    const result = { content: [{ type: "tool_result", tool_use_id: "t1", content: "ok" }] };
+    writeFileSync(
+      w.transcript,
+      w.lines([
+        w.claude.typed("go", START, elsewhere),
+        {
+          ...(isSecond && { toolUseResult: elsewhere }),
+          ...w.claude.typed("", START + 1, { message: result }),
+        },
+        w.claude.answer("done", START + 2, elsewhere),
+      ]),
+    );
+    await w.collect();
+    expect(allTexts(w)).toEqual([]);
+  },
+);
 
 test("Given a helper in another folder, When its lead was in a left-out workspace, Then its reports are not kept, whichever was written or read first, and they are when the lead was elsewhere", async () => {
   const w = world();
-  w.leaveOutWork();
+  w.leaveOut();
   const helper = w.claudeHelper("report", w.blog);
   // Its lead is not there yet: nobody can tell.
   await w.collect();
   expect(allTexts(w)).toEqual([]);
   writeFileSync(w.transcript, w.lines([w.claude.typed("lead", START, { cwd: w.blog })]));
+  appendFileSync(
+    helper,
+    w.lines([w.claude.answer("report 2", START + 1, { isSidechain: true, cwd: w.blog })]),
+  );
   utimesSync(helper, 1, 1);
   await w.collect();
-  expect(allTexts(w)).toEqual(["lead", "report"]);
+  expect(allTexts(w)).toEqual(["lead"]);
+  await w.collect();
+  expect(allTexts(w)).toEqual(["lead", "report", "report 2"]);
   appendFileSync(w.transcript, w.lines([w.claude.typed("now in it", START + 1)]));
   await w.collect();
   expect(allTexts(w)).toEqual([]);
@@ -474,7 +503,7 @@ test("Given a helper in another folder, When its lead was in a left-out workspac
 
 test("Given OpenCode sessions, When one moved out of a left-out workspace before it was read, or a lead of its lead was in one, Then none of them is kept", async () => {
   const w = world();
-  w.leaveOutWork();
+  w.leaveOut();
   w.session("ses_moved", null, w.blog);
   w.message("ses_moved", 1, "assistant", ANSWERED, [["text", "in it"]]);
   w.message("ses_moved", 2, "location-switched", {
@@ -501,7 +530,7 @@ test("Given OpenCode sessions, When one moved out of a left-out workspace before
 
 test("Given a Codex thread, When one of its turns or its lead's ran in a left-out workspace, Then neither is kept", async () => {
   const w = world();
-  w.leaveOutWork();
+  w.leaveOut();
   const file = (name: string) => path.join(w.root, "codex", `${name}.jsonl`);
   const spawned = (lead: string) =>
     JSON.stringify({ subagent: { thread_spawn: { parent_thread_id: lead } } });
@@ -521,7 +550,7 @@ test("Given a Codex thread, When one of its turns or its lead's ran in a left-ou
 
 test("Given a left-out workspace, When a session was in a worktree of it or in a folder that is gone, Then nothing of it is kept, but what was kept while the folder was there stays", async () => {
   const w = world();
-  w.leaveOutWork();
+  w.leaveOut();
   const scratch = path.join(w.root, "scratch");
   mkdirSync(scratch);
   w.session("ses_tree", null, w.worktree("one"));
@@ -552,9 +581,163 @@ test("Given words of a workspace, When it is left out from then on, Then they go
   );
   await w.collect();
   expect(allTexts(w)).toEqual(["ses_in", "ses_moved", "ses_out", "ses_tree"]);
-  w.leaveOutWork();
+  w.leaveOut();
   await w.collect();
   expect(allTexts(w)).toEqual(["ses_out"]);
+});
+
+/** Each pattern with the folder a session was in, below the root of the world. */
+const NAMED: [string, { glob: string; remotes?: string[] }, string][] = [
+  ...["work/**", "work/*", "work/shop", "work/shop/", "work/sh*/**"].map(
+    (glob): [string, { glob: string }, string] => [glob, { glob }, "work/shop"],
+  ),
+  ["a folder below the repository", { glob: "work/*" }, "work/shop/src"],
+  ["a session behind a link", { glob: "work/*" }, "link/shop"],
+  ["a plain folder behind a link", { glob: "work/*" }, "link/notes"],
+  ["a pattern behind a link", { glob: "link/*" }, "work/shop"],
+  ["a remote", { glob: "none/**", remotes: ["https://git.test/acme/*"] }, "work/shop"],
+  ["a worktree", { glob: "work/shop" }, "trees/one"],
+  ["a worktree, by its remote", { glob: "none/**", remotes: ["git.test/acme/shop"] }, "trees/one"],
+];
+test.each(NAMED.flatMap((row) => [false, true].map((isGone) => [...row, isGone] as const)))(
+  "Given a session that moved on, When its first folder is named later (%s: %j, %s, deleted before: %p), Then its words go with its helper's, for good, and others stay",
+  async (_name, entry, folder, isGone) => {
+    const w = world();
+    const git = (...args: string[]) =>
+      execFileSync("git", ["-C", w.repo, ...args], { timeout: 10_000, stdio: "ignore" });
+    git("init", "-q");
+    git("remote", "add", "origin", "git@git.test:acme/shop.git");
+    w.worktree("one");
+    symlinkSync(path.join(w.root, "work"), path.join(w.root, "link"), "junction");
+    const cwd = path.join(w.root, folder);
+    mkdirSync(cwd, { recursive: true });
+    writeFileSync(
+      w.transcript,
+      w.lines([
+        w.claude.typed("in it", START, { cwd }),
+        w.claude.answer("moved on", START + 1, { cwd: w.blog }),
+      ]),
+    );
+    w.claudeHelper("report", w.blog);
+    w.session("ses_out", null, w.blog);
+    w.message("ses_out", 1, "assistant", ANSWERED, [["text", "outside"]]);
+    await w.collect();
+    expect(allTexts(w)).toEqual(["in it", "moved on", "outside", "report"]);
+    if (isGone) rmSync(cwd, { recursive: true });
+    w.leaveOut(entry);
+    await w.collect();
+    expect(allTexts(w)).toEqual(["outside"]);
+    w.config("on");
+    await w.collect();
+    await w.collect();
+    expect(allTexts(w)).toEqual(["outside"]);
+  },
+);
+
+test("Given a helper that was kept without its lead, When a workspace is named, Then it goes, and comes back once its lead is read elsewhere, never when the lead was in it", async () => {
+  const w = world();
+  w.claudeHelper("report", w.blog);
+  await w.collect();
+  expect(allTexts(w)).toEqual(["report"]);
+  w.leaveOut();
+  await w.collect();
+  expect(allTexts(w)).toEqual([]);
+  writeFileSync(w.transcript, w.lines([w.claude.typed("lead", START, { cwd: w.blog })]));
+  await w.collect();
+  await w.collect();
+  expect(allTexts(w)).toEqual(["lead", "report"]);
+
+  const other = world();
+  other.claudeHelper("report", other.blog);
+  await other.collect();
+  other.leaveOut();
+  await other.collect();
+  writeFileSync(other.transcript, other.lines([other.claude.typed("lead")]));
+  await other.collect();
+  other.config("on");
+  await other.collect();
+  await other.collect();
+  expect(allTexts(other)).toEqual([]);
+});
+
+test("Given a fork in another folder, When its origin was in a left-out workspace, is not there, or enters one later, Then the fork is not kept either", async () => {
+  const w = world();
+  const say = (id: string) => w.message(id, 1, "assistant", ANSWERED, [["text", id]]);
+  w.leaveOut();
+  // Each fork is listed before its origin.
+  w.fork("ses_fork", "ses_in", w.blog);
+  w.session("ses_in");
+  w.fork("ses_lost", "ses_nowhere", w.blog);
+  w.fork("ses_ok_fork", "ses_ok", w.blog);
+  w.session("ses_ok", null, w.blog);
+  for (const id of ["ses_fork", "ses_in", "ses_lost", "ses_ok_fork", "ses_ok"]) say(id);
+  await w.collect();
+  expect(allTexts(w)).toEqual(["ses_ok", "ses_ok_fork"]);
+  w.session("ses_nowhere", null, w.blog);
+  say("ses_nowhere");
+  await w.collect();
+  await w.collect();
+  expect(allTexts(w)).toEqual(["ses_lost", "ses_nowhere", "ses_ok", "ses_ok_fork"]);
+  w.config("on");
+  // What a left-out session says is in a fork of it too.
+  w.fork("ses_new", "ses_in", w.blog);
+  say("ses_new");
+  await w.collect();
+  expect(allTexts(w)).toEqual(["ses_lost", "ses_nowhere", "ses_ok", "ses_ok_fork"]);
+  w.message("ses_ok", 2, "location-switched", { location: { directory: w.repo } });
+  await w.collect();
+  w.leaveOut();
+  await w.collect();
+  expect(allTexts(w)).toEqual(["ses_lost", "ses_nowhere"]);
+});
+
+test("Given a folder that gets the remote of a left-out workspace, When its session goes on, Then it is left out", async () => {
+  const w = world();
+  w.leaveOut({ glob: "none/**", remotes: ["git.test/acme/*"] });
+  writeFileSync(w.transcript, w.lines([w.claude.typed("before", START, { cwd: w.blog })]));
+  await w.collect();
+  expect(allTexts(w)).toEqual(["before"]);
+  for (const args of [
+    ["init", "-q"],
+    ["remote", "add", "origin", "https://git.test/acme/blog"],
+  ])
+    execFileSync("git", ["-C", w.blog, ...args], { timeout: 10_000, stdio: "ignore" });
+  appendFileSync(w.transcript, w.lines([w.claude.answer("in it", START + 1, { cwd: w.blog })]));
+  await w.collect();
+  expect(allTexts(w)).toEqual([]);
+});
+
+test("Given a decision of a session that no host has, When a workspace is named, Then it is not kept until a host's store tells where the session was", async () => {
+  const w = world();
+  const ledger = path.join(w.blog, ".git", "workit", "ledger");
+  mkdirSync(ledger, { recursive: true });
+  w.session("ses_blog", null, w.blog);
+  writeFileSync(
+    path.join(ledger, "ledger.jsonl"),
+    w.lines([w.decision("no cache", { host: "claude_code", session: CLAUDE })]),
+  );
+  await w.collect();
+  expect(allTexts(w)).toEqual(["no cache\nbecause no cache"]);
+  w.leaveOut();
+  await w.collect();
+  expect(allTexts(w)).toEqual([]);
+  writeFileSync(w.transcript, w.lines([w.claude.typed("go", START, { cwd: w.blog })]));
+  await w.collect();
+  await w.collect();
+  expect(allTexts(w)).toEqual(["go", "no cache\nbecause no cache"]);
+});
+
+test("Given a setting that cannot be read for a moment, When a session goes on meanwhile, Then what was kept of it stays", async () => {
+  const w = world();
+  writeFileSync(w.transcript, w.lines([w.claude.typed("kept")]));
+  await w.collect();
+  writeFileSync(path.join(w.root, "config", "config.json"), '{"sessionWo');
+  appendFileSync(w.transcript, w.lines([w.claude.answer("meanwhile", START + 1)]));
+  w.withStore((store) => syncIndex(store, w.env));
+  expect(allTexts(w)).toEqual(["kept"]);
+  w.config("on");
+  await w.collect();
+  expect(allTexts(w)).toEqual(["kept", "meanwhile"]);
 });
 
 // --- finding and deleting -----------------------------------------------------------

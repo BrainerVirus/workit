@@ -8,7 +8,7 @@ import path from "node:path";
 import { pipeline } from "node:stream";
 import { createZstdDecompress } from "node:zlib";
 import { typedText } from "../../hooks/prompt-text";
-import { cloneResolver, eachLine, type Clone } from "../../stats/ledgers";
+import { cloneResolver, eachLine, topOf, type Clone } from "../../stats/ledgers";
 import type { SqlRow } from "../threads/sqlite";
 import type { ThreadsStore } from "../threads/store";
 import { codexDir, newestState } from "./codex";
@@ -51,7 +51,7 @@ const takeEach = async <T>(
   }
 };
 
-/** Each session behind its lead, so that it is known where that one was. */
+/** Each session behind its lead or its origin, so that it is known where that one was. */
 const leadsFirst = (rows: SqlRow[], leadOf: (row: SqlRow) => string | null): SqlRow[] => {
   const left = new Map(rows.map((row) => [String(row.id), row]));
   const ordered: SqlRow[] = [];
@@ -96,23 +96,29 @@ const takeOpencode: Take = async (store, env, words, isLate) => {
   const source = openReadOnly(file);
   try {
     if (!columnsOf(source, "session_part").has("data")) return;
+    const has = columnsOf(source, "session_v2").has("fork_session_id") ? "s." : "NULL AS ";
     const sessions = source.all(
-      `SELECT s.id, s.parent_id, s.directory, m.seq FROM session_v2 s JOIN
+      `SELECT s.id, s.parent_id, ${has}fork_session_id, s.directory, m.seq FROM session_v2 s JOIN
          (SELECT session_id, max(seq) AS seq FROM session_message GROUP BY session_id) m ON m.session_id = s.id`,
     );
-    const leadOf = (row: SqlRow) => (row.parent_id === null ? null : String(row.parent_id));
-    await takeEach(leadsFirst(sessions, leadOf), isLate, (session) => {
+    const before = (row: SqlRow) => {
+      const id = row.parent_id ?? row.fork_session_id;
+      return id === null ? null : String(id);
+    };
+    await takeEach(leadsFirst(sessions, before), isLate, (session) => {
       const native = String(session.id);
-      const parent = leadOf(session);
+      const parent = session.parent_id === null ? null : String(session.parent_id);
+      const fork = session.fork_session_id === null ? null : String(session.fork_session_id);
       const folders = [String(session.directory)];
       const known = store.db.get(
-        `SELECT words_seq, EXISTS (SELECT 1 FROM places WHERE session = id AND place = $place) AS is_placed
+        `SELECT words_seq, EXISTS (SELECT 1 FROM places WHERE session = id AND path = $path) AS is_placed
            FROM sessions WHERE host = $host AND native_id = $native`,
-        { host: hostId("opencode"), native, place: hash48(path.resolve(folders[0])) },
+        { host: hostId("opencode"), native, path: path.resolve(folders[0]) },
       );
       const from = Number(known?.words_seq ?? -1);
       const hasMore = from < Number(session.seq);
-      if (!hasMore && known?.is_placed) return;
+      // A fork is looked at each time: its origin may be left out since.
+      if (!hasMore && known?.is_placed && fork === null) return;
       const found: Word[] = [];
       let seq = from;
       const onRow = (row: SqlRow): boolean => {
@@ -146,10 +152,10 @@ const takeOpencode: Take = async (store, env, words, isLate) => {
         );
       store.write((db) => {
         const id = sessionRow(db, "opencode", native);
-        // First: what lets a session begin anew takes the mark away.
         db.run("UPDATE sessions SET words_seq = $seq WHERE id = $id", { id, seq });
         const lead = parent === null ? undefined : sessionRow(db, "opencode", parent);
-        words.take(db, id, { folders, words: found, lead });
+        const origin = fork === null ? undefined : sessionRow(db, "opencode", fork);
+        words.take(db, id, { folders, words: found, lead, from: origin });
       });
     });
   } finally {
@@ -389,7 +395,7 @@ const takeRecords: Take = async (store, _env, words, isLate) => {
     if (clone && fs.existsSync(path.join(clone.common, "workit"))) clones.add(clone);
   }
   await takeEach(clones, isLate, ({ common, ledger }) => {
-    const top = path.basename(common) === ".git" ? path.dirname(common) : common;
+    const top = topOf(common);
     const repo = hash48(common);
     const now = Date.now();
     const last = store.db.get("SELECT read_ms FROM records WHERE repo = $repo", { repo })?.read_ms;

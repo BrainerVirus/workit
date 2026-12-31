@@ -255,6 +255,17 @@ const readAssistant = (
   }
 };
 
+/** The folder of a line that is not read further. One with more than one is parsed: a tool's result may name another. */
+const folderOf = (raw: string): string => {
+  if (raw.indexOf('"cwd"') === raw.lastIndexOf('"cwd"'))
+    return CWD.exec(raw)?.[1].replaceAll("\\\\", "\\") ?? "";
+  try {
+    return text((JSON.parse(raw) as Block).cwd);
+  } catch {
+    return "";
+  }
+};
+
 /** Adds one JSONL line to `delta`. */
 const readLine = (
   delta: Delta,
@@ -270,8 +281,8 @@ const readLine = (
     (!result && (raw.includes('"type":"user"') || raw.includes('"queued_command"')));
   if (!relevant) {
     stamp(delta, TIMESTAMP.exec(raw)?.[1]);
-    const cwd = CWD.exec(raw)?.[1];
-    if (cwd) delta.folders.add(cwd.replaceAll("\\\\", "\\"));
+    const cwd = folderOf(raw);
+    if (cwd) delta.folders.add(cwd);
     return;
   }
   let line: unknown;

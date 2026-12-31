@@ -88,7 +88,9 @@ export const makeWorld = () => {
   const session = (id: string, parent: string | null = null, directory = repo): void =>
     opencode((db) =>
       db
-        .query('INSERT INTO session_v2 VALUES (?, ?, ?, \'{"id":"opus"}\', ?, ?)')
+        .query(
+          'INSERT INTO session_v2 (id, parent_id, directory, model, time_created, time_updated) VALUES (?, ?, ?, \'{"id":"opus"}\', ?, ?)',
+        )
         .run(id, parent, directory, START, START),
     );
   /** One message; `parts` are `[type, text]`, and `data` replaces what a finished one has. */
@@ -164,13 +166,24 @@ export const makeWorld = () => {
   mkdirSync(blog, { recursive: true });
   const setting = (sessionWords: unknown): void =>
     writeFileSync(path.join(root, "config", "config.json"), JSON.stringify({ sessionWords }));
-  /** `acme` holds the folder `work`, with the repository, and is left out. */
-  const leaveOutWork = (): void => {
+  /** `acme` is left out: the folder `work` with the repository, or what `entry` says (`glob` below the root). */
+  const leaveOut = ({ glob = "work/**", ...entry }: { glob?: string; remotes?: string[] } = {}) => {
     writeFileSync(
       path.join(root, "config", "workspaces.json"),
-      JSON.stringify({ workspaces: [{ name: "acme", glob: path.join(root, "work", "**") }] }),
+      JSON.stringify({ workspaces: [{ name: "acme", glob: `${root}/${glob}`, ...entry }] }),
     );
     setting({ except: ["acme"] });
+  };
+  /** An OpenCode session that begins with the messages of `origin`. */
+  const fork = (id: string, origin: string, directory: string): void => {
+    session(id, null, directory);
+    opencode((db) => {
+      const has = db.query(
+        "SELECT 1 FROM pragma_table_info('session_v2') WHERE name = 'fork_session_id'",
+      );
+      if (!has.get()) db.exec("ALTER TABLE session_v2 ADD COLUMN fork_session_id TEXT");
+      db.query("UPDATE session_v2 SET fork_session_id = ? WHERE id = ?").run(origin, id);
+    });
   };
   /** The file of a helper of the Claude Code session, with one report. */
   const claudeHelper = (text: string, cwd: string, id = HELPER): string => {
@@ -228,7 +241,8 @@ export const makeWorld = () => {
     }),
     config: setting,
     blog,
-    leaveOutWork,
+    leaveOut,
+    fork,
     claudeHelper,
     worktree,
     withStore,

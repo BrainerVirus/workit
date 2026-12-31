@@ -705,6 +705,11 @@ test.each([
     '<ns:clientSecret type="x">[REDACTED]</ns:clientSecret>',
   ],
   ["<passwordField/> <name>ana</name>", "<passwordField/> <name>ana</name>"],
+  ["const a: Foo<TokenKind> = b; // see </b>", "const a: Foo<TokenKind> = b; // see </b>"],
+  [
+    "Set-Cookie: sid=abc123; Path=/; Max-Age=3600; HttpOnly; SameSite=Lax",
+    "Set-Cookie: [REDACTED]; Path=/; Max-Age=3600; HttpOnly; SameSite=Lax",
+  ],
   ["Cookie: theme=dark; sid=abc123; b=c", "Cookie: [REDACTED]; sid=[REDACTED]; b=[REDACTED]"],
   [
     "curl -H 'Cookie: a=1; sid=abc123' https://x.test/",

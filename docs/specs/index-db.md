@@ -36,7 +36,8 @@ sessions: [session-words.md](session-words.md).
 All tables are `STRICT`. TEXT is allowed only where the repo rule
 `sqlite-text-column` (`scripts/repo-rules/plugin.mts`, `TEXT_COLUMNS`) lists
 it: `meta (key, value)` (on a table named `meta` only), and in `sessions` the
-native session id, cwd, git branch and model. No title, preview, thinking, tool
+native session id, cwd, git branch and model, in `places` the path, real path, clone and origin of a
+folder, and in `forgotten` a path. No title, preview, thinking, tool
 input or tool output is stored; what was typed and answered is only in the packed bodies of `packs`. The rule also counts a column typed `ANY`, an
 untyped one and one whose type it cannot read as able to hold text, and reads
 SQL built from template interpolations, same-file `const`s and `+` joins.
@@ -67,8 +68,9 @@ SQL built from template interpolations, same-file `const`s and `+` joins.
   of any size) is read again from the start instead of from the old offset.
 - `marks (host, mark)`: the Codex and OpenCode `updated` watermark.
 - v2, for the words: `packs (owner, month, last_ms, body)`, one row per session and month; `records (repo, read_ms)`, when
-  Workit's own records of a clone were last read; `places (session, place)`, hashes of the folders a session was in, of
-  those above them and of its clone; `forgotten (place, at)`, what `forget --repo` deleted; in `sessions` `words_state`
+  Workit's own records of a clone were last read; `places (session, path, real, top, remote)`, each folder a session was in
+  as it was read at the time: its real path (NULL when it was gone), the main work tree of its clone and the keys of its origin, one a line (no
+  user or password); `forgotten (place, at)`, the folders that `forget --repo` named; in `sessions` `words_state`
   ([left out or waiting](session-words.md)), `words_seq` (the last OpenCode message read) and `words_after` (nothing said up to then is kept). `sources` also holds the
   mark of each Codex rollout. Deleting a session deletes its packs and places (a trigger). A session with `updated_ms` NULL is
   known only from Workit's own records.

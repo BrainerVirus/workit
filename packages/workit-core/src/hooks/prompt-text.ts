@@ -37,14 +37,25 @@ const WORKIT_LOOP_PROMPT = /^Workit sessions loop [a-z0-9-]+ \(round \d+\/\d+\)\
 export const workitPrompt = (prompt: string): boolean =>
   WORKIT_BRIEF.test(prompt) || WORKIT_LOOP_PROMPT.test(prompt);
 
-/** Blocks of a host or a plugin, one or more behind each other; the first starts a line. */
-const HOST_BLOCKS = new RegExp(
-  String.raw`^(?:\s*<(${HOST_TAG}|[A-Z]+(?:-[A-Z]+)+|skill)(?=[\s>])[^>]*>[^]*?(?:<\/\1>|(?![^])))+`,
-  "gmu",
-);
-/** A skill that a command put in: with a line that names its folder below it, or with a tag for agents above it. */
-const SKILL_ABOVE = /^[^]+\nBase directory for this skill: [^]*?(?:\n\s*\n|(?![^]))/u;
-const SKILL_WHOLE = /^\s*(?:Base directory for this skill: |<[A-Z]+(?:-[A-Z]+)+>)/u;
+/** What wraps a text that nobody typed. Any other tag is the person's own. */
+const WRITTEN = [
+  // Claude Code
+  "system-reminder|task-notification|local-command-(?:stdout|stderr|caveat)|bash-(?:input|stdout|stderr)",
+  "command-(?:name|message|args)|agent-message|ide_selection|ide_opened_file|new-diagnostics",
+  // OpenCode
+  "skill_content|background-result",
+  // Codex
+  "environment_context|user_instructions|turn_aborted|subagent_notification|user_shell_command",
+  String.raw`skill(?=>\s*<name>)`,
+  // Workit and other plugins
+  String.raw`workit-[\w-]+|[A-Z]+(?:-[A-Z]+)+`,
+].join("|");
+const block = (name: string): string =>
+  String.raw`<(?<${name}>${WRITTEN})(?=[\s>])[^>]*>[^]*?(?:<\/\k<${name}>>|(?![^]))`;
+/** One or more behind each other; the first starts a line. */
+const HOST_BLOCKS = new RegExp(String.raw`^[ \t]*${block("first")}(?:\s*${block("next")})*`, "gmu");
+/** A skill that a command put in: it begins with the line that names its folder, or with a tag for agents. */
+const SKILL = /^\s*(?:Base directory for this skill: |<[A-Z]+(?:-[A-Z]+)+>)/u;
 /** How Claude Code writes `/review the login form`. */
 const COMMAND_BLOCK =
   /<command-name>(?<name>[^<]*)<\/command-name>[^]*?<command-args>(?<args>[^]+?)<\/command-args>/u;
@@ -55,8 +66,7 @@ export const typedText = (message: string): string => {
   if (message.trimStart().startsWith("[Request interrupted by user")) return "";
   const command = COMMAND_BLOCK.exec(message)?.groups;
   if (command) return `${command.name} ${command.args}`.trim();
-  const own = message.replace(SKILL_ABOVE, "");
-  return SKILL_WHOLE.test(own) ? "" : ownWords(own).replace(HOST_BLOCKS, "").trim();
+  return SKILL.test(message) ? "" : ownWords(message).replace(HOST_BLOCKS, "").trim();
 };
 
 /** `decision` with `line` added: a context grows by a line, `none` becomes one. */
