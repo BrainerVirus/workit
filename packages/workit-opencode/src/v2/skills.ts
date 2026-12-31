@@ -4,9 +4,9 @@ import {
   forgetNote,
   openAsksNote,
   overviewOwed,
+  quotedAsksNote,
   recordAnswers,
   recordPersonSeen,
-  recordQuotedAnswers,
   recordQuestions,
   recordSkillLoad,
   reopenSince,
@@ -56,13 +56,13 @@ export const observePerson = (
   return waits ? null : overviewOwed(input, back, { hostStart: performance.timeOrigin });
 };
 
-/** What they wrote on quotes of open questions, as OpenCode Desktop sends it beside the message; after `observePerson`. What the agent has to hear of it. Never throws. */
-export const observeQuotes = (
+/** What the agent has to hear of the open questions that the person's message quotes, as OpenCode Desktop sends them beside it. Never throws. */
+export const quotesForAgent = (
   root: string,
   session: { id: string; parentID?: string },
   metadata: unknown,
 ): string | null =>
-  recordQuotedAnswers(hookInput(root, session.id, session.parentID !== undefined), metadata);
+  quotedAsksNote(hookInput(root, session.id, session.parentID !== undefined), metadata);
 
 /** What is open for the person, for the agent that gets their message, but for what a recap tells (`recapped`); null when nothing is. Never throws. */
 export const openForPerson = (

@@ -40,7 +40,7 @@ export {
   recordRunAsks,
   type Answer,
   recordAnswers,
-  recordQuotedAnswers,
+  quotedAsksNote,
   withoutQuotes,
   recordQuestions,
   reopenSince,

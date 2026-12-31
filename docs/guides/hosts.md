@@ -442,8 +442,7 @@ number of questions, the first of them and how long you were away; a click opens
 ![The open card above the message box: "Needs you (3)", three questions with a recommendation and a quote button each, then what is done, what runs and how long you were away](catch-up-card.png)
 
 - The quote button beside a question adds it to your message, where a click on the quote gives you a field for your answer. Quote as
-  many as you like. A question you answered so is settled; one you only quoted, asked back about or put off ("not yet") stays open. With a single
-  quote you can answer in the message itself: begin with a clear answer, such as "yes" or "no". Else the agent reads it and decides.
+  many as you like. Write your answer on the quote or below it, in your own words; the agent reads it and closes the question in its reply.
 
 ![Two questions of the card quoted in the message box, with the answer "yes, everywhere" written on the first](catch-up-quote.png)
 

@@ -346,21 +346,6 @@ test("Given an item that a click in the panel closed, When --noted runs, Then it
   expect((await run(root, "s-a", ["--noted"])).out).not.toContain("a click");
 });
 
-test("Given an item that was taken as answered, When --reopen names it, Then it waits again", async () => {
-  const root = repo();
-  const actor = { host: "opencode", session: "s-a", agentId: null };
-  appendHookObserved(root, {
-    type: "needs.settled",
-    actor,
-    session: "s-a",
-    item: "a1b2c3d4e5f6",
-    how: "answered",
-  });
-  expect((await run(root, "s-a", [])).out).not.toContain("Blue or green?");
-  expect((await run(root, "s-a", ["--reopen", "a1b2c3"])).out).toBe("open again: Blue or green?\n");
-  expect((await run(root, "s-a", [])).out).toContain("Blue or green?");
-});
-
 test("Given an item that an agent's answer settled, When --noted runs, Then it is there with the closing words, one line counts it, and --reopen opens it again", async () => {
   const root = repo();
   const actor = { host: "claude_code", session: "s-a", agentId: null };

@@ -2,8 +2,7 @@
 // else: ledger rows in, what is open out. No file, no clock but the one given and
 // no import, so that a model (test/models/open-question.tla.ts) and later Rust
 // can run them. The newest **Needs you** list of a session takes the place of its
-// older one. No message, no time and no likeness of words closes a question, but for
-// an answer that the person wrote on a quote of it (hooks/needs-you.ts).
+// older one. No message, no time and no likeness of words closes a question.
 
 /** What the rules read of a ledger row. */
 export type AskRow = {
@@ -17,7 +16,7 @@ export type AskRow = {
 export type AskedVia = "list" | "tool" | "text";
 
 /**
- * The question tool returned an answer or the person wrote one on a quote of it, `--done`, the agent's `Settled:` line, or
+ * The question tool returned an answer, `--done`, the agent's `Settled:` line, or
  * `left`: a newer list has it no more. `theirs`: the person does it themselves.
  */
 type Settled = "answered" | "done" | "said" | "left" | "theirs";
@@ -59,7 +58,7 @@ export type Asks = {
   done: OpenAsk[];
   /** What the person does themselves: nothing waits for an answer, so it is listed only when asked for. */
   theirs: OpenAsk[];
-  /** What an answer in the question tool or on a quote closed. */
+  /** What the question tool's answer closed. */
   answered: OpenAsk[];
 };
 
@@ -291,14 +290,9 @@ const track = (rows: readonly AskRow[], now = Date.now()): Tracked[] => {
   return [...items.values()];
 };
 
-/** The words of something that nobody decided yet, as the inside of a pattern. */
-export const NOT_YET =
-  "(?:not|\\p{L}+n['’]t)(?: \\p{L}+)? (?:yet|decided|settled|answered|resolved|sure|clear|known|chosen|done)|not yet|undecided|unanswered|pending|pendientes?|todavía|aún|pendentes?|não (?:est(?:á|ão)|foi|foram|decidid[oa]s?|resolvid[oa]s?|respondid[oa]s?)|ainda";
 /** "none, all open": words that speak against the line that they stand in. "Open source" and "MIT, not Apache" are answers. */
-const DOUBT = new RegExp(
-  `(?<!\\p{L})(?:${NOT_YET}|(?:still |un)?open(?![- ]source)|none|nothing|wait(?:s|ing)?|abiert[oa]s?|ningun[oa]?|ningún|nada|sigue[n]?|faltan?|no est[áa]n?|abert[oa]s?|nenhuma?|faltam)(?!\\p{L})`,
-  "iu",
-);
+const DOUBT =
+  /(?<!\p{L})(?:(?:still |un)?open(?![- ]source)|(?:not|\p{L}+n['’]t)(?: \p{L}+)? (?:yet|decided|settled|answered|resolved|sure|clear|known|chosen|done)|not yet|none|nothing|undecided|unanswered|pending|wait(?:s|ing)?|abiert[oa]s?|pendientes?|ningun[oa]?|ningún|nada|todavía|aún|sigue[n]?|faltan?|no est[áa]n?|abert[oa]s?|pendentes?|nenhuma?|não (?:est(?:á|ão)|foi|foram|decidid[oa]s?|resolvid[oa]s?|respondid[oa]s?)|ainda|faltam)(?!\p{L})/iu;
 
 /**
  * Whether a closed ask is one to look at: closed since `since` (epoch ms), or by

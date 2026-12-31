@@ -38,7 +38,6 @@ import {
   type OpenAsk,
 } from "../needs-you";
 import { isRecord } from "./hosts/fields";
-import { isAnswer, isClearAnswer } from "./needs-answer";
 import { sharedExact } from "./needs-code";
 import { cutApart } from "./needs-likeness";
 import {
@@ -943,37 +942,30 @@ export const withoutQuotes = (prompt: string, metadata: unknown): string => {
 };
 
 /**
- * The person sent a message with quotes. One that quotes a question of this session
- * (`catch-up-card.ts`) and has an answer on it settles it. The message itself answers a quote only
- * when that is the one it has and it begins with a clear answer: it may as well be about something
- * else. What stays is for the agent's `Settled:` line. The person's words are not kept. After
- * `recordPersonSeen`, so that an undo of the message finds the rows. Returns what the agent has to
- * hear of it: it can tell a wrong one.
+ * The person wrote on a quote of what this session asked (`catch-up-card.ts`), or beside one. No rule
+ * can tell whether that answers it: "ok" on something that they have to do does not. So it closes
+ * nothing. The agent is told which ones it was, and closes them with its own line. The person's words
+ * are not kept.
  */
-export function recordQuotedAnswers(input: HookInput, metadata: unknown): string | null {
+export function quotedAsksNote(input: HookInput, metadata: unknown): string | null {
   try {
     const { body, quotes } = quotesIn(metadata);
-    const answered = quotes.filter(({ comment }) =>
-      comment || quotes.length > 1 ? isAnswer(comment) : isClearAnswer(body),
-    );
-    const at = answered.length ? personSession(input) : null;
+    const on = quotes.filter(({ comment }) => comment || body.trim());
+    const at = on.length ? personSession(input) : null;
     const read = at && sessionAskRows(input.cwd, at.session);
-    if (!at || !read?.ok) return null;
+    if (!read?.ok) return null;
     const { open, left } = asksIn(read.value);
-    const keys = new Set(answered.map(({ text }) => askKey(quotedQuestion(text))));
+    const keys = new Set(on.map(({ text }) => askKey(quotedQuestion(text))));
     const asks = [...open, ...leftToSee({ left })].filter(({ text }) => keys.has(askKey(text)));
-    const stored = write(
-      input,
-      at,
-      asks.map((ask) => settledRow(ask, "answered")),
+    if (!asks.length) return null;
+    const texts = cutApart(
+      asks.map(({ text }) => quoted(text)),
+      120,
     );
-    if (!stored.length) return null;
-    const named = asks
-      .slice(0, stored.length)
-      .map((ask) => `[${shortId(ask)}] "${cut(quoted(ask.text), 120)}"`);
-    return `Workit: the user answered on a quote, so this counts as settled: ${named.join(", ")}. If their words do not decide it: \`workit catch-up --reopen <id>\`.`;
+    const named = asks.map((ask, nth) => `[${shortId(ask)}] "${texts[nth]}"`).join(" · ");
+    return `Workit: the user wrote on a quote of what you asked: ${named}. Where their words answer it, end with \`- Settled: <what> [<id>]\`; where they will do it themselves, \`- Yours: <what> [<id>]\`; one line for each id. A question back, "not yet" or words about something else answer nothing: write no line for it; it stays open, and Workit keeps it.`;
   } catch {
-    // Fail open: the question stays.
+    // Fail open: the agent still reads the quote itself.
     return null;
   }
 }

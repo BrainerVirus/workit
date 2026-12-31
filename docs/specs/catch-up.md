@@ -238,13 +238,13 @@ Now a window part (`gui-workit/catch-up.js`) draws a card in the slot `composer.
   With a terminal on the same session its line comes beside the card (`line`), the short one when the card came by itself: two screens, and neither may stay empty.
 - **During a run** the card comes at once, since it is no message. The line still waits for the next tool or the end of the run, also when the run began while a window was asked.
 - **The model** gets one line that says where the person has it, with their next message.
-- **Answers.** The quote button uses the app's own quote (`Composer.AttachQuote`), with the whole question and its recommendation in it. What an answer on it settles: [say-once.md](say-once.md), rule 4.
+- **Answers.** The quote button uses the app's own quote (`Composer.AttachQuote`), with the whole question and its recommendation in it. What is written on it settles nothing by itself; the agent closes it ([say-once.md](say-once.md), rule 4).
 - **At rest nothing runs.** Without a card there is no slot, no timer, no listener of its own and no request, and its code is not even loaded: only one connection to the event is there. The app tells a plugin nothing of the height of its window except in the slot `window.bottom`, so an empty one stands there while a list is open; it takes no room.
 - **One permission.** It shares the part and the yes of the [password field](secret-field.md). The app asks again when a file of it changes, so a test pins the hash.
 
 L: made for the window plugins of Desktop 2.6.7 (`./gui-experimental`) alone. An app without them shows the line.
 L: the title of the quote's card is the start of its text, and its tooltip is the app's: a plugin chooses neither.
-L: taken is not yet drawn. A window that takes the card and then fails to draw it has it told and not seen; `/wk-catch-up` brings it again. To wait for the drawing would hold the message for it, and a slow or hidden window draws late or not at all, so it would often get the line as well.
+L: taken is not yet drawn. A window that takes the card and then fails to draw it has it told and not seen, and `/wk-catch-up` goes the same way; `workit catch-up` in a terminal has all of it. To wait for the drawing would hold the message for it, and a slow or hidden window draws late or not at all, so it would often get the line as well.
 L: selected text of the card can be copied, but the app's own quote bar comes only for text of the conversation.
 L: after a restart of the server a card that stands stays until the cross, or until the next one.
 

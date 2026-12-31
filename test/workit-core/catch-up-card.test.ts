@@ -1,18 +1,17 @@
 // The catch-up above the message box of OpenCode Desktop (docs/specs/catch-up.md): what the card
-// says, and the way back: an answer to a question that was quoted from it settles that question.
+// says, and the way back: a question quoted from it closes by the agent's line alone.
 import { afterAll, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
 import type { CatchUp } from "@/packages/workit-core/src/catch-up";
 import { cardOf, ownCard } from "@/packages/workit-core/src/catch-up-card";
 import { askedLines, dueDay } from "@/packages/workit-core/src/catch-up-person";
 import { wordsFor } from "@/packages/workit-core/src/catch-up-words";
 import {
-  openAsksNote,
   recordAnswerAsks,
   recordPersonSeen,
-  recordQuotedAnswers,
+  quotedAsksNote,
   reopenSince,
   type HookInput,
 } from "@/packages/workit-core/src/hooks/index";
@@ -188,10 +187,13 @@ const session = () => {
     asks,
     quotes: { zone: zone.quote, publish: publish.quote, map: map.quote },
     open: () => asks().open.map(({ text }) => text),
+    id: (question: string) =>
+      [...asks().open, ...asks().left].find(({ text }) => text === question)!.item.slice(0, 6),
+    ledger: () => readFileSync(path.join(root, ".git", "workit", "ledger", "ledger.jsonl"), "utf8"),
     /** The metadata that Desktop 2.6.7 sends beside the message. */
     says: (body: string, comments: { text: string; comment?: string }[]) => {
       recordPersonSeen(input, body || "x");
-      return recordQuotedAnswers(input, {
+      return quotedAsksNote(input, {
         displayText: body,
         comments: comments.map((each) => ({ type: "quote", ...each })),
         attachments: [],
@@ -204,14 +206,6 @@ const [ZONE, PUBLISH, MAP] = [
   "Publish 1.8.0 tonight?",
   "Keep the old map view?",
 ];
-
-test("Given two quoted questions and an answer on one, Then that one is settled and no other", () => {
-  const { quotes, says, open, asks } = session();
-  expect(open()).toEqual([ZONE, PUBLISH, MAP]);
-  says("Look at the door too", [{ text: quotes.zone, comment: "ok" }, { text: quotes.publish }]);
-  expect(open()).toEqual([PUBLISH, MAP]);
-  expect(asks().answered.map(({ text }) => text)).toEqual([ZONE]);
-});
 
 /** As OpenCode Desktop 2.6.7 sent it: two questions quoted from the card, "ok" written on the first. */
 const SENT = {
@@ -232,177 +226,113 @@ const SENT = {
   },
 };
 
-test("Given the message of a real run, Then its answered question is settled and the other one waits", () => {
-  const { input, open } = session();
+/** What people write on a quote. No rule can tell which of these answer it, so none closes it. */
+const WORDS = [
+  "yes",
+  "ok",
+  "dale",
+  "sim",
+  "não",
+  "sim, mas não agora",
+  "ok but first show me the table",
+  "What is that? I never heard of it.",
+  "tell me more",
+  "tomorrow",
+  "let me check",
+  "idk",
+  "depends",
+  "I need to ask Ana first",
+  "dale, pero antes muéstrame la tabla",
+  "By the way, the door is still broken",
+  "Let me think about it",
+];
+test("Given any words on a quote or below it, Then they close nothing, and the agent is told which question they stand by", () => {
+  const { quotes, says, open, id, ledger } = session();
+  for (const words of WORDS)
+    for (const note of [
+      says("", [{ text: quotes.publish, comment: words }]),
+      says(words, [{ text: quotes.publish }]),
+    ]) {
+      expect(note, words).toContain(`: [${id(PUBLISH)}] "${PUBLISH}". Where`);
+      expect(open(), words).toEqual([ZONE, PUBLISH, MAP]);
+      expect(ledger(), words).not.toContain("needs.settled");
+    }
+});
+
+test("Given the message of a real run with two quotes, Then the agent is told both ids and how to close each, and nothing is closed", () => {
+  const { input, open, id } = session();
   const [zone] = SENT.metadata.comments[0].text.split("\n");
   recordAnswerAsks(
     input,
     `**Needs you**\n1. ${zone} (I recommend: yes, harbor time with the zone name, everywhere)\n2. Publish 1.8.0 tonight? (I recommend: after the tide fix)`,
   );
-  expect(open().toSorted()).toEqual([PUBLISH, zone]);
   recordPersonSeen(input, SENT.text);
-  recordQuotedAnswers(input, SENT.metadata);
-  expect(open()).toEqual([PUBLISH]);
+  const note = quotedAsksNote(input, SENT.metadata)!;
+  expect(open().toSorted()).toEqual([PUBLISH, zone]);
+  expect(note).toStartWith("Workit: the user wrote on a quote of what you asked: [");
+  expect(note).toContain(`[${id(zone)}] "The tide table shows`);
+  expect(note).toContain(`[${id(PUBLISH)}] "${PUBLISH}"`);
+  expect(note).toContain("- Settled: <what> [<id>]");
+  expect(note).toContain("- Yours: <what> [<id>]");
+  expect(note).not.toContain("\n");
 });
 
-test("Given a quote without an answer, or with a question back, Then it settles nothing", () => {
-  for (const [body, comment] of [
-    ["", undefined],
-    ["", "  "],
-    ["", "Which zone is that?"],
-    ["What does it cost?", undefined],
-  ] as const) {
-    const { quotes, says, open } = session();
-    says(body, [{ text: quotes.zone, comment }]);
-    expect(open()).toHaveLength(3);
-  }
-});
-
-test("Given one quote and a short answer in the message itself, Then it is settled; with two quotes nobody can tell which it answers", () => {
-  const one = session();
-  one.says("yes", [{ text: one.quotes.map }]);
-  expect(one.open()).toEqual([ZONE, PUBLISH]);
-  const two = session();
-  two.says("yes", [{ text: two.quotes.map }, { text: two.quotes.zone }]);
-  expect(two.open()).toHaveLength(3);
-});
-
-test("Given a quote of something else, or no metadata of Desktop, Then nothing is settled", () => {
-  const { input, says, open } = session();
-  says("", [{ text: "Keep the old map", comment: "yes" }]);
-  for (const odd of [undefined, null, 1, {}, { comments: "x" }, { comments: [null, 1, {}] }])
-    recordQuotedAnswers(input, odd);
-  recordQuotedAnswers(input, { comments: [{ type: "file", text: MAP, comment: "yes" }] });
-  expect(open()).toHaveLength(3);
-});
-
-test("Given an answered quote, Then the agent's note lists it no more, and an undo of that message opens it again", async () => {
-  const { input, quotes, says, open } = session();
+test("Given a quoted question and its answer, When the agent ends with its line, Then that one closes and no other, and an undo of the message opens it again", async () => {
+  const { input, quotes, says, open, id } = session();
   await Bun.sleep(5);
   const since = Date.now();
-  says("", [{ text: quotes.publish, comment: "yes" }]);
-  const note = openAsksNote(input, "x", "m1");
-  expect(note).toContain("old map view");
-  expect(note).not.toContain("Publish");
+  says("dale", [{ text: quotes.publish }]);
+  recordAnswerAsks(input, `Published.\n\n- Settled: publish tonight [${id(PUBLISH)}]`);
+  expect(open()).toEqual([ZONE, MAP]);
   reopenSince(input, since);
   expect(open()).toContain(PUBLISH);
 });
 
-const COMMENTS = {
-  settles: [
-    "ok",
-    "blue, as the door",
-    "after the tide fix",
-    "despu\u00e9s del arreglo",
-    "wait for the tide fix",
-    "I think yes",
-    "only the harbor",
-    "none of them",
-    "yes, open it",
-    "n\u00e3o",
-  ],
-  waits: [
-    "not yet",
-    "later",
-    "Let me think about it",
-    "I don't understand",
-    "I don\u2019t know",
-    "explain it first",
-    "ok, but not yet",
-    "Which zone is that?",
-    "todav\u00eda no",
-    "luego",
-    "d\u00e9jame pensarlo",
-    "no entiendo",
-    "expl\u00edcame primero",
-    "ainda n\u00e3o",
-    "mais tarde",
-    "vou pensar",
-    "n\u00e3o entendi",
-    "explica primeiro",
-  ],
-};
-test("Given a comment on a quote, Then it settles the question, unless it asks back or puts it off, in three languages", () => {
-  for (const [isSettled, comments] of [
-    [true, COMMENTS.settles],
-    [false, COMMENTS.waits],
-  ] as const)
-    for (const comment of comments) {
-      const { quotes, says, open } = session();
-      says("", [{ text: quotes.map, comment }]);
-      expect(open().includes(MAP), comment).toBe(!isSettled);
-    }
+test("Given ok on a quoted thing that the person has to do, When the agent says that it is theirs, Then it is, and not settled", () => {
+  const { input, quotes, says, asks, id } = session();
+  says("", [{ text: quotes.map, comment: "ok" }]);
+  recordAnswerAsks(input, `Fine.\n\n- Yours: the old map view [${id(MAP)}]`);
+  expect(asks().theirs.map(({ text }) => text)).toEqual([MAP]);
+  expect(asks().settled).toEqual([]);
 });
 
-const BODIES = {
-  settles: [
-    "yes",
-    "Yes, and look at the door too",
-    "yeah",
-    "ok",
-    "OK, do it",
-    "ok go",
-    "no",
-    "No. The new one is enough",
-    "do it",
-    "go",
-    "go ahead",
-    "s\u00ed",
-    "S\u00ed, con la zona",
-    "dale",
-    "dale, gracias",
-    "sim",
-    "n\u00e3o, obrigado",
-    "\u{1F44D}",
-  ],
-  waits: [
-    "By the way, the door is still broken",
-    "Let me think about it",
-    "not yet",
-    "explain it first",
-    "yes, but not yet",
-    "ok, let me think",
-    "yes?",
-    "nothing works since this morning",
-    "No funciona la puerta",
-    "no entiendo",
-    "go through the list of doors first",
-    "ok so the door is broken",
-    "Dale wrote that the door is broken",
-    "N\u00e3o funciona",
-    "si llueve no abras la puerta",
-    "I want the new one",
-  ],
-};
-test("Given one quote and a message, Then it settles the question only when it begins with a clear answer: it may be about something else", () => {
-  for (const [isSettled, bodies] of [
-    [true, BODIES.settles],
-    [false, BODIES.waits],
-  ] as const)
-    for (const body of bodies) {
-      const { quotes, says, open } = session();
-      says(body, [{ text: quotes.map }]);
-      expect(open().includes(MAP), body).toBe(!isSettled);
-    }
-});
-
-test("Given an answer on a quote, Then the agent hears which question was taken as answered, by its id, and how it waits again; else it hears nothing", () => {
-  const { quotes, says, asks } = session();
-  const [id] = asks().open.flatMap(({ text, item }) => (text === PUBLISH ? item.slice(0, 6) : []));
-  const note = says("", [{ text: quotes.publish, comment: "yes" }, { text: quotes.map }]);
-  expect(note).toContain(`[${id}] "${PUBLISH}"`);
-  expect(note).toContain("workit catch-up --reopen");
-  expect(note).not.toContain("old map view");
-  expect(says("not yet", [{ text: quotes.map }])).toBeNull();
-});
-
-test("Given a question that the newest list left out after the person quoted it, Then their answer still settles it", () => {
-  const { input, quotes, says, open, asks } = session();
+test("Given a question that the newest list left out after the person quoted it, Then the agent is told its id too, and its line closes it", () => {
+  const { input, quotes, says, asks, id } = session();
   recordPersonSeen(input, "go on");
   recordAnswerAsks(input, `**Needs you**\n1. ${PUBLISH}`);
-  expect(open()).toEqual([PUBLISH]);
   expect(asks().left.map(({ text }) => text)).toContain(MAP);
-  says("", [{ text: quotes.map, comment: "no" }]);
+  expect(says("", [{ text: quotes.map, comment: "no" }])).toContain(`[${id(MAP)}] "${MAP}"`);
+  recordAnswerAsks(input, `Done.\n\n- Settled: the old map goes [${id(MAP)}]`);
   expect(asks().left.map(({ text }) => text)).not.toContain(MAP);
-  expect(asks().answered.map(({ text }) => text)).toEqual([MAP]);
+  expect(asks().settled.map(({ text }) => text)).toEqual([MAP]);
+});
+
+test("Given two long questions with one beginning, Then the note words them apart", () => {
+  const { input, says } = session();
+  const long = (end: string) =>
+    `Should the table of the tides that goes out each morning by mail to all the harbors of the coast be sent before the sun is up ${end}?`;
+  recordAnswerAsks(input, `**Needs you**\n1. ${long("in May")}\n2. ${long("in June")}`);
+  const note = says("yes", [{ text: long("in May") }, { text: long("in June") }])!;
+  const [, first, second] = note
+    .split(/\[[0-9a-f]{6}\] /u)
+    .map((part) => /"[^"]*"/u.exec(part)?.[0]);
+  expect(first).toBeDefined();
+  expect(second).toBeDefined();
+  expect(first).not.toBe(second);
+});
+
+test("Given a quote without a word of the person, a quote of something else, or no metadata of Desktop, Then the agent is told nothing", () => {
+  const { input, quotes, says, open } = session();
+  expect(says("", [{ text: quotes.zone }])).toBeNull();
+  expect(says(" ", [{ text: quotes.zone, comment: "  " }])).toBeNull();
+  expect(says("", [{ text: "Keep the old map", comment: "yes" }])).toBeNull();
+  for (const odd of [undefined, null, 1, {}, { comments: "x" }, { comments: [null, 1, {}] }])
+    expect(quotedAsksNote(input, odd)).toBeNull();
+  const file = { comments: [{ type: "file", text: MAP, comment: "yes" }] };
+  expect(quotedAsksNote(input, file)).toBeNull();
+  // Only the quote with a comment, when the message itself says nothing.
+  const note = says("", [{ text: quotes.publish, comment: "yes" }, { text: quotes.map }]);
+  expect(note).toContain(PUBLISH);
+  expect(note).not.toContain("old map view");
+  expect(open()).toHaveLength(3);
 });

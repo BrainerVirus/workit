@@ -67,10 +67,10 @@ import {
   observeAnswer,
   observePerson,
   observeQuestion,
-  observeQuotes,
   observeSkillLoad,
   observeUndo,
   openForPerson,
+  quotesForAgent,
 } from "./skills";
 import { createUndoWatch } from "./undo";
 import { installRoleAgents } from "./agents";
@@ -486,7 +486,7 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
       return { ...overview, notes: [heard, overview?.note], isDrawn: Boolean(heard) };
     return { notes: [heard, drawn.note], isDrawn: true };
   };
-  /** What the agent has to hear of answers on quotes, until a message can carry it. */
+  /** What the agent has to hear of the questions that the person quoted, until a message can carry it. */
   const quoteNotes = new Map<string, string>();
   /** What the person takes back closed nothing, and the agent lost what it was told there. */
   const undo = createUndoWatch(
@@ -513,12 +513,12 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
       if (session && prompt) await undo.onPrompt(sessionID, session.undoStaged);
       if (session && prompt) noteBack(session, prompt.text);
       if (session && prompt) away.typed(session, withoutQuotes(prompt.text, prompt.metadata));
-      const answered =
+      const onQuotes =
         session && prompt && sameWorkspace(root, session.directory)
-          ? observeQuotes(root, session, prompt.metadata)
+          ? quotesForAgent(root, session, prompt.metadata)
           : null;
-      if (answered)
-        quoteNotes.set(sessionID, [quoteNotes.get(sessionID), answered].filter(Boolean).join("\n"));
+      if (onQuotes)
+        quoteNotes.set(sessionID, [quoteNotes.get(sessionID), onQuotes].filter(Boolean).join("\n"));
       const asks =
         session && prompt && sameWorkspace(root, session.directory)
           ? openForPerson(
@@ -825,7 +825,7 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
     await observeAfter(event);
     await asked.show(String(event.sessionID));
     // A model call follows every tool: what changed reaches a claude-agent session
-    // there, and an overview or an answer on a quote that had to wait any session.
+    // there, and an overview or words on a quote that had to wait any session.
     const sessionID = String(event.sessionID);
     if (
       claude.has(sessionID) ||

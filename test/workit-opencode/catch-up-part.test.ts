@@ -184,7 +184,7 @@ const onQuote = (text: string, comment?: string) => ({
   attachments: [],
 });
 
-test("Given the answer that the person wrote on the card's quote, Then the question is settled before the agent is told what is open, and the agent hears of it, unseen", async () => {
+test("Given what the person wrote on the card's quote, Then the question stays open and the agent hears which one it was, unseen", async () => {
   for (const model of [MODEL, CLAUDE]) {
     const { root, host, cards, seen, notes } = await setup("takes", undefined, model);
     await host.command(COMMAND);
@@ -193,25 +193,25 @@ test("Given the answer that the person wrote on the card's quote, Then the quest
     expect(open(root)).toBe(1);
     const before = seen().length;
     await host.prompt("> Pick a color\n\nok", "msg_2", "steer", onQuote(quote, "ok"));
-    expect(open(root)).toBe(0);
-    expect(notes(), model.id).toMatch(/answered on a quote.*\[a1b2c3\] "Pick a color".*--reopen/u);
+    expect(open(root)).toBe(1);
+    expect(notes(), model.id).toMatch(/wrote on a quote.*\[a1b2c3\] "Pick a color".*- Settled: /u);
     expect(seen(), model.id).toHaveLength(before);
     await host.request([user("x", "msg_2")]);
     expect(notes().match(/still open for the user/gu), model.id).toHaveLength(1);
   }
 });
 
-test("Given an answer on a quote during a run, Then the agent hears of it after the next tool, once", async () => {
+test("Given words on a quote during a run, Then the agent hears of it after the next tool, once", async () => {
   for (const model of [MODEL, CLAUDE]) {
     const { root, host, cards, notes } = await setup("takes", RUNNING, model);
     await host.command(COMMAND);
     const [{ quote }] = cards[0].asks;
     await host.prompt("> Pick a color\n\nok", "msg_1", "steer", onQuote(quote, "ok"));
-    expect(open(root)).toBe(0);
-    expect(notes()).not.toContain("answered on a quote");
+    expect(open(root)).toBe(1);
+    expect(notes()).not.toContain("wrote on a quote");
     await host.after();
     await host.after();
-    expect(notes().match(/answered on a quote/gu), model.id).toHaveLength(1);
+    expect(notes().match(/wrote on a quote/gu), model.id).toHaveLength(1);
   }
 });
 
