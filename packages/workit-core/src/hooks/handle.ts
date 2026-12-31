@@ -23,6 +23,7 @@ import { approveCallDeny, approveCallIn } from "../approvals/call";
 import { namesTicket, TICKET_DENY } from "../approvals/store";
 import {
   askedWorkitCall,
+  asksInWindow,
   userOnlyArgs,
   userOnlyWorkitCall,
   workitBypassFlag,
@@ -537,7 +538,8 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
       // Only the user runs these (#615): a host rule cannot see a global
       // option before the verb, so the words are read here.
       const userOnly = userOnlyWorkitCall(event.command, event.dialect);
-      if (userOnly) {
+      // Where the call asks the person in a window itself, the host does not ask too.
+      if (userOnly && !asksInWindow(event.command, event.dialect)) {
         if (input.host === "claude_code" || isAntigravityHost(input.host))
           return {
             kind: "ask",

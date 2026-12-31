@@ -1,7 +1,9 @@
 // `workit approve [<id>…]` (docs/workit-next/host-approval.md): the prompted
 // verb of the host-approval channel. It prints each request as Workit stored
 // it, in full. In an agent shell it records nothing: the host records the
-// user's answer to its own prompt on this call (Claude Code's hook). The fallback on every host is the user running it in a real
+// user's answer to its own prompt on this call (Claude Code's hook, OpenCode's
+// plugin). In the shell of any other agent, and in T3 Code's terminal, a window
+// of the system asks (person-window.ts). The fallback on every host is the user running it in a real
 // terminal: a TTY, no agent marker, then y at the confirm, as `grant set`
 // does (#615). With no id it takes the one pending request (#864); with
 // several pending it lists them and asks for an id.
@@ -18,7 +20,9 @@ import {
   type ApprovalGrant,
   type ApprovalRequest,
 } from "@workit-dev/core/src/approvals/store";
+import { HOST_SHELL_VARS } from "@workit-dev/core/src/core/host-shell-vars";
 import { emit, fail, ok, type Io } from "../output";
+import { askInWindow, type WindowAnswer } from "../person-window";
 import { askOrCancel, cancelled, confirmKey } from "../prompt";
 import { agentMarker } from "./grant";
 
@@ -29,7 +33,16 @@ export type ApproveDeps = {
   interactive: () => boolean;
   /** A y/N on the terminal: true only for y. */
   confirm: (question: string) => Promise<boolean>;
+  /** The window for a shell that is no person's terminal (test seam). */
+  window?: typeof askInWindow;
 };
+
+/** The hosts that ask on this very call and record the answer: no second question there. */
+const ASKED_BY_HOST: ReadonlySet<string> = new Set<string>([
+  HOST_SHELL_VARS.claude_code,
+  "OPENCODE",
+  HOST_SHELL_VARS.opencode,
+]);
 
 const defaultDeps: ApproveDeps = {
   interactive: () => process.stdin.isTTY === true && process.stdout.isTTY === true,
@@ -96,22 +109,40 @@ export async function runApprove(
   const rendered = requests.map(renderApprovalRequest);
   const agent = agentMarker(io.env);
   if (agent || !deps.interactive()) {
-    const reason = agent
-      ? `this shell belongs to an agent (${agent} is set)`
-      : "no interactive terminal";
-    return emit(io, ok<Shown>({ recorded: false, requests, reason }), () => [
-      ...rendered,
-      `Not recorded by this shell: ${reason}. On Claude Code and OpenCode the host records the user's answer to its prompt on this call; on other hosts the user runs \`${command}\` in a terminal.`,
-    ]);
+    const said: WindowAnswer =
+      agent && ASKED_BY_HOST.has(agent)
+        ? { yes: false, why: null }
+        : (deps.window ?? askInWindow)(
+            io,
+            {
+              title: requests.length === 1 ? "approve this?" : `approve these ${requests.length}?`,
+              change: rendered.flatMap((text) => text.split("\n")),
+              command,
+              holds: "A yes is used once and lasts 15 minutes.",
+            },
+            { interactive: deps.interactive() },
+          );
+    if (!said.yes && said.why !== null)
+      return emit(io, fail("blocked", `not approved: ${said.why}`, { unblock: said.unblock }));
+    if (!said.yes) {
+      const reason = agent
+        ? `this shell belongs to an agent (${agent} is set)`
+        : "no interactive terminal";
+      return emit(io, ok<Shown>({ recorded: false, requests, reason }), () => [
+        ...rendered,
+        `Not recorded by this shell: ${reason}. On Claude Code and OpenCode the host records the user's answer to its prompt on this call; on other hosts the user runs \`${command}\` in a terminal.`,
+      ]);
+    }
+  } else {
+    for (const text of rendered) io.stdout(`${text}\n`);
+    const answer = await askOrCancel(io, () =>
+      deps.confirm(
+        `Approve ${requests.length === 1 ? "this request" : `these ${requests.length} requests`}? Each yes is used once and lasts 15 minutes.`,
+      ),
+    );
+    if (answer === null) return cancelled(io);
+    if (!answer) return emit(io, fail("blocked", "not approved; nothing was written"));
   }
-  for (const text of rendered) io.stdout(`${text}\n`);
-  const answer = await askOrCancel(io, () =>
-    deps.confirm(
-      `Approve ${requests.length === 1 ? "this request" : `these ${requests.length} requests`}? Each yes is used once and lasts 15 minutes.`,
-    ),
-  );
-  if (answer === null) return cancelled(io);
-  if (!answer) return emit(io, fail("blocked", "not approved; nothing was written"));
   const grants: ApprovalGrant[] = [];
   for (const request of requests) {
     const recorded = recordApprovalGrant({

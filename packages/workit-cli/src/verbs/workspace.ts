@@ -113,6 +113,7 @@ import {
   atTerminal,
   confirmWith,
   offerSeal,
+  personAllows,
   sealLines,
   settleSeal,
   type GrantDeps,
@@ -164,6 +165,10 @@ const allowsUnreported = (entry: Record<string, unknown>): boolean =>
 const SCOPE_KEYS = new Set(["name"]);
 /** Where an entry's grants apply (#1017): the user's, at their own terminal, like remotes. */
 const GLOB_KEY = "glob";
+/** The keys `set` changes only with the user's yes, and a value of one in full, for them to read. */
+const USER_KEYS = new Set([REMOTES_KEY, "externalRepos", "additiveRiskPaths", GLOB_KEY]);
+const wordsOf = (value: unknown): string =>
+  value === undefined ? "none" : Array.isArray(value) ? value.join(", ") : String(value);
 /** The top-level keys `set` changes: the schema's non-grant, non-scope keys. */
 const SETTABLE_KEYS = new Set([
   "vcs",
@@ -298,41 +303,39 @@ const raisedKinds = (before: Ceiling, after: Ceiling): string[] => [
 /**
  * Refuse, or ask the user, a write that lowers the release-notes gate
  * (`lowered`, releaseNotesLowered): like a grant raise, never from an agent
- * or headless shell. Null to go on; else the verb's exit code.
+ * or headless shell; `inWindow` for a verb whose agent may ask in a window.
+ * Null when nothing is lowered; else what personAllows says.
  */
 const releaseNotesGate = async (
   io: Io,
   deps: GrantDeps,
   lowered: readonly string[],
   command: string,
-): Promise<number | null> => {
+  inWindow = false,
+): Promise<"terminal" | "window" | number | null> => {
   if (lowered.length === 0) return null;
-  const agent = agentMarker(io.env);
-  if (!deps.interactive() || agent)
-    return emit(
-      io,
-      fail(
-        "blocked",
-        `grant_raise_refused: releaseNotes review is the user's release-notes gate and this change lowers it for ${lowered.join(", ")}; lowering it needs the user at an interactive terminal${agent ? ` (this shell belongs to an agent: ${agent} is set)` : ""}`,
-        {
-          unblock: `ask the user to run, in a terminal outside the agent host (not Claude Code's \`!\` prefix or an agent shell): ${command}`,
-        },
-      ),
-    );
-  const answer = await askOrCancel(io, () =>
-    confirmWith(
-      deps,
-      `Lower the release-notes gate (releaseNotes review) for ${lowered.join(", ")}? Release notes there then publish without your approval.`,
-    ),
-  );
-  if (answer === null) return cancelled(io);
-  if (!answer)
-    return emit(
-      io,
-      fail("blocked", "release-notes gate change not confirmed; nothing was written"),
-    );
-  return null;
+  return personAllows(io, deps, {
+    refused: (agentShell) =>
+      `grant_raise_refused: releaseNotes review is the user's release-notes gate and this change lowers it for ${lowered.join(", ")}; lowering it needs the user at an interactive terminal${agentShell}`,
+    command,
+    question: `Lower the release-notes gate (releaseNotes review) for ${lowered.join(", ")}? Release notes there then publish without your approval.`,
+    declined: "release-notes gate change not confirmed; nothing was written",
+    ...(inWindow
+      ? {
+          window: {
+            title: "allow release notes without your approval?",
+            change: [
+              `Your approval of release notes for ${lowered.join(", ")}: needed \u2192 not needed`,
+            ],
+            holds: HOLDS,
+          },
+        }
+      : {}),
+  });
 };
+
+/** How long a yes in the window holds, for a setting. */
+const HOLDS = "This stays allowed until you change it back.";
 
 const PATH_LIKE_KEYS = new Set(["path", "dir", "directory", "root", "folder", "cwd"]);
 
@@ -692,7 +695,7 @@ async function add(argv: string[], io: Io, deps: GrantDeps): Promise<number> {
     releaseNotesLowered(entries, [...entries, entry]),
     `workit workspace add ${argv.map((arg) => `'${arg}'`).join(" ")}`,
   );
-  if (gate !== null) return gate;
+  if (typeof gate === "number") return gate;
   const result = save(current, [...entries, entry], {}, atTerminal(io, deps));
   if (!result.ok) return emit(io, fail("invalid_input", result.error));
   const seal = await settleSeal(io, deps, result.seal);
@@ -940,22 +943,10 @@ async function set(rawArgv: string[], io: Io, deps: GrantDeps): Promise<number> 
   const topLevel: Record<string, unknown> = structuredClone(current.document ?? {});
   const entry = global ? topLevel : entries.find((item) => item.name === name);
   if (!entry) return emit(io, fail("not_found", `no workspace named "${name}" in ${current.path}`));
+  let person = atTerminal(io, deps);
   if (remoteSpecs.length) {
     // Removing a claim raises the checkouts it capped; adding one moves where
     // this entry's grants reach. Either is the user's, at their own terminal.
-    const command = personLine(["workit", "workspace", "set", name, ...remoteSpecs]);
-    const agent = agentMarker(io.env);
-    if (!deps.interactive() || agent)
-      return emit(
-        io,
-        fail(
-          "blocked",
-          `grant_raise_refused: glob and remotes decide which checkouts get or are capped at "${name}"'s grants, externalRepos which other owners' issues an agent writes to, and additiveRiskPaths which risk paths an additive edit leaves; changing any of them needs the user at an interactive terminal${agent ? ` (this shell belongs to an agent: ${agent} is set)` : ""}`,
-          {
-            unblock: `ask the user to run, in a terminal outside the agent host (not Claude Code's \`!\` prefix or an agent shell): ${command}`,
-          },
-        ),
-      );
     // A new glob keeps the entry's name and grants; only the folders they reach move.
     const glob = changes.find((change) => change.path[0] === GLOB_KEY)?.value as string | undefined;
     const overlaps = glob
@@ -964,15 +955,32 @@ async function set(rawArgv: string[], io: Io, deps: GrantDeps): Promise<number> 
     const globNote = glob
       ? ` Folders matching ${glob} get "${name}"'s grants, and folders it no longer matches lose them${overlaps.length ? `; it may overlap ${overlaps.map((item) => item.name).join(", ")} (the most specific glob wins)` : ""}.`
       : "";
-    const answer = await askOrCancel(io, () =>
-      confirmWith(
-        deps,
-        `Change workspace "${name}": ${remoteSpecs.join(" ")}?${globNote} Checkouts of a remote no longer listed keep their own folder's grants; agents write issues to every externalRepos repository; an additive edit to an additiveRiskPaths path follows the rest of the diff's review lane.${remoteSpecs.some((spec) => spec.startsWith(`${ADDITIVE_RISK_PATHS_KEY}=`)) ? ` ${ADDITIVE_WARNING}` : ""}`,
-      ),
-    );
-    if (answer === null) return cancelled(io);
-    if (!answer)
-      return emit(io, fail("blocked", "remotes change not confirmed; nothing was written"));
+    const before: Record<string, unknown> = entry;
+    const said = await personAllows(io, deps, {
+      refused: (agentShell) =>
+        `grant_raise_refused: glob and remotes decide which checkouts get or are capped at "${name}"'s grants, externalRepos which other owners' issues an agent writes to, and additiveRiskPaths which risk paths an additive edit leaves; changing any of them needs the user at an interactive terminal${agentShell}`,
+      command: personLine(["workit", "workspace", "set", name, ...remoteSpecs]),
+      question: `Change workspace "${name}": ${remoteSpecs.join(" ")}?${globNote} Checkouts of a remote no longer listed keep their own folder's grants; agents write issues to every externalRepos repository; an additive edit to an additiveRiskPaths path follows the rest of the diff's review lane.${remoteSpecs.some((spec) => spec.startsWith(`${ADDITIVE_RISK_PATHS_KEY}=`)) ? ` ${ADDITIVE_WARNING}` : ""}`,
+      declined: "remotes change not confirmed; nothing was written",
+      window: {
+        title: `change where ${name} applies and what agents may do there?`,
+        change: [
+          ...changes
+            .filter(({ path: [key] }) => USER_KEYS.has(key ?? ""))
+            .map(
+              ({ path: [key = ""], value }) =>
+                `${key}: ${wordsOf(before[key])} \u2192 ${wordsOf(value ?? undefined)}`,
+            ),
+          ...(globNote ? [globNote.trim()] : []),
+          ...(changes.some(({ path: [key] }) => key === ADDITIVE_RISK_PATHS_KEY)
+            ? [ADDITIVE_WARNING]
+            : []),
+        ],
+        holds: "This holds until you change it back.",
+      },
+    });
+    if (typeof said === "number") return said;
+    person = true;
   }
   // Configured grants need vcs.account (autonomy.ts): changing the entry's vcs
   // could switch them on or move them to another credential.
@@ -1027,61 +1035,43 @@ async function set(rawArgv: string[], io: Io, deps: GrantDeps): Promise<number> 
       deps,
       releaseNotesLowered(entriesOf(current), entries),
       personLine(["workit", "workspace", "set", name, ...specs]),
+      true,
     );
-    if (gate !== null) return gate;
+    if (typeof gate === "number") return gate;
   }
   if (!global && !wasAuto && autoWrites(entry)) {
-    const command = personLine(["workit", "workspace", "set", name, ...specs]);
-    const agent = agentMarker(io.env);
-    if (!deps.interactive() || agent)
-      return emit(
-        io,
-        fail(
-          "blocked",
-          `grant_raise_refused: youtrack.writes=auto lets an agent post to YouTrack in "${name}" without asking the user; turning it on needs the user at an interactive terminal${agent ? ` (this shell belongs to an agent: ${agent} is set)` : ""}`,
-          {
-            unblock: `ask the user to run, in a terminal outside the agent host (not Claude Code's \`!\` prefix or an agent shell): ${command}`,
-          },
-        ),
-      );
-    const answer = await askOrCancel(io, () =>
-      confirmWith(
-        deps,
-        `Let agents post to YouTrack in workspace "${name}" without asking you (youtrack.writes=auto)?`,
-      ),
-    );
-    if (answer === null) return cancelled(io);
-    if (!answer)
-      return emit(io, fail("blocked", "youtrack.writes change not confirmed; nothing was written"));
+    const said = await personAllows(io, deps, {
+      refused: (agentShell) =>
+        `grant_raise_refused: youtrack.writes=auto lets an agent post to YouTrack in "${name}" without asking the user; turning it on needs the user at an interactive terminal${agentShell}`,
+      command: personLine(["workit", "workspace", "set", name, ...specs]),
+      question: `Let agents post to YouTrack in workspace "${name}" without asking you (youtrack.writes=auto)?`,
+      declined: "youtrack.writes change not confirmed; nothing was written",
+      window: {
+        title: `allow posting to YouTrack in ${name} without asking you?`,
+        change: ["Posting to YouTrack: asks you \u2192 allowed"],
+        holds: HOLDS,
+      },
+    });
+    if (typeof said === "number") return said;
+    person = true;
   }
   if (!global && !wasAllowed && allowsUnreported(entry)) {
-    const command = personLine(["workit", "workspace", "set", name, ...specs]);
-    const agent = agentMarker(io.env);
-    if (!deps.interactive() || agent)
-      return emit(
-        io,
-        fail(
-          "blocked",
-          `grant_raise_refused: unreportedChecks=allow lets an agent merge a PR in "${name}" whose CI never reported without asking the user; turning it on needs the user at an interactive terminal${agent ? ` (this shell belongs to an agent: ${agent} is set)` : ""}`,
-          {
-            unblock: `ask the user to run, in a terminal outside the agent host (not Claude Code's \`!\` prefix or an agent shell): ${command}`,
-          },
-        ),
-      );
-    const answer = await askOrCancel(io, () =>
-      confirmWith(
-        deps,
-        `Let agents merge PRs in workspace "${name}" whose CI never reported, without asking you (unreportedChecks=allow)?`,
-      ),
-    );
-    if (answer === null) return cancelled(io);
-    if (!answer)
-      return emit(
-        io,
-        fail("blocked", "unreportedChecks change not confirmed; nothing was written"),
-      );
+    const said = await personAllows(io, deps, {
+      refused: (agentShell) =>
+        `grant_raise_refused: unreportedChecks=allow lets an agent merge a PR in "${name}" whose CI never reported without asking the user; turning it on needs the user at an interactive terminal${agentShell}`,
+      command: personLine(["workit", "workspace", "set", name, ...specs]),
+      question: `Let agents merge PRs in workspace "${name}" whose CI never reported, without asking you (unreportedChecks=allow)?`,
+      declined: "unreportedChecks change not confirmed; nothing was written",
+      window: {
+        title: `allow merging in ${name} when CI never reported?`,
+        change: ["Merging a pull request whose CI never reported: asks you \u2192 allowed"],
+        holds: HOLDS,
+      },
+    });
+    if (typeof said === "number") return said;
+    person = true;
   }
-  const result = save(current, entries, global ? topLevel : {}, atTerminal(io, deps));
+  const result = save(current, entries, global ? topLevel : {}, person);
   if (!result.ok) return emit(io, fail("invalid_input", result.error));
   const seal = await settleSeal(io, deps, result.seal);
   const style = styleOf(io);
@@ -1235,7 +1225,7 @@ async function rm(argv: string[], io: Io, deps: GrantDeps): Promise<number> {
     releaseNotesLowered(entries, remaining),
     personLine(["workit", "workspace", "rm", ...names]),
   );
-  if (gate !== null) return gate;
+  if (typeof gate === "number") return gate;
   const raised = mergeRaises(gone.flatMap((removed) => raisesOf(removed, remaining)));
   const takers = remaining.filter((entry) =>
     gone.some((removed) => intersectingEntries(removed.glob, [entry]).length > 0),
@@ -1334,20 +1324,40 @@ async function rm(argv: string[], io: Io, deps: GrantDeps): Promise<number> {
  */
 async function sealVerb(argv: string[], io: Io, deps: GrantDeps): Promise<number> {
   if (argv.length) return usage(io, `unexpected argument ${argv[0]}`);
-  const agent = agentMarker(io.env);
-  if (!deps.interactive() || agent)
-    return emit(
-      io,
-      fail(
-        "blocked",
-        `seal_refused: sealing accepts every grant, endpoint, verification, remote and forge identity in workspaces.json, so it needs the user at an interactive terminal${agent ? ` (this shell belongs to an agent: ${agent} is set)` : ""}`,
-        {
-          unblock:
-            "ask the user to run, in a terminal outside the agent host (not Claude Code's `!` prefix or an agent shell): workit workspace seal",
-        },
-      ),
-    );
   const status = sealStatus();
+  if (!atTerminal(io, deps)) {
+    const open =
+      status.state === "no_account" ||
+      status.error ||
+      (status.state === "valid" && status.version !== 1)
+        ? null
+        : status;
+    const said = await personAllows(io, deps, {
+      refused: (agentShell) =>
+        `seal_refused: sealing accepts every grant, endpoint, verification, remote and forge identity in workspaces.json, so it needs the user at an interactive terminal${agentShell}`,
+      command: "workit workspace seal",
+      question: "Seal these authority fields?",
+      declined: "seal not confirmed; nothing was written",
+      ...(open
+        ? {
+            window: {
+              title: "accept these settings as yours?",
+              change: open.diff.length
+                ? open.diff
+                : ["No setting changes, only the seal is renewed."],
+              holds: "Agents may act on them until the settings change again.",
+            },
+          }
+        : {}),
+    });
+    if (typeof said === "number") return said;
+    // Only what the window showed: a file changed meanwhile is not sealed.
+    const sealed = sealAccount(open?.entries ?? []);
+    if (!sealed.ok) return emit(io, fail("failed", `the seal was not written: ${sealed.error}`));
+    return emit(io, ok({ path: sealed.path, sealed: true, changed: true }), () => [
+      `${sealed.path}: sealed; its grants, endpoint, verification and youtrack.writes apply as written`,
+    ]);
+  }
   if (status.state === "no_account") return emit(io, fail("failed", status.note));
   if (status.error) return emit(io, fail("invalid_input", status.error));
   const file = path.join(status.dir, "workspaces.json");
