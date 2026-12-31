@@ -89,6 +89,8 @@ pub fn answer_shell(
     }
     for file in &files {
         guarded(file, dirs)?;
+    }
+    for file in &files {
         match caller.role {
             Role::Implementer => implementer(file, cwd, dirs, caller)?,
             Role::Judge => judged(file, cwd, caller)?,
