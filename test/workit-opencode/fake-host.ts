@@ -25,7 +25,9 @@ type Sent = {
 };
 type Stored = { type: string; [key: string]: unknown };
 export type CardEvent = { session: string; id?: string };
-export type CardRpc = Record<"take" | "line", (input: { id: string }) => Promise<any>>;
+export type CardRpc = Record<"take" | "line", (input: { id: string }) => Promise<any>> & {
+  back: (input: { session: string }) => Promise<unknown>;
+};
 
 export const user = (text: string, id?: string): Message => ({
   ...(id ? { id } : {}),
@@ -106,14 +108,18 @@ export const fakeHost = async (
     location: { directory: root },
     ...(id === lead ? { model: state.chosen } : { parentID: lead }),
   });
+  let served: CardRpc | undefined;
   const rpc = windows && {
-    register: async ({ id }: { id: string }, handlers: CardRpc) => ({
-      events: {
-        emit: async (_type: string, data: CardEvent) => {
-          if (id === "workit-catch-up") void windows(data, handlers);
+    register: async ({ id }: { id: string }, handlers: CardRpc) => {
+      if (id === "workit-catch-up") served = handlers;
+      return {
+        events: {
+          emit: async (_type: string, data: CardEvent) => {
+            if (id === "workit-catch-up") void windows(data, handlers);
+          },
         },
-      },
-    }),
+      };
+    },
   };
   const stop = await definition.setup({
     location: { directory: root },
@@ -186,6 +192,8 @@ export const fakeHost = async (
   });
   return {
     state,
+    /** What a window can ask the catch-up's part of the server. */
+    rpc: served,
     /** A call of one of the plugin's tools by the agent. */
     tool: async (name: string, input: unknown): Promise<any> => {
       const { execute } = commands.get(name) as unknown as {

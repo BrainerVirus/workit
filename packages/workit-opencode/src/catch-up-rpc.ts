@@ -10,6 +10,8 @@ export const CATCH_UP_RPC = {
     take: { input: object({ id: text }), output: { type: "object" } },
     /** A terminal on that session, which has no card: it gets the line in the conversation. */
     line: { input: object({ id: text }), output: { type: "object" } },
+    /** The person is back at a window on that session: a card that they are owed comes by the event. */
+    back: { input: object({ session: text }), output: { type: "object" } },
   },
   events: {
     /** Every client gets these, so they carry ids alone. Without `id`: what stands in that session goes away. */

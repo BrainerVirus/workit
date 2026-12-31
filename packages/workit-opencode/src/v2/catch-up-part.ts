@@ -17,6 +17,8 @@ export const createPart = async (
   ctx: Context,
   /** A window has the card of this session, and a terminal shows the session too. */
   onTerminal: (sessionID: string, line?: Line) => void,
+  /** The person is back at a window that shows this session. */
+  onBack: (sessionID: string) => void,
 ) => {
   /** Offered, and nobody took it yet. */
   const offers = new Map<string, Offer & { taken: (is: boolean) => void }>();
@@ -47,10 +49,14 @@ export const createPart = async (
       }
       return {};
     },
+    back: async (input) => {
+      onBack((input as { session: string }).session);
+      return {};
+    },
   });
   return {
     /** Whether a window shows it now. Without `line` a terminal gets all of it, as after the command. */
-    show: (session: string, card: CatchUpCard, isOpen: boolean, line?: Line): Promise<boolean> =>
+    show: (session: string, card: CatchUpCard, line?: Line): Promise<boolean> =>
       new Promise((resolve) => {
         const id = randomUUID();
         const taken = (is: boolean): void => {
@@ -59,7 +65,7 @@ export const createPart = async (
           resolve(is);
         };
         const timer = setTimeout(() => taken(false), WAIT_MS);
-        offers.set(id, { session, card: { ...card, id, isOpen }, line, hasTerminal: false, taken });
+        offers.set(id, { session, card: { ...card, id }, line, hasTerminal: false, taken });
         events.emit("changed", { session, id }).catch(() => taken(false));
       }),
     /** The person wrote in this session: it is read, or they go on without it. */

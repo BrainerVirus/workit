@@ -41,7 +41,7 @@ export const createAsked = (
     const undo = found ? settleAsked(input) : () => {};
     try {
       const drawn = card && part ? found?.card?.() : undefined;
-      if (drawn && (await part!.show(sessionID, drawn.card, true))) {
+      if (drawn && (await part!.show(sessionID, drawn.card))) {
         notes.set(sessionID, drawn.note);
         return true;
       }
@@ -103,6 +103,8 @@ export const createAsked = (
     show: showWaiting,
     /** Beside a card, for a terminal on the same session. */
     line: showWhenIdle,
+    /** A card came at a look, so the model hears of it later. */
+    drawn: (sessionID: string, note: string): void => void notes.set(sessionID, note),
     /** Once: what the model has to hear of a card. */
     note: (sessionID: string): string | undefined => {
       const note = notes.get(sessionID);

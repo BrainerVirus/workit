@@ -1,11 +1,20 @@
 // What a return owes the person (docs/specs/catch-up.md, "When it shows"): it stays owed until it
 // was on the screen, so no question is lost to a slow ledger, and none of it shows twice.
 import { afterAll, afterEach, beforeEach, expect, setSystemTime, spyOn, test } from "bun:test";
-import fs, { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import fs, {
+  appendFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { useConfigHome, type ConfigHome } from "@/test/shared/grant-home";
-import { holdReturn } from "@/packages/workit-core/src/hooks/person-seen";
+import { readAway, setAway } from "@/packages/workit-core/src/catch-up-away";
+import { overviewOnReturn, overviewOwed } from "@/packages/workit-core/src/hooks/catch-up-show";
+import { holdReturn, recordPersonSeen } from "@/packages/workit-core/src/hooks/person-seen";
 import { tempRoot } from "./hook-fixtures";
 import {
   HOSTS,
@@ -13,6 +22,7 @@ import {
   ask,
   askedIn,
   clockAt,
+  input,
   leaves,
   merged,
   repo,
@@ -309,6 +319,8 @@ test("Given a command for the catch-up that waits, When a short break over midni
 test("Given only work and commits during the absence, Then nothing shows; after an announced one the length alone does", () => {
   const rows = [seen(300), ...work(300, 0)];
   expect(types(repo(rows)).screen).toBeUndefined();
+  // They left again after that.
+  later(301);
   announced(300);
   expect(types(repo(rows)).screen).toBe("You were away 5 h.");
 });
@@ -348,4 +360,84 @@ test("Given `codex exec`, also in a session that the person began, Then its prom
   // Nobody can tell without one: a person, as before.
   for (const transcript_path of [null, "/not/there.jsonl"])
     expect(types(repo(NEWS), "s-a", { transcript_path }, codex).screen).toStartWith(OWN);
+});
+
+/** The person comes back to the window of OpenCode Desktop and has written nothing yet. */
+const looks = (cwd: string) =>
+  overviewOnReturn(
+    input(cwd),
+    recordPersonSeen(input(cwd), "!", { isAnswer: false, isLook: true }),
+  );
+const writes = (cwd: string) => overviewOnReturn(input(cwd), recordPersonSeen(input(cwd), "go on"));
+const rowsOf = (cwd: string, type: string) =>
+  readFileSync(path.join(cwd, ".git/workit/ledger/ledger.jsonl"), "utf8")
+    .split("\n")
+    .filter((line) => line.includes(`"${type}"`));
+
+test("Given a look at the window, Then one after three hours changes nothing, and one after five shows the catch-up, answers nothing and leaves none for the first message", () => {
+  const short = repo([seen(180), merged(50), ask(50, "Pick a color")]);
+  expect(looks(short)).toBeNull();
+  expect(rowsOf(short, "person.seen")).toHaveLength(1);
+  // It was no sign of life either: an hour later they are away for four hours.
+  later(60);
+  expect(writes(short)?.text).toStartWith(OWN);
+
+  setSystemTime();
+  clockAt(12);
+  const long = repo(NEWS);
+  expect(looks(long)?.text).toStartWith(OWN);
+  expect(JSON.parse(rowsOf(long, "person.seen").at(-1)!)).toMatchObject({ answers: false });
+  expect(looks(long)).toBeNull();
+  later(1);
+  expect(slowly(0, () => writes(long))).toEqual({ value: null, reads: 0 });
+});
+
+test("Given an announced absence, When they look at the window, Then the catch-up shows once, the absence goes on, and the message that ends it brings no second one", () => {
+  const cwd = repo([seen(65), merged(50), ask(50, "Pick a color")]);
+  setAway(process.env, null);
+  const since = readAway()!.since;
+  later(20);
+  expect(looks(cwd)).toBeNull();
+  later(40);
+  expect(looks(cwd)?.text).toStartWith(OWN);
+  expect(looks(cwd)).toBeNull();
+  expect(readAway()?.since).toBe(since);
+  expect(rowsOf(cwd, "away.ended")).toEqual([]);
+  later(5);
+  expect(writes(cwd)).toBeNull();
+  expect(readAway()).toBeNull();
+  expect(rowsOf(cwd, "away.ended")).toHaveLength(1);
+});
+
+test("Given a look whose card did not arrive, Then the first message has it, also after an announced absence", () => {
+  for (const isAnnounced of [false, true]) {
+    const cwd = repo(isAnnounced ? [seen(5), ask(4, "Pick a color")] : NEWS);
+    if (isAnnounced) setAway(process.env, null);
+    if (isAnnounced) later(60);
+    const at = recordPersonSeen(input(cwd), "!", { isAnswer: false, isLook: true });
+    overviewOwed(input(cwd), at)!.take()!();
+    later(1);
+    expect(writes(cwd)?.text, String(isAnnounced)).toStartWith(OWN);
+  }
+});
+
+test("Given a look that had its catch-up, and hours without a word after it, Then the next one is a new absence", () => {
+  const cwd = repo(NEWS);
+  expect(looks(cwd)).not.toBeNull();
+  later(299);
+  appendFileSync(
+    path.join(cwd, ".git/workit/ledger/ledger.jsonl"),
+    `${JSON.stringify({ v: 1, id: "late", at: new Date(Date.now() - 60 * MINUTE).toISOString(), actor: { host: "opencode", session: "s-a", agentId: null }, branch: null, head: null, observer: "workit_cli", type: "pr.merged", pr: 8, title: "fix: the tide" })}\n`,
+  );
+  expect(looks(cwd)?.text).toStartWith(OWN);
+});
+
+test("Given a look in a folder where Workit keeps nothing, or at a helper's session, Then the person is not here for the others", () => {
+  const cwd = repo(NEWS);
+  const other = tempRoot("workit-look-");
+  roots.push(other);
+  expect(looks(other)).toBeNull();
+  const helper = { ...input(cwd), session: { ...input(cwd).session, agentId: "s-a" } };
+  expect(recordPersonSeen(helper, "!", { isAnswer: false, isLook: true })).toBeNull();
+  expect(looks(cwd)?.text).toStartWith(OWN);
 });

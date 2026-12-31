@@ -6,7 +6,7 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { AWAY_MS, shownStamp } from "../catch-up";
-import { lastAgentEnd, typedWhileAway, type Away } from "../catch-up-away";
+import { lastAgentEnd, readAway, typedWhileAway, type Away } from "../catch-up-away";
 import { pidAlive } from "../core/proc-tree";
 import { stateDir } from "../core/workit-paths.mjs";
 import { appendHookObserved } from "../ledger";
@@ -221,6 +221,18 @@ const noteReturn = (now: number, last: number, left: string | undefined, hasStor
   return true;
 };
 
+/**
+ * When the announced absence began that is over, or that a look at the window ends for the catch-up
+ * alone. Undefined when they were told of it: only at a look can they have come back so long after its
+ * start while it still held.
+ */
+const leftAt = (away: Away | null, now: number): string | undefined => {
+  if (!away) return undefined;
+  const since = Date.parse(away.since);
+  const isTold = owedReturn() === null && (cameAt() ?? 0) - since >= AWAY_MS;
+  return now - since < AWAY_MS || isTold ? undefined : away.since;
+};
+
 /** While a command for the catch-up waits here: no short one comes in its place. What ends that. */
 export const holdReturn = (): (() => void) => {
   const owed = owedReturn();
@@ -344,18 +356,21 @@ export const forgetPersonSeen = (input: HookInput, at: PersonSession): void =>
  * before this message (`isReturn`), had said that they leave, or nobody knows; they were not told yet
  * what their return owes them; or it is their first one here since they came back to another session.
  * `isAnswer: false`: a `!` line or the command for the catch-up. They are here, but said nothing.
+ * `isLook`: they only came to the window. It ends no announced absence, and when they were not away it
+ * counts for nothing.
  */
 export function recordPersonSeen(
   input: HookInput,
   prompt: string | null | undefined,
-  { isAnswer = true }: { isAnswer?: boolean } = {},
+  { isAnswer = true, isLook = false }: { isAnswer?: boolean; isLook?: boolean } = {},
 ): PersonHere | null {
   let back: PersonHere | null = null;
-  const ended = endedBy(input, prompt);
+  const ended = isLook ? null : endedBy(input, prompt);
   try {
     if (!prompt || !atLead(input) || !typed(input, prompt)) return null;
     const now = Date.now();
     const at = personSession(input);
+    if (isLook && !at) return null;
     // One stamp for all sessions, also where Workit keeps nothing: to type in another one is to be
     // here. A host with an older Workit writes only the one of the repository.
     const stamps = [
@@ -364,11 +379,11 @@ export function recordPersonSeen(
     ];
     // All are read before one is written: of two windows at once, one finds them old.
     const last = Math.max(...stamps.map(seenAt));
-    stamps.forEach(sign);
-    const isBack = ended !== null || isReturn(last, now);
+    const left = leftAt(isLook ? readAway() : ended, now);
+    const isBack = left !== undefined || isReturn(last, now);
+    if (isBack || !isLook) stamps.forEach(sign);
     // Without any stamp nobody knows that they were away.
-    const goesOn =
-      isBack && (ended || last > 0) && noteReturn(now, last, ended?.since, at !== null);
+    const goesOn = isBack && (left || last > 0) && noteReturn(now, last, left, at !== null);
     if (!at) return null;
     const untold = owedReturn();
     const isOwed =
@@ -380,6 +395,7 @@ export function recordPersonSeen(
     if (owed) back = { ...at, came: owed.came, ...(owed.left ? { left: owed.left } : {}) };
     else if (isBack && !goesOn) back = at;
     else if (own !== null) back = { ...at, came: own, isLater: true };
+    if (isLook && !isBack) return back;
     if (ended)
       appendHookObserved(
         input.cwd,

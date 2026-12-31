@@ -1,15 +1,18 @@
-// The catch-up right above the message box of OpenCode Desktop (docs/specs/catch-up.md): one
-// line, or all of it. init.js loads this with the first one that comes. Its place in the window
+// The catch-up right above the message box of OpenCode Desktop (docs/specs/catch-up.md): all of it,
+// or one line when the person folds it. init.js loads this with the first one that comes. Its place in the window
 // stands only while there is one, so the rest of the time the app has nothing of it to draw or ask.
 // The words come ready from the server part. The card is the app's own question box in its measures.
 const ui = require("@opencode/ui");
 
 const RPC = "workit-catch-up";
+const FIELD = "catch-up-answer";
 /** The list scrolls from this height on, or from a lower one in a low window: the message box with
  * a row of quotes and the head of the window need the rest of it. */
 const MOST = 320;
 const LEAST = 60;
 const REST = 290;
+/** The field of a question. */
+const WIDE = 360;
 /** The app's sizes: a heading, a text of the conversation's box, a description. */
 const HEAD = { size: 13, weight: 530, lineHeight: 20, color: "text-strong" };
 const BODY = { size: 13, lineHeight: 20 };
@@ -19,6 +22,7 @@ module.exports = (ctx) => {
   const Server = ctx.GetService("Server");
   const Sessions = ctx.GetService("Sessions");
   const Composer = ctx.GetService("Composer");
+  const Popover = ctx.GetService("Popover");
   const changed = ctx.CreateSignal();
   /** By session: what stands above its message box. */
   const shown = new Map();
@@ -71,10 +75,68 @@ module.exports = (ctx) => {
     item.isOpen = !item.isOpen;
     update();
   };
-  /** The app's own card of a quote: a click on it opens its field for a comment. */
-  const quote = (text) => {
-    if (Composer.Quotable()) Composer.AttachQuote({ text });
+  /** By question: its field. What the person leaves in one is there when they open it again. */
+  const fields = new Map();
+  /** The field that was opened last: its session, question and editor. */
+  let answering = null;
+  /** What came for that session meanwhile: the card stays as it is under their hands. */
+  let late = null;
+  const isAnswering = () => Popover.IsOpen(FIELD);
+  const settle = () => {
+    if (!late || isAnswering()) return;
+    const event = late;
+    late = null;
+    void onChanged(event);
   };
+  /** Closed with a key: the message box has the keyboard again. */
+  const close = () => {
+    answering.editor.SetText("");
+    Popover.Close();
+    Composer.Focus();
+  };
+  /** The app's own card in the message box: a note has the question and what they wrote on it. */
+  const add = () => {
+    const { ask, editor } = answering;
+    const text = editor.Text().trim();
+    if (text) Composer.AttachNote({ title: ask.quote, text });
+    else Composer.AttachQuote({ text: ask.quote });
+    close();
+  };
+  const fieldOf = (ask) => {
+    const known = fields.get(ask.quote);
+    if (known) return known;
+    const editor = ctx.CreateEditor();
+    editor.KeyPressed.Connect((key) => (key === "Enter" ? add() : close()));
+    // The app says nothing of a popover that it closed.
+    editor.FocusChanged.Connect((isFocused) => isFocused || task.defer(settle));
+    fields.set(ask.quote, editor);
+    return editor;
+  };
+  const answer = ({ session, answer: words }, ask, at) => {
+    // It takes none while it holds a shell command.
+    if (!Composer.Quotable()) return;
+    const editor = fieldOf(ask);
+    answering = { session, ask, editor, words };
+    Popover.Open({ id: FIELD, anchorKey: `quote-${at}`, align: "end", gap: 4 });
+    editor.Focus();
+  };
+  ctx.AddPopover({
+    id: FIELD,
+    width: WIDE,
+    render: () =>
+      ui.field({
+        key: "answer",
+        w: "full",
+        editor: answering.editor,
+        multiline: true,
+        minRows: 1,
+        maxRows: 6,
+        // Enter adds it; with Shift it stays the app's line break.
+        keys: ["Enter", "Escape"],
+        label: answering.words,
+        placeholder: answering.words,
+      }),
+  });
 
   const header = (view, item) =>
     ui.row({ key: "head", w: "full", gap: 8, align: "center" }, [
@@ -154,7 +216,7 @@ module.exports = (ctx) => {
         label: item.quote,
         help: item.quote,
         helpSide: "top",
-        onPress: view.Handler(() => quote(ask.quote)),
+        onPress: view.Handler(() => answer(item, ask, at)),
       }),
     ]);
 
@@ -202,18 +264,22 @@ module.exports = (ctx) => {
       [header(view, item), ...(item.isOpen ? [body(view, item)] : [])],
     );
 
-  return async ({ data }) => {
-    const { id, session, eventLocation } = data ?? {};
+  const onChanged = async (event) => {
+    const { id, session, eventLocation } = event.data ?? {};
+    if (answering?.session === session && isAnswering()) {
+      late = event;
+      return;
+    }
     if (!id) return remove(session);
     // A helper's session has no message box to stand above.
     const routed = Sessions.Routed();
     if (routed?.id !== session || routed.parentId) return;
     const directory = eventLocation?.directory;
-    const answer = await Server.RpcAsync(RPC, "take", { id }, { directory }).catch(() => null);
-    const item = answer?.ok ? (answer.json?.output ?? answer.json) : null;
+    const reply = await Server.RpcAsync(RPC, "take", { id }, { directory }).catch(() => null);
+    const item = reply?.ok ? (reply.json?.output ?? reply.json) : null;
     // Too late: the line in the conversation has it.
     if (!item?.title) return;
-    shown.set(session, { ...item, session });
+    shown.set(session, { ...item, session, isOpen: true });
     place ??= ctx.AddSlot({
       id: "catch-up",
       at: "composer.before",
@@ -227,4 +293,5 @@ module.exports = (ctx) => {
     });
     update();
   };
+  return { onChanged, stands: (session) => shown.has(session) };
 };

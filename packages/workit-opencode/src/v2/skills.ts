@@ -41,17 +41,17 @@ export const observeSkillLoad = (
 };
 
 /**
- * The person typed a message or, with `isAnswer: false`, a `!` line (never in a child session); what
- * to show them when they were away. `waits`: something of that kind is on its way already. Never throws.
+ * The person typed a message or, with `isAnswer: false`, a `!` line (never in a child session), or
+ * only came to the window (`isLook`); what to show them when they were away. `waits`: something of that kind is on its way already. Never throws.
  */
 export const observePerson = (
   root: string,
   session: { id: string; parentID?: string },
   text: string,
-  { isAnswer = true, waits = false }: { isAnswer?: boolean; waits?: boolean } = {},
+  { waits = false, ...how }: { isAnswer?: boolean; isLook?: boolean; waits?: boolean } = {},
 ): OwedOverview | null => {
   const input = hookInput(root, session.id, session.parentID !== undefined);
-  const back = recordPersonSeen(input, text, { isAnswer });
+  const back = recordPersonSeen(input, text, how);
   // The agents run in this process: when it started, none of them was at work.
   return waits ? null : overviewOwed(input, back, { hostStart: performance.timeOrigin });
 };
