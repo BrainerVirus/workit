@@ -44,7 +44,6 @@ import {
   noteRawCommit,
   rawGitPost,
   rawGitPre,
-  rawInvocations,
   settlePendingCommit,
   unreadable,
 } from "./raw-git";
@@ -184,22 +183,6 @@ const resendsOnChange = (descriptor: HostDescriptor): boolean =>
 /** The input as seen from the folder the host named: where a relative path starts, also when it is gone. */
 const asNamed = (input: HookInput): HookInput =>
   input.goneCwd ? { ...input, cwd: input.goneCwd } : input;
-
-/**
- * Where the git rules read a command whose folder is gone: in the nearest folder
- * above, unless one of its git calls names a relative folder. From up there that
- * would be another checkout, so the named folder is where it starts.
- */
-const forGit = (input: HookInput, command: string, dialect?: ShellDialect): HookInput => {
-  if (!input.goneCwd) return input;
-  try {
-    const steps = rawInvocations(command, dialect).some(({ dir }) => dir && !path.isAbsolute(dir));
-    return steps ? asNamed(input) : input;
-  } catch {
-    // Not readable: the guards say so themselves.
-    return input;
-  }
-};
 
 /** Sessions already offered unfinished tasks in this process. */
 const offered = new Set<string>();
@@ -534,8 +517,7 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
       if (canDeny && namesTicket(event.command))
         return { kind: "deny", reason: TICKET_DENY, unblock: null };
       const named = asNamed(input);
-      const git = forGit(input, event.command, event.dialect);
-      const policy = canDeny ? shellPolicy(git.cwd, event.command, event.dialect) : NONE;
+      const policy = canDeny ? shellPolicy(named.cwd, event.command, event.dialect) : NONE;
       // A raw `ytrack` write asks the user first (#780), only on YouTrack-configured workspaces.
       const ytrack = canDeny
         ? runYtrackGate(
@@ -601,7 +583,7 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
         if (confined.kind === "deny") return confined;
       }
       // After confinement: an implementer outside its worktree first hears where to work.
-      const raw = canDeny ? rawGitPre(git, event.command, { nudge: false }) : NONE;
+      const raw = canDeny ? rawGitPre(named, event.command, { nudge: false }) : NONE;
       if (raw.kind === "deny") return raw;
       // The before-write gate and the live-session note (#274); a judge, held
       // to its scratch dir above, neither meets nor claims a live checkout.
@@ -648,7 +630,7 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
       // The command will run: note HEAD so the post-tool hook (or the next
       // command, without one) can tell whether a raw commit moved it.
       noteRawCommit(
-        git,
+        named,
         event.command,
         postTool ? callKey(event.toolUseId, event.command) : NEXT_COMMAND,
       );
@@ -692,7 +674,7 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
         type: input.session.agentType,
         id: input.session.agentId,
       });
-      const nudge = canDeny ? rawGitPre(git, event.command, { nudge: nudges || "advice" }) : NONE;
+      const nudge = canDeny ? rawGitPre(named, event.command, { nudge: nudges || "advice" }) : NONE;
       const nudged = withContextLine(nudge, aside);
       // A deny always wins over the cwd rewrite.
       if (!lease) {
@@ -709,11 +691,7 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
     }
     case "shell.post":
       if (usable(descriptor.events["shell.post"].support))
-        rawGitPost(
-          forGit(input, event.command, event.dialect),
-          event.command,
-          callKey(event.toolUseId, event.command),
-        );
+        rawGitPost(asNamed(input), event.command, callKey(event.toolUseId, event.command));
       if (stampsAgents(descriptor))
         dropAgentStamps(
           process.env,

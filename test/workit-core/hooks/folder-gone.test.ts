@@ -171,6 +171,19 @@ test.each(HOSTS)(
   },
 );
 
+/** Calls refused in a repository, from a folder of it that is gone: in place, and beside or after a relative folder. */
+const IN_REPO = ["", "git -C sub status; ", "cd ..; ", "cd sub; "]
+  .map((before) => `${before}git push --no-verify origin feature/x`)
+  .concat("git -C . push --no-verify origin feature/x");
+
+test.each(HOSTS)(
+  "%s: Given a folder that is gone inside a repository, When a command holds a relative folder and a git call, Then each call is judged where it runs",
+  (host) => {
+    for (const command of IN_REPO)
+      expect(shell(host, inRepo, command).reason, command).toContain("--no-verify");
+  },
+);
+
 /** OpenCode's permission hook, as the plugin registers it. */
 type Permission = { effect: string; message?: string };
 let evaluate: (event: object) => unknown;
@@ -207,13 +220,24 @@ afterAll(async () => {
     else process.env[key] = value;
 });
 
+const permission = async (command: string): Promise<Permission> => {
+  await host.shellCall("call_1", { command });
+  const event = { sessionID: "ses_lead", action: "shell", resources: [command], effect: "allow" };
+  await evaluate(event);
+  return event;
+};
+
+test("opencode: Given a folder that is gone inside a repository, When a command holds a git call that is refused there, Then it is refused from there too", async () => {
+  for (const command of IN_REPO) {
+    const { effect, message } = await permission(command);
+    expect(effect, command).toBe("deny");
+    expect(message, command).toContain("--no-verify");
+  }
+  // No folder above the one it names is that repository.
+  expect((await permission(`cd ${beside} && git push --no-verify origin x`)).effect).toBe("allow");
+});
+
 test("opencode: Given a session whose folder is gone, When it sends a call, Then the always refused one is refused in the usual words and a harmless one runs", async () => {
-  const permission = async (command: string): Promise<Permission> => {
-    await host.shellCall("call_1", { command });
-    const event = { sessionID: "ses_lead", action: "shell", resources: [command], effect: "allow" };
-    await evaluate(event);
-    return event;
-  };
   const refused = await permission(STORE);
   expect(refused.effect).toBe("deny");
   expect(refused.message).toBe(shell("codex", kept, STORE).reason ?? "");
