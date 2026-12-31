@@ -2,13 +2,13 @@
 // `agy-1.6.7/` came from the real app, `documented/` is written from the vendor's page.
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { handleAntigravityHook } from "@/packages/workit-antigravity/hooks/workit-hook";
 import { useConfigHome, type ConfigHome } from "../../shared/grant-home";
+import { antigravityFixture } from "./hook-fixtures";
 
-const FIXTURES = path.resolve(import.meta.dir, "../../fixtures/antigravity");
 const REAL = "agy-1.6.7/pre-tool-use-invoke-subagent";
 const DOCUMENTED = "documented/pre-tool-use-invoke-subagent-list";
 const WORKTREE = "WORKTREE: /w/slice\nBuild the login form.";
@@ -32,13 +32,7 @@ afterAll(() => {
   rmSync(path.dirname(cwd), { recursive: true, force: true });
 });
 
-type Payload = { toolCall: { args: Record<string, unknown> } } & Record<string, unknown>;
-const payload = (name: string): Payload =>
-  JSON.parse(
-    readFileSync(path.join(FIXTURES, `${name}.json`), "utf8")
-      .replaceAll("__CWD__", JSON.stringify(cwd).slice(1, -1))
-      .replaceAll("__HOME__", "/home/someone"),
-  ) as Payload;
+const payload = (name: string) => antigravityFixture(name, cwd);
 
 /** What the registered hook answers for the payload `name`, its arguments replaced by `args`. */
 const answer = (name: string, args?: Record<string, unknown>): Record<string, unknown> => {

@@ -28,7 +28,7 @@
     ],
     "PostToolUse": [
       {
-        "matcher": "run_command",
+        "matcher": "run_command|ask_question|invoke_subagent",
         "hooks": [
           {
             "type": "command",

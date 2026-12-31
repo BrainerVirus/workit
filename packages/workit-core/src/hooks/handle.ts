@@ -62,6 +62,7 @@ import {
   recordQuestions,
 } from "./needs-you";
 import { spawnDecision } from "./spawn-gate";
+import { helperRole, helperRoles, helperTold, noteHelperCall } from "./antigravity-helpers";
 import {
   agentFailed,
   agentGoesOn,
@@ -730,6 +731,8 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
       const session = { ...input.session, agentId: event.agentId };
       const away = awayNote({ ...input, session }, { again: true });
       const text = subagentStartText(input, descriptor, event);
+      if (isAntigravityHost(input.host) && helperRole(input.session.id, event.agentId))
+        helperTold(input.session.id, event.agentId);
       return { kind: "context", text: away ? `${text}\n${away}` : text };
     }
     case "compact.pre": {
@@ -755,7 +758,11 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
           input.permissionMode,
           input.session.id,
         );
-        if (decision.kind !== "deny") agentSpawned(input, event.agentInput);
+        if (decision.kind !== "deny") {
+          agentSpawned(input, event.agentInput);
+          if (event.agentInput.spawn_tool === "invoke_subagent")
+            noteHelperCall(input.session.id, event.toolUseId ?? "", helperRoles(event.agentInput));
+        }
         return decision;
       }
       return NONE;

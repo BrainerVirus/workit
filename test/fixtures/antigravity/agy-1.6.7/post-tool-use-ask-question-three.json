@@ -1,0 +1,37 @@
+{
+  "artifactDirectoryPath": "__HOME__/.gemini/antigravity-cli/brain/00000000-0000-4000-8000-00000000000a",
+  "conversationId": "00000000-0000-4000-8000-00000000000a",
+  "cwd": "__CWD__",
+  "error": "",
+  "hookEventName": "PostToolUse",
+  "lastUserInput": "(the user's message)",
+  "modelName": "gemini-helium-low",
+  "result": "A1: Blue\nA2: Apple, Pear, green\nA3: Zoe, or Ann",
+  "rootConversationId": "00000000-0000-4000-8000-00000000000a",
+  "stepIdx": 6,
+  "toolCall": {
+    "args": {
+      "questions": [
+        {
+          "is_multi_select": false,
+          "options": ["Red (Recommended)", "Blue"],
+          "question": "Which color?"
+        },
+        {
+          "is_multi_select": true,
+          "options": ["Apple", "Pear, green", "Plum"],
+          "question": "Which fruits?"
+        },
+        {
+          "is_multi_select": false,
+          "options": ["Ann", "Bob"],
+          "question": "Which name?"
+        }
+      ]
+    },
+    "id": "call_0001",
+    "name": "ask_question"
+  },
+  "transcriptPath": "__HOME__/.gemini/antigravity-cli/brain/00000000-0000-4000-8000-00000000000a/.system_generated/logs/transcript_full.jsonl",
+  "workspacePaths": ["__CWD__"]
+}

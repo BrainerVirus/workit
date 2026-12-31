@@ -8,6 +8,7 @@ import type {
   HostAdapter,
   RenderedHook,
 } from "../protocol";
+import { helperIsDue, helperRole, helperRoles, settleHelperCall } from "../antigravity-helpers";
 import {
   ANTIGRAVITY_DESCRIPTOR,
   antigravityDescriptor,
@@ -60,6 +61,8 @@ export type AntigravityHookEvent =
 export type AntigravityHookInput = {
   hookEventName: AntigravityHookEvent;
   conversationId: string;
+  /** The lead's conversation; its own in a lead. */
+  rootConversationId: string | null;
   cwd: string;
   modelName: string | null;
   transcriptPath: string | null;
@@ -72,6 +75,8 @@ export type AntigravityHookInput = {
   };
   command?: string;
   error?: string | null;
+  /** What the tool answered, as text (PostToolUse). */
+  result?: string | null;
   fullyIdle?: boolean;
   continuationActive?: boolean;
   terminationReason?: string | null;
@@ -171,6 +176,7 @@ export const parseAntigravityHookInput = (value: unknown): AntigravityParseResul
     data: {
       hookEventName: event,
       conversationId: nonEmpty(value.conversationId) ? value.conversationId : "",
+      rootConversationId: nonEmpty(value.rootConversationId) ? value.rootConversationId : null,
       cwd,
       modelName: optionalText(value.modelName),
       transcriptPath: optionalText(value.transcriptPath),
@@ -181,7 +187,9 @@ export const parseAntigravityHookInput = (value: unknown): AntigravityParseResul
           : 0,
       ...(toolCall ? { toolCall } : {}),
       ...(command !== undefined ? { command } : {}),
-      ...(event === "PostToolUse" ? { error: optionalText(value.error) } : {}),
+      ...(event === "PostToolUse"
+        ? { error: optionalText(value.error), result: optionalText(value.result) }
+        : {}),
       ...(event === "Stop"
         ? {
             fullyIdle: typeof value.fullyIdle === "boolean" ? value.fullyIdle : undefined,
@@ -240,6 +248,32 @@ const normalizeSpawnArgs = (
   };
 };
 
+/** The question tool's input as the core reads it: here an option is a plain string. */
+const questionInput = (args: Record<string, unknown>): Record<string, unknown> => ({
+  questions: (Array.isArray(args.questions) ? args.questions : [])
+    .filter(isRecord)
+    .map((question) => ({
+      ...question,
+      options: (Array.isArray(question.options) ? question.options : []).map((option: unknown) =>
+        typeof option === "string" ? { label: option } : option,
+      ),
+    })),
+});
+
+/** What agy writes for a question that the person passed over. */
+const SKIPPED = "User Skipped";
+
+/** `A1: Blue`, a line for each question in their order; an answer in the person's own words may have more lines. */
+const answersOf = (result: string): string[] => {
+  const answers: string[] = [];
+  for (const line of result.split("\n")) {
+    const own = `A${answers.length + 1}: `;
+    if (line.startsWith(own)) answers.push(line.slice(own.length));
+    else if (answers.length) answers.push(`${answers.pop()}\n${line}`);
+  }
+  return answers.map((answer) => (answer.trim() === SKIPPED ? "" : answer));
+};
+
 const resolveSession = (
   input: AntigravityHookInput,
   env: NodeJS.ProcessEnv,
@@ -250,18 +284,31 @@ const resolveSession = (
   agentType: string | null;
   parentId: string | null;
   worktreePath: string | null;
-  isSubagent: boolean;
+  /** A helper of Antigravity itself whose role is not known yet, or whose orders it has not read. */
+  start?: "open" | "due";
+  /** It is one of those, not a delegate of T3 Code. */
+  isNative?: true;
 } => {
   const convId = input.conversationId || optionalText(env.ANTIGRAVITY_CONVERSATION_ID) || "";
-  const rootConvId = optionalText(env.ANTIGRAVITY_ROOT_CONVERSATION_ID);
+  // A hook has it in the payload, a shell in its environment.
+  const rootConvId = input.rootConversationId ?? optionalText(env.ANTIGRAVITY_ROOT_CONVERSATION_ID);
   if (convId && rootConvId && convId !== rootConvId) {
+    const known = helperRole(rootConvId, convId);
     return {
+      ...(known === "open"
+        ? { start: "open" }
+        : helperIsDue(rootConvId, convId)
+          ? { start: "due" }
+          : {}),
       id: rootConvId,
       agentId: convId,
-      agentType: inferWorkitAgentType(null, input.lastUserInput),
+      agentType:
+        known !== null && known !== "open"
+          ? known.role
+          : inferWorkitAgentType(null, input.lastUserInput),
       parentId: rootConvId,
       worktreePath: null,
-      isSubagent: true,
+      isNative: true,
     };
   }
   const t3Thread = optionalText(env.T3CODE_THREAD_ID);
@@ -279,7 +326,6 @@ const resolveSession = (
         agentType: inferWorkitAgentType(lineage.role, input.lastUserInput),
         parentId: parent,
         worktreePath: lineage.worktreePath,
-        isSubagent: true,
       };
     }
   }
@@ -289,7 +335,6 @@ const resolveSession = (
     agentType: null,
     parentId: null,
     worktreePath: null,
-    isSubagent: false,
   };
 };
 
@@ -299,18 +344,22 @@ const protocolEvent = (
   env: NodeJS.ProcessEnv,
   t3State: T3StateReader,
 ): HookEvent => {
+  const started = (agentId: string): HookEvent => ({
+    kind: "subagent.start",
+    agentId,
+    agentType: session.agentType ?? "unknown",
+    task: input.lastUserInput,
+  });
   switch (input.hookEventName) {
     case "SessionStart":
-      if (session.isSubagent && session.agentId) {
-        return {
-          kind: "subagent.start",
-          agentId: session.agentId,
-          agentType: session.agentType ?? "unknown",
-          task: input.lastUserInput,
-        };
-      }
+      // Its orders come with a later model call, once its role is known.
+      if (session.start === "open") return { kind: "prompt.submit", prompt: "", source: "helper" };
+      if (session.agentId) return started(session.agentId);
       return { kind: "session.start", source: "startup" };
     case "PreInvocation":
+      if (session.start === "due" && session.agentId) return started(session.agentId);
+      // The lead writes to its helper; the person does not.
+      if (session.isNative) return { kind: "prompt.submit", prompt: "", source: "helper" };
       // invocationNum === 0 is the start of a user turn; > 0 fires between tool rounds
       // and is used only to deliver pending standing-order deltas / RSS notices.
       if (input.invocationNum === 0) {
@@ -343,7 +392,7 @@ const protocolEvent = (
           kind: "tool.pre",
           tool: tc.name,
           toolUseId: tc.id,
-          questions: tc.args.questions ?? tc.args,
+          questions: questionInput(tc.args),
         };
       }
       if (isSpawnTool(tc.name)) {
@@ -367,11 +416,34 @@ const protocolEvent = (
           toolUseId: tc.id,
         };
       }
+      if (isQuestionTool(tc.name)) {
+        return {
+          kind: "question.post",
+          questions: questionInput(tc.args),
+          answers: answersOf(input.result ?? ""),
+        };
+      }
+      if (tc.name === "invoke_subagent") {
+        settleHelperCall(
+          session.id,
+          tc.id ?? "",
+          helperRoles(normalizeSpawnArgs(tc.name, tc.args)),
+          [...(input.result ?? "").matchAll(/"conversationId":\s*"([^"]+)"/g)].map(([, id]) => id),
+        );
+      }
       return { kind: "tool.pre", tool: tc.name, toolUseId: tc.id };
     }
     case "Stop": {
       const t3Active = t3State.listActiveSubagents(env.T3CODE_THREAD_ID, env);
       const hasBackground = input.fullyIdle === false || t3Active.length > 0;
+      if (session.isNative && !hasBackground)
+        return {
+          kind: "subagent.stop",
+          agentId: session.agentId,
+          agentType: session.agentType,
+          lastMessage: null,
+          stopHookActive: input.continuationActive === true,
+        };
       return {
         kind: "stop",
         lastMessage: null,

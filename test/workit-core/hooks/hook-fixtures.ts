@@ -23,6 +23,22 @@ export const fixture = (
   ...overrides,
 });
 
+/**
+ * A payload of test/fixtures/antigravity/<name>.json, bound to `cwd`. `talk` stands in the ids of
+ * its conversations, so that each test has its own.
+ */
+export const antigravityFixture = (
+  name: string,
+  cwd: string,
+  talk = "0000",
+): Record<string, unknown> & { toolCall: { args: Record<string, unknown> } } =>
+  JSON.parse(
+    readFileSync(path.resolve(FIXTURES, "../antigravity", `${name}.json`), "utf8")
+      .replaceAll("__CWD__", JSON.stringify(cwd).slice(1, -1))
+      .replaceAll("__HOME__", "/home/someone")
+      .replaceAll("00000000-0000-4000-8000", `00000000-${talk}-4000-8000`),
+  );
+
 export const tempRoot = (prefix = "workit-hooks-") => mkdtempSync(path.join(tmpdir(), prefix));
 
 /** Protect `main` and allow `feature/*` for the duration of `run`. */
