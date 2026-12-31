@@ -180,6 +180,10 @@ export const announce = (io: Io, line: string): void => io.stderr(`workit: ${lin
 export const BACKGROUND_HINT =
   "if your shell tool times out sooner, run it in the background (Claude Code: run_in_background; OpenCode, Codex: a background shell) and read its output when it ends";
 
+/** Who records the ruling that ends `rounds_exhausted`, and how: a judge cannot, and a decider only says it. */
+export const rulingUnblock = (branch: string): string =>
+  `the lead records the decider's words: workit ledger decision "<what>" --by decider --why "<why>" --branch ${branch}`;
+
 export const usage = (io: Io, message: string, line: string): number =>
   emit(io, fail("invalid_input", message, { unblock: line }));
 

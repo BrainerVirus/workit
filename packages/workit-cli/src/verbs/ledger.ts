@@ -160,7 +160,7 @@ import {
 } from "@workit-dev/core/src/forge/pr-branch";
 import { defaultBase } from "@workit-dev/core/src/git/default-base";
 import { closest } from "../help";
-import { connect, forgeDeps } from "./forge-common";
+import { connect, forgeDeps, rulingUnblock } from "./forge-common";
 import { agentMarker } from "./grant";
 import { inlineAskSession } from "@workit-dev/core/src/approvals/ask-session";
 import { consumeInlineAsk, INLINE_TICKET_ENV } from "@workit-dev/core/src/approvals/store";
@@ -375,10 +375,6 @@ const positiveInt = (value: string | undefined, flag: string): number | undefine
     ? parsed
     : new Error(`${flag} must be a positive integer`);
 };
-
-/** Who records the ruling that ends `rounds_exhausted`, and how: a judge cannot, and a decider only says it. */
-export const rulingUnblock = (branch: string): string =>
-  `the lead records the decider's words: workit ledger decision "<what>" --by decider --why "<why>" --branch ${branch}`;
 
 const failed = (io: Io, result: Extract<LedgerResult<unknown>, { ok: false }>): number =>
   emit(io, fail(result.code, result.error, result.unblock ? { unblock: result.unblock } : {}));

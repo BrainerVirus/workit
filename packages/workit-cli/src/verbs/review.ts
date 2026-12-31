@@ -10,8 +10,7 @@ import type { RecheckFinding } from "@workit-dev/core/src/core/policy/carry";
 import { JUDGE_TIERS, type JudgeTier } from "@workit-dev/core/src/core/policy/lane";
 import { planReview, type ReviewPlan } from "@workit-dev/core/src/core/policy/review-plan";
 import { emit, fail, ok, type Io } from "../output";
-import { rulingUnblock } from "./ledger";
-import { connect, parseFlags, positiveInt, usage } from "./forge-common";
+import { connect, parseFlags, positiveInt, rulingUnblock, usage } from "./forge-common";
 
 const PLAN_USAGE =
   "workit review plan [--branch <b|HEAD> | --pr <n>] [--base <ref>] [--host <h>] [--tier <light|standard|hard>] [--json]";
