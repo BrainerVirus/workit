@@ -1,6 +1,6 @@
 {
   "name": "workit",
-  "version": "5.0.1",
+  "version": "5.1.0",
   "private": true,
   "description": "Workit — workflow rails for agentic coding: one shared task and policy core with native OpenCode, Codex, Claude Code, Antigravity, and CLI surfaces",
   "keywords": [
