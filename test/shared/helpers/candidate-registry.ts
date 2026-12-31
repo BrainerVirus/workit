@@ -157,7 +157,8 @@ export const startCandidateRegistry = async (
     // npm's largest packages take a while.
     idleTimeout: 120,
     fetch: (request) => {
-      const at = decodeURIComponent(new URL(request.url).pathname);
+      const asked = decodeURIComponent(new URL(request.url).pathname);
+      const at = asked.replace(/^(\/@[^/]+\/[^/]+)\/latest$/, "$1");
       const bytes = files.get(at);
       if (bytes) return new Response(new Uint8Array(bytes));
       const doc = docs.get(at)?.[candidate ? "after" : "before"];
@@ -174,6 +175,7 @@ export const startCandidateRegistry = async (
           },
         ]),
       );
+      if (at !== asked) return Response.json(versions[doc["dist-tags"].latest]);
       return Response.json({ ...doc, versions }, { headers: { "cache-control": "no-cache" } });
     },
   });

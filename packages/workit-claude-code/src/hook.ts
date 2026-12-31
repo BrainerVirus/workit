@@ -14,6 +14,7 @@ import {
   hookOutput,
   type HostAdapter,
 } from "@workit-dev/core/hooks";
+import { compiledPart } from "@workit-dev/core/src/core/compiled";
 import {
   dispatchWithin,
   hookBudget,
@@ -27,6 +28,7 @@ import { preloadYtrackGate } from "@workit-dev/core/src/hooks/ytrack-loader";
 
 /** What only this plugin's own mod asks: in a file of its own (scripts/build.ts), so no hook of the host loads it. */
 const CATCH_UP_FILE = "catch-up.js";
+type CatchUp = { catchUpStep: typeof catchUpStep };
 /** Undefined for an event of the host. */
 const modAnswer = async (payload: Payload): Promise<unknown> => {
   if (payload.hook_event_name === "WorkitCompact")
@@ -48,7 +50,8 @@ const modAnswer = async (payload: Payload): Promise<unknown> => {
   if (payload.hook_event_name !== "WorkitCatchUp") return undefined;
   // Not a literal: the bundler would put it into this file.
   const file = new URL(CATCH_UP_FILE, import.meta.url).href;
-  const loaded = (await import(file)) as { catchUpStep: typeof catchUpStep };
+  const loaded = await ((compiledPart(CATCH_UP_FILE) as Promise<CatchUp> | undefined) ??
+    (import(file) as Promise<CatchUp>));
   return loaded.catchUpStep(payload);
 };
 

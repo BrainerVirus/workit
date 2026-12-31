@@ -181,6 +181,7 @@ test("rewrite-workspace-deps.ts: stamps exact @workit-dev/native-* optionalDepen
   const repoCli = JSON.parse(
     readFileSync(path.join(repoRoot, "packages/workit-cli/package.json"), "utf8"),
   ) as { optionalDependencies?: Record<string, string> };
+  expect(JSON.stringify(repoCli)).not.toContain("@workit-dev/program-");
   for (const name of EXPECTED_NATIVE_PACKAGES) {
     expect(repoCli.optionalDependencies?.[name]).toBeUndefined();
   }

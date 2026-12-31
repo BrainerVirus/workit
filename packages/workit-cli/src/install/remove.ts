@@ -2,9 +2,12 @@
 // the owned launcher and its bin/, the `current` link and versions/. Only the
 // exact paths ownedPaths() derives are ever touched; a file at the launcher's
 // place that does not point into the owned install is foreign and stays.
-import { lstatSync, readdirSync, readlinkSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { existsSync, lstatSync, readdirSync, readlinkSync, realpathSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
-import { rmSync, rmdirSync, unlinkSync } from "../admin/guarded-fs";
+import { isCompiled } from "@workit-dev/core/src/core/compiled";
+import { mkdtempSync, renameSync, rmSync, rmdirSync, unlinkSync } from "../admin/guarded-fs";
 import { isOwnedLauncher } from "./owned";
 import { ownedPaths, packageDirOf, packageVersion, realpathOr } from "./paths";
 
@@ -217,6 +220,34 @@ export const planOwnedRemoval = (
   return steps;
 };
 
+/**
+ * Windows removes no program that runs, and this one may be the compiled program inside
+ * `versions`; it does let it move, on the same drive. So it goes to a folder of its own beside
+ * `versions`, which a last command removes once this process is gone, trying for a minute: a
+ * scanner may hold it too.
+ */
+const moveOwnProgramAway = (versions: string, platform: NodeJS.Platform): void => {
+  if (platform !== "win32" || !isCompiled()) return;
+  // Already moved; or `versions` is a link, and what it points to stays.
+  const stat = lstatOr(versions);
+  if (!existsSync(process.execPath) || !stat || stat.isSymbolicLink()) return;
+  // The native one: only it turns a short name (`C:\\Users\\JOHNSM~1`) into the long one that
+  // Windows gives for the running program.
+  const own = realpathSync.native(process.execPath);
+  if (!inside(own, realpathSync.native(versions))) return;
+  const folder = mkdtempSync(path.join(path.dirname(versions), ".gone-"));
+  renameSync(own, path.join(folder, path.basename(own)));
+  const remove = `if exist "${folder}" (ping -n 3 127.0.0.1 >nul & rd /s /q "${folder}")`;
+  spawn("cmd.exe", ["/d", "/s", "/c", `"for /l %i in (1,1,30) do @${remove}"`], {
+    detached: true,
+    stdio: "ignore",
+    windowsHide: true,
+    windowsVerbatimArguments: true,
+    // Not in the folder that is going away.
+    cwd: os.tmpdir(),
+  }).unref();
+};
+
 export type OwnedRemovalOutcome = { status: "removed" | "skipped" | "failed"; detail?: string };
 
 const errorText = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -287,6 +318,8 @@ export const applyOwnedRemoval = (
         break;
       }
       case "current": {
+        // Now: the program was started through this link, and is not found once it is gone.
+        moveOwnProgramAway(paths.versions, platform);
         // A symlink on POSIX, a junction on Windows: remove the link, never its target.
         try {
           unlinkSync(step.path);
@@ -301,6 +334,7 @@ export const applyOwnedRemoval = (
         const ours = readdirSync(step.path).filter((name) => !foreign.has(name));
         if (kept.length > 0 && ours.length === 0)
           return { status: "skipped", detail: noVersion(step.path, kept) };
+        moveOwnProgramAway(step.path, platform);
         for (const name of ours)
           rmSync(path.join(step.path, name), { recursive: true, force: true });
         if (kept.length)

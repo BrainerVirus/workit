@@ -9,6 +9,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { createRequire } from "node:module";
 import path from "node:path";
 import { installRoot } from "./cli-locate";
+import { ownFile } from "./compiled";
 import { stateDir } from "./workit-paths.mjs";
 
 export const NATIVE_ENV = "WORKIT_NATIVE";
@@ -152,7 +153,7 @@ const isRegularFile = (file: string): boolean => {
 
 const defaultResolvePackage = (specifier: string, anchor?: string): string | null => {
   try {
-    const req = createRequire(anchor ?? import.meta.url);
+    const req = createRequire(anchor ?? ownFile(import.meta.url));
     return req.resolve(specifier);
   } catch {
     return null;

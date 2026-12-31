@@ -3,6 +3,7 @@
 // recorded, then the version-manager installs), never just whichever Node the
 // shell's version manager put first, and runs <install root>/current.
 import { STATE_DIR_SH } from "@workit-dev/core/src/core/workit-paths.mjs";
+import { PROGRAM_ENV } from "@workit-dev/core/src/core/program-bin.mjs";
 import { LAUNCHER_MARKER, entryOf } from "./paths";
 
 const FLOOR_MAJOR = 24;
@@ -12,12 +13,60 @@ export const CURRENT_OLD = ".current-old";
 
 const shSingle = (value: string): string => `'${value.replaceAll("'", `'\\''`)}'`;
 
+/** The compiled program inside `current`; absent where it is off or was not installed (musl). */
+type Program = { program?: string };
+
+/** The line by which a launcher names its program. */
+export const programLine = (program: string, platform: NodeJS.Platform): string =>
+  platform === "win32"
+    ? `set "WORKIT_EXE=${program.replaceAll("/", "\\")}"`
+    : `program=${shSingle(program)}`;
+
 /**
- * The POSIX launcher. Order: $WORKIT_NODE; the recorded node.json (its
+ * A program that is missing, damaged or blocked cannot say so once the shell has become it, so it
+ * first starts for its version (17 ms on Linux).
+ */
+const programSh = (program: string): string => `${programLine(program, "linux")}
+case \${${PROGRAM_ENV}:-} in 0|false|off|no) ;; *)
+  # The braces keep the shell's own word on a crash off the screen too.
+  case $({ "$program" --program-version; } 2>/dev/null) in
+    "workit-program "*) exec "$program" "$entry" "$@";;
+  esac
+  echo "workit: the compiled program $program does not start; Node runs Workit instead (workit doctor says more)" >&2;;
+esac
+`;
+
+/**
+ * cmd.exe hands a file that is no program to the desktop, whose dialog waits for a click: an
+ * empty or cut-short one must be found by its size, never by starting it.
+ */
+const programCmd = (program: string): string[] => [
+  programLine(program, "win32"),
+  `for %%V in (0 false off no) do if /i "%${PROGRAM_ENV}%"=="%%V" goto node`,
+  'set "WORKIT_SIZE="',
+  'set "WORKIT_WANT=?"',
+  'for %%F in ("%WORKIT_EXE%") do set "WORKIT_SIZE=%%~zF"',
+  'if exist "%WORKIT_EXE%.size" set /p WORKIT_WANT=<"%WORKIT_EXE%.size"',
+  'if not "%WORKIT_SIZE%"=="%WORKIT_WANT%" goto noprogram',
+  '"%WORKIT_EXE%" --program-version >nul 2>&1',
+  // Not `if errorlevel`: a crash ends in a negative code, which that takes for a good one.
+  'if "%ERRORLEVEL%"=="0" (',
+  '  set "WORKIT_PICK=%WORKIT_EXE%"',
+  "  goto run",
+  ")",
+  ":noprogram",
+  "echo workit: the compiled program does not start; Node runs Workit instead (workit doctor says more) 1>&2",
+  ":node",
+];
+
+/**
+ * The POSIX launcher. The compiled program first, where there is one, then a Node. Order: $WORKIT_NODE; the recorded node.json (its
  * version >= 24); the PATH `node` when it is >= 24; the highest >= 24 under
  * fnm, nvm, volta, mise or asdf; last, the node that installed this version.
  */
-export const launcherScript = (options: { root: string; installNode: string }): string => `#!/bin/sh
+export const launcherScript = (
+  options: { root: string; installNode: string } & Program,
+): string => `#!/bin/sh
 # ${LAUNCHER_MARKER} 1: written by \`workit upgrade\`; runs the Workit-owned install.
 root=${shSingle(options.root)}
 entry=${shSingle(entryOf(`${options.root}/current`))}
@@ -25,7 +74,7 @@ if [ ! -f "$entry" ]; then
   echo "workit: no current install under $root; reinstall with: npx -y @workit-dev/cli@latest upgrade --cli --hosts=none --yes" >&2
   exit 127
 fi
-vnum() {
+${options.program ? programSh(options.program) : ""}vnum() {
   _v=\${1#v}
   case $_v in ''|[!0-9]*) echo 0; return;; esac
   _a=\${_v%%.*}; _r=\${_v#"$_a"}; _r=\${_r#.}
@@ -73,11 +122,11 @@ exec "$pick" "$entry" "$@"
 `;
 
 /**
- * The Windows launcher (a .cmd: no version-manager scan in batch). Order:
+ * The Windows launcher (a .cmd: no version-manager scan in batch). Order: the compiled program,
  * %WORKIT_NODE%, the node that installed this version, then the PATH `node`.
  * Without `current` (an install killed inside its swap) it runs the old one.
  */
-export const launcherCmd = (options: { root: string; installNode: string }): string =>
+export const launcherCmd = (options: { root: string; installNode: string } & Program): string =>
   [
     "@echo off",
     `rem ${LAUNCHER_MARKER} 1: written by workit upgrade; runs the Workit-owned install.`,
@@ -85,9 +134,11 @@ export const launcherCmd = (options: { root: string; installNode: string }): str
     `set "WORKIT_ENTRY=${entryOf(`${options.root}\\current`).replaceAll("/", "\\")}"`,
     `if not exist "%WORKIT_ENTRY%" set "WORKIT_ENTRY=${entryOf(`${options.root}\\${CURRENT_OLD}`).replaceAll("/", "\\")}"`,
     'set "WORKIT_PICK="',
+    ...(options.program ? programCmd(options.program) : []),
     'if defined WORKIT_NODE if exist "%WORKIT_NODE%" set "WORKIT_PICK=%WORKIT_NODE%"',
     `if not defined WORKIT_PICK if exist "${options.installNode}" set "WORKIT_PICK=${options.installNode}"`,
     'if not defined WORKIT_PICK set "WORKIT_PICK=node"',
+    ...(options.program ? [":run"] : []),
     // As npm's shims do: the goto leaves this file before the CLI starts, so
     // `workit uninstall` may remove it, and the CLI's exit code is the last one.
     'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%WORKIT_PICK%" "%WORKIT_ENTRY%" %*',

@@ -35,6 +35,10 @@ const NETWORK_ALLOWED = new Map([
     "workit-cli/src/upgrade/probes.ts",
     "sends an unauthenticated HTTP HEAD request to npm dist.tarball URLs to verify tarball availability (#1423)",
   ],
+  [
+    "workit-cli/src/install/registry.ts",
+    "reads packages from the npm registry without npm, unauthenticated (#1539)",
+  ],
 ]);
 
 // The forge's VCS token (forge/) is the only token file Workit reads.

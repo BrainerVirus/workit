@@ -1,0 +1,164 @@
+name: Compiled program
+
+# Workit compiled by `bun compile` (docs/agents/compiled.md). Bun compiles for the
+# system it runs on alone, so each system builds its own. Publishes nothing.
+#
+# It runs where a changed file can break the program, by hand, and before every
+# release: ci.yml calls it, and its `release` job waits for it. No required check comes
+# from here, so a PR without one of these files has nothing to wait for.
+on:
+  pull_request:
+    branches: [main]
+    # What the program is built of, what proves it, and what those import. OpenCode's
+    # plugin is no part of it. One list for PRs and main
+    # (test/artifacts/release-orchestration.test.ts).
+    paths:
+      - "packages/workit-cli/**"
+      - "packages/workit-core/**"
+      - "packages/workit-claude-code/**"
+      - "packages/workit-codex/**"
+      - "packages/workit-antigravity/**"
+      - "packages/workit-mcp/**"
+      - "crates/workit-native/**"
+      - "scripts/prove-program*.ts"
+      - "scripts/test-program.ts"
+      - "scripts/replay-hooks.ts"
+      - "scripts/eval/tripwire.ts"
+      - "scripts/install.sh"
+      - "scripts/install.ps1"
+      - "test/workit-cli/**"
+      - "test/workit-core/**"
+      - "test/workit-claude-code/**"
+      - "test/workit-codex/**"
+      - "test/shared/**"
+      - "test/fixtures/**"
+      - "package.json"
+      - "bun.lock"
+      - "bunfig.toml"
+      - "tsconfig.json"
+      - ".node-version"
+      - ".github/workflows/program.yml"
+  push:
+    branches: [main]
+    paths:
+      - "packages/workit-cli/**"
+      - "packages/workit-core/**"
+      - "packages/workit-claude-code/**"
+      - "packages/workit-codex/**"
+      - "packages/workit-antigravity/**"
+      - "packages/workit-mcp/**"
+      - "crates/workit-native/**"
+      - "scripts/prove-program*.ts"
+      - "scripts/test-program.ts"
+      - "scripts/replay-hooks.ts"
+      - "scripts/eval/tripwire.ts"
+      - "scripts/install.sh"
+      - "scripts/install.ps1"
+      - "test/workit-cli/**"
+      - "test/workit-core/**"
+      - "test/workit-claude-code/**"
+      - "test/workit-codex/**"
+      - "test/shared/**"
+      - "test/fixtures/**"
+      - "package.json"
+      - "bun.lock"
+      - "bunfig.toml"
+      - "tsconfig.json"
+      - ".node-version"
+      - ".github/workflows/program.yml"
+  workflow_call:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  # Only a newer push to the same PR cancels a run, never one that a release waits for.
+  group: program-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  program:
+    name: program ${{ matrix.name }}
+    runs-on: ${{ matrix.runner }}
+    # A release waits for it; it takes 4 to 14 minutes.
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux-x64, runner: ubuntu-24.04 }
+          - { name: linux-arm64, runner: ubuntu-24.04-arm }
+          - { name: darwin-arm64, runner: macos-latest }
+          - { name: darwin-x64, runner: macos-15-intel }
+          - { name: win32-x64, runner: windows-latest }
+          - { name: win32-arm64, runner: windows-11-arm }
+    defaults:
+      run:
+        shell: bash
+    env:
+      EXE: program/workit-program${{ startsWith(matrix.name, 'win32') && '.exe' || '' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+
+      - name: Install deps
+        run: bun install --frozen-lockfile
+
+      # As a release does it, so that the upgrade starts from the version people have.
+      - name: Stamp the next version
+        run: |
+          bun -e '
+            const { version } = await (await fetch("https://registry.npmjs.org/@workit-dev%2fcli/latest")).json();
+            const next = version.replace(/\d+$/, (patch) => String(Number(patch) + 1));
+            for (const file of new Bun.Glob("packages/*/package.json").scanSync())
+              await Bun.write(file, JSON.stringify({ ...(await Bun.file(file).json()), version: next }, null, 2) + "\n");
+            console.log(version, "->", next);
+          '
+          bun packages/workit-core/scripts/rewrite-workspace-deps.ts
+
+      - name: Build packages
+        run: bun run build
+
+      - name: Compile
+        run: |
+          bun packages/workit-cli/scripts/build-program.ts "$EXE"
+          "$EXE" --program-version
+
+      - name: Compare with Node
+        if: ${{ !cancelled() }}
+        run: bun scripts/prove-program.ts "$EXE"
+
+      # Upgrade, uninstall, a program that is damaged or blocked, and all of it without Node.
+      - name: Install, break and remove
+        if: ${{ !cancelled() }}
+        run: bun scripts/prove-program-install.ts "$EXE"
+
+      # The arm64 and Intel twins run the same code; the comparison above covers them.
+      - name: Tests of the shipped code
+        if: ${{ !cancelled() && contains(fromJSON('["linux-x64", "darwin-arm64", "win32-x64"]'), matrix.name) }}
+        run: bun scripts/test-program.ts "$EXE"
+
+      # The oldest glibc that is still in use, and musl, where Workit stays on Node.
+      - name: On other distributions
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: |
+          start() { docker run --rm -v "$PWD/program:/p:ro" "$1" /p/workit-program --program-version 2>&1; }
+          for image in debian:11 centos:7; do
+            said="$(start "$image" | tail -n 1)"
+            echo "$image: $said"
+            [[ "$said" == "workit-program "* ]]
+          done
+          said="$(start alpine:3.21 | tail -n 1 || true)"
+          echo "alpine:3.21: $said"
+          [[ "$said" == *"no such file or directory"* ]]

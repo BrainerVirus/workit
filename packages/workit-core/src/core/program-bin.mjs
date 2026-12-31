@@ -1,0 +1,143 @@
+// The compiled program (docs/agents/compiled.md): whether it is on, where it is, and how a
+// hook launcher starts it. Rust answers first, then this program, then Node.
+//
+// Plain JavaScript without dependencies: the Claude Code launcher runs a copy, its
+// bin/program-bin.mjs (test/workit-core/program-bin.test.ts holds them equal).
+import { spawnSync } from "node:child_process";
+import { readFileSync, statSync } from "node:fs";
+import path from "node:path";
+import { dataDir } from "./workit-paths.mjs";
+
+/**
+ * THE SWITCH: the systems whose users get the program, of `linux-x64`, `linux-arm64`,
+ * `darwin-arm64`, `darwin-x64`, `win32-x64` and `win32-arm64`. While it is empty nothing
+ * publishes, installs or starts it. A release reads it too, so one edit turns a system on.
+ * @type {readonly string[]}
+ */
+export const PROGRAM_TARGETS = [];
+
+/** `1` starts the program where the switch is off, `0` never starts it. */
+export const PROGRAM_ENV = "WORKIT_PROGRAM";
+/** A program to start in place of the installed one (tests). */
+export const PROGRAM_BIN_ENV = "WORKIT_PROGRAM_BIN";
+/** When the launcher that starts the program began: its time counts for the hook's deadline. */
+export const STARTED_ENV = "WORKIT_PROGRAM_STARTED";
+/** How the program ends when it cannot judge: the launcher then does, on Node. */
+export const CANNOT_JUDGE_EXIT = 70;
+
+export const programTarget = (platform = process.platform, arch = process.arch) =>
+  `${platform}-${arch}`;
+
+/** @param {string} target */
+export const programPackage = (target) => `@workit-dev/program-${target}`;
+
+export const programFile = (platform = process.platform) =>
+  platform === "win32" ? "workit-program.exe" : "workit-program";
+
+/** @param {NodeJS.ProcessEnv} env */
+export const programOn = (env = process.env, target = programTarget()) => {
+  const flag = env[PROGRAM_ENV]?.trim() ?? "";
+  if (/^(?:0|false|off|no)$/i.test(flag)) return false;
+  return /^(?:1|true|on|yes)$/i.test(flag) || PROGRAM_TARGETS.includes(target);
+};
+
+/**
+ * The installed program, or null. `version` is that of the code that would start it: a program
+ * of another version holds other code, so it is passed over.
+ * @param {string} version
+ * @param {NodeJS.ProcessEnv} env
+ * @returns {{ file: string, version: string } | null}
+ */
+export const findProgram = (version, env = process.env, platform = process.platform) => {
+  const given = env[PROGRAM_BIN_ENV]?.trim();
+  if (given) return { file: given, version };
+  try {
+    const data = dataDir(env, platform);
+    const install =
+      env.WORKIT_INSTALL_ROOT || (platform === "win32" ? path.join(data, "install") : data);
+    const root = path.join(
+      install,
+      "current",
+      "node_modules",
+      ...programPackage(programTarget(platform)).split("/"),
+    );
+    const file = path.join(root, "bin", programFile(platform));
+    if (!statSync(file).isFile()) return null;
+    const found = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).version;
+    return found === version ? { file, version } : null;
+  } catch {
+    return null;
+  }
+};
+
+const isObject = (/** @type {unknown} */ value) =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * An answer that a hook can give (hooks/hosts/*.ts), so that any other output goes to Node: a
+ * field that no host reads would let a guarded call pass. Rust's answers have the first three
+ * fields alone.
+ */
+const isHookAnswer = (/** @type {string} */ text, /** @type {string} */ event) => {
+  // Claude Code reads these as plain words, or as nothing to say; they guard no call.
+  if (/^(?:Pre|Post)Compact$/.test(event)) return true;
+  try {
+    const answer = JSON.parse(text);
+    // What the plugin's own mod asks has fields of its own.
+    if (!isObject(answer) || event.startsWith("Workit")) return isObject(answer);
+    const { hookSpecificOutput, decision, reason, systemMessage, overwrite, injectSteps, ...rest } =
+      answer;
+    return (
+      Object.keys(rest).length === 0 &&
+      [decision, reason, systemMessage].every((it) => it === undefined || typeof it === "string") &&
+      [hookSpecificOutput, overwrite].every((it) => it === undefined || isObject(it)) &&
+      (injectSteps === undefined || Array.isArray(injectSteps))
+    );
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Has the program answer a hook call in place of this Node. Null: go on here, where there is
+ * no program. `failed`: there is one and it did not answer; go on here too, never without a
+ * judgement.
+ * @param {{ script: string, version: string, payload: string, limitMs: number, env?: NodeJS.ProcessEnv }} call
+ * `limitMs`: when, since this process began, the launcher itself must have the call back.
+ * @returns {{ stdout: string, stderr: string } | { failed: string } | null}
+ */
+export const askProgram = ({ script, version, payload, limitMs, env = process.env }) => {
+  if (!programOn(env)) return null;
+  const found = findProgram(version, env);
+  if (!found) return null;
+  const left = Math.floor(limitMs - (Date.now() - performance.timeOrigin));
+  if (left <= 0) return null;
+  const run = spawnSync(found.file, [script], {
+    input: payload,
+    encoding: "utf8",
+    timeout: left,
+    killSignal: "SIGKILL",
+    maxBuffer: 64 * 1024 * 1024,
+    windowsHide: true,
+    env: { ...env, [STARTED_ENV]: String(performance.timeOrigin) },
+  });
+  /** @type {{ hook_event_name?: unknown, hookEventName?: unknown } | null} */
+  let call = null;
+  try {
+    call = JSON.parse(payload);
+  } catch {
+    // Not JSON: the answer still has to be.
+  }
+  const event = String(call?.hook_event_name ?? call?.hookEventName ?? "");
+  // EPIPE: it ended before it had read everything, and how it ended says the rest.
+  if (run.error && /** @type {any} */ (run.error).code !== "EPIPE")
+    return { failed: `${found.file}: ${run.error.message}` };
+  if (run.signal) return { failed: `${found.file} was stopped by ${run.signal}` };
+  if (run.status !== 0) return { failed: `${found.file} exited ${run.status}` };
+  if (!isHookAnswer(run.stdout, event)) return { failed: `${found.file} gave no answer` };
+  return { stdout: run.stdout, stderr: run.stderr };
+};
+
+/** The one line for a person when the program did not answer. */
+export const programFailedLine = (/** @type {string} */ cause) =>
+  `[workit] the compiled program did not answer (${cause}); Node does. \`workit doctor\` says more.\n`;

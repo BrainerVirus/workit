@@ -15,9 +15,15 @@ import {
   unlinkSync,
   writeFileSync,
 } from "../admin/guarded-fs";
+import {
+  programFile,
+  programOn,
+  programPackage,
+  programTarget,
+} from "@workit-dev/core/src/core/program-bin.mjs";
 import { retryTransient } from "@workit-dev/core/src/store/event-log";
 import { takeMoveLock } from "@workit-dev/core/src/store/folder-store";
-import { CURRENT_OLD, launcherCmd, launcherScript } from "./launcher";
+import { CURRENT_OLD, launcherCmd, launcherScript, programLine } from "./launcher";
 import { type InstallNode } from "./node";
 import {
   CLI_PACKAGE_NAME,
@@ -81,6 +87,30 @@ export const isOwnedLauncher = (file: string): boolean => {
   }
 };
 
+/** The compiled program of the current install, where it is on and was installed. */
+const installedProgram = (
+  env: NodeJS.ProcessEnv,
+  platform: NodeJS.Platform = process.platform,
+): string | null => {
+  const target = programTarget(platform);
+  const file = path.join(
+    ownedPaths(env, platform).current,
+    "node_modules",
+    ...programPackage(target).split("/"),
+    "bin",
+    programFile(platform),
+  );
+  return programOn(env, target) && existsSync(file) ? file : null;
+};
+
+/** Whether the launcher at `file` was written before the compiled program was here. */
+export const lacksProgram = (file: string, env: NodeJS.ProcessEnv): boolean => {
+  const program = installedProgram(env);
+  return (
+    program !== null && !readFileSync(file, "utf8").includes(programLine(program, process.platform))
+  );
+};
+
 /**
  * Point `current` at `dir` (below versions/): a new link beside it renamed
  * over it (atomic on POSIX). Windows uses a junction, which a rename cannot
@@ -129,10 +159,13 @@ export const writeLaunchers = (context: {
 }): { launcher: string; linked: string; foreign: string | null; dangling?: string } => {
   const platform = context.platform ?? process.platform;
   const paths = ownedPaths(context.env, platform);
-  const content =
-    platform === "win32"
-      ? launcherCmd({ root: paths.root, installNode: context.installNode })
-      : launcherScript({ root: paths.root, installNode: context.installNode });
+  const program = installedProgram(context.env, platform);
+  const options = {
+    root: paths.root,
+    installNode: context.installNode,
+    ...(program ? { program } : {}),
+  };
+  const content = platform === "win32" ? launcherCmd(options) : launcherScript(options);
   writeAtomic(paths.launcher, content, 0o755);
   if (paths.linked === paths.launcher) return { ...paths, foreign: null };
   let existing: ReturnType<typeof lstatSync> | null = null;
