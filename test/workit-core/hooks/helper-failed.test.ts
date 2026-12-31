@@ -479,6 +479,20 @@ test("Given an error of a provider, Then the reason is its code or name and firs
   expect(rows).not.toContain(said);
 });
 
+test("Given a new subagent in a detached worktree, as a reviewer has one, When it runs its first command, Then its row holds that worktree and no branch", () => {
+  const tree = worktree("fix/sail");
+  spawnSync("git", ["switch", "-q", "--detach"], { cwd: tree, timeout: 30_000 });
+  const id = agent("a1", "Review the sail", `WORKTREE: ${tree}\nGo.`);
+  send(payload("pre-tool-use-bash", { agent_id: id, tool_input: { command: "ls" } }));
+  const ledger = readLedger(root);
+  if (!ledger.ok) throw new Error(ledger.error);
+  expect(ledger.value.rows.find(({ type }) => type === "helper.started")).toMatchObject({
+    helper: id,
+    branch: null,
+    worktree: tree,
+  });
+});
+
 test("Given a subagent in a worktree, When it goes on, Then its row holds the role, tier, model and effort that the host's files name", () => {
   const tree = worktree("fix/sail");
   const id = agent("a1", "Fix the sail", `TIER: standard\nWORKTREE: ${tree}\nGo.`);

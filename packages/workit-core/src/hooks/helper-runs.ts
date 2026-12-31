@@ -15,6 +15,8 @@ type HelperRun = {
   helper: string;
   /** The branch of the worktree it works in; null for one without its own. */
   branch: string | null;
+  /** That worktree; it may be detached, and then has no branch. */
+  worktree?: string | null;
   /** What tells this start or stop from the next one, where several plugin instances see it. */
   once?: string | number;
   /** When the run began (epoch ms), where the host says it. */
@@ -26,7 +28,7 @@ type HelperRun = {
 const record = (
   type: string,
   cwd: string,
-  { host, lead, helper, branch, once, began, ran }: HelperRun,
+  { host, lead, helper, branch, worktree, once, began, ran }: HelperRun,
 ): boolean => {
   try {
     const place = placeOf(cwd);
@@ -34,7 +36,8 @@ const record = (
     if (once !== undefined && !firstSighting(`${type}:${host}:${helper}:${once}`)) return false;
     const actor = { host, session: lead, agentId: helper };
     const store = { root: place.store, shared: true };
-    return appendHookObserved(cwd, { type, helper, branch, actor, began, ...ran }, { store }).ok;
+    const row = { type, helper, branch, ...(worktree ? { worktree } : {}), actor, began, ...ran };
+    return appendHookObserved(cwd, row, { store }).ok;
   } catch {
     // Fail open: what is not recorded shows for half an hour after its last step.
     return false;

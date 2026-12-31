@@ -346,11 +346,19 @@ test("after a merge, a worktree another live session is in is kept with its bran
   expect(existsSync(dir)).toBe(true);
 });
 
-test("Given a clean detached Workit worktree on a trunk commit with no live session, When gc --worktrees --apply runs, Then it is removed", () => {
+test("Given a clean detached Workit worktree on a trunk commit with no live session, When gc --worktrees --apply runs, Then it stays its first day and is removed after it", () => {
   const env = setup();
   const dir = path.join(managedWorktreeRoot(env.env), "proj", "detached");
   mkdirSync(path.dirname(dir), { recursive: true });
   git(env.main, "worktree", "add", "-q", "--detach", dir, "main");
+  // A reviewer's worktree looks like this from its first moment.
+  expect(sweepWorktrees(env.main, { apply: false, actor, env: env.env }).kept).toEqual([
+    { path: dir, branch: null, reason: "no commits of its own and used in the last 24 hours" },
+  ]);
+  const admin = git(dir, "rev-parse", "--absolute-git-dir");
+  const then = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
+  for (const file of ["HEAD", path.join("logs", "HEAD")])
+    utimesSync(path.join(admin, file), then, then);
   const applied = sweepWorktrees(env.main, { apply: true, actor, env: env.env });
   expect(applied.kept).toEqual([]);
   expect(applied.removable.map((item) => [item.branch, item.reason])).toContainEqual([
