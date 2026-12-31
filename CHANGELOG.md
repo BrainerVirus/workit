@@ -48,7 +48,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `workit ci rerun --failed` and `--run` wait up to 20 minutes for the failed run to end instead of refusing (#1554)
 - On Windows and macOS a killed commit whose process number is in use again is no longer taken for a running one, so `workit gc --unstaged` puts its changes back (#1554, #1561)
 - When two failed reviews stop a third, the refusal says who records the ruling and with which command; an unknown plan name in `workit fanout` shows the three nearest plans, not all of them (#1554)
-- What only you may run, such as `workit grant set`, is refused in the shell of every supported host's agent, Antigravity and T3 Code included
+- What only you may run, such as `workit grant set`, is refused in the shell of every supported host's agent, Antigravity and T3 Code included (#1565)
 - Questions that an agent lists with only their id in front, without `-` or a number, are read one by one instead of as one question (#1551)
 
 ## [5.0.1] - 2026-12-30
