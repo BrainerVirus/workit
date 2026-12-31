@@ -1,0 +1,21 @@
+# The words of sessions
+
+[#1546](https://github.com/BrainerVirus/workit/issues/1546). Workit keeps what was typed and answered in the sessions of Claude Code, OpenCode and Codex for 400 days,
+also after the host deleted a session. It changes no setting of a host.
+
+1. **One reader.** The readers of [index.db](index-db.md) take the words in the same pass as the numbers. The words and the mark of how far was read
+   are written in one transaction: after a kill both are there or neither.
+2. **When.** `workit gc --auto`, which the hooks already start in its own process at most every 10 minutes, reads at the lowest priority and stops
+   after 30 seconds; the next one goes on. `workit sessions` and `workit stats` read what is left, as before.
+3. **What.** `typed` (the person, in a session of their own), `answer` (the agent), `report` (a helper), `decision` and `finding` (Workit's records).
+   Never thinking, tool calls, tool output, attached files, or what a host, a plugin or a program put in. Each has its time; the session's row has
+   the host, folder and model.
+4. **Masked first.** `redactProse` runs on each text before it is packed. A value of the hidden password field is in no text that is read.
+5. **The pack** (`store/pack.ts`): one row for each session and month in `index.db`, its texts as zstd. To add is to unpack, leave out what is
+   already there, and pack again, so a text that is read twice is kept once. When its month is over, a row is packed once more, as small as it gets.
+   A row goes when its last text is over 400 days old.
+6. **Off.** `"sessionWords": "off"` in `config.json`, or `{ "except": ["<workspace>"] }`. What is written in that time is never taken in later. A value or a
+   workspace that cannot be read counts as off.
+7. **Delete.** `workit sessions forget <id> | --repo <dir> | --all`, with `--apply`. What was said before that moment does not come back, though the host
+   still has it.
+8. **Find.** `workit sessions search <words>` answers with date, session and the text around the match; `workit sessions show <id> --words` prints all of one.
