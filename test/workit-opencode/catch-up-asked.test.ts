@@ -1,19 +1,11 @@
-// `/workit-catch-up` in OpenCode Desktop and the terminal: the registered command puts the text of
+// `/wk-catch-up` in OpenCode Desktop and the terminal: the registered command puts the text of
 // `workit catch-up` on the screen, starts no model turn, and what it told does not come by itself.
 import { afterEach, beforeEach, expect, setDefaultTimeout, setSystemTime, test } from "bun:test";
-import {
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  rmSync,
-  statSync,
-  utimesSync,
-  writeFileSync,
-} from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
-import { LEAD, cleanup, standingRepo } from "../workit-core/hooks/standing-fixture";
+import { LEAD, cleanup } from "../workit-core/hooks/standing-fixture";
 import { spawnHeavyTimeout } from "@/test/shared/timeouts";
 import {
   overviewOnReturn,
@@ -21,12 +13,12 @@ import {
   type HookInput,
 } from "@/packages/workit-core/src/hooks/index";
 import { waitingForPerson } from "@/packages/workit-core/src/needs-you";
+import { MODEL, awayHost } from "./away-host";
 import { fakeHost, user } from "./fake-host";
 
 setDefaultTimeout(spawnHeavyTimeout());
 
-const COMMAND = "workit-catch-up";
-const MODEL = { providerID: "openai", id: "gpt-6" };
+const COMMAND = "wk-catch-up";
 const RUNNING = { created: 1, updated: 40, busy: 30, idle: 20 };
 const saved = { ...process.env };
 let dir = "";
@@ -46,50 +38,11 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true });
 });
 
-/** A person who left five hours ago; meanwhile a PR merged and the agent asked something. */
-const setup = async (
-  time?: { created: number; updated: number; busy?: number; idle?: number },
-  model: Record<string, unknown> = MODEL,
-) => {
-  const { root } = standingRepo();
-  const store = path.join(root, ".git", "workit");
-  const at = (ago: number) => new Date(Date.now() - ago * 60_000);
-  const row = (ago: number, type: string, more = {}) =>
-    `${JSON.stringify({
-      v: 1,
-      id: `${type}-${ago}`,
-      at: at(ago).toISOString(),
-      type,
-      actor: { host: "opencode", session: LEAD, agentId: null },
-      branch: null,
-      head: null,
-      observer: "workit_cli",
-      ...more,
-    })}\n`;
-  for (const each of ["ledger", "hooks"]) mkdirSync(path.join(store, each), { recursive: true });
-  writeFileSync(
-    path.join(store, "ledger", "ledger.jsonl"),
-    [
-      row(300, "person.seen"),
-      row(90, "pr.merged", { pr: 7, title: "fix(report): the last day counts" }),
-      row(60, "needs.asked", {
-        item: "a1b2c3d4e5f6",
-        text: "Pick a color",
-        recommend: "blue",
-        via: "list",
-      }),
-    ].join(""),
-  );
-  mkdirSync(process.env.WORKIT_STATE_DIR!, { recursive: true });
-  for (const each of [path.join(store, "hooks"), process.env.WORKIT_STATE_DIR!]) {
-    writeFileSync(path.join(each, "person.seen"), "");
-    utimesSync(path.join(each, "person.seen"), at(300), at(300));
-  }
-  const host = await fakeHost(root, LEAD, model, time ? { time } : {});
-  // Without it the server names no model, and the plugin takes the way of the other providers.
-  if (model !== MODEL) host.state.chosen = model;
-  stops.push(host.stop);
-  return { root, host };
+/** A person who left five hours ago (away-host.ts). */
+const setup = async (...given: Parameters<typeof awayHost>) => {
+  const made = await awayHost(...given);
+  stops.push(made.host.stop);
+  return made;
 };
 
 /** What the CLI prints in this session. */
@@ -105,7 +58,7 @@ const printed = async (cwd: string): Promise<string> => {
   return out.trimEnd();
 };
 
-test("Given a person who is back, When they run /workit-catch-up, Then the screen has the text of `workit catch-up`, no turn starts, and it does not come by itself after", async () => {
+test("Given a person who is back, When they run /wk-catch-up, Then the screen has the text of `workit catch-up`, no turn starts, and it does not come by itself after", async () => {
   const { root, host } = await setup();
   const text = await printed(root);
   expect(text).toContain("1. Pick a color   I recommend: blue");
@@ -132,7 +85,7 @@ test("Given the command, Then the model reads one line on what is on the screen 
   const shown = { ...user(text), metadata };
   const beside = await host.request([shown, user("go on")]);
   const first = beside.messages[0].content[0].text;
-  expect(first).toContain("the user ran /workit-catch-up. The catch-up is on their");
+  expect(first).toContain("the user ran /wk-catch-up. The catch-up is on their");
   expect(first).not.toContain("Pick a color");
   const alone = await host.request([shown]);
   expect(alone.messages.at(-1)!.content[0].text).toContain("There is nothing to do");
@@ -347,7 +300,7 @@ test("Given a command that waits for a run, When the person types in another win
 
 test("Given a server that refuses it three times, Then the agent is asked to say so, once, and the person's later messages try no more", async () => {
   const ASKS =
-    "their catch-up could not be shown on their screen. Tell them in one line: /workit-catch-up shows it.";
+    "their catch-up could not be shown on their screen. Tell them in one line: /wk-catch-up shows it.";
   const { host } = await setup();
   host.state.refuses = 3;
   const asked: boolean[] = [];
@@ -380,7 +333,7 @@ test("Given a catch-up that waits too long behind a run three times, Then one li
   expect(heads(host)).toEqual([]);
   expect(
     host.state.sent.filter(({ description }) =>
-      description.includes("The catch-up could not be shown: /workit-catch-up shows it."),
+      description.includes("The catch-up could not be shown: /wk-catch-up shows it."),
     ),
   ).toHaveLength(1);
 });

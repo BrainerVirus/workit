@@ -199,7 +199,7 @@ export const writeNext = (input: HookInput, state: NextState): boolean => {
 };
 
 const SET = "workit workspace set --global models.whenUsedUp=auto";
-export const NEXT_COMMAND = "workit-next-model";
+export const NEXT_COMMAND = "wk-next-model";
 const EN = {
   askNear: (who: string, used: string, until: string, next: string) =>
     `${who} is at ${used} until ${until}. Go on with ${next} then: /${NEXT_COMMAND}`,

@@ -1,0 +1,7 @@
+id = "workit"
+name = "Workit"
+version = "1.0.0"
+contract = "1.22"
+entry = "init.js"
+description = "Shows the catch-up above the message box when you ask for it or come back, and a hidden field when a command needs a password"
+capabilities = ["server-rpc"]

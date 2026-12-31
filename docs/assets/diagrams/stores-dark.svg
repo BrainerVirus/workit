@@ -78,7 +78,7 @@ text{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helveti
 <text x="648" y="282" class="s">127.0.0.1, token URL; sessions*</text>
 <rect class="box rd" x="636" y="304" width="228" height="56" rx="8"/>
 <text x="648" y="326" class="b">Claude Code sessions pane</text>
-<text x="648" y="346" class="m s">/workit-sessions</text>
+<text x="648" y="346" class="m s">/wk-sessions</text>
 <rect class="box rd new" x="636" y="368" width="228" height="56" rx="8"/>
 <text x="648" y="390" class="b">OpenCode TUI plugin*</text>
 <text x="648" y="410" class="m s">@workit-dev/opencode/tui</text>

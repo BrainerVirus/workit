@@ -1,22 +1,22 @@
-// The hidden field's part of the window in OpenCode Desktop (packages/workit-opencode/gui-secret).
+// The hidden field's part of the window in OpenCode Desktop (packages/workit-opencode/gui-workit).
 import { expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { compileFunction } from "node:vm";
 
-const PART = path.join(import.meta.dir, "../../packages/workit-opencode/gui-secret");
+const PART = path.join(import.meta.dir, "../../packages/workit-opencode/gui-workit");
 const source = readFileSync(path.join(PART, "init.js"), "utf8");
 
 test("Given the part's files, Then they are the ones that people enabled: a change of one asks each of them again", () => {
   const files = readdirSync(PART).toSorted();
-  expect(files).toEqual(["init.js", "plugin.toml"]);
+  expect(files).toEqual(["catch-up.js", "init.js", "plugin.toml"]);
   const hash = createHash("sha256");
   for (const file of files)
     hash.update(`${file}\0${readFileSync(path.join(PART, file), "utf8")}\0`);
   // Changed on purpose? Then take the new hash, and say in the changelog that OpenCode Desktop asks again.
   expect(hash.digest("hex")).toBe(
-    "3527fd0d6a32a3d0200f85a9564baab8cec88ce985eeff0c12cb0b33dd5adc98",
+    "e2147b9d9dc2528cc2dea99a9250feed6a62ed81e4798e83287feecbaa7d2e8a",
   );
 });
 

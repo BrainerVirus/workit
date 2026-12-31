@@ -121,7 +121,7 @@ export const newsOf = ({ away, done, decided, noted }: CatchUp) => ({
 });
 
 /** The absence and how much is new, as a sentence or in the row for it; null when nobody was away. */
-const absenceOf = (state: CatchUp, words: Words): { line: string; row: string } | null => {
+export const absenceOf = (state: CatchUp, words: Words): { line: string; row: string } | null => {
   const { away } = state;
   if (!away) return null;
   const time = timeOf(Date.parse(away.to) - Date.parse(away.from), words);
@@ -448,7 +448,7 @@ const wrapped = (text: string, width: number, hang: number): string[] => {
 };
 
 /** "Needs you (3)": how many wait, also when fewer are shown. */
-const needsLabel = ({ needsYou }: Pick<CatchUp, "needsYou">, { labels }: Words): string =>
+export const needsLabel = ({ needsYou }: Pick<CatchUp, "needsYou">, { labels }: Words): string =>
   needsYou.length ? `${labels.needs} (${needsYou.length})` : labels.needs;
 
 /** `asked`: the head of the short one, each question whole on its own line, and the absence further down. */
@@ -554,16 +554,23 @@ export const personLines = (state: CatchUp, words: Words, columns?: number): Per
   return lines;
 };
 
-/** The same in the conversation, when the person asks for it: the questions stay whole, so only the rest is measured. */
-export const askedLines = (state: CatchUp, words: Words): string[] => {
+/** What the person asks for, with at most so many questions: they stay whole, so only the rest is measured. */
+export const askedPersonLines = (
+  state: CatchUp,
+  words: Words,
+  asks = MAX_ENTRIES,
+): PersonLine[] => {
   let lines: PersonLine[] = [];
   for (const room of ROOMS) {
-    const all = { ...room, asks: MAX_ENTRIES };
-    lines = draw(state, all, words, Number.POSITIVE_INFINITY, true);
-    if (fits(lines.slice(Math.min(MAX_ENTRIES, state.needsYou.length)))) break;
+    lines = draw(state, { ...room, asks }, words, Number.POSITIVE_INFINITY, true);
+    if (fits(lines.slice(Math.min(asks, state.needsYou.length)))) break;
   }
-  return lines.map(({ label, text }) => label + text);
+  return lines;
 };
+
+/** The same in the conversation. */
+export const askedLines = (state: CatchUp, words: Words): string[] =>
+  askedPersonLines(state, words).map(({ label, text }) => label + text);
 
 /** What shows by itself has at most so many lines, its first one included. */
 const MAX_BRIEF = 8;
@@ -594,7 +601,7 @@ const inColumns = (rows: readonly (readonly [string, string])[]): string[] => {
 const MAX_LEFT_NAME = 50;
 
 /** One row for what the newest lists left out: the first of them by name. */
-const leftOutRow = ({ leftOut }: Pick<CatchUp, "leftOut">, words: Words): string[] =>
+export const leftOutRow = ({ leftOut }: Pick<CatchUp, "leftOut">, words: Words): string[] =>
   leftOut.length
     ? [`${words.leftOut(leftOut.length)}: ${plain(leftOut[0].text, MAX_LEFT_NAME)}`]
     : [];

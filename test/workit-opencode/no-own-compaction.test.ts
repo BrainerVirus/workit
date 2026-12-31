@@ -138,7 +138,7 @@ const OLD_LINE = {
 /** The one that this version sends. */
 const newLine = async (host: Host) => {
   host.state.stored.push({ type: "assistant", model: MODEL, tokens: used(1_000) });
-  await host.command("workit-next-model");
+  await host.command("wk-next-model");
   await settle();
   const { text, metadata } = host.state.sent[0];
   expect(text).not.toMatch(/turn|word|answer|nothing to do/iu);
