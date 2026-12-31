@@ -17,6 +17,7 @@ import path from "node:path";
 import { HOOK_NODE_FLOOR } from "@/packages/workit-core/src/core/node-resolve.mjs";
 import { readHookRuns } from "@/packages/workit-core/src/hooks/hook-runs";
 import hooks from "@/packages/workit-antigravity/hooks.json" with { type: "json" };
+import { onNode } from "../shared/node-runtime";
 import { tempRoot } from "../workit-core/hooks/hook-fixtures";
 
 const root = tempRoot("wk-agy-run-node-");
@@ -58,6 +59,19 @@ const app = () => {
     });
   return { home, tools, state, node, run };
 };
+
+test("every tool whose calls Workit reads is in the matcher of its event", () => {
+  const matched = (event: "PreToolUse" | "PostToolUse") =>
+    hooks.workit[event][0].matcher.split("|");
+  // A question is kept before and closed after; a helper's role is noted before and settled after.
+  for (const event of ["PreToolUse", "PostToolUse"] as const)
+    expect(matched(event), event).toEqual(
+      expect.arrayContaining(["run_command", "ask_question", "invoke_subagent"]),
+    );
+  expect(matched("PreToolUse")).toEqual(
+    expect.arrayContaining(["edit_file", "write_file", "mcp_t3-code_delegate_task"]),
+  );
+});
 
 test("every hook of the plugin runs the same command, and its floor is the hooks' floor", () => {
   const commands = [...JSON.stringify(hooks).matchAll(/"command":"([^"]*)"/g)].map((m) => m[1]);
@@ -118,15 +132,104 @@ test.skipIf(process.platform === "win32")(
   },
 );
 
+/** A Node that starts, and whose hook ends with 3 after `first`. */
+const failing = (file: string, first: string) => {
+  writeFileSync(file, `#!/bin/sh\n[ "$1" = -v ] && echo v24.3.0 && exit 0\n${first}\nexit 3\n`);
+  chmodSync(file, 0o755);
+  return file;
+};
+/** A version manager's shim in a folder without a version: it never becomes a Node. */
+const shim = (file: string) => {
+  writeFileSync(file, "#!/bin/sh\necho 'No version is set for command node' >&2\nexit 126\n");
+  chmodSync(file, 0o755);
+  return file;
+};
+
 test.skipIf(process.platform === "win32")(
-  "G a node on the PATH that ran and failed, W the command goes on, T no second Node runs without the payload",
+  "G a node on the PATH that read the payload and failed, W the command goes on, T no second Node runs, the answer is one, and doctor's record names it",
   () => {
     const { tools, home, state, node, run } = app();
-    writeFileSync(path.join(tools, "node"), "#!/bin/sh\nexit 3\n");
-    chmodSync(path.join(tools, "node"), 0o755);
+    failing(path.join(tools, "node"), "cat >/dev/null");
     node(path.join(tools, "agy-node"), "own");
     const out = run({ WORKIT_NODE: node(path.join(home, "chosen"), "chosen") });
+    expect(out.status).toBe(0);
     expect(out.stdout).toBe("{}\n");
+    expect(readHookRuns(state)).toEqual([
+      expect.objectContaining({
+        event: "unknown",
+        count: 1,
+        failure: "the hook ran on Node 24.3.0 and failed",
+      }),
+    ]);
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "G a node that failed before it read the payload, W a session starts, T the agent is told",
+  () => {
+    const { tools, run } = app();
+    failing(path.join(tools, "node"), "");
+    const [step] = JSON.parse(run().stdout).injectSteps;
+    expect(step.systemMessage.systemMessage).toContain("the hook ran on Node 24.3.0 and failed");
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "G a node on the PATH that cannot start, W a hook runs, T the next Node that can gets the payload",
+  () => {
+    const { tools, home, state, node, run } = app();
+    shim(path.join(tools, "node"));
+    const recorded = (file: string) =>
+      writeFileSync(
+        path.join(state, "node.json"),
+        JSON.stringify({ path: file, version: "24.1.0" }),
+      );
+    recorded(node(path.join(home, "recorded"), "recorded"));
+    expect(run().stdout).toBe(`recorded ./dist/workit-hook.js\n${payload}`);
+    recorded(shim(path.join(home, "recorded-shim")));
+    node(path.join(tools, "agy-node"), "own");
+    expect(run().stdout).toBe(`own ./dist/workit-hook.js\n${payload}`);
     expect(readHookRuns(state)).toEqual([]);
   },
+);
+
+test.skipIf(process.platform === "win32")(
+  "G only nodes that cannot start, W a session starts, T it is told and doctor's record names the cause",
+  () => {
+    const { tools, state, run } = app();
+    shim(path.join(tools, "node"));
+    expect(run().stdout).toContain("Workit hooks are off: no Node 24");
+    expect(readHookRuns(state).map(({ event }) => event)).toEqual(["SessionStart"]);
+  },
+);
+
+// Node only: Bun does not count what stdout wrote, and the app starts no hook on it.
+test.skipIf(!onNode())(
+  "G a hook that answered, W its process then fails, T it still ends with 0, so nothing answers after it",
+  () => {
+    const plugin = path.join(root, "built");
+    const built = spawnSync(process.execPath, [path.join(pkg, "scripts/build.ts"), plugin], {
+      encoding: "utf8",
+      timeout: 120_000,
+    });
+    expect(built.status, built.stderr).toBe(0);
+    copyFileSync(path.join(pkg, "package.json"), path.join(plugin, "package.json"));
+    const late = path.join(plugin, "late.mjs");
+    writeFileSync(
+      late,
+      `const write = process.stdout.write.bind(process.stdout);
+process.stdout.write = (...args) => (setTimeout(() => { throw new Error("late"); }), write(...args));
+await import("./dist/workit-hook.js");`,
+    );
+    const out = spawnSync("node", [late], {
+      input: "{}",
+      encoding: "utf8",
+      timeout: 30_000,
+      env: { ...process.env, WORKIT_STATE_DIR: path.join(root, "late-state") },
+    });
+    expect(out.stderr).toContain("late");
+    expect(out.stdout.trim()).toBe("{}");
+    expect(out.status).toBe(0);
+  },
+  150_000,
 );
