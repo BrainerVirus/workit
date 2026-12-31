@@ -1,7 +1,7 @@
 // Help for one verb or subcommand, from the registry (cold path: no verb module
 // loads). `workit help <verb> [<sub>]` and `--help`/`-h` anywhere before a bare
 // `--` both land here, so no verb ever sees a help flag.
-import { distance } from "@workit-dev/core/src/fanout-names";
+import { editDistance } from "@workit-dev/core/src/core/edit-distance";
 import { ENGINE_NOTE, VERBS, findSubcommand } from "./verbs/registry";
 import type { SubcommandEntry, VerbEntry, VerbGroup } from "./verbs/registry";
 import type { Style } from "./style";
@@ -167,7 +167,7 @@ export function closest(word: string, candidates: Iterable<string>): string | nu
   let best: string | null = null;
   let bestScore = Infinity;
   for (const candidate of candidates) {
-    const near = distance(word, candidate);
+    const near = editDistance(word, candidate);
     const score =
       candidate.startsWith(word) || word.startsWith(candidate) ? Math.min(near, 1) : near;
     if (score < bestScore) {
