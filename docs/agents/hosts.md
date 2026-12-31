@@ -522,21 +522,24 @@ use yet), L = host limit (the host has no mechanism for it).
 ### Antigravity and T3 Code
 
 What the table above has no column for. Read in the code on
-2026-12-31, unless a row says tried; the descriptor is `hooks/hosts/antigravity-descriptor.ts`, the adapter
+2026-12-31, unless a row says tried; **tried** is `agy` 1.6.7 on Linux on 2026-12-31 (`agy -p`, a throwaway
+repository, the plugin built from the branch; [how](testing.md#real-host-tests)), and what it sent to each hook is in
+`test/fixtures/antigravity/agy-1.6.7`; the descriptor is `hooks/hosts/antigravity-descriptor.ts`, the adapter
 `hooks/hosts/antigravity.ts`, the registration `packages/workit-antigravity/hooks.json`.
 
 | Feature | Antigravity (`antigravity_cli`, in T3 Code `antigravity_t3`) |
 | --- | --- |
-| Hooks | N `SessionStart`, `PreInvocation`, `PreToolUse`, `PostToolUse`, `Stop`. L: no event for a session's end, a subagent's end or a compaction |
-| Deny, ask, rewrite | N `PreToolUse` `decision` `deny` or `ask`, and `overwrite` (`render`); a user-only verb and `workit feedback` ask (`handle.ts`), a heavy command is rewritten (`heavy-gate.ts`). L: fails open (`shellPolicy.failClosed: false`) |
+| Version | `agy` 1.5.30 or newer (`AGY_MINIMUM` in `admin/doctor.ts`, `antigravity_plugin`), by its changelog: before, a `PreToolUse` answer of `{}`, ours for each call that may run, refused the call; before 1.5.29 `user_markdown` failed |
+| Hooks | N, tried: `SessionStart`, `PreInvocation`, `PreToolUse`, `PostToolUse`, `Stop` all came, a helper's too. L: no event for a session's end, a subagent's end or a compaction |
+| Deny, ask, rewrite | N, a deny tried: a push onto `main` did not run and the model got the reason once. `PreToolUse` `decision` `deny` or `ask`, and `overwrite` (`render`); a user-only verb and `workit feedback` ask (`handle.ts`), a heavy command is rewritten (`heavy-gate.ts`). L: fails open (`shellPolicy.failClosed: false`) |
 | Notes beside a call | L: `PreToolUse` has no field for the model, so a nudge is lost; standing orders and the live-session note come at `PreInvocation` (`canAttachDelta` in `handle.ts`) |
 | Catch-up | P: `injectSteps` with `user_markdown` at the first `PreInvocation` of a turn (`context.turn`); `agy` before 1.5.29 loses the whole output of a hook that sends this field; how the app draws it was not tried live |
-| What waits for the person | P: `ask_question` is kept, and parked while they are away (`parkQuestions`). L: no hook has the answer (`question.post`), nor the agent's last message (`lastMessage: null`), so no **Needs you** list and no closing line is read |
+| What waits for the person | P: `ask_question` is kept, and parked while they are away (`parkQuestions`). L: no hook has the answer (`question.post`), nor the agent's last message (`lastMessage: null`), so no **Needs you** list and no closing line is read. Tried: a question is neither kept nor parked. The adapter passes the bare `questions` array where `questionsOf` (`needs-you.ts`) reads `{questions}`, and the options are plain strings, not `{label}`. The answer does come, as text in the `result` of `PostToolUse`, which `hooks.json` does not match for `ask_question` |
 | Stop control | L: `stopDecision` allows a stop whose last message is unknown, so no delivery obligation is raised; only `awayStop` continues |
-| Agents | L: the plugin ships none. `inferWorkitAgentType` reads the role from the helper's own prompt; the worker orders and the confinement follow it, and without a named role there are none. The spawn gate (`spawn-gate.ts`) reads `Role` and `Prompt` at the top level, while the documented `invoke_subagent` carries a `Subagents` list, so such a spawn is not judged (#1563) |
-| Verdict session | N: each conversation has its own `ANTIGRAVITY_CONVERSATION_ID` (`host-session.ts`), as on Codex |
+| Agents | L: the plugin ships none. `inferWorkitAgentType` reads the role from the helper's own prompt; the worker orders and the confinement follow it, and without a named role there are none. Tried: none in 1.6.7, whatever the prompt names. A helper's hook process has no `ANTIGRAVITY_ROOT_CONVERSATION_ID` (its shell does) and an empty `lastUserInput`; the lead stands in the payload's `rootConversationId`, which the adapter does not read, so a helper counts as a session of its own. The spawn gate (`spawn-gate.ts`) judges `invoke_subagent` in both forms: `TypeName`, `Role`, `Prompt` and `Model` at the top level, one helper a call (tried: an implementer without a worktree refused, with one started), and each entry of the `Subagents` list of the vendor's page (from the documentation, not seen in the app). One refused entry refuses the call |
+| Verdict session | N: each conversation has its own `ANTIGRAVITY_CONVERSATION_ID` (`host-session.ts`), as on Codex; tried: a helper's shell and hooks have its own |
 | Role models | L: advisory (`roleEnforcement`); `SessionStart` names the configured ones (`antigravitySpawnTable`) |
-| Skills, MCP | N: skills copied by `scripts/build.ts`, no slash commands; the shared server, read-only (`scripts/launch-mcp.ts`) |
+| Skills, MCP | N: skills copied by `scripts/build.ts`, no slash commands (tried: asked for the debugging one, the agent read its `SKILL.md`); the shared server, read-only (`scripts/launch-mcp.ts`) |
 | Usage limit, next model, password field, compaction notes and recap | none |
 | Session index and words | none (`READERS` in `index-db/sync.ts`, `collectWords`); `sessions continue-in --host antigravity` starts `agy -i` (`sessions/launch.ts`) |
 | Setup's permission block, native deny rules | none (`SETUP_PERMISSION_HOSTS`) |
