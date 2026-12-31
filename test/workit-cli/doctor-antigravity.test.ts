@@ -1,7 +1,15 @@
 // workit doctor's Antigravity row: the plugin, and the `agy` version it needs.
 // And the help of the verbs that take a host: every host the verb takes is named.
 import { afterAll, describe, expect, test } from "bun:test";
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { runDoctor, type DoctorCheck } from "@/packages/workit-cli/src/admin/doctor";
@@ -14,8 +22,12 @@ const scratch = mkdtempSync(path.join(tmpdir(), "workit-doctor-antigravity-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 let n = 0;
-/** The Antigravity row for a home with the plugin, where `agy --version` prints `prints` (null: no agy). */
-const row = (prints: string | null, plugin = true): DoctorCheck => {
+/** The Antigravity row for a home with the plugin, where `agy --version` prints `prints` (lines: the whole script; null: no agy). */
+const row = (
+  prints: string | string[] | null,
+  plugin = true,
+  more: (dir: string, home: string) => void = () => {},
+): DoctorCheck => {
   const home = path.join(scratch, `home-${++n}`);
   const bin = path.join(home, "bin");
   mkdirSync(bin, { recursive: true });
@@ -28,11 +40,19 @@ const row = (prints: string | null, plugin = true): DoctorCheck => {
     );
     for (const file of ["plugin.json", "hooks.json", "dist/workit-hook.js"])
       writeFileSync(path.join(dir, file), "{}");
+    more(dir, home);
   }
   if (prints !== null) {
     const windows = process.platform === "win32";
     const agy = path.join(bin, windows ? "agy.cmd" : "agy");
-    writeFileSync(agy, windows ? `@echo ${prints}\r\n` : `#!/bin/sh\necho '${prints}'\n`);
+    writeFileSync(
+      agy,
+      Array.isArray(prints)
+        ? prints.join("\n")
+        : windows
+          ? `@echo ${prints}\r\n`
+          : `#!/bin/sh\necho '${prints}'\n`,
+    );
     chmodSync(agy, 0o755);
   }
   const report = runDoctor({
@@ -79,7 +99,65 @@ describe("G the plugin is installed, W doctor runs", () => {
     expect(found.status).toBe("warn");
     expect(found.detail).toContain("1.5.30");
   });
+
+  test.skipIf(process.platform === "win32")(
+    "T another number before the version is not taken for it",
+    () => {
+      const found = row("built 2026.12.31\nagy version 1.5.2");
+      expect(found.status).toBe("warn");
+      expect(found.detail).toContain("agy 1.5.2 is older");
+    },
+  );
+
+  test.skipIf(process.platform === "win32")(
+    "T an agy that ignores the stop signal does not hold doctor",
+    () => {
+      const start = Date.now();
+      const found = row(["#!/bin/sh", "trap '' TERM", "/bin/sleep 14 & wait; /bin/sleep 14"]);
+      expect(found.detail).toContain("could not be read");
+      expect(Date.now() - start).toBeLessThan(13_000);
+    },
+    60_000,
+  );
 });
+
+// An app started from a desktop menu can have no `node` on its PATH. A system Node in /usr/bin
+// answers there too, so these need a machine without one.
+describe.skipIf(process.platform === "win32" || existsSync("/usr/bin/node"))(
+  "G the plugin's own hook command, W the app's PATH has no node",
+  () => {
+    const pkg = path.resolve(import.meta.dir, "../../packages/workit-antigravity");
+    const real = (dir: string) => {
+      mkdirSync(path.join(dir, "bin"), { recursive: true });
+      for (const file of ["hooks.json", "bin/run-node.sh"])
+        copyFileSync(path.join(pkg, file), path.join(dir, file));
+      writeFileSync(path.join(dir, "dist/workit-hook.js"), "");
+    };
+
+    test("T doctor warns, says why and names the command that ends it", () => {
+      const found = row("1.6.7", true, real);
+      expect(found.status).toBe("warn");
+      expect(found.detail).toContain("no Node 24 or newer was found");
+      expect(found.fix).toContain("workit setup");
+    });
+
+    test("T with the Node that setup recorded the row passes", () => {
+      const found = row("1.6.7", true, (dir, home) => {
+        real(dir);
+        const node = path.join(home, "node");
+        writeFileSync(node, "#!/bin/sh\necho '{}'\n");
+        chmodSync(node, 0o755);
+        mkdirSync(path.join(home, "state"), { recursive: true });
+        writeFileSync(
+          path.join(home, "state", "node.json"),
+          JSON.stringify({ path: node, version: "24.1.0" }),
+        );
+      });
+      expect(found.detail).not.toContain("do not run");
+      expect(found.status).toBe("pass");
+    });
+  },
+);
 
 test("G neither the plugin nor agy, W doctor runs, T the row is only information", () => {
   expect(row(null, false).status).toBe("info");
