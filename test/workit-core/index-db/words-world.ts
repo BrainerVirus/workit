@@ -119,7 +119,7 @@ export const makeWorld = () => {
     });
 
   const rollout = path.join(root, "codex", "rollout-1.jsonl");
-  const codexThread = (id = CODEX, source = "cli", file = rollout): void => {
+  const codexThread = (id = CODEX, source = "cli", file = rollout, cwd = repo): void => {
     const db = new Database(path.join(root, "codex", "state_5.sqlite"));
     db.exec(
       "CREATE TABLE IF NOT EXISTS threads (id TEXT, rollout_path TEXT, updated_at INTEGER, cwd TEXT, model TEXT, source TEXT)",
@@ -128,7 +128,7 @@ export const makeWorld = () => {
       id,
       file,
       START / 1000,
-      repo,
+      cwd,
       source,
     );
     db.close();
@@ -147,11 +147,51 @@ export const makeWorld = () => {
       type: "response_item",
       payload: { type: "message", role: "assistant", content: [{ type: "output_text", text }] },
     }),
+    turn: (cwd: string, at = START) => ({
+      timestamp: iso(at),
+      type: "turn_context",
+      payload: { cwd, model: "sol" },
+    }),
     output: (text: string, at = START) => ({
       timestamp: iso(at),
       type: "response_item",
       payload: { type: "function_call_output", output: text },
     }),
+  };
+
+  /** A folder of no workspace. */
+  const blog = path.join(root, "home", "blog");
+  mkdirSync(blog, { recursive: true });
+  const setting = (sessionWords: unknown): void =>
+    writeFileSync(path.join(root, "config", "config.json"), JSON.stringify({ sessionWords }));
+  /** `acme` holds the folder `work`, with the repository, and is left out. */
+  const leaveOutWork = (): void => {
+    writeFileSync(
+      path.join(root, "config", "workspaces.json"),
+      JSON.stringify({ workspaces: [{ name: "acme", glob: path.join(root, "work", "**") }] }),
+    );
+    setting({ except: ["acme"] });
+  };
+  /** The file of a helper of the Claude Code session, with one report. */
+  const claudeHelper = (text: string, cwd: string, id = HELPER): string => {
+    const dir = path.join(path.dirname(transcript), CLAUDE, "subagents");
+    mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, `${id}.jsonl`);
+    writeFileSync(file, lines([claude.answer(text, START, { isSidechain: true, cwd })]));
+    return file;
+  };
+  /** A worktree of the repository outside of it, as git writes it. */
+  const worktree = (name: string): string => {
+    const dir = path.join(root, "trees", name);
+    const git = path.join(repo, ".git", "worktrees", name);
+    mkdirSync(dir, { recursive: true });
+    mkdirSync(git, { recursive: true });
+    writeFileSync(path.join(git, "commondir"), "../..\n");
+    writeFileSync(path.join(git, "gitdir"), `${path.join(dir, ".git")}\n`);
+    writeFileSync(path.join(git, "HEAD"), "ref: refs/heads/x\n");
+    writeFileSync(path.join(repo, ".git", "HEAD"), "ref: refs/heads/main\n");
+    writeFileSync(path.join(dir, ".git"), `gitdir: ${git}\n`);
+    return dir;
   };
 
   const withStore = <T>(use: (store: ThreadsStore) => T): T => {
@@ -186,8 +226,11 @@ export const makeWorld = () => {
       why: `because ${what}`,
       actor: by,
     }),
-    config: (sessionWords: unknown) =>
-      writeFileSync(path.join(root, "config", "config.json"), JSON.stringify({ sessionWords })),
+    config: setting,
+    blog,
+    leaveOutWork,
+    claudeHelper,
+    worktree,
     withStore,
     collect: (options?: Parameters<typeof collectWords>[1]) => collectWords(env, options),
     words: (host: "claude-code" | "codex" | "opencode", id: string): string[] =>

@@ -115,17 +115,22 @@ const MIGRATIONS: readonly Migration[] = [
    CREATE TABLE marks (host INTEGER PRIMARY KEY, mark INTEGER NOT NULL) STRICT;`,
   },
   {
-    // v2: the words of sessions. `repo` is a hash of the clone's git dir, `words_seq` the last OpenCode
-    // message read, and nothing said up to `words_after` is kept. The trigger also runs when an older
-    // Workit deletes a session: a new one could get its id.
+    // v2: the words of sessions (docs/specs/session-words.md). `places`: hashes of each folder a session was
+    // in, of all folders above it, and of its clone. `forgotten`: nothing said there up to `at` is kept.
+    // `words_state`: see words.ts; `words_seq`: the last OpenCode message read. The trigger also runs when
+    // an older Workit deletes a session: a new one could get its id.
     change: "additive",
     sql: `${PACK_TABLE}
-   ALTER TABLE sessions ADD COLUMN repo INTEGER;
+   ALTER TABLE sessions ADD COLUMN words_state INTEGER;
    ALTER TABLE sessions ADD COLUMN words_seq INTEGER;
    ALTER TABLE sessions ADD COLUMN words_after INTEGER;
+   CREATE TABLE places (session INTEGER NOT NULL, place INTEGER NOT NULL, PRIMARY KEY (session, place)) STRICT, WITHOUT ROWID;
+   CREATE TABLE forgotten (place INTEGER PRIMARY KEY, at INTEGER NOT NULL) STRICT;
    CREATE TABLE records (repo INTEGER PRIMARY KEY, read_ms INTEGER NOT NULL) STRICT;
-   CREATE TRIGGER sessions_gone AFTER DELETE ON sessions
-     BEGIN DELETE FROM packs WHERE owner = old.id; END;`,
+   CREATE TRIGGER sessions_gone AFTER DELETE ON sessions BEGIN
+     DELETE FROM packs WHERE owner = old.id;
+     DELETE FROM places WHERE session = old.id;
+   END;`,
   },
 ];
 
@@ -137,6 +142,8 @@ export const openIndexDb = (env: NodeJS.ProcessEnv): ThreadsStore => {
   const store = openSqliteStore(indexDbFile(env), MIGRATIONS);
   // A rebuildable index: WAL with NORMAL sync never corrupts, it may only lose the last commits.
   store.db.exec("PRAGMA synchronous = NORMAL");
+  // What is deleted is overwritten.
+  store.db.exec("PRAGMA secure_delete = ON");
   return store;
 };
 

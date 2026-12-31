@@ -23,11 +23,17 @@ export const forget = (args: SessionsArgs, io: Io): number => {
   const what = meant(args, io);
   if (typeof what === "number") return what;
   return withIndex(io, ({ store, warnings }) => {
-    const sessions = forgetWords(store, what, args.isApplied);
-    return emit(io, withWarnings(ok({ sessions, isDeleted: args.isApplied }), warnings), (data) => [
-      data.isDeleted
-        ? `deleted the words of ${data.sessions} session(s); what is said from now on is kept again, unless sessionWords in config.json says otherwise`
-        : `would delete the words of ${data.sessions} session(s); --apply deletes them for good`,
+    const { sessions, isErased } = forgetWords(store, what, args.isApplied);
+    const data = { sessions, isDeleted: args.isApplied, isErased };
+    return emit(io, withWarnings(ok(data), warnings), () => [
+      args.isApplied
+        ? `deleted the words of ${sessions} session(s); what is said from now on is kept again, unless sessionWords in config.json says otherwise`
+        : `would delete the words of ${sessions} session(s); --apply deletes them for good`,
+      ...(args.isApplied && !isErased
+        ? [
+            "another process still reads index.db, so traces are left in the file: Workit's next cleanup in the background, or this command again, overwrites them",
+          ]
+        : []),
     ]);
   });
 };

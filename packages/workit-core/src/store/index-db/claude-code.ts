@@ -20,7 +20,8 @@ import type { ThreadsStore } from "../threads/store";
 import { hash48 } from "./hash";
 import { hostId, REFUSAL_CODES, sessionRow, type RefusalCode } from "./schema";
 import type { HostSync, Run } from "./sync";
-import { typedText, type Word } from "./words";
+import { typedText } from "../../hooks/prompt-text";
+import type { Word } from "./words";
 
 /** `WORKIT_CLAUDE_PROJECTS_DIR`, else `<CLAUDE_CONFIG_DIR or ~/.claude>/projects`. */
 export const claudeProjectsDir = (env: NodeJS.ProcessEnv): string =>
@@ -140,6 +141,7 @@ const resultText = (content: unknown): string => {
 };
 
 const TIMESTAMP = /"timestamp":"([^"]+)"/u;
+const CWD = /"cwd":"((?:[^"\\]|\\.)+)"/u;
 
 const stamp = (delta: Delta, value: unknown): void => {
   const ms = typeof value === "string" ? Date.parse(value) : Number.NaN;
@@ -268,6 +270,8 @@ const readLine = (
     (!result && (raw.includes('"type":"user"') || raw.includes('"queued_command"')));
   if (!relevant) {
     stamp(delta, TIMESTAMP.exec(raw)?.[1]);
+    const cwd = CWD.exec(raw)?.[1];
+    if (cwd) delta.folders.add(cwd.replaceAll("\\\\", "\\"));
     return;
   }
   let line: unknown;
@@ -294,7 +298,7 @@ const readLine = (
   }
 };
 
-const CHUNK = 8 * 1024 * 1024;
+const CHUNK = 1024 * 1024;
 /** A longer line is skipped unparsed: no message is near that size, and parsing it means holding it whole. */
 const MAX_LINE = 64 * 1024 * 1024;
 /** How many leading bytes identify a transcript: its first line names the session. */
@@ -556,7 +560,7 @@ const syncTranscript = (
         lead: sessionRow(db, "claude-code", transcript.leadId),
       });
     applyDelta(db, id, delta);
-    words.keep(db, id, delta.words, [...delta.folders]);
+    words.take(db, id, { folders: [...delta.folders], words: delta.words });
     db.run(
       `INSERT INTO sources (path_hash, session_id, inode, size, offset, head, last_message)
          VALUES ($key, $id, $inode, $size, $offset, $head, $last)
@@ -569,28 +573,31 @@ const syncTranscript = (
   });
 };
 
-/** When it was last written; 0 when it is gone. */
-const writtenAt = ({ file }: Transcript): number =>
-  fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0;
+/** Each lead before its helpers, and first the sessions with the oldest file: their host deletes them next. */
+const inOrder = (all: Transcript[]): Transcript[] => {
+  const oldest = new Map<string, number>();
+  const leadOf = ({ leadId, nativeId }: Transcript): string => leadId ?? nativeId;
+  for (const each of all) {
+    const at = fs.statSync(each.file, { throwIfNoEntry: false })?.mtimeMs ?? 0;
+    oldest.set(leadOf(each), Math.min(at, oldest.get(leadOf(each)) ?? at));
+  }
+  const ageOf = (each: Transcript): number => oldest.get(leadOf(each)) ?? 0;
+  return all.toSorted(
+    (a, b) =>
+      ageOf(a) - ageOf(b) || Number(a.leadId !== undefined) - Number(b.leadId !== undefined),
+  );
+};
 
 /**
  * Brings every transcript's session up to date; `read` is the bytes parsed.
  * A transcript not written since `sinceMs` (the retention cutoff) is skipped,
- * and one OpenCode wrote is never a Claude Code session. With a time to stop,
- * the ones the host deletes next go first.
+ * and one OpenCode wrote is never a Claude Code session.
  */
 export const syncClaudeCode = (store: ThreadsStore, env: NodeJS.ProcessEnv, run: Run): HostSync => {
   const root = claudeProjectsDir(env);
   if (!fs.existsSync(root)) return { host: "claude-code", found: false, read: 0 };
   let read = 0;
-  const all = transcripts(root);
-  const ordered = run.isLate
-    ? all
-        .map((transcript) => ({ transcript, at: writtenAt(transcript) }))
-        .toSorted((a, b) => a.at - b.at)
-        .map(({ transcript }) => transcript)
-    : all;
-  for (const transcript of ordered) {
+  for (const transcript of inOrder(transcripts(root))) {
     if (run.isLate?.()) break;
     // Null means another sync committed this transcript first: go on from where it stopped.
     let added = syncTranscript(store, transcript, run);

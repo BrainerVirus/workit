@@ -73,17 +73,27 @@ const CURL_USER = /(\s(?:-u|--user)(?:\s+|=))(["']?)[^\s"':]+:[^\s"']+\2/gu;
 // lookahead bounded by that run: a scan from every inner `-` made a long
 // `--a-a-a-…` run quadratic.
 const NAME = "[A-Za-z0-9_.-]";
-const KEY = String.raw`(?<!${NAME})(?=${NAME}*?(?:token|secret|password|passwd|pwd|api[_-]?key|access[_-]?key|account[_-]?key|private[_-]?key|client[_-]?secret|credentials?|authorization|cookie|signature))${NAME}+`;
+const SECRET_NAME =
+  "(?:token|secret|password|passwd|pwd|api[_-]?key|access[_-]?key|account[_-]?key|private[_-]?key|client[_-]?secret|credentials?|authorization|cookie|signature)";
+const KEY = String.raw`(?<!${NAME})(?=${NAME}*?${SECRET_NAME})${NAME}+`;
+// A quote may be escaped, once or more: `{\"password\":\"…\"}` is JSON in a JSON text.
 const ASSIGNMENT = new RegExp(
-  String.raw`(?<![A-Za-z0-9])(["']?${KEY}["']?\s*[:=]\s*["']?)((?:bearer|basic|token|digest)\s+)?([^\s"',;&]+)`,
+  String.raw`(?<![A-Za-z0-9])(["']?${KEY}\\*["']?\s*[:=]\s*\\*["']?)((?:bearer|basic|token|digest|api-?key|negotiate|ntlm|hmac|jwt)\s+)?((?:(?!\\{1,9}["'])[^\s"',;&])+)`,
   "giu",
 );
+// `<password>…</password>`, with or without a namespace and attributes.
+const XML_SECRET = new RegExp(
+  String.raw`(<(?=[\w.:-]*?${SECRET_NAME})[\w.:-]+(?:\s[^<>]*)?(?<!\/)>)[^<]+(?=<\/)`,
+  "giu",
+);
+// Each cookie of the line, not only the first.
+const COOKIES = /(?<![\w.-])(?:set-)?cookie\s*:\s*[^\s"'=;]{1,99}=[^\n"']*/giu;
 
 const BEARER = /\b(bearer\s+)[A-Za-z0-9._~+/-]{12,}=*/giu;
 
 // A quoted value may contain spaces: password: "correct horse battery".
 const QUOTED_ASSIGNMENT = new RegExp(
-  String.raw`(?<![A-Za-z0-9])(["']?${KEY}["']?\s*[:=]\s*)(["'])([^"'\n]*[^\s"'][^"'\n]*)\2`,
+  String.raw`(?<![A-Za-z0-9])(["']?${KEY}\\*["']?\s*[:=]\s*)(\\*["'])(?=[\s\\]*[^\s"'\\])([^"'\n]*?)\2`,
   "giu",
 );
 
@@ -168,6 +178,8 @@ export function redactText(
   out = out.replace(QUOTED_ASSIGNMENT, (match, lead: string, quote: string, secret: string) =>
     secret.startsWith(R) ? match : `${lead}${quote}${R}${quote}`,
   );
+  out = out.replace(XML_SECRET, `$1${R}`);
+  out = out.replace(COOKIES, (line) => line.replace(/=[^\s;]+/gu, `=${R}`));
   out = out.replace(NETRC, (match, lead: string, at: number, whole: string) =>
     keeps(lead, match.slice(lead.length), at, whole) ? match : `${lead}${R}`,
   );

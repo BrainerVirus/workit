@@ -20,6 +20,45 @@ export const relayedMessage = (prompt: string): boolean =>
 export const ownWords = (prompt: string): string =>
   prompt.replace(/<pasted_content(?=[\s>])([^>]*)>[^]*?(?:<\/pasted_content\1>|$)/g, " ");
 
+/** The tag of a block that the host writes itself has two words (`<task-notification>`, `<bash-input>`). */
+export const HOST_TAG = String.raw`[a-z]+[-_][\w-]+`;
+
+/**
+ * The brief that `workit sessions continue-in` starts a host with (up to 5.0.1 `sessions ask` too). Its
+ * own words are the mark: the environment of `opencode run` never reaches the
+ * background service that runs the plugin, and `continue-in` goes on as the
+ * person's own session.
+ */
+const WORKIT_BRIEF =
+  /^(?:Answer a question about|Continue the work of) [\w-]+ session [^]{1,2000}?\nsource: [\w-]+ session /;
+/** The prompt `workit sessions loop` sent to a headless host round: one of 5.0.1 may still run after an upgrade. */
+const WORKIT_LOOP_PROMPT = /^Workit sessions loop [a-z0-9-]+ \(round \d+\/\d+\)\nworktree: /;
+/** Whether Workit itself wrote the whole prompt. */
+export const workitPrompt = (prompt: string): boolean =>
+  WORKIT_BRIEF.test(prompt) || WORKIT_LOOP_PROMPT.test(prompt);
+
+/** Blocks of a host or a plugin, one or more behind each other; the first starts a line. */
+const HOST_BLOCKS = new RegExp(
+  String.raw`^(?:\s*<(${HOST_TAG}|[A-Z]+(?:-[A-Z]+)+|skill)(?=[\s>])[^>]*>[^]*?(?:<\/\1>|(?![^])))+`,
+  "gmu",
+);
+/** A skill that a command put in: with a line that names its folder below it, or with a tag for agents above it. */
+const SKILL_ABOVE = /^[^]+\nBase directory for this skill: [^]*?(?:\n\s*\n|(?![^]))/u;
+const SKILL_WHOLE = /^\s*(?:Base directory for this skill: |<[A-Z]+(?:-[A-Z]+)+>)/u;
+/** How Claude Code writes `/review the login form`. */
+const COMMAND_BLOCK =
+  /<command-name>(?<name>[^<]*)<\/command-name>[^]*?<command-args>(?<args>[^]+?)<\/command-args>/u;
+
+/** What the person typed themselves in a message: without pasted text and what a host, a plugin or a skill added. */
+export const typedText = (message: string): string => {
+  if (workitPrompt(message) || relayedMessage(message)) return "";
+  if (message.trimStart().startsWith("[Request interrupted by user")) return "";
+  const command = COMMAND_BLOCK.exec(message)?.groups;
+  if (command) return `${command.name} ${command.args}`.trim();
+  const own = message.replace(SKILL_ABOVE, "");
+  return SKILL_WHOLE.test(own) ? "" : ownWords(own).replace(HOST_BLOCKS, "").trim();
+};
+
 /** `decision` with `line` added: a context grows by a line, `none` becomes one. */
 export const withContextLine = (decision: HookDecision, line: string | null): HookDecision => {
   if (!line) return decision;

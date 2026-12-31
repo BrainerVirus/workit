@@ -8,7 +8,9 @@ import path from "node:path";
 import { pipeline } from "node:stream";
 import { createZstdDecompress } from "node:zlib";
 import { TaskReader } from "../../core/task-read";
+import { typedText } from "../../hooks/prompt-text";
 import { cloneResolver, eachLine, type Clone } from "../../stats/ledgers";
+import type { SqlRow } from "../threads/sqlite";
 import type { ThreadsStore } from "../threads/store";
 import { codexDir, newestState } from "./codex";
 import { hash48 } from "./hash";
@@ -19,9 +21,9 @@ import { readIndexSettings } from "./settings";
 import { syncIndex } from "./sync";
 import {
   dropOldWords,
+  erase,
   keeper,
-  offNotice,
-  typedText,
+  wordsNotice,
   wordsSetting,
   type Keeper,
   type Word,
@@ -50,6 +52,20 @@ const takeEach = async <T>(
   }
 };
 
+/** Each session behind its lead, so that it is known where that one was. */
+const leadsFirst = (rows: SqlRow[], leadOf: (row: SqlRow) => string | null): SqlRow[] => {
+  const left = new Map(rows.map((row) => [String(row.id), row]));
+  const ordered: SqlRow[] = [];
+  const add = (row: SqlRow): void => {
+    if (!left.delete(String(row.id))) return;
+    const lead = left.get(leadOf(row) ?? "");
+    if (lead) add(lead);
+    ordered.push(row);
+  };
+  rows.forEach(add);
+  return ordered;
+};
+
 const textOf = (value: unknown): string => (typeof value === "string" ? value : "");
 
 // ---------------------------------------------------------------------------
@@ -69,6 +85,12 @@ const typedInOpencode = ({ text, metadata = {} }: OpencodeMessage): string =>
     ? ""
     : typedText(textOf(metadata.displayText ?? text));
 
+type Place = { location?: { directory?: unknown } };
+type OpencodeMove = Place & { previous?: Place };
+/** A session that goes on in another folder. */
+const foldersOfMove = ({ location, previous }: OpencodeMove): string[] =>
+  [location, previous?.location].map((each) => textOf(each?.directory)).filter(Boolean);
+
 const takeOpencode: Take = async (store, env, words, isLate) => {
   const file = path.join(opencodeDataDir(env), "opencode.db");
   if (!fs.existsSync(file)) return;
@@ -79,53 +101,58 @@ const takeOpencode: Take = async (store, env, words, isLate) => {
       `SELECT s.id, s.parent_id, s.directory, m.seq FROM session_v2 s JOIN
          (SELECT session_id, max(seq) AS seq FROM session_message GROUP BY session_id) m ON m.session_id = s.id`,
     );
-    await takeEach(
-      sessions,
-      isLate,
-      ({ id: native, parent_id: parent, directory, seq: newest }) => {
-        const known = store.db.get(
-          "SELECT words_seq FROM sessions WHERE host = $host AND native_id = $native",
-          { host: hostId("opencode"), native },
-        );
-        const from = Number(known?.words_seq ?? -1);
-        if (from >= Number(newest)) return;
-        const found: Word[] = [];
-        let seq = from;
-        const rows = source.all(
-          `SELECT m.seq, m.type, m.time_created, m.time_updated, CASE m.type WHEN 'user' THEN m.data END AS typed,
-           m.data ->> '$.time.completed' AS completed, p.data ->> '$.text' AS answer
-         FROM session_message m LEFT JOIN session_part p ON p.message_id = m.id AND p.type = 'text'
-         WHERE m.session_id = $native AND m.seq > $from ORDER BY m.seq, p.ordinal`,
+    const leadOf = (row: SqlRow) => (row.parent_id === null ? null : String(row.parent_id));
+    await takeEach(leadsFirst(sessions, leadOf), isLate, (session) => {
+      const native = String(session.id);
+      const parent = leadOf(session);
+      const folders = [String(session.directory)];
+      const known = store.db.get(
+        `SELECT words_seq, EXISTS (SELECT 1 FROM places WHERE session = id AND place = $place) AS is_placed
+           FROM sessions WHERE host = $host AND native_id = $native`,
+        { host: hostId("opencode"), native, place: hash48(path.resolve(folders[0])) },
+      );
+      const from = Number(known?.words_seq ?? -1);
+      const hasMore = from < Number(session.seq);
+      if (!hasMore && known?.is_placed) return;
+      const found: Word[] = [];
+      let seq = from;
+      const onRow = (row: SqlRow): boolean => {
+        const isAnswer = row.type === "assistant";
+        const isOpen = isAnswer && row.completed === null;
+        if (isOpen && Date.now() - Number(row.time_updated) < ABANDONED_MS) return true;
+        const at = Number(row.time_created);
+        if (isAnswer)
+          found.push({ at, kind: parent === null ? "answer" : "report", text: textOf(row.answer) });
+        // A helper's messages are its lead's.
+        if (row.type === "user" && parent === null)
+          found.push({
+            at,
+            kind: "typed",
+            text: typedInOpencode(JSON.parse(String(row.data)) as OpencodeMessage),
+          });
+        if (row.type === "location-switched")
+          folders.push(...foldersOfMove(JSON.parse(String(row.data)) as OpencodeMove));
+        seq = Number(row.seq);
+        return false;
+      };
+      if (hasMore)
+        source.each(
+          `SELECT m.seq, m.type, m.time_created, m.time_updated,
+             CASE WHEN m.type IN ('user', 'location-switched') THEN m.data END AS data,
+             CASE m.type WHEN 'assistant' THEN m.data ->> '$.time.completed' END AS completed, p.data ->> '$.text' AS answer
+           FROM session_message m LEFT JOIN session_part p ON p.message_id = m.id AND p.type = 'text'
+           WHERE m.session_id = $native AND m.seq > $from ORDER BY m.seq, p.ordinal`,
           { native, from },
+          onRow,
         );
-        for (const row of rows) {
-          const isAnswer = row.type === "assistant";
-          const isOpen = isAnswer && row.completed === null;
-          if (isOpen && Date.now() - Number(row.time_updated) < ABANDONED_MS) break;
-          const at = Number(row.time_created);
-          if (isAnswer)
-            found.push({
-              at,
-              kind: parent === null ? "answer" : "report",
-              text: textOf(row.answer),
-            });
-          // A helper's messages are its lead's.
-          if (row.typed !== null && parent === null)
-            found.push({
-              at,
-              kind: "typed",
-              text: typedInOpencode(JSON.parse(String(row.typed)) as OpencodeMessage),
-            });
-          seq = Number(row.seq);
-        }
-        if (seq === from) return;
-        store.write((db) => {
-          const id = sessionRow(db, "opencode", String(native));
-          words.keep(db, id, found, [String(directory)]);
-          db.run("UPDATE sessions SET words_seq = $seq WHERE id = $id", { id, seq });
-        });
-      },
-    );
+      store.write((db) => {
+        const id = sessionRow(db, "opencode", native);
+        // First: what lets a session begin anew takes the mark away.
+        db.run("UPDATE sessions SET words_seq = $seq WHERE id = $id", { id, seq });
+        const lead = parent === null ? undefined : sessionRow(db, "opencode", parent);
+        words.take(db, id, { folders, words: found, lead });
+      });
+    });
   } finally {
     source.close();
   }
@@ -158,23 +185,31 @@ const linesFrom = async function* (file: string, from: number): AsyncGenerator<[
 };
 
 type RolloutLine = {
+  type?: unknown;
   timestamp?: unknown;
   payload?: {
     type?: unknown;
     role?: unknown;
+    cwd?: unknown;
     message?: unknown;
     content?: { type?: unknown; text?: unknown }[];
     item?: { type?: unknown; content?: { text?: unknown }[] };
   };
 };
 
-const CODEX_MARKS = ['"output_text"', '"UserMessage"', '"user_message"'];
+const CODEX_MARKS = ['"output_text"', '"UserMessage"', '"user_message"', '"turn_context"'];
+/** Most lines are tool output: they are never made a string. */
+const codexLine = (raw: Buffer): RolloutLine =>
+  CODEX_MARKS.some((mark) => raw.includes(mark))
+    ? (JSON.parse(raw.toString("utf8")) as RolloutLine)
+    : {};
 
 /** An answer, or what the person typed as Codex itself says it, without the text it put in. */
-const codexWord = (raw: Buffer, isHelper: boolean, isProgram: boolean): Word | null => {
-  // Most lines are tool output: they are never made a string.
-  if (!CODEX_MARKS.some((mark) => raw.includes(mark))) return null;
-  const { timestamp, payload = {} } = JSON.parse(raw.toString("utf8")) as RolloutLine;
+const codexWord = (
+  { timestamp, payload = {} }: RolloutLine,
+  isHelper: boolean,
+  isProgram: boolean,
+): Word | null => {
   const at = Date.parse(textOf(timestamp));
   const join = (content: { text?: unknown }[] = []): string =>
     content.map(({ text }) => textOf(text)).join("\n");
@@ -188,6 +223,12 @@ const codexWord = (raw: Buffer, isHelper: boolean, isProgram: boolean): Word | n
     : null;
 };
 
+/** The thread that started this one: `{"subagent":{"thread_spawn":{"parent_thread_id":"…"}}}`. */
+const codexLead = ({ source }: SqlRow): string | null => {
+  const found = /"parent_thread_id":"([^"]+)"/u.exec(String(source));
+  return found && String(source).startsWith('{"subagent"') ? found[1] : null;
+};
+
 const takeCodex: Take = async (store, env, words, isLate) => {
   const file = newestState(codexDir(env));
   if (file === undefined) return;
@@ -198,7 +239,7 @@ const takeCodex: Take = async (store, env, words, isLate) => {
     const threads = source.all(
       `SELECT id, rollout_path, cwd, ${has.has("source") ? "source" : "'' AS source"} FROM threads`,
     );
-    await takeEach(threads, isLate, async (thread) => {
+    await takeEach(leadsFirst(threads, codexLead), isLate, async (thread) => {
       const plain = String(thread.rollout_path).replace(/\.zst$/u, "");
       const rollout = [plain, `${plain}.zst`].find((each) => fs.existsSync(each));
       if (!rollout) return;
@@ -208,18 +249,24 @@ const takeCodex: Take = async (store, env, words, isLate) => {
         key,
       });
       if (known && Number(known.inode) === inode && Number(known.size) === size) return;
-      const isShorter = rollout === plain && size < Number(known?.offset ?? 0);
-      let offset = isShorter ? 0 : Number(known?.offset ?? 0);
+      let offset = Number(known?.offset ?? 0);
       const from = String(thread.source);
       const found: Word[] = [];
-      for await (const [line, end] of linesFrom(rollout, offset)) {
+      const folders = new Set([String(thread.cwd)]);
+      for await (const [raw, end] of linesFrom(rollout, offset)) {
         offset = end;
+        const line = codexLine(raw);
+        // A turn may run in another folder than the thread.
+        if (line.type === "turn_context" && line.payload?.cwd)
+          folders.add(textOf(line.payload.cwd));
         const word = codexWord(line, from.startsWith('{"subagent"'), from === "exec");
         if (word) found.push(word);
       }
+      const parent = codexLead(thread);
       store.write((db) => {
         const id = sessionRow(db, "codex", String(thread.id));
-        words.keep(db, id, found, [String(thread.cwd)]);
+        const lead = parent === null ? undefined : sessionRow(db, "codex", parent);
+        words.take(db, id, { folders: [...folders], words: found, lead });
         db.run(
           `INSERT INTO sources (path_hash, session_id, inode, size, offset) VALUES ($key, $id, $inode, $size, $offset)
            ON CONFLICT (path_hash) DO UPDATE SET inode = excluded.inode, size = excluded.size, offset = excluded.offset`,
@@ -245,7 +292,7 @@ const HOST_OF: Record<string, SessionHost> = {
 };
 
 /** `host` is unknown when the CLI recorded it: it names itself, and the session by its id. */
-type Recorded = { host: SessionHost | "unknown"; session: string; word: Word };
+type Recorded = { host: SessionHost | "unknown"; session: string; lead?: string; word: Word };
 
 const sessionOf = ({ host, session }: Recorded): string => `${host} ${session}`;
 
@@ -258,12 +305,13 @@ const recorded = (
 ): Recorded | null => {
   const host = HOST_OF[textOf(by.host)] ?? "unknown";
   // A helper's id behind its lead's: `<lead>:<helper>`.
-  const session = textOf(by.session).split(":").at(-1);
+  const [session, lead] = textOf(by.session).split(":").toReversed();
   // The CLI writes `cli` for a person in a terminal, outside any session.
   return session && session !== "cli"
     ? {
         host,
         session,
+        lead,
         word: {
           at: Date.parse(textOf(at)),
           kind,
@@ -334,20 +382,22 @@ const takeRecords: Take = async (store, _env, words, isLate) => {
     for (const key of new Set(found.map(sessionOf))) {
       const group = found.filter((each) => sessionOf(each) === key);
       store.write((db) => {
-        const [{ host, session: native }] = group;
-        const known =
-          host === "unknown" &&
-          db.get("SELECT id FROM sessions WHERE native_id = $native ORDER BY host DESC", {
-            native,
-          });
-        const id = known ? Number(known.id) : sessionRow(db, host, native);
+        const [{ host, session, lead }] = group;
+        const rowOf = (native: string): number => {
+          const known =
+            host === "unknown" &&
+            db.get("SELECT id FROM sessions WHERE native_id = $native ORDER BY host DESC", {
+              native,
+            });
+          return known ? Number(known.id) : sessionRow(db, host, native);
+        };
+        const id = rowOf(session);
         db.run("UPDATE sessions SET cwd = COALESCE(cwd, $top) WHERE id = $id", { id, top });
-        words.keep(
-          db,
-          id,
-          group.map(({ word }) => word),
-          [top],
-        );
+        words.take(db, id, {
+          folders: [top],
+          words: group.map(({ word }) => word),
+          lead: lead === undefined ? undefined : rowOf(lead),
+        });
       });
     }
     store.write((db) =>
@@ -369,12 +419,15 @@ export const collectWords = async (
 ): Promise<string | null> => {
   const end = Date.now() + budgetMs;
   const isLate = (): boolean => Date.now() >= end;
+  const setting = wordsSetting(env);
   const store = openIndexDb(env);
   try {
-    const notice = offNotice(store, env);
-    const words = keeper(store, env, now);
-    if (wordsSetting(env) !== "off") {
+    // Half saved or wrong: nothing is taken in and nothing is noted until it can be read.
+    if (setting === "unknown") return null;
+    if (setting === "off") keeper(store, env, now);
+    else {
       syncIndex(store, env, isLate);
+      const words = keeper(store, env, now);
       const { disabledHosts } = readIndexSettings(store);
       const takes: [SessionHost | null, Take][] = [
         ["opencode", takeOpencode],
@@ -391,7 +444,8 @@ export const collectWords = async (
       }
     }
     dropOldWords(store, now);
-    return notice;
+    erase(store);
+    return wordsNotice(store, env);
   } finally {
     store.close();
   }

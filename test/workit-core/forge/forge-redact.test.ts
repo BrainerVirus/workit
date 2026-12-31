@@ -193,6 +193,8 @@ describe("S10 redaction and verdicts", () => {
     ["a secret-word run", "--" + "token-".repeat(34_000)],
     ["mysql on one line", "mysql ".repeat(34_000)],
     ["unterminated OSC escapes", "\u001b]".repeat(100_000)],
+    ["a quote behind a secret's name without an end", `password=" ${" a".repeat(100_000)}`],
+    ["a tag without an end", "<password a".repeat(20_000)],
   ])(
     "Given a 200 KB adversarial string (%s), When redacted, Then it comes back unchanged in linear time",
     (_, text) => {
@@ -683,3 +685,36 @@ describe("redactProse", () => {
       expect(redactProse(text)).toBe(text);
   });
 });
+
+// #1546: forms that the words of sessions hold more often than a CI log does.
+test.each([
+  [
+    String.raw`{\"password\":\"hunter two\",\"user\":\"ana\"}`,
+    String.raw`{\"password\":\"[REDACTED]\",\"user\":\"ana\"}`,
+  ],
+  [
+    String.raw`"{\\\"api_key\\\":\\\"abc123\\\"}"`,
+    String.raw`"{\\\"api_key\\\":\\\"[REDACTED]\\\"}"`,
+  ],
+  [String.raw`\"token\": \"abc123\"`, String.raw`\"token\": \"[REDACTED]\"`],
+  ["Authorization: ApiKey abc123==", "Authorization: ApiKey [REDACTED]"],
+  ["authorization: Negotiate abc123==", "authorization: Negotiate [REDACTED]"],
+  ["<password>hunter two</password>", "<password>[REDACTED]</password>"],
+  [
+    '<ns:clientSecret type="x">\n  abc\n</ns:clientSecret>',
+    '<ns:clientSecret type="x">[REDACTED]</ns:clientSecret>',
+  ],
+  ["<passwordField/> <name>ana</name>", "<passwordField/> <name>ana</name>"],
+  ["Cookie: theme=dark; sid=abc123; b=c", "Cookie: [REDACTED]; sid=[REDACTED]; b=[REDACTED]"],
+  [
+    "curl -H 'Cookie: a=1; sid=abc123' https://x.test/",
+    "curl -H 'Cookie: [REDACTED]; sid=[REDACTED]' https://x.test/",
+  ],
+])(
+  "Given %j, When it is redacted, Then only the secret goes, also from a person's text",
+  (text, masked) => {
+    expect(redactText(text)).toBe(masked);
+    expect(redactProse(text)).toBe(masked);
+    expect(redactText(masked)).toBe(masked);
+  },
+);

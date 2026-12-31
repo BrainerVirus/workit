@@ -49,7 +49,11 @@ const CHILD = `
   console.log("left " + left);
 `;
 
-const run = (w: World, dieAt: number): Promise<{ signal: string | null; out: string }> =>
+/** On Windows a killed process has no signal, only an exit code; one that failed also says why. */
+const isKilled = (code: number | null, signal: string | null, err: string): boolean =>
+  process.platform === "win32" ? code !== 0 && err === "" : signal === "SIGKILL";
+
+const run = (w: World, dieAt: number): Promise<{ killed: boolean; out: string }> =>
   new Promise((done, fail) => {
     const child = spawn(process.execPath, ["-e", CHILD], {
       env: { ...w.env, PATH: process.env.PATH, DIE_AT: String(dieAt) },
@@ -60,7 +64,9 @@ const run = (w: World, dieAt: number): Promise<{ signal: string | null; out: str
     child.stdout.on("data", (chunk) => (out += chunk));
     child.stderr.on("data", (chunk) => (err += chunk));
     child.once("close", (code, signal) =>
-      code === 0 || signal === "SIGKILL" ? done({ signal, out }) : fail(new Error(err)),
+      code === 0 || isKilled(code, signal, err)
+        ? done({ killed: code !== 0, out })
+        : fail(new Error(err)),
     );
   });
 
@@ -113,7 +119,7 @@ test("Given a run that is killed before any one of its statements, When the next
 
   const killedAt = async (at: number): Promise<void> => {
     const w = filled();
-    expect((await run(w, at)).signal, `statement ${at}`).toBe("SIGKILL");
+    expect((await run(w, at)).killed, `statement ${at}`).toBe(true);
     const before = kept(w);
     expect(ALL, `statement ${at}`).toEqual(expect.arrayContaining(before));
     await w.collect();

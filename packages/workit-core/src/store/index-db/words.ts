@@ -1,18 +1,21 @@
-// The words of sessions in index.db (docs/specs/session-words.md): what of a
-// transcript is a word, whether it may be kept, and how it is found and deleted
-// again. `Keeper.keep` is the only way in, and masks each text first.
+// The words of sessions in index.db (docs/specs/session-words.md): whether one
+// may be kept, and how it is found and deleted again. `Keeper.take` is the only
+// way in, and masks each text first.
 import fs from "node:fs";
 import path from "node:path";
 import { configDir } from "../../core/workit-paths.mjs";
-import { readWorkspacesResult, resolveWorkspaceFromEntries } from "../../core/workspaces";
+import {
+  readWorkspacesResult,
+  resolveWorkspaceFromEntries,
+  type WorkspaceConfig,
+} from "../../core/workspaces";
 import { redactProse } from "../../forge/redact";
-import { ownWords, relayedMessage } from "../../hooks/prompt-text";
 import { cloneResolver } from "../../stats/ledgers";
 import { addPieces, dropBefore, dropOwner, unpack, type Piece } from "../pack";
 import type { SqlDb, SqlRow } from "../threads/sqlite";
 import type { ThreadsStore } from "../threads/store";
 import { hash48 } from "./hash";
-import { under, type SessionFilter } from "./query";
+import type { SessionFilter } from "./query";
 import { hostId, hostName, type HostName } from "./schema";
 
 /** `typed` by the person, an agent's `answer`, a helper's `report`, and what Workit recorded. */
@@ -20,52 +23,29 @@ type WordKind = "typed" | "answer" | "report" | "decision" | "finding";
 export type Word = Piece & { kind: WordKind };
 
 export const KEEP_DAYS = 400;
-const KEEP_MS = KEEP_DAYS * 86_400_000;
-
-/** Blocks that the host or a plugin wrote, one or more behind each other: a tag has two words, and the first starts a line. */
-const HOST_BLOCKS = /^(?:\s*<([a-z]+[-_][\w-]+)(?=[\s>])[^>]*>[^]*?(?:<\/\1>|(?![^])))+/gmu;
-/** How Claude Code writes `/review the login form`. */
-const COMMAND =
-  /<command-name>(?<name>[^<]*)<\/command-name>[^]*?<command-args>(?<args>[^]+?)<\/command-args>/u;
-/** What `workit sessions continue-in` starts a host with, and Claude Code's mark of a stopped turn. */
-const NOT_TYPED = /^\s*(?:Continue the work of [\w-]+ session |\[Request interrupted by user)/u;
-
-/** What the person typed themselves in a message: without pasted text and what a host or a plugin added. */
-export const typedText = (message: string): string => {
-  if (NOT_TYPED.test(message) || relayedMessage(message)) return "";
-  const command = COMMAND.exec(message)?.groups;
-  if (command) return `${command.name} ${command.args}`.trim();
-  return ownWords(message).replace(HOST_BLOCKS, "").trim();
-};
 
 // ---------------------------------------------------------------------------
 // the setting
 
-/** `sessionWords` of config.json: off, or the workspaces that are left out. What cannot be read is off. */
-export const wordsSetting = (env: NodeJS.ProcessEnv): "off" | { except: string[] } => {
+/** `sessionWords` of config.json: off, or the workspaces that are left out. Unknown while it cannot be read. */
+export type WordsSetting = "off" | "unknown" | { except: WorkspaceConfig[] };
+
+export const wordsSetting = (env: NodeJS.ProcessEnv): WordsSetting => {
   try {
     const { sessionWords = "on" } = JSON.parse(
       fs.readFileSync(path.join(configDir(env), "config.json"), "utf8"),
     ) as { sessionWords?: unknown };
+    if (sessionWords === "off") return "off";
     if (sessionWords === "on") return { except: [] };
     const { except } = Object(sessionWords) as { except?: unknown };
-    return Array.isArray(except) && except.every((name) => typeof name === "string")
-      ? { except }
-      : "off";
+    if (!Array.isArray(except)) return "unknown";
+    const { entries } = readWorkspacesResult(configDir(env));
+    return except.every((name) => entries.some((entry) => entry.name === name))
+      ? { except: entries.filter(({ name }) => except.includes(name)) }
+      : "unknown";
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code === "ENOENT" ? { except: [] } : "off";
+    return (error as NodeJS.ErrnoException).code === "ENOENT" ? { except: [] } : "unknown";
   }
-};
-
-/** Whether the workspaces `except` leave out all of `folders`; a folder that is gone cannot be told, so it is left out. */
-const leavesOut = (env: NodeJS.ProcessEnv, except: string[]): ((folder: string) => boolean) => {
-  if (!except.length) return () => false;
-  const read = readWorkspacesResult(configDir(env));
-  const named = except.map((name) => read.entries.filter((entry) => entry.name === name));
-  if (named.some((entries) => !entries.length)) return () => true;
-  return (folder) =>
-    !fs.existsSync(folder) ||
-    named.some((entries) => resolveWorkspaceFromEntries(folder, entries, undefined, true) !== null);
 };
 
 const metaNumber = (db: SqlDb, key: string): number =>
@@ -78,58 +58,224 @@ const setMeta = (db: SqlDb, key: string, value: number): void => {
 };
 /** Nothing said up to then is kept, in any session: when the setting was last seen off, or all was deleted. */
 const AFTER = "words_after";
-/** That the person was told, since the setting is off, how to delete what is there. */
+/** What the person was told last: that it began, or that it is off. */
 const TOLD = "words_told";
+const TOLD_ON = 1;
+const TOLD_OFF = 2;
+/** The workspaces that were left out at the last run, as a hash. */
+const LIMITS = "words_limits";
 
-export type Keeper = {
-  /** Adds `words` to the session `id`, in the caller's transaction. `folders`: where they were said. */
-  keep(db: SqlDb, id: number, words: readonly Word[], folders: readonly string[]): void;
+/** Said once each, when there is something to say it about: that words are kept now, and that they are not any more. */
+export const wordsNotice = (store: ThreadsStore, env: NodeJS.ProcessEnv): string | null => {
+  const setting = wordsSetting(env);
+  const told = metaNumber(store.db, TOLD);
+  const next = setting === "off" ? TOLD_OFF : TOLD_ON;
+  if (setting === "unknown" || told === next) return null;
+  const hasWords = store.db.get("SELECT 1 FROM packs LIMIT 1") !== undefined;
+  if (next === TOLD_ON && !told && !hasWords) return null;
+  store.write((db) => setMeta(db, TOLD, next));
+  if (next === TOLD_OFF)
+    return hasWords
+      ? "Workit no longer keeps the words of your sessions. What it kept before is still there: `workit sessions forget --all --apply` deletes it."
+      : null;
+  return told
+    ? null
+    : `Workit now keeps what you type and what agents answer in your sessions for 400 days, in ${store.file} on this machine only, with known kinds of secrets masked. \`workit sessions search <words>\` finds it. To turn it off, put "sessionWords": "off" in ${path.join(configDir(env), "config.json")}.`;
 };
 
-/** What one run may keep. The setting is read once, and an off one is noted at once. */
+// ---------------------------------------------------------------------------
+// whose words may be kept
+//
+// One rule: a session is left out for good as soon as a folder it was ever in, or one that a lead above it was
+// ever in, belongs to a workspace that is left out; what was kept of it and of its helpers goes. While that
+// cannot be told, nothing is taken in, and it is read again from its start once it can.
+
+/** `sessions.words_state`; NULL: its words are kept. */
+const WAITING = 1;
+const LEFT_OUT = 2;
+/** It was in a folder that nobody saw while it was there: only another setting can change that. */
+const GONE = 3;
+
+const above = (folder: string): string[] => {
+  const parent = path.dirname(folder);
+  return parent === folder ? [folder] : [folder, ...above(parent)];
+};
+
+/** Kept beside a folder's place when it was still there, so that it could be told whose it is. */
+const seen = (folder: string): number => -hash48(path.resolve(folder));
+
+/** A session with all leads above it. */
+const CHAIN = `WITH RECURSIVE chain (id) AS (
+    SELECT $id UNION SELECT lead_id FROM sessions JOIN chain USING (id) WHERE lead_id IS NOT NULL
+  ) SELECT id, words_state, words_after, EXISTS (SELECT 1 FROM places WHERE session = id) AS is_placed,
+    (SELECT max(at) FROM places JOIN forgotten USING (place) WHERE session = id) AS forgotten
+  FROM chain JOIN sessions USING (id)`;
+/** The sessions of the JSON list `$ids` with all helpers below them. */
+const FAMILY = `WITH RECURSIVE family (id) AS (
+    SELECT value FROM json_each($ids) UNION SELECT s.id FROM sessions s JOIN family ON s.lead_id = family.id
+  ) SELECT id FROM family`;
+const familyOf = (db: SqlDb, ids: readonly number[]): number[] =>
+  db.all(FAMILY, { ids: JSON.stringify(ids) }).map(({ id }) => Number(id));
+
+const leaveOut = (db: SqlDb, ids: readonly number[]): void => {
+  for (const id of familyOf(db, ids)) {
+    db.run("UPDATE sessions SET words_state = $state WHERE id = $id", { id, state: LEFT_OUT });
+    dropOwner(db, id);
+  }
+};
+
+/** Lets the readers begin the session anew, as if it had never been read. */
+const readAgain = (db: SqlDb, id: number): void => {
+  db.run("UPDATE sessions SET words_state = NULL, words_seq = NULL WHERE id = $id", { id });
+  db.run("DELETE FROM sources WHERE session_id = $id", { id });
+  db.exec("DELETE FROM records");
+};
+
+const DAY_MS = 86_400_000;
+/** So far may the clock be ahead of the sessions before nobody believes it. */
+const AHEAD_MS = 10 * DAY_MS;
+/**
+ * The third newest day with a session, or null: a clock that is wrong for a day or two makes no more than two
+ * wrong days.
+ */
+const lastDays = (db: SqlDb): number | null => {
+  const day = db.get(
+    `SELECT DISTINCT updated_ms / ${DAY_MS} AS day FROM sessions WHERE updated_ms IS NOT NULL ORDER BY day DESC LIMIT 1 OFFSET 2`,
+  )?.day;
+  return day === undefined ? null : Number(day) * DAY_MS;
+};
+
+const hasMarkAfter = (db: SqlDb, limit: number): boolean =>
+  metaNumber(db, AFTER) > limit ||
+  db.get(
+    "SELECT 1 FROM sessions WHERE words_after > $limit UNION SELECT 1 FROM forgotten WHERE at > $limit",
+    { limit },
+  ) !== undefined;
+/** Marks from a clock that was ahead would keep everything out until then. */
+const mendMarks = (db: SqlDb, now: number): void => {
+  if (now < (lastDays(db) ?? 0)) return;
+  const limit = now + DAY_MS;
+  if (metaNumber(db, AFTER) > limit) setMeta(db, AFTER, now);
+  db.run("UPDATE sessions SET words_after = $now WHERE words_after > $limit", { now, limit });
+  db.run("UPDATE forgotten SET at = $now WHERE at > $limit", { now, limit });
+};
+
+export type Taken = {
+  /** Each folder it was in, as far as this part of it tells. */
+  folders: readonly string[];
+  words: readonly Word[];
+  /** The row of the session that started it, when the reader knows one. */
+  lead?: number;
+};
+/** Adds a part of the session `id`, in the caller's transaction. */
+export type Keeper = { take(db: SqlDb, id: number, part: Taken): void };
+
+/** What one run may keep. The setting is read once, and what follows from a new one is done at once. */
 export const keeper = (store: ThreadsStore, env: NodeJS.ProcessEnv, now = Date.now()): Keeper => {
   const setting = wordsSetting(env);
-  if (setting === "off") {
-    store.write((db) => setMeta(db, AFTER, now));
-    return { keep: () => {} };
-  }
-  const isLeftOut = leavesOut(env, setting.except);
+  const except = typeof setting === "string" ? [] : setting.except;
   const cloneOf = cloneResolver();
-  const known = new Map<string, boolean>();
-  const leftOut = (folder: string): boolean => {
+
+  const judged = new Map<string, "out" | "in" | "gone">();
+  const judge = (folder: string): "out" | "in" | "gone" => {
+    const known = judged.get(folder);
+    if (known) return known;
     // A worktree belongs to the workspace of its clone, wherever it is.
     const common = cloneOf(folder)?.common;
-    const answer =
-      known.get(folder) ??
-      (isLeftOut(folder) || (common ? isLeftOut(path.dirname(common)) : false));
-    known.set(folder, answer);
-    return answer;
+    const isOut = [folder, ...(common ? [path.dirname(common)] : [])].some((each) =>
+      except.some((entry) => resolveWorkspaceFromEntries(each, [entry], undefined, true) !== null),
+    );
+    const found = isOut ? "out" : fs.existsSync(folder) ? "in" : "gone";
+    judged.set(folder, found);
+    return found;
   };
+  const placed = new Map<string, number[]>();
+  const placesOf = (folder: string): number[] => {
+    const common = cloneOf(folder)?.common;
+    const places =
+      placed.get(folder) ??
+      [...new Set([...above(path.resolve(folder)), ...(common ? above(common) : [])])].map(hash48);
+    placed.set(folder, places);
+    return places;
+  };
+
+  const limits = except.length ? hash48(JSON.stringify(except)) : 0;
+  const waiting = (db: SqlDb): SqlRow[] =>
+    db.all("SELECT id, words_state FROM sessions WHERE words_state IN (1, 3)");
+  const isPlaced = (db: SqlDb, id: number): boolean =>
+    db.all(CHAIN, { id }).every((each) => each.is_placed === 1);
+  const hasToBegin = (db: SqlDb): boolean =>
+    metaNumber(db, LIMITS) !== limits || waiting(db).length > 0 || hasMarkAfter(db, now + DAY_MS);
+  /** Who was in a workspace that is newly left out goes, and who waited is read again. */
+  const begin = (db: SqlDb): void => {
+    mendMarks(db, now);
+    const isNew = metaNumber(db, LIMITS) !== limits;
+    if (isNew) {
+      setMeta(db, LIMITS, limits);
+      const roots = except.flatMap(({ glob }) => /^([^*?[{]+)\/\*\*$/u.exec(glob)?.[1] ?? []);
+      const folders = db
+        .all("SELECT DISTINCT cwd FROM sessions WHERE cwd IS NOT NULL")
+        .map(({ cwd }) => String(cwd))
+        .filter((cwd) => judge(cwd) === "out");
+      const places = [...roots, ...folders].map((each) => hash48(path.resolve(each)));
+      leaveOut(db, sessionsAt(db, places));
+    }
+    for (const { id, words_state: state } of waiting(db))
+      if (isNew || !except.length || (state === WAITING && isPlaced(db, Number(id))))
+        readAgain(db, Number(id));
+  };
+  if (setting === "off") store.write((db) => setMeta(db, AFTER, now));
+  else if (setting !== "unknown" && hasToBegin(store.db)) store.write(begin);
+
+  const stateOf = (chain: SqlRow[], isGone: boolean): number | null => {
+    const has = (state: number) => chain.some((each) => each.words_state === state);
+    if (has(LEFT_OUT)) return LEFT_OUT;
+    if (setting === "unknown") return WAITING;
+    if (!except.length) return null;
+    if (isGone || has(GONE)) return GONE;
+    return has(WAITING) || chain.some((each) => each.is_placed === 0) ? WAITING : null;
+  };
+
   return {
-    keep: (db, id, words, folders) => {
-      if (!words.length) return;
-      const session = db.get(
-        "SELECT s.cwd, s.words_after, l.cwd AS lead_cwd FROM sessions s LEFT JOIN sessions l ON l.id = s.lead_id WHERE s.id = $id",
-        { id },
-      );
-      // An agent may go to another folder, and its helper starts in one: each of them counts.
-      const all = [...folders, session?.cwd, session?.lead_cwd].filter(
-        (folder) => typeof folder === "string",
-      );
-      if (all.some(leftOut)) {
-        db.run("UPDATE sessions SET words_after = $now WHERE id = $id", { id, now });
+    take: (db, id, { folders, words, lead }) => {
+      if (lead !== undefined)
+        db.run("UPDATE sessions SET lead_id = $lead WHERE id = $id AND lead_id IS NULL", {
+          id,
+          lead,
+        });
+      const isFirst = !db.get("SELECT 1 FROM places WHERE session = $id LIMIT 1", { id });
+      const wasSeen = (folder: string) =>
+        db.get("SELECT 1 FROM places WHERE session = $id AND place = $place", {
+          id,
+          place: seen(folder),
+        }) !== undefined;
+      const isGone = folders.some((each) => judge(each) === "gone" && !wasSeen(each));
+      db.run("INSERT OR IGNORE INTO places SELECT $id, value FROM json_each($places)", {
+        id,
+        places: JSON.stringify(
+          folders.flatMap((each) => [
+            ...placesOf(each),
+            ...(judge(each) === "gone" ? [] : [seen(each)]),
+          ]),
+        ),
+      });
+      if (folders.some((each) => judge(each) === "out")) leaveOut(db, [id]);
+      const chain = db.all(CHAIN, { id });
+      const state = stateOf(chain, isGone);
+      if (state === LEFT_OUT) return leaveOut(db, [id]);
+      if (state !== null) {
+        db.run("UPDATE sessions SET words_state = $state WHERE id = $id", { id, state });
         return;
       }
-      const clone = all.map(cloneOf).find((each) => each !== null);
-      if (clone)
-        db.run("UPDATE sessions SET repo = $repo WHERE id = $id", {
-          id,
-          repo: hash48(clone.common),
-        });
+      // Its helpers waited to know where it was.
+      if (isFirst && folders.length)
+        for (const each of familyOf(db, [id]).filter((helper) => helper !== id))
+          if (db.get("SELECT 1 FROM sessions WHERE id = $id AND words_state = 1", { id: each }))
+            readAgain(db, each);
+      if (setting === "off") return;
       const after = Math.max(
         metaNumber(db, AFTER),
-        Number(session?.words_after ?? 0),
-        now - KEEP_MS,
+        ...chain.flatMap((each) => [Number(each.words_after), Number(each.forgotten)]),
       );
       addPieces(
         db,
@@ -140,17 +286,6 @@ export const keeper = (store: ThreadsStore, env: NodeJS.ProcessEnv, now = Date.n
       );
     },
   };
-};
-
-/** Once after the setting went off, while words are still there: how to delete them. */
-export const offNotice = (store: ThreadsStore, env: NodeJS.ProcessEnv): string | null => {
-  const isOff = wordsSetting(env) === "off";
-  const wasTold = metaNumber(store.db, TOLD) === 1;
-  if (isOff === wasTold) return null;
-  store.write((db) => setMeta(db, TOLD, isOff ? 1 : 0));
-  return isOff && store.db.get("SELECT 1 FROM packs LIMIT 1")
-    ? "Workit no longer keeps the words of your sessions. What it kept before is still there: `workit sessions forget --all --apply` deletes it."
-    : null;
 };
 
 // ---------------------------------------------------------------------------
@@ -168,15 +303,22 @@ export type FoundWords = {
 };
 
 const SESSIONS =
-  "SELECT s.id, s.host, s.native_id, s.cwd, s.repo, s.model, l.native_id AS lead_native FROM sessions s LEFT JOIN sessions l ON l.id = s.lead_id";
+  "SELECT s.id, s.host, s.native_id, s.cwd, s.model, l.native_id AS lead_native FROM sessions s LEFT JOIN sessions l ON l.id = s.lead_id";
 
-/** Whether a session was in the folder `repo`, under it, or in another worktree of its clone. */
-const inRepo = (repo: string): ((row: SqlRow) => boolean) => {
-  const clone = cloneResolver()(repo);
-  const isTop = clone !== null && fs.existsSync(path.join(repo, ".git"));
-  return (row) =>
-    under(typeof row.cwd === "string" ? row.cwd : null, repo) ||
-    (isTop && Number(row.repo) === hash48(clone.common));
+const sessionsAt = (db: SqlDb, places: readonly number[]): number[] =>
+  db
+    .all(
+      "SELECT DISTINCT session FROM places WHERE place IN (SELECT value FROM json_each($places))",
+      {
+        places: JSON.stringify(places),
+      },
+    )
+    .map(({ session }) => Number(session));
+
+/** A folder, and when it is a worktree its whole clone. */
+const repoPlaces = (repo: string): number[] => {
+  const clone = fs.existsSync(path.join(repo, ".git")) ? cloneResolver()(repo) : null;
+  return [path.resolve(repo), ...(clone ? [clone.common] : [])].map(hash48);
 };
 
 /**
@@ -188,11 +330,15 @@ export const findWords = (
   limit: number,
 ): { found: FoundWords[]; isMore: boolean } => {
   const wanted = query.toLowerCase().split(/\s+/u).filter(Boolean);
-  const isHere = repo === undefined ? () => true : inRepo(repo);
+  const here = repo === undefined ? null : new Set(sessionsAt(store.db, repoPlaces(repo)));
   const sessions = new Map(
     store.db
       .all(SESSIONS)
-      .filter((row) => (host === undefined || Number(row.host) === hostId(host)) && isHere(row))
+      .filter(
+        (row) =>
+          (host === undefined || Number(row.host) === hostId(host)) &&
+          (here?.has(Number(row.id)) ?? true),
+      )
       .map((row) => [Number(row.id), row]),
   );
   const packs = store.db
@@ -246,51 +392,57 @@ export const wordsOf = (store: ThreadsStore, host: HostName | "unknown", native:
 /** What `forget` deletes: one session with its helpers and theirs, all of a repository, or everything. */
 export type Forget = { host: HostName | "unknown"; session: string } | { repo: string } | "all";
 
-const WITH_HELPERS = `WITH RECURSIVE family (id) AS (
-    SELECT id FROM sessions WHERE host = $host AND native_id = $native
-    UNION SELECT s.id FROM sessions s JOIN family ON s.lead_id = family.id
-  ) SELECT id FROM family`;
+/** Overwrites in the file what was deleted; false while another process still reads the old state. */
+export const erase = (store: ThreadsStore): boolean =>
+  Number(store.db.get("PRAGMA wal_checkpoint(TRUNCATE)")?.busy) === 0;
 
 /**
- * Deletes the words, and lets nothing said until now in again; answers how many sessions had some.
- * `isApplied: false` only counts. The numbers of the sessions stay.
+ * Deletes the words with those of the helpers, and lets nothing said until now in again; answers how many
+ * sessions had some, and whether the file is free of them already. `isApplied: false` only counts. The
+ * numbers of the sessions stay.
  */
 export const forgetWords = (
   store: ThreadsStore,
   what: Forget,
   isApplied: boolean,
   now = Date.now(),
-): number => {
-  const rows =
+): { sessions: number; isErased: boolean } => {
+  const places = typeof what === "object" && "repo" in what ? repoPlaces(what.repo) : [];
+  const meant =
     what === "all"
-      ? store.db.all("SELECT id FROM sessions")
+      ? store.db.all("SELECT id FROM sessions").map(({ id }) => Number(id))
       : "repo" in what
-        ? store.db.all(SESSIONS).filter(inRepo(what.repo))
-        : store.db.all(WITH_HELPERS, {
-            host: hostId(what.host),
-            native: what.session,
-          });
-  const ids = rows.map(({ id }) => Number(id));
+        ? sessionsAt(store.db, places)
+        : store.db
+            .all("SELECT id FROM sessions WHERE host = $host AND native_id = $native", {
+              host: hostId(what.host),
+              native: what.session,
+            })
+            .map(({ id }) => Number(id));
   const owners = new Set(
     store.db.all("SELECT DISTINCT owner FROM packs").map(({ owner }) => Number(owner)),
   );
-  const count = ids.filter((id) => owners.has(id)).length;
-  if (!isApplied) return count;
+  const ids = familyOf(store.db, meant).filter((id) => owners.has(id));
+  if (!isApplied) return { sessions: ids.length, isErased: false };
   store.write((db) => {
     if (what === "all") setMeta(db, AFTER, now);
-    for (const id of ids) {
-      dropOwner(db, id);
-      db.run("UPDATE sessions SET words_after = $now WHERE id = $id", { id, now });
-    }
+    for (const place of places)
+      db.run(
+        "INSERT INTO forgotten (place, at) VALUES ($place, $now) ON CONFLICT (place) DO UPDATE SET at = excluded.at",
+        { place, now },
+      );
+    if (typeof what === "object" && "session" in what)
+      for (const id of meant)
+        db.run("UPDATE sessions SET words_after = $now WHERE id = $id", { id, now });
+    for (const id of ids) dropOwner(db, id);
   });
-  // What a deleted or an older row held is still in the file's free pages and in its log.
-  store.db.exec("PRAGMA busy_timeout = 5000");
-  store.db.exec("VACUUM");
-  store.db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
-  return count;
+  return { sessions: ids.length, isErased: erase(store) };
 };
 
-/** Drops what is over KEEP_DAYS old. */
+/** Drops what is over KEEP_DAYS old, but by no clock that is far ahead of the sessions. */
 export const dropOldWords = (store: ThreadsStore, now: number): void => {
-  store.write((db) => dropBefore(db, now - KEEP_MS));
+  const last = lastDays(store.db);
+  if (last === null) return;
+  const cutoff = Math.min(now, last + AHEAD_MS) - KEEP_DAYS * DAY_MS;
+  store.write((db) => dropBefore(db, cutoff));
 };
