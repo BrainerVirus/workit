@@ -16,8 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **OpenCode Desktop shows the catch-up in a card** above the message box: one line when you come back, all of it after `/wk-catch-up` or a click. You can quote a question into your message and answer it there in your own words. Desktop asks once to enable Workit's window part (#1548)
+- **OpenCode Desktop shows the catch-up in a card** above the message box. It opens by itself when you come back after four hours, on a new day or after you said you were leaving; `/wk-catch-up` shows it at any time. Quote a question, write your comment, and both go into your message. Desktop asks once to enable Workit's window part (#1548, #1562)
 - **A password for one command is typed into a hidden field in OpenCode**, never into the chat: a line above the message box says who asks and Ctrl+Y opens the field; Desktop shows it in a window. The command gets it once, its output is masked, nothing is saved. On by default, `"secretField": "off"` turns it off (#1534)
+- **Workit keeps what you typed and what agents answered** in Claude Code, OpenCode and Codex sessions for 400 days, on your machine only and with known forms of secrets masked. Find it with `workit sessions search`, delete it with `workit sessions forget`, turn it off with `"sessionWords": "off"` (#1553)
 - **A pull request shows its proof**: Workit writes the checks and the review into it from its own records, and `workit pr create` asks once for a picture when something visible changed (#1520)
 - `workit stats` shows by role, model and effort how many first reviews passed, and a role's `effort` reaches OpenCode as the model's variant (#1530)
 
@@ -27,6 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Commands have short names:** `/wk-catch-up`, `/wk-next-model` and `/wk-sessions`. In OpenCode the old `/workit-catch-up` and `/workit-next-model` are gone; Claude Code still knows its old names (#1548)
 - **Guards get out of the way:** they refuse only what protects a remote, your yes, Workit's own records or a worktree of another session, and give advice on the rest. In a throwaway repository a commit may skip its hooks; a push may not. `WORKIT_LIVE_SESSION=override` is gone (#1531)
 - **Only a list under "Needs you" asks you something.** The newest list replaces the older one, and what it leaves out stays in the catch-up until it is settled (#1522)
+- **Guards start faster:** on Claude Code and Codex the native binary answers about three in ten shell commands itself, those that clearly only read, without starting Node. All others get the full check as before (#1543)
+- **The README, the guides and the website name Antigravity and T3 Code** and say for each what works there and what does not yet
 
 ### Removed
 
@@ -42,6 +45,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `workit ci` shows the log of a failed job with a new `gh` again, and `workit ci wait` no longer answers with the run before a push (#1527)
 - Paths to Workit's own folders are recognised in more spellings, Windows paths with backslashes included (#1523, #1547)
 - `workit pr create` no longer takes the root key `workspaces` in the guides for a removed setting (#1536)
+- `workit ci rerun --failed` and `--run` wait up to 20 minutes for the failed run to end instead of refusing (#1554)
+- On Windows and macOS a killed commit whose process number is in use again is no longer taken for a running one, so `workit gc --unstaged` puts its changes back (#1554, #1561)
+- When two failed reviews stop a third, the refusal says who records the ruling and with which command; an unknown plan name in `workit fanout` shows the three nearest plans, not all of them (#1554)
+- What only you may run, such as `workit grant set`, is refused in the shell of every supported host's agent, Antigravity and T3 Code included
 - Questions that an agent lists with only their id in front, without `-` or a number, are read one by one instead of as one question (#1551)
 
 ## [5.0.1] - 2026-12-30
