@@ -21,7 +21,10 @@ const state = path.join(base, "state");
 /** A checkout Workit manages. */
 const checkout = (...at: string[]): string => {
   const root = path.join(base, ...at);
-  spawnSync("git", ["init", "-q", "-b", "feature/x", root]);
+  spawnSync("git", ["init", "-q", "-b", "feature/x", root], {
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: 60_000,
+  });
   mkdirSync(path.join(root, ".git", "workit", "tasks"), { recursive: true });
   return root;
 };
@@ -69,6 +72,7 @@ const hook = (host: Host, name: string, cwd: string, overrides: Record<string, u
     input: JSON.stringify(fixture(host, name, cwd, { transcript_path: null, ...overrides })),
     encoding: "utf8",
     env,
+    timeout: 60_000,
   });
   expect(child.status, child.stderr).toBe(0);
   const answer = JSON.parse(child.stdout || "{}") as {
