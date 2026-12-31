@@ -36,6 +36,7 @@ import {
   reachDirs,
   reachTests,
   unknownReach,
+  type ValueOf,
   valueIn,
 } from "./write-reach";
 import { unlessStopped } from "../git/run";
@@ -419,22 +420,44 @@ export const gitBashPaths = (
 /** The operands a simple command deletes or moves away, folders with all they hold. */
 const takenBy = (input: readonly string[]): string[] => {
   const [verb = "", ...args] = pastLead(input);
-  const files = operands(args);
-  switch ((verb.split(/[\\/]/).at(-1) ?? "").toLowerCase()) {
-    case "rm":
-      return args.some((arg) => /^-[a-zA-Z]*[rR]|^--recursive$/.test(arg)) ? files : [];
-    case "mv": {
-      const into = valueOf(args, /^(?:-[a-zA-Z]*t|--target-directory=?)(.*)$/s);
-      return into === undefined ? files.slice(0, -1) : files.filter((file) => file !== into);
+  const flag = (option: RegExp) => args.some((arg) => option.test(arg));
+  const name = (verb.split(/[\\/]/).at(-1) ?? "").toLowerCase();
+  if (name === "rm" || name === "remove-item") return flag(/^-[a-z]*r/i) ? operands(args) : [];
+  // `mv -t <dir> …`: which operand stays is not read.
+  if (name === "mv" || name === "move-item")
+    return flag(/^-[a-z]*t$/) ? [] : operands(args).slice(0, -1);
+  return [];
+};
+
+/**
+ * What the variables of `command` hold where it is read: the environment's value, or the one
+ * the command gives (`setTo`, a plain word set once); `null` for any other it sets itself.
+ */
+const valuesOf = (command: string, dialect: ShellDialect, outer: ValueOf) => {
+  const own = new Map<string, string>();
+  const gap = dialect === "powershell" ? "\\s*" : "";
+  const sets = (name: string) =>
+    command.match(
+      new RegExp(
+        `\\b${name}${gap}\\+?=|\\b${name}\\s+in\\b|\\bread\\b[^;&|\\n]*\\b${name}\\b`,
+        "g",
+      ),
+    )?.length ?? 0;
+  const value: ValueOf = (name) =>
+    own.get(name) ?? (/^\d/.test(name) || sets(name) ? null : outer(name));
+  const setTo = (segment: Segment) => {
+    for (const [name, text] of segment.conditional ? [] : assignmentsOf(segment.words)) {
+      const plain = expandPath(text, value);
+      if (sets(name) === 1 && !/[$`]/.test(plain)) own.set(name, plain);
     }
-    case "remove-item":
-    case "del":
-      return args.some((arg) => /^-r/i.test(arg)) ? files : [];
-    case "move-item":
-      return [valueOf(args, /^-(?:path|literalpath)(?::(.+))?$/is) ?? files[0] ?? []].flat();
-    default:
-      return [];
-  }
+  };
+  return { value, setTo };
+};
+
+/** `file` with a leading `~` as the home, unless the command sets another. */
+const tilded = (file: string, value: ValueOf): string => {
+  const home = value("HOME");
+  return home ? fromTilde(file, home) : file;
 };
 
 /** A write whose words alone do not tell its file: a pattern, a folder taken whole, an unknown variable. */
@@ -456,20 +479,14 @@ export const literalWrites = (
   platform: NodeJS.Platform = process.platform,
   depth = 0,
   wide: WideWrite[] = [],
-  start: string | null = dirs[0] ?? null,
+  outer: ValueOf = valueIn(reachDirs()),
 ): string[] => {
   const win = platform === "win32";
   const p = win ? path.win32 : path.posix;
   // On Windows a backslash parts a path or, as in `c\d`, quotes a letter: both count.
   const readings = [...new Set([gitBashPaths(command, dialect, platform), command])];
-  const known = valueIn(reachDirs());
-  // A variable the command itself sets has the value it gives, which is not read here.
-  const sets = (name: string) => new RegExp(`\\b${name}\\+?=`).test(command);
-  const spelled = (file: string) =>
-    fromTilde(
-      expandPath(file, (name) => (sets(name) ? undefined : known(name))),
-      process.env.HOME || os.homedir(),
-    );
+  const { value, setTo } = valuesOf(command, dialect, outer);
+  const spelled = (file: string) => tilded(expandPath(file, value), value);
   const under = (file: string, from: string[], collapse = false): string[] => {
     const text = spelled(file);
     if (/[$`]/.test(text)) return [];
@@ -478,20 +495,21 @@ export const literalWrites = (
   };
   const literal = (file: string, collapse = false) => under(file, dirs, collapse);
   return readings.flatMap((reading) => {
-    let here = start;
+    let here: string | null = dirs[0] ?? null;
     const groups: Array<string | null> = [];
     return segmentsOf(reading, dialect).flatMap((segment) => {
       if (segment.group === "open") groups.push(here);
       else if (segment.group === "close") here = groups.pop() ?? null;
+      setTo(segment);
       const words = commandWords(segment.words);
       const [verb = "", ...args] = pastLead(words);
       const name = (verb.split(/[\\/]/).at(-1) ?? "").toLowerCase();
       if (CD.has(name) || PUSHD.has(name)) {
         const to = args.find((arg) => !arg.startsWith("-")) ?? "~";
-        here = under(to, here === null ? [] : [here], !args.includes("-P"))[0] ?? null;
+        here = args.includes("-") ? null : (under(to, here === null ? [] : [here])[0] ?? null);
         dirs.push(...literal(to, !args.includes("-P")).filter((dir) => !dirs.includes(dir)));
         dirs.splice(0, dirs.length - MAX_DIRS);
-      }
+      } else if (POPD.has(name)) here = null;
       const inner = deeper(wrappedScript(words), depth);
       const runs = (dir: string) => workitRunDir(dir, words, (to) => literal(to));
       const files = writtenIn(segment, words).known;
@@ -499,24 +517,16 @@ export const literalWrites = (
       for (const file of files) {
         const takes = taken.has(file);
         const text = spelled(file);
-        const [, braced, bare] = /\$(?:\{(?:env:)?(\w+)|(?:env:)?(\w+))[^$]*$/i.exec(text) ?? [];
-        if (braced ?? bare) {
-          if (!sets(braced ?? bare)) wide.push({ file: text, takes });
+        const unknown = /\$\{?(?:env:)?(\w+)[^$]*$/i.exec(text)?.[1];
+        if (unknown) {
+          if (value(unknown) === undefined) wide.push({ file: text, takes });
         } else if (takes || /[*?[]/.test(text))
           for (const at of under(file, here === null ? [] : [here])) wide.push({ file: at, takes });
       }
       return [
         ...(inner === null
           ? []
-          : literalWrites(
-              inner,
-              "posix",
-              dirs.flatMap(runs),
-              platform,
-              depth + 1,
-              wide,
-              here === null ? null : (runs(here)[0] ?? null),
-            )),
+          : literalWrites(inner, "posix", dirs.flatMap(runs), platform, depth + 1, wide, value)),
         ...files.flatMap((file) => literal(file)),
       ];
     });

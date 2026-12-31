@@ -618,12 +618,12 @@ const expandPath = (text, value) => {
     variable.lastIndex = next;
     const found = variable.exec(text);
     let end = found ? variable.lastIndex : next + 1;
-    let known = found ? value(found[1] ?? found[2] ?? "") : undefined;
+    let known = found ? value(found[1] ?? found[2] ?? "") : null;
     if (found?.[3]) {
       const from = end;
       for (let depth = 1; end < text.length && depth > 0; end++)
         depth += text[end] === "{" ? 1 : text[end] === "}" ? -1 : 0;
-      known ??= expandPath(text.slice(from, end - 1), value);
+      if (known === undefined) known = expandPath(text.slice(from, end - 1), value);
     }
     out += known ?? text.slice(next, end);
     at = end;
@@ -631,13 +631,11 @@ const expandPath = (text, value) => {
   return out;
 };
 
-/** A variable's value in the hook's environment, as the command it judges will see it. */
+/** A variable's value in the hook's environment, but for the ones a `cd` changes. */
 const valueIn = (dirs) => (name) =>
-  name === "PWD"
-    ? "."
-    : name === "OLDPWD"
-      ? undefined
-      : dirs.env[name] || (name === "HOME" ? dirs.home : undefined);
+  /^(?:OLD)?PWD$/.test(name)
+    ? undefined
+    : dirs.env[name] || (name === "HOME" ? dirs.home : undefined);
 
 /** `file` with a leading `~` as the home. */
 const fromTilde = (file, home) => file.replace(/^~(?=[\\/]|$)/, () => home);
@@ -648,77 +646,42 @@ const PATTERN = /[*?[]/;
 const standsFor = (step, name) => {
   if (!PATTERN.test(step)) return step === name;
   if (name.startsWith(".") && !step.startsWith(".")) return false;
-  const rule = step.replace(/\[([!^]?)(\]?[^\]]*)\]|[\\^$.+(){}|[\]*?]/g, (char, not, set) =>
-    set !== undefined
-      ? `[${not ? "^" : ""}${set.replace(/[\\[\]^]/g, "\\$&")}]`
-      : char === "*"
-        ? ".*"
-        : char === "?"
-          ? "."
-          : `\\${char}`,
-  );
+  const rule = step
+    .replace(/[\\^$.+(){}|]/g, "\\$&")
+    .replace(/\[!/g, "[^")
+    .replace(/\*+/g, ".*")
+    .replace(/\?/g, ".");
   try {
-    return new RegExp(`^${rule}$`, "s").test(name);
+    return new RegExp(`^${rule}$`).test(name);
   } catch {
     return false;
   }
 };
 
-const named = (name) => (step) => standsFor(step, name);
-/** One step of a STATE_STORES path: a pattern is held against names Workit gives. */
-const storeStep = (want) => {
-  const whole = new RegExp(
-    `^${want.replaceAll(".", "\\.").replaceAll("*", ".*").replaceAll("#", "\\d+")}$`,
-  );
-  const names = ["", "-tokens"].map((rest) => want.replaceAll("*", rest).replaceAll("#", "1"));
-  return (step) =>
-    want === "*" || (PATTERN.test(step) ? names.some((n) => standsFor(step, n)) : whole.test(step));
-};
-/** What is guarded below a state dir, a config dir and a `.git`, by the name a refusal goes by. */
-const STATE_PATHS = STATE_STORES.map((store) => ({
-  name: store,
-  way: store.split("/").map(storeStep),
-}));
-const CONFIG_PATHS = ["workspaces.json", "workspaces.json.seal"].map((file) => ({
-  name: "config",
-  way: [named(file)],
-}));
-const GIT_PATHS = ["ledger", "store.db", "store.db-wal", "store.db-shm", "store.db-journal"].map(
-  (file) => ({ name: "ledger", way: [named("workit"), named(file)] }),
-);
-
-/** Where `steps` lead: to the guarded path `way` or into it ("in"), to a folder that holds it ("over"), or past it. */
-const meets = (steps, way) => {
-  if (way.length === 0) return "in";
-  if (steps.length === 0) return "over";
-  if (steps[0] === "**") {
-    const deeper = meets(steps, way.slice(1));
-    return deeper === "in" ? deeper : meets(steps.slice(1), way);
-  }
-  return way[0](steps[0]) ? meets(steps.slice(1), way.slice(1)) : null;
-};
+/** A path as its steps; a guarded one's are STATE_STORES names. */
 const stepsOf = (file) => file.split(/[\\/]+/).filter((step) => step && step !== ".");
+const STORE_STEPS = STATE_STORES.map(stepsOf);
+const CONFIG_STEPS = [["workspaces.json"], ["workspaces.json.seal"]];
+/** Whether `step` stands for a name that the STATE_STORES step `want` does. */
+const isStore = (step, want) =>
+  want === "*" || standsFor(step, want.replace("*", "").replaceAll("#", "1"));
+/** The first of `ways` that `steps` lead to or into or, with `takes`, that lies below them. */
+const wayOf = (steps, ways, takes) =>
+  ways.find(
+    (way) =>
+      (takes || steps.length >= way.length) &&
+      way.every((want, at) => at >= steps.length || isStore(steps[at], want)),
+  );
 
 /**
  * The guarded path that `text` names after a variable without a known value: only the
  * tail tells, so it counts when it is a store's or a config file's own (`…/workit/<it>`).
  */
 const unknownReach = (text) => {
-  const found = /\$(?:\{(?:env:)?(\w+)[^{}]*\}|(?:env:)?(\w+))([\\/][^$`]*)$/i.exec(text);
-  if (!found) return null;
-  const steps = stepsOf(found[3]);
-  const own = /^WORKIT_(?:STATE_DIR|CONFIG(?:_DIR)?)$/.test(found[1] ?? found[2] ?? "");
-  for (let at = own ? -1 : 0; at < steps.length; at++) {
-    const below = steps.slice(at + 1);
-    if ((at >= 0 && steps[at] !== "workit") || /^[*?]*$/.test(below[0] ?? "")) continue;
-    const guarded = [
-      ...STATE_PATHS,
-      ...CONFIG_PATHS,
-      ...(steps[at - 1] === ".git" ? GIT_PATHS.map((p) => ({ ...p, way: p.way.slice(1) })) : []),
-    ].find(({ way }) => meets(below, way) === "in");
-    if (guarded) return guarded.name;
-  }
-  return null;
+  const steps = stepsOf(/\$(?:\{[^{}]*\}|[\w:]+)([\\/][^$`]*)$/.exec(text)?.[1] ?? "");
+  const below = steps.slice(steps.indexOf("workit") + 1);
+  if (below.length === steps.length || /^[*?]+$/.test(below[0] ?? "")) return null;
+  return wayOf(below, [...STORE_STEPS, ...CONFIG_STEPS], false)?.[0] ?? null;
 };
 
 /**
@@ -788,23 +751,26 @@ const reachTests = (dirs) => {
     repoLedger(file);
   const covers = (file, takes) => {
     const top = path.parse(file).root;
-    const steps = file.slice(top.length).split(path.sep === "/" ? /\/+/ : /[\\/]+/);
+    const steps = path.resolve(file).slice(top.length).split(path.sep);
     const first = steps.findIndex((step) => PATTERN.test(step));
     if (first < 0 && !takes) return null;
     const plain = first < 0 ? file : top + steps.slice(0, first).join(path.sep);
     const all = [...stepsOf(canon(plain)), ...(first < 0 ? [] : steps.slice(first).map(fold))];
-    const below = (dir, paths) => {
-      const lead = stepsOf(dir).map(named);
-      return paths.find(({ way }) => {
-        const how = meets(all, [...lead, ...way]);
-        return how === "in" || (takes && how === "over");
-      })?.name;
+    const below = (dir, ways) => {
+      const lead = stepsOf(dir);
+      if (!lead.every((want, step) => step >= all.length || standsFor(all[step], want)))
+        return null;
+      if (all.length < lead.length) return takes ? ways[0][0] : null;
+      return wayOf(all.slice(lead.length), ways, takes)?.[0] ?? null;
     };
-    const git = first < 0 ? -1 : all.lastIndexOf(".git");
+    const [store = "", name = ""] = all.slice(all.lastIndexOf(".git") + 1);
     return (
-      below(state, STATE_PATHS) ??
-      configs.map((dir) => below(dir, CONFIG_PATHS)).find(Boolean) ??
-      (git >= 0 && GIT_PATHS.some(({ way }) => meets(all.slice(git + 1), way) === "in")
+      below(state, STORE_STEPS) ??
+      // A config file is no folder: nothing lies in it.
+      configs
+        .map((dir) => (all.length > stepsOf(dir).length + 1 ? null : below(dir, CONFIG_STEPS)))
+        .find(Boolean) ??
+      (first >= 0 && all.includes(".git") && store === "workit" && standsFor(name, "ledger")
         ? "ledger"
         : null)
     );
@@ -838,16 +804,9 @@ const mayReachWith = (text, cwd, dirs) => {
     )
   )
     return true;
-  // A value the split below would cut is left to the runtime too.
-  let cut = false;
-  const known = valueIn(dirs);
-  const expanded = expandPath(bare, (name) => {
-    const value = known(name);
-    cut ||= value !== undefined && BREAKS.test(value);
-    return value;
-  });
-  if (cut) return true;
-  const takes = /\b(?:rm|mv|del|remove-item|move-item)\b/i.test(bare);
+  const expanded = expandPath(bare, valueIn(dirs));
+  // A folder counts too where it goes with a delete or a move, or a variable takes it.
+  const takes = /\b(?:rm|mv)\b|=/.test(bare);
   const words = new Set(expanded.split(/[\s;&|()<>=:,]+/).filter(Boolean));
   if (words.size > 64) return true;
   const home = dirs.env.HOME || dirs.home;
