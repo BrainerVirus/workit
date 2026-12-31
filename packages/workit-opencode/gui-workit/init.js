@@ -265,7 +265,8 @@ module.exports = plugin.defineWindow((ctx) => {
   };
   /** They use it now, or (`false`) leave it. After a long gap the server part is asked once whether a catch-up is owed. */
   const onUsed = (isHere) => {
-    if (Date.now() - usedAt >= GONE) {
+    // A clock that was set back makes it long too.
+    if (Math.abs(Date.now() - usedAt) >= GONE) {
       const session = Sessions.Routed();
       // It waits for a session that can show one.
       if (isHere === false || !session || session.parentId) return;

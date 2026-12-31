@@ -176,7 +176,38 @@ test("Given a window that hears no event yet, as right after its start, Then the
   // The answer got lost on its way: the next one names the same card.
   expect(await host.rpc!.back({ session: LEAD })).toEqual({ id });
   expect(await host.rpc!.take({ id })).toMatchObject({ title: "Needs you (1)" });
+});
+
+test("Given a card that stands, When the window part starts again, Then it gets the same one, until the person closes it", async () => {
+  const { host, looks, cards, events } = await setup("takes");
+  await looks();
+  const { id } = events[0];
+  expect(await host.rpc!.back({ session: LEAD })).toEqual({ id });
+  expect(await host.rpc!.take({ id: id! })).toMatchObject({ title: "Needs you (1)" });
+  await host.rpc!.close({ id: id! });
+  // Also in a second window.
+  expect(events.at(-1)).toEqual({ session: LEAD });
   expect(await host.rpc!.back({ session: LEAD })).toEqual({});
+  await host.prompt("hello", "msg_1");
+  expect(cards).toHaveLength(1);
+});
+
+test("Given a card of a look that no window took, When the command shows it, Then only that one is there, and nothing comes after it", async () => {
+  const shown: unknown[] = [];
+  let isBusy = true;
+  const { host, looks, events, seen } = await setup(async ({ id }, rpc) => {
+    if (!isBusy) shown.push(await rpc.take({ id }));
+  });
+  await looks();
+  isBusy = false;
+  await host.command(COMMAND);
+  expect(shown).toHaveLength(1);
+  expect(await host.rpc!.take({ id: events[0].id! })).toEqual({});
+  expect(await host.rpc!.back({ session: LEAD })).toEqual({ id: events[1].id });
+  await host.prompt("hello", "msg_1");
+  await host.prompt("go on", "msg_2");
+  expect(shown).toHaveLength(1);
+  expect(seen()).toEqual([]);
 });
 
 test("Given a run, When the person is back at the window, Then the card is there at once", async () => {

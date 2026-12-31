@@ -13,7 +13,12 @@ import os from "node:os";
 import path from "node:path";
 import { useConfigHome, type ConfigHome } from "@/test/shared/grant-home";
 import { readAway, setAway } from "@/packages/workit-core/src/catch-up-away";
-import { overviewOnReturn, overviewOwed } from "@/packages/workit-core/src/hooks/catch-up-show";
+import {
+  noteAsked,
+  overviewOnReturn,
+  overviewOwed,
+  settleAsked,
+} from "@/packages/workit-core/src/hooks/catch-up-show";
 import { holdReturn, recordPersonSeen } from "@/packages/workit-core/src/hooks/person-seen";
 import { tempRoot } from "./hook-fixtures";
 import {
@@ -448,4 +453,75 @@ test("Given a machine that never saw the person, Then a look leaves it to their 
   rmSync(path.join(cwd, ".git/workit/hooks/person.seen"));
   expect(looks(cwd)).toBeNull();
   expect(writes(cwd)?.text).toStartWith(OWN);
+});
+
+/** Another machine, whose clock shows this hour. */
+const startAt = (hours: number) => {
+  for (const file of fs.readdirSync(stateDir()))
+    rmSync(path.join(stateDir(), file), { recursive: true });
+  setSystemTime();
+  clockAt(hours);
+};
+/** Another question, asked now. */
+const asksNow = (cwd: string, item: string, text: string) =>
+  appendFileSync(
+    path.join(cwd, ".git/workit/ledger/ledger.jsonl"),
+    `${JSON.stringify({ v: 1, id: item, at: new Date().toISOString(), actor: { host: "opencode", session: "s-a", agentId: null }, branch: null, head: null, observer: "workit_cli", type: "needs.asked", item, text, via: "list" })}\n`,
+  );
+
+test("Given a look that showed the catch-up, When a new question comes and they are back hours later, at the window or with a message, Then it is told, once", () => {
+  for (const isAnnounced of [true, false])
+    for (const comes of [looks, writes]) {
+      startAt(9);
+      const name = `${isAnnounced ? "announced" : "not"} ${comes.name}`;
+      const cwd = repo(isAnnounced ? [seen(5), ask(4, "Pick a color")] : NEWS);
+      if (isAnnounced) setAway(process.env, null);
+      later(40);
+      expect(looks(cwd)?.text, name).toStartWith("Needs you (1)");
+      later(60);
+      asksNow(cwd, "b1b2b3b4b5b6", "Which font?");
+      // Three hours after they left; without a word of it only four hours count.
+      later(isAnnounced ? 80 : 200);
+      const { text = "" } = comes(cwd) ?? {};
+      expect(text, name).toContain("Which font?");
+      // It counts from the look, when they were told last.
+      expect(text, name).toContain(isAnnounced ? "2 h 20 min" : "4 h 20 min");
+      expect(looks(cwd), name).toBeNull();
+      later(1);
+      expect(writes(cwd), name).toBeNull();
+      expect(readAway(), name).toBeNull();
+    }
+});
+
+test("Given something new within half an hour after a look, When a message ends the announced absence, Then it is told, and without news nothing is", () => {
+  for (const hasNew of [true, false]) {
+    startAt(12);
+    const cwd = repo([seen(5), ask(4, "Pick a color")]);
+    askedIn(cwd, "s-a");
+    setAway(process.env, null);
+    later(40);
+    expect(looks(cwd)).not.toBeNull();
+    later(12);
+    if (hasNew) asksNow(cwd, "b1b2b3b4b5b6", "Which font?");
+    later(8);
+    // They were at the window a moment ago: a look waits for half an hour.
+    expect(looks(cwd)).toBeNull();
+    const told = writes(cwd)?.text;
+    if (hasNew) expect(told).toContain("Which font?");
+    else expect(told).toBeUndefined();
+    later(1);
+    expect(writes(cwd)).toBeNull();
+  }
+});
+
+test("Given a catch-up on its way to a window, When the command shows it first, Then it is not owed again when no window took it", () => {
+  const cwd = repo(NEWS);
+  const at = recordPersonSeen(input(cwd), "!", { isAnswer: false, isLook: true });
+  const lost = overviewOwed(input(cwd), at)!.take()!;
+  later(0.1);
+  noteAsked(input(cwd))();
+  settleAsked(input(cwd));
+  expect(lost()).toBeNull();
+  later(1);
+  expect(writes(cwd)).toBeNull();
 });

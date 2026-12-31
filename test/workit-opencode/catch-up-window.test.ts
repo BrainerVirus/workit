@@ -413,6 +413,13 @@ test("Given a window that stood in front all night, When it is left first and th
   expect(at.asked).toHaveLength(2);
 });
 
+test("Given a clock that was set back, Then the next sign of the person asks", () => {
+  const at = open({}, LEAD);
+  later(-300);
+  at.signals.typed.fire("h");
+  expect(at.asked).toHaveLength(2);
+});
+
 test("Given no session or a helper's in the window, Then it asks once they open a lead's", () => {
   const at = open({}, null);
   at.signals.focus.fire(true);
@@ -466,7 +473,7 @@ test("Given a server that is not ready yet, Then the next sign of the person ask
 
 test("Given the cross, or Escape twice, Then it is gone and the message box has the keyboard", async () => {
   for (const isEscape of [false, true]) {
-    const { slots, live, press, escape, offer } = open({ 1: { ...CARD, id: "1" } });
+    const { slots, live, press, escape, offer, calls } = open({ 1: { ...CARD, id: "1" } });
     await offer({ session: "ses_a", id: "1" });
     if (isEscape) {
       escape();
@@ -474,6 +481,13 @@ test("Given the cross, or Escape twice, Then it is gone and the message box has 
       escape();
     } else press("dismiss");
     expect([slots.size, live.focus, live.listeners]).toEqual([0, 1, LISTENERS]);
+    // A part that loads again must not bring it back.
+    expect(calls.at(-1)).toEqual([
+      "workit-catch-up",
+      "close",
+      { id: "1" },
+      { directory: "/made/up" },
+    ]);
   }
 });
 

@@ -69,6 +69,7 @@ module.exports = (ctx) => {
   /** The person sends it away: the message box takes the keyboard back, as after the app's question. */
   const dismiss = (item) => {
     remove(item.session);
+    void Server.RpcAsync(RPC, "close", { id: item.id }, { directory: item.directory });
     Composer.Focus();
   };
   const turn = (item) => {
@@ -299,7 +300,7 @@ module.exports = (ctx) => {
     if (!item?.title) return;
     // The event and the answer to this window's own question name the same one.
     if (shown.get(session)?.id === id) return;
-    shown.set(session, { ...item, session, isOpen: true });
+    shown.set(session, { ...item, session, directory, isOpen: true });
     place ??= ctx.AddSlot({
       id: "catch-up",
       at: "composer.before",

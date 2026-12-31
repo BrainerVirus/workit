@@ -12,7 +12,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { handToBand } from "../catch-up-band";
 import { runningChecks, type RunningReader } from "../catch-up-checks";
-import { bootedAt, readCatchUp, readReturn, type CatchUp } from "../catch-up";
+import { bootedAt, readCatchUp, readReturn, shownStamp, type CatchUp } from "../catch-up";
 import { cardOf, ownCard, type CatchUpCard } from "../catch-up-card";
 import { askedLines, briefLines, ownLines, returnLine, tellsMore } from "../catch-up-person";
 import { configuredLocale, timeOf, wordsFor } from "../catch-up-words";
@@ -185,8 +185,8 @@ const findOwed = (
     const name = String(Date.parse(news.away.from));
     return { ...overviewOf(news, input.host), state: news, name, isReturn: true };
   }
-  // Without news what waited before still waits.
-  const since = came ?? (wasAway ? Date.parse(away.from) : null);
+  // Without news what waited before still waits, unless they were told it at a look a moment ago.
+  const since = left === undefined ? (came ?? (wasAway ? Date.parse(away.from) : null)) : null;
   return since === null
     ? { text: "", note: "", state: mine, name: "", isReturn: false }
     : own(mine, since);
@@ -221,7 +221,11 @@ export function overviewOwed(
       if (!isUntold(input, at)) return null;
       if (!(isWhole ? claimAbsence : claim)(at.store, name)) return null;
       const undo = [settleReturn(input, at), ...(isWhole ? [noteShown(at)] : [])];
+      const lastShown = () => fs.statSync(shownStamp(at.store), { throwIfNoEntry: false })?.mtimeMs;
+      const shown = lastShown();
       return () => {
+        // The command told it since.
+        if (lastShown() !== shown) return null;
         fs.rmSync(shownFile(at.store, name), { force: true });
         for (const each of undo) each();
         // What puts it on the screen fails, so that line would fail too.

@@ -55,13 +55,27 @@ export const createPart = async (
       const { session } = input as { session: string };
       await onBack(session);
       const offer = [...offers].find(([, each]) => each.session === session);
-      return offer ? { id: offer[0] } : {};
+      const id = offer?.[0] ?? shown.get(session)?.id;
+      return id ? { id } : {};
+    },
+    close: async (input) => {
+      const at = standing((input as { id: string }).id);
+      if (at) remove(at.session);
+      return {};
     },
   });
+  const remove = (session: string): void => {
+    if (shown.delete(session)) void events.emit("changed", { session }).catch(() => {});
+  };
+  /** Another card or a message takes the place of what no window took yet. */
+  const withdraw = (session: string): void => {
+    for (const offer of offers.values()) if (offer.session === session) offer.taken(false);
+  };
   return {
     /** Whether a window shows it now. Without `line` a terminal gets all of it, as after the command. */
     show: (session: string, card: CatchUpCard, line?: Line, waitMs = WAIT_MS): Promise<boolean> =>
       new Promise((resolve) => {
+        withdraw(session);
         const id = randomUUID();
         const taken = (is: boolean): void => {
           clearTimeout(timer);
@@ -74,8 +88,8 @@ export const createPart = async (
       }),
     /** The person wrote in this session: it is read, or they go on without it. What no window took yet comes with their message. */
     typed: (session: string): void => {
-      for (const offer of offers.values()) if (offer.session === session) offer.taken(false);
-      if (shown.delete(session)) void events.emit("changed", { session }).catch(() => {});
+      withdraw(session);
+      remove(session);
     },
     stop: (): void => {
       for (const { taken } of offers.values()) taken(false);

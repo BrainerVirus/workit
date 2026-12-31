@@ -222,15 +222,15 @@ const noteReturn = (now: number, last: number, left: string | undefined, hasStor
 };
 
 /**
- * When the announced absence began that is over, or that a look at the window ends for the catch-up
- * alone. Undefined when they were told of it: only at a look can they have come back so long after its
- * start while it still held.
+ * Since when an announced absence has to be told, at the message that ends it or at a look, which ends
+ * it for the catch-up alone: since a look that told them, else since they said so. Undefined for a look
+ * within half an hour of that.
  */
-const leftAt = (away: Away | null, now: number): string | undefined => {
+const leftAt = (away: Away | null, now: number, isLook: boolean): string | undefined => {
   if (!away) return undefined;
-  const since = Date.parse(away.since);
-  const isTold = owedReturn() === null && (cameAt() ?? 0) - since >= AWAY_MS;
-  return now - since < AWAY_MS || isTold ? undefined : away.since;
+  const told = owedReturn() === null ? (cameAt() ?? 0) : 0;
+  const since = Math.max(Date.parse(away.since), told);
+  return isLook && now - since < AWAY_MS ? undefined : new Date(since).toISOString();
 };
 
 /** While a command for the catch-up waits here: no short one comes in its place. What ends that. */
@@ -380,7 +380,7 @@ export function recordPersonSeen(
     const last = Math.max(...stamps.map(seenAt));
     // Nothing to tell here, or nobody knows how long they were gone: their first message says it.
     if (isLook && (!at || last === 0)) return null;
-    const left = leftAt(isLook ? readAway() : ended, now);
+    const left = leftAt(isLook ? readAway() : ended, now, isLook);
     const isBack = left !== undefined || isReturn(last, now);
     if (isBack || !isLook) stamps.forEach(sign);
     // Without any stamp nobody knows that they were away.

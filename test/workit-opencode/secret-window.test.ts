@@ -16,7 +16,7 @@ test("Given the part's files, Then they are the ones that people enabled: a chan
     hash.update(`${file}\0${readFileSync(path.join(PART, file), "utf8")}\0`);
   // Changed on purpose? Then take the new hash, and say in the changelog that OpenCode Desktop asks again.
   expect(hash.digest("hex")).toBe(
-    "f8f5289891979c4ce1c3847daed6196f3ddffa1746bc1647b28ac4c8a4c50ccc",
+    "6499c0aa061e2ab87cb566154b7343775919dbfdcd9ad4216b62cd648f335802",
   );
 });
 

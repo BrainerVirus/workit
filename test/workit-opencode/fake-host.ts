@@ -25,7 +25,7 @@ type Sent = {
 };
 type Stored = { type: string; [key: string]: unknown };
 export type CardEvent = { session: string; id?: string };
-export type CardRpc = Record<"take" | "line", (input: { id: string }) => Promise<any>> & {
+export type CardRpc = Record<"take" | "line" | "close", (input: { id: string }) => Promise<any>> & {
   back: (input: { session: string }) => Promise<unknown>;
 };
 
