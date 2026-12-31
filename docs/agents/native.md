@@ -298,19 +298,22 @@ judge refuses or asks), `lost-answer` (the judge had something else to say),
 `native-broken`, `judge-failed`, or `attack-passed` (the judge no longer refuses an
 attack, so it tests nothing).
 
-**Measured** on 2026-12-30 with 5,093 stored shell commands, on a shared Linux
-laptop. "As made" keeps each call's agent role; "as the lead" judges every call as
-the lead's (Antigravity names no role, so its judge sees every call as the lead's). "Before" is `main` before the binary read a command whole.
+**Measured** on 2026-12-31 with a fixed sample of 1,000 stored shell commands, each with
+the agent role it had, on a shared Linux laptop. "Before" is `main` before the binary
+read a command whole.
 
-| Host | As made, before | As made, after | As the lead, before | As the lead, after | Differences |
-| --- | --- | --- | --- | --- | --- |
-| Claude Code | 344 (6.8%) | 2,524 (49.6%) | 488 (9.6%) | 2,728 (53.6%) | 0 |
-| Codex | 288 (5.7%) | 2,404 (47.2%) | 427 (8.4%) | 2,480 (48.7%) | 0 |
-| Antigravity | 288 (5.7%) | 2,336 (45.9%) | 427 (8.4%) | 2,480 (48.7%) | 0 |
+| Host | Before | After | Differences |
+| --- | --- | --- | --- |
+| Claude Code | 83 (8.3%) | 324 (32.4%) | 0 |
+| Codex | 75 (7.5%) | 316 (31.6%) | 0 |
+| Antigravity | 75 (7.5%) | 128 (12.8%) | 0 |
+
+606 of the calls are an agent's, and on Antigravity those go to TypeScript. Of its 394
+others the binary answers 126 (32.0%, before 74).
 
 The throwaway home holds no marker of the calling session, so every write in a
-checkout goes to TypeScript there (2.3 to 2.6% of the calls); a working session has
-one that is renewed while it writes.
+checkout goes to TypeScript there; a working session has one that is renewed while it
+writes.
 
 ### What stops a command
 
@@ -349,20 +352,14 @@ With five rules, `write_reach` in place of `guarded_mention` gives a little more
 44.6%.
 
 These are upper bounds: a ported rule must then judge every command it stops,
-the refusals too. With the first five rules and `guarded_mention` answered in Rust
-when there is nothing to say, the silent calls among them allow 56.7% on Claude
-Code, 52.6% on Codex and 63.0% on Antigravity (as made, 5,093 commands). The table
-above has what is reached. Most of what is left needs `workit_call` and `user_only`
-next (16.4% and 7.3% on Claude Code), then the refusals and notes themselves.
+the refusals too. The table above has what is reached. What still goes to
+TypeScript on Claude Code, by the first reason the binary names: a program that is not
+in the list 24.2% (Python, Node, builds, tests, git writes), `workit_call` 19.1%,
+`user_only` 6.8%, a folder that is not certain 3.6%, an environment name 3.5%.
 
-| Launcher and all, 250 stored commands, median (p95) | Before | After |
-| --- | --- | --- |
-| Claude Code | 247 ms (596) | 111 ms (500) |
-| Codex | 276 ms (442) | 147 ms (396) |
-| Antigravity | 151 ms (188) | 76 ms (183) |
-
-The binary with its start takes 2 to 3 ms at the median (p95 4 to 6 ms), the
-TypeScript judge in a warm process 1 to 2 ms (p95 5 to 7 ms). So the judge itself is not slow. The cost of a hook is starting Node and loading
+The binary with its start takes about 3 ms at the median (p95 about 5 ms), the
+TypeScript judge in a warm process 1 to 2 ms (p95 5 to 7 ms). So the judge itself is
+not slow. The cost of a hook is starting Node and loading
 the runtime, as the next section shows.
 
 ## Naming the binary in hooks.json
