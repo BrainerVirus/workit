@@ -789,10 +789,13 @@ test("Given the ask rules an older setup wrote for calls that now ask in a windo
   const file = path.join(home, ".codex", "rules", "workit.rules");
   const rule = (words: string, justification: string) =>
     `prefix_rule(\n    pattern = ${words},\n    decision = "prompt",\n    justification = "${justification}",\n)\n`;
-  const theirs = rule('["workit","setup"]', "I want to see this");
+  const byWorkit =
+    "Only the user runs this Workit call (an approval, a grant change, host setup or a seal)";
+  // The second has Workit's own text, but Workit's record does not say it wrote it.
+  const theirs = `${rule('["workit","setup"]', "I want to see this")}\n${rule('["workit","approve"]', byWorkit)}`;
   writeFileSync(
     file,
-    `${codexRulesText()}\n${rule('["workit", "grant"]', "Changing Workit grants needs the user")}\n${rule('["workit","workspace","seal"]', "Only the user runs this Workit call (an approval, a grant change, host setup or a seal)")}\n${theirs}`,
+    `${codexRulesText()}\n${rule('["workit", "grant"]', "Changing Workit grants needs the user")}\n${rule('["workit","workspace","seal"]', byWorkit)}\n${theirs}`,
   );
   editRecord(env, (record) => {
     const claude = record.hosts["claude-code"];

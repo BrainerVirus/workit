@@ -1167,10 +1167,10 @@ export function planHostPermissions(options: PlanOptions): PermissionPlan {
         const skip = new Set(previous?.offered?.rules ?? (previous ? canonicalKeys : []));
         const present = before !== null ? codexRuleKeysIn(before) : new Set<string>();
         // A record from before `offered` stands for every rule of its version.
-        const wrote = previous?.offered?.rules;
+        const wroteAll = previous?.offered?.rules === undefined;
         const kept = RETIRED_CODEX.reduce(
           (text, { key, block }) =>
-            wrote === undefined || wrote.includes(key) ? text.replace(`\n${block}`, "") : text,
+            wroteAll || skip.has(key) ? text.replace(`\n${block}`, "") : text,
           before ?? "",
         );
         const toAdd = blocks.filter(({ key }) => !present.has(key) && !skip.has(key));

@@ -175,6 +175,7 @@ const requestWords = (request: ApprovalRequest): Said => {
   const { effect, target, subject } = request;
   const steps = /^on (\S+) at (.+?), in order: (.*)$/su.exec(effect);
   const known = !steps && imperative(effect) !== effect;
+  const inEffect = (text: string): boolean => effect.includes(text);
   const { tracker } = target;
   const site = tracker?.startsWith("http") ? ` at ${new URL(tracker).host}` : "";
   const body = Object.entries(subject).flatMap(([key, value]): string[] => {
@@ -184,7 +185,7 @@ const requestWords = (request: ApprovalRequest): Said => {
         ? JSON.stringify(value)
         : String(value);
     // The minutes and the day are in the sentence already.
-    if (/^(?:minutes|date|time|commands)$/u.test(key) && effect.includes(text)) return [];
+    if (/^(?:minutes|date|time|commands)$/u.test(key) && inEffect(text)) return [];
     const shown = key === "attachments" ? text.replaceAll(/, sha256 [0-9a-f]+/gu, "") : text;
     const lines = shown.trimEnd().split(/\r?\n/u);
     return key === "comment" || key === "text" || key === "description"

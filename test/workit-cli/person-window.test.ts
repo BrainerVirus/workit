@@ -337,7 +337,10 @@ const request = () =>
       action: "workit youtrack note APP-1",
       target: { tracker: "https://acme.youtrack.cloud", issue: "APP-1" },
       effect: "posts this comment on APP-1",
-      subject: { comment: "The fix is in 5.2.\n\nReady for a look." },
+      subject: {
+        comment: "The fix is in 5.2.\n\nReady for a look.",
+        attachments: ["after.png (12 KB, sha256 0a1b2c3d4e5f)"],
+      },
     },
     { session: "s1" },
   );
@@ -349,7 +352,7 @@ test("Given approve in Codex's shell, When the person allows it, Then the reques
   expect(last().data.recorded).toBe(true);
   const text = opened()?.find((arg) => arg.startsWith("--text="));
   expect(text).toStartWith(
-    "--text=<b>An agent asks: post this comment on APP-1 at acme.youtrack.cloud?</b>\n\nThe fix is in 5.2.\n\nReady for a look.\n\nCodex wants to run:\n",
+    "--text=<b>An agent asks: post this comment on APP-1 at acme.youtrack.cloud?</b>\n\nThe fix is in 5.2.\n\nReady for a look.\nAttachments: after.png (12 KB)\n\nCodex wants to run:\n",
   );
   expect(text).not.toMatch(/hash|expires|T\d\d:/u);
 });
