@@ -15,6 +15,7 @@ import {
   type UpdateCache,
 } from "@/packages/workit-cli/src/update-check";
 import { runUpgradeCommand } from "@/packages/workit-cli/src/upgrade";
+import { HOST_SHELL_VARS } from "@/packages/workit-core/src/core/host-shell-vars";
 import pkg from "@/packages/workit-cli/package.json" with { type: "json" };
 
 // Every case runs on a temp HOME with injected TTY flags, env, clock, registry
@@ -160,6 +161,17 @@ test("given only a profile variable such as CODEX_HOME, then the launch still co
   expect(agentHostMarker({ CODEX_HOME: "/x", PI_CODING_AGENT_DIR: "/y" })).toBeUndefined();
   expect(agentHostMarker({ CODEX_HOME: "/x", CODEX_SANDBOX: "seatbelt" })).toBe("CODEX_SANDBOX");
 });
+
+for (const marker of new Set(Object.values(HOST_SHELL_VARS)))
+  test(`given ${marker} (an agent's terminal) and a newer cached version, then nothing is offered`, async () => {
+    const t = setup(fresh());
+    t.answer("u");
+    const deps = t.deps();
+    const env = { ...deps.env, [marker]: "1" };
+    expect(await launchUpdateCheck(context(), { ...deps, env })).toBeUndefined();
+    expect(t.calls.ask).toHaveLength(0);
+    expect(t.calls.upgrade).toBe(0);
+  });
 
 test("given a newer cached version, when the answer is u, then it upgrades and re-runs the original argv", async () => {
   const t = setup(fresh());

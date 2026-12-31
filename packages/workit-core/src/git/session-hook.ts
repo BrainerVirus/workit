@@ -22,7 +22,7 @@
 //   in the working tree that git does not ignore, gets no hook either.
 // - The session comes from the same variables as host-session.ts: WORKIT_SESSION_ID
 //   (unless WORKIT_HOST names another host than the shell's own), else
-//   OPENCODE_SESSION_ID or CODEX_THREAD_ID. The message is left
+//   the host's own (HOST_SESSION_ID_VARS). The message is left
 //   unchanged with no session or an unsafe id; for a plain editor commit (no
 //   message source: the trailer would sit in the buffer, and a user who empties
 //   it would commit a trailer-only message instead of aborting); for a
@@ -54,6 +54,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
+import { HOST_SESSION_ID_VARS } from "../core/host-shell-vars";
 import { gitStep } from "./run";
 
 export const SESSION_HOOK_NAME = "prepare-commit-msg";
@@ -76,11 +77,16 @@ if [ -d "$gitdir/rebase-merge" ] || [ -d "$gitdir/rebase-apply" ] || [ -f "$gitd
   exit 0
 fi
 trim() { printf '%s' "$1" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//'; }
-inner=$(trim "\${OPENCODE_SESSION_ID-}"); inner_host=opencode
-if [ -z "$inner" ]; then inner=$(trim "\${CODEX_THREAD_ID-}"); inner_host=codex; fi
+inner=
+${Object.entries(HOST_SESSION_ID_VARS)
+  .map(
+    ([host, name]) =>
+      `if [ -z "$inner" ]; then inner=$(trim "\${${name}-}"); inner_host=${host}; fi`,
+  )
+  .join("\n")}
 [ -n "$inner" ] || inner_host=
 declared=$(trim "\${WORKIT_HOST-}")
-family=$(printf '%s' "$declared" | sed 's/_cli$//;s/_desktop$//')
+family=$(printf '%s' "$declared" | sed 's/_cli$//;s/_desktop$//;s/_t3$//')
 session=$inner
 if [ "\${WORKIT_SESSION_ID+set}" = set ]; then
   if [ -z "$inner" ] || [ -z "$declared" ] || [ "$family" = "$inner_host" ]; then

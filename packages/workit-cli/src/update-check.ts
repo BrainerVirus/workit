@@ -6,6 +6,7 @@
 // once the 24 h window has passed. Every other launch (a pipe, CI, --json, an
 // agent host's shell, a hook) skips all of it and stays byte-identical.
 import { spawn, spawnSync } from "node:child_process";
+import { HOST_SHELL_VARS } from "@workit-dev/core/src/core/host-shell-vars";
 import pkg from "../package.json" with { type: "json" };
 import { isPromptAbort } from "./prompt";
 import { createStyle, terminalMode, type TerminalStream } from "./style";
@@ -32,11 +33,15 @@ import {
 export { readUpdateCache, readUpdatesMode, writeUpdateCache, writeUpdatesMode, type UpdateCache };
 
 /**
- * Environment markers of an agent host's shell or tool process. A human's own
+ * Environment markers of an agent host's shell or tool process: the shared list,
+ * and the prefixes of what else those hosts set. A human's own
  * terminal has none of them; the config-location variables a person may
  * export in a shell profile (CODEX_HOME, PI_CODING_AGENT_DIR) do not count.
  */
-const AGENT_VARIABLES = new Set(["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"]);
+const AGENT_VARIABLES = new Set<string>([
+  ...Object.values(HOST_SHELL_VARS),
+  "CLAUDE_CODE_ENTRYPOINT",
+]);
 const AGENT_PREFIXES = ["CODEX_", "OPENCODE", "CURSOR_", "PI_"];
 const PROFILE_VARIABLES = new Set(["CODEX_HOME", "PI_CODING_AGENT_DIR"]);
 

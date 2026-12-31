@@ -279,6 +279,19 @@ test("Given a worker's session end, Then nothing is spawned, so the lead's proce
   ]);
 });
 
+test("Given a session's end where a host's own variable is set, Then the stop acts for the ended session alone", () => {
+  const end = { host: "claude_code", session: "lead-1", agentId: null, reason: "other" };
+  const inherited = {
+    OPENCODE_SESSION_ID: "s",
+    CODEX_THREAD_ID: "t",
+    ANTIGRAVITY_CONVERSATION_ID: "c",
+  };
+  endSession({ ...end, cwd: temp("wk-teardown-repo-") }, { ...process.env, ...inherited });
+  expect(spawned).toHaveLength(1);
+  expect(spawned[0].env.WORKIT_SESSION_ID).toBe("lead-1");
+  expect(Object.keys(spawned[0].env).filter((name) => name in inherited)).toEqual([]);
+});
+
 test("Given SessionStart twice within 10 minutes, Then the orphan reap spawns once, and again after 10 minutes", () => {
   const cwd = temp("wk-teardown-repo-");
   const start = () =>
