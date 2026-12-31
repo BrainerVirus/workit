@@ -1,8 +1,21 @@
 import { spawnSync } from "node:child_process";
-import { accessSync, constants, existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import {
+  accessSync,
+  constants,
+  existsSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { isCompiled } from "@workit-dev/core/src/core/compiled";
+import {
+  HOOK_NODE_FLOOR,
+  compareVersions as compareNodeVersions,
+  parseNodeVersion,
+} from "@workit-dev/core/src/core/node-resolve.mjs";
 import { NPM_STAND_IN } from "../install/node";
 import { mkdirSync } from "./guarded-fs";
 import {
@@ -58,6 +71,8 @@ export function hostCommand(
   args: string[],
   options: HostInstallOptions = {},
 ): HostInstallCommand {
+  const own = ownNodeCommand(name, args);
+  if (own) return { ...own, cwd: options.cwd, purpose: `${name} CLI` };
   const executable = findHostExecutable(name, options);
   if (!executable && name === "npm" && isCompiled())
     return {
@@ -75,7 +90,7 @@ export function hostCommand(
     if (!script) throw new Error(`could not resolve the ${name} Windows shim to what it starts`);
     if (/\.exe$/i.test(script))
       return { command: script, args, cwd: options.cwd, purpose: `${name} CLI` };
-    const node = findHostExecutable("node", options);
+    const node = ownNode() ?? findHostExecutable("node", options);
     if (!node) throw new Error(`Node.js is required to run the ${name} Windows shim`);
     return { command: node, args: [script, ...args], cwd: options.cwd, purpose: `${name} CLI` };
   }
@@ -138,9 +153,67 @@ const CLAUDE_PLUGIN_ID = `workit@${CLAUDE_MARKETPLACE_NAME}`;
 const validPackageVersion = (value: string): boolean =>
   value === "latest" || /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/.test(value);
 
-const nodePrerequisite = (options: HostInstallOptions): HostInstallCommand => {
+/** The Node that runs Workit, when the host packages accept it; null under Bun or compiled. */
+const ownNode = (): string | null => {
+  const version = parseNodeVersion(process.versions.node);
+  return /^node(?:\.exe)?$/i.test(path.basename(process.execPath)) &&
+    version &&
+    compareNodeVersions(version, HOOK_NODE_FLOOR) >= 0
+    ? process.execPath
+    : null;
+};
+
+/** `node`, and the `npx` beside it, as Workit's own Node runs them; null: take PATH's. */
+export const ownNodeCommand = (
+  name: string,
+  args: string[],
+): { command: string; args: string[] } | null => {
+  const node = ownNode();
+  if (!node || (name !== "node" && name !== "npx")) return null;
+  if (name === "node") return { command: node, args };
+  const windows = process.platform === "win32";
+  const npx = path.join(path.dirname(node), windows ? "npx.cmd" : "npx");
+  if (!existsSync(npx)) return null;
+  const script = windows ? resolveWindowsShimScript(npx) : realpathSync(npx);
+  if (script && /\.[cm]?js$/i.test(script)) return { command: node, args: [script, ...args] };
+  return windows ? null : { command: npx, args };
+};
+
+/** The version of a Node below the floor; null when it is new enough or does not say. */
+const oldNodeVersion = (node: string): string | null => {
+  const run = spawnSync(node, ["--version"], {
+    encoding: "utf8",
+    timeout: 5_000,
+    windowsHide: true,
+  });
+  const said = (run.stdout ?? "").trim();
+  const version = parseNodeVersion(said);
+  return version && compareNodeVersions(version, HOOK_NODE_FLOOR) < 0
+    ? said.replace(/^v/, "")
+    : null;
+};
+
+/** One line for a PATH whose Node is too old while no newer one runs Workit, else null. */
+export const oldNodeProblem = (options: HostInstallOptions): string | null => {
+  if (ownNode()) return null;
   const node = findHostExecutable("node", options);
+  const version = node && oldNodeVersion(node);
+  return version
+    ? `Workit needs Node.js 24 or newer, but found Node ${version} at ${node}: switch this terminal to Node 24 (install it first if you have none) and run this again`
+    : null;
+};
+
+/** The Node a host package installs with: Workit's own, else PATH's. */
+const installerNode = (options: HostInstallOptions): string => {
+  const problem = oldNodeProblem(options);
+  if (problem) throw new Error(problem);
+  const node = ownNode() ?? findHostExecutable("node", options);
   if (!node) throw new Error("Workit host packages require Node.js 24+; install Node.js and retry");
+  return node;
+};
+
+const nodePrerequisite = (options: HostInstallOptions): HostInstallCommand => {
+  const node = installerNode(options);
   return {
     command: node,
     args: [
@@ -735,8 +808,7 @@ export function planHostInstall(
     const source = resolveAntigravitySourceDir(env);
     if (source) {
       const installer = path.join(source, "bin", "install-plugin.mjs");
-      const node = findHostExecutable("node", { home, env });
-      if (!node) throw new Error("Node.js is required to install the Workit Antigravity plugin");
+      const node = installerNode({ home, env });
       return [
         nodePrerequisite({ home, cwd, env }),
         {
@@ -747,6 +819,7 @@ export function planHostInstall(
         },
       ];
     }
+    const check = nodePrerequisite({ home, cwd, env });
     const npxStep = hostCommand(
       "npx",
       [
@@ -760,7 +833,7 @@ export function planHostInstall(
       { home, cwd, env },
     );
     return [
-      nodePrerequisite({ home, cwd, env }),
+      check,
       {
         ...npxStep,
         purpose,
@@ -812,7 +885,27 @@ export const hostEnv = (home: string, own: NodeJS.ProcessEnv = {}): NodeJS.Proce
   env.CODEX_HOME = own.CODEX_HOME ?? path.join(home, ".codex");
   env.CLAUDE_CONFIG_DIR = own.CLAUDE_CONFIG_DIR ?? path.join(home, ".claude");
   env.XDG_CONFIG_HOME = own.XDG_CONFIG_HOME ?? path.join(home, ".config");
+  putOwnNodeFirst(env);
   return env;
+};
+
+/**
+ * What a host command starts through `#!/usr/bin/env node` (npx's package
+ * program) takes PATH's node: Workit's goes first when PATH's is older.
+ */
+const putOwnNodeFirst = (env: NodeJS.ProcessEnv): void => {
+  const node = ownNode();
+  if (!node) return;
+  // Windows spells it `Path`, and a merged environment may carry both.
+  for (const key of Object.keys(env).filter((name) => name.toUpperCase() === "PATH")) {
+    const first = (env[key] ?? "")
+      .split(path.delimiter)
+      .filter(Boolean)
+      .map((dir) => path.join(dir, process.platform === "win32" ? "node.exe" : "node"))
+      .find((candidate) => existsSync(candidate));
+    if (first !== node && (!first || oldNodeVersion(first)))
+      env[key] = [path.dirname(node), env[key]].filter(Boolean).join(path.delimiter);
+  }
 };
 
 /**

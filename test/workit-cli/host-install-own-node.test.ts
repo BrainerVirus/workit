@@ -146,13 +146,15 @@ test.skipIf(process.platform === "win32")(
       checkTarball: async () => 200,
       loginPath: () => null,
     };
+    expect(await runUpgradeCommand(["--hosts=antigravity", "--json"], deps), out.join("")).toBe(0);
+    const [planned] = JSON.parse(out.join("")).entries[0].commands;
+    expect([planned.command, ...planned.args.slice(0, 2)]).toEqual([m.newNode, m.npxCli, "-y"]);
+    out.length = 0;
     const code = await runUpgradeCommand(["--hosts=antigravity", "--yes"], deps);
-    const text = out.join("");
-    expect(code, text).toBe(0);
-    const installs = ran.filter((line) => line.includes("workit-antigravity-install"));
-    expect(installs).toHaveLength(1);
-    expect(installs[0]).toStartWith(`${m.newNode} ${m.npxCli} -y `);
-    expect(text).toContain(installs[0]);
+    expect(code, out.join("")).toBe(0);
+    expect(ran.filter((line) => line.includes("workit-antigravity-install"))).toEqual([
+      [planned.command, ...planned.args].join(" "),
+    ]);
     expect(
       JSON.parse(readFileSync(path.join(target(m.home), "package.json"), "utf8")).version,
     ).toBe("4.4.0");
