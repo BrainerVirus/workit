@@ -51,6 +51,7 @@ import {
 import { serializeLike } from "./json-layout";
 import { SEAL_FILE } from "@workit-dev/core/src/core/grant-seal";
 import { stateDir as workitStateDir } from "@workit-dev/core/src/core/heavy-words";
+import { HOST_SHELL_VARS } from "@workit-dev/core/src/core/host-shell-vars";
 import { testRunWriteRefusal } from "@workit-dev/core/src/core/account-home";
 
 import { configDir as workitConfigDir } from "@workit-dev/core/src/core/workit-paths.mjs";
@@ -939,17 +940,13 @@ export const permissionTarget = (
   return { file: path.join(dir, "cli-config.json"), hostDir: dir };
 };
 
-/** Agent-session markers: `workit setup`, `upgrade`'s permission refresh and `workit uninstall --hosts` refuse on any. */
-export const AGENT_SESSION_VARS = [
-  "CLAUDECODE",
-  "WORKIT_SESSION_ID",
-  "CODEX_THREAD_ID",
-  "ANTIGRAVITY_CONVERSATION_ID",
-  "T3CODE_THREAD_ID",
-  "OPENCODE_SESSION_ID",
-  "PI_SESSION_ID",
-  "CURSOR_AGENT",
-] as const;
+/**
+ * Agent-session markers: `workit setup`, `upgrade`'s permission refresh and `workit uninstall --hosts` refuse on any.
+ * WORKIT_SESSION_ID counts here only: host config is never changed from a shell that acts as a session.
+ */
+export const AGENT_SESSION_VARS: readonly string[] = [
+  ...new Set([...Object.values(HOST_SHELL_VARS), "WORKIT_SESSION_ID"]),
+];
 
 /** The variable showing this process runs inside an agent session, or null. */
 export const agentSessionVar = (env: NodeJS.ProcessEnv): string | null =>

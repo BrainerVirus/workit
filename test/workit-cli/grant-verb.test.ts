@@ -5,6 +5,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { HOST_SHELL_VARS } from "@/packages/workit-core/src/core/host-shell-vars";
 import { sshSeam } from "@/packages/workit-core/src/core/remotes";
 import type { Io } from "@/packages/workit-cli/src/output";
 import { runGrant, type GrantDeps } from "@/packages/workit-cli/src/verbs/grant";
@@ -135,6 +136,19 @@ test("grant set: an agent shell (CLAUDECODE=1) is refused even when interactive"
   expect(asked).toEqual([]);
   expect(readFileSync(file(), "utf8")).toBe(before);
 });
+
+for (const marker of new Set(Object.values(HOST_SHELL_VARS)))
+  test(`grant set: a raise in a shell with ${marker} is refused even when interactive`, async () => {
+    const before = readFileSync(file(), "utf8");
+    const asked: string[] = [];
+    const result = await run(["set", "w", "merge=verified"], interactive("y", asked), {
+      [marker]: "1",
+    });
+    expect(result.code).toBe(3);
+    expect(result.json().error).toContain(`${marker} is set`);
+    expect(asked).toEqual([]);
+    expect(readFileSync(file(), "utf8")).toBe(before);
+  });
 
 test("grant set: interactive and confirmed with y writes the raise with a backup", async () => {
   const before = readFileSync(file(), "utf8");

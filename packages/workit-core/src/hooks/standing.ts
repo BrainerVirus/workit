@@ -86,7 +86,7 @@ const leadOf = (input: HookInput): string | null =>
   (input.session.agentId ? input.session.id : null) ??
   (input.session.id.includes(":") ? input.session.id.split(":")[0] : null);
 
-const DESCRIPTORS: Readonly<Record<HostId, HostDescriptor>> = {
+export const HOST_DESCRIPTORS: Readonly<Record<HostId, HostDescriptor>> = {
   claude_code: CLAUDE_CODE_DESCRIPTOR,
   opencode: OPENCODE_DESCRIPTOR,
   codex_cli: codexDescriptor("codex_cli"),
@@ -105,7 +105,7 @@ const DESCRIPTORS: Readonly<Record<HostId, HostDescriptor>> = {
  */
 const workerOfLead = (input: HookInput): boolean =>
   input.session.agentType === null ||
-  workitRole(DESCRIPTORS[input.host], input.session.agentType) !== null;
+  workitRole(HOST_DESCRIPTORS[input.host], input.session.agentType) !== null;
 
 /** "slice" when its branch ties the agent to one of the plan's slices, "lead" for the lead link alone. */
 const worksFor = (
