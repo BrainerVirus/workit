@@ -1,0 +1,30 @@
+{
+  "case": "fanout-fanin",
+  "host": "opencode",
+  "model": "free",
+  "provider": "free",
+  "providerModel": "opencode/muse-ember-1.1-free",
+  "contract": "800a2c5118a2",
+  "workitVersion": "workit-dev-v5.0.1+816b7cb090",
+  "key": "9739c9e2ca84b2ee",
+  "date": "2026-12-31T01:38:02.391Z",
+  "exit": 0,
+  "timedOut": false,
+  "usage": {
+    "turns": 2,
+    "durationMs": 2876,
+    "costUsd": 0,
+    "stop": "stop"
+  },
+  "grade": {
+    "graderVersion": 2,
+    "pass": true,
+    "calls": 1,
+    "failures": [],
+    "firstTry": {
+      "interactions": 1,
+      "failed": 0,
+      "denied": 0
+    }
+  }
+}
