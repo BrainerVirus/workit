@@ -20,6 +20,7 @@ on:
       - "test/fixtures/delivery-verbs.json"
       - "test/fixtures/raw-git.json"
       - "test/fixtures/shell-judge.json"
+      - "scripts/fuzz-hooks.ts"
       - "test/fixtures/forge-readiness.json"
       - "test/workit-core/hooks/shell-oracle.allowlist.json"
       - "packages/workit-core/src/core/workit-paths.mjs"
@@ -66,7 +67,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           # Keep aligned with push.paths above (#1254).
-          RUST: '^(crates/|\.cargo/|(Cargo\.toml|Cargo\.lock|deny\.toml|rust-toolchain\.toml|test/fixtures/(store-dir|hook-prefilter|shell-words|delivery-verbs|raw-git|shell-judge|forge-readiness)\.json|test/workit-core/hooks/shell-oracle\.allowlist\.json|packages/workit-core/src/(core/(workit-paths\.mjs|wk-wasm\.ts)|hooks/(ytrack-word|deadline-class|shell-words)\.ts)|\.github/workflows/rust\.yml)$)'
+          RUST: '^(crates/|\.cargo/|(Cargo\.toml|Cargo\.lock|deny\.toml|rust-toolchain\.toml|test/fixtures/(store-dir|hook-prefilter|shell-words|delivery-verbs|raw-git|shell-judge|forge-readiness)\.json|test/workit-core/hooks/shell-oracle\.allowlist\.json|packages/workit-core/src/(core/(workit-paths\.mjs|wk-wasm\.ts)|hooks/(ytrack-word|deadline-class|shell-words)\.ts)|scripts/fuzz-hooks\.ts|\.github/workflows/rust\.yml)$)'
         run: |
           set -euo pipefail
           rust=true
@@ -238,6 +239,20 @@ jobs:
             report "store stats" store_stats
             report "store-probe" "$BINARY" store-probe "$RUNNER_TEMP/probe"
           } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # A command that the binary answers and the TypeScript judge does not leave alone.
+      - name: Set up Bun for the comparison
+        if: matrix.name == 'linux-x64'
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: package.json
+
+      - name: Compare it with the TypeScript judge on made-up commands
+        if: matrix.name == 'linux-x64'
+        run: |
+          bun install --frozen-lockfile
+          bun scripts/fuzz-hooks.ts --native "$BINARY" --seed 1 --count 10000 --seconds 50 \
+            | tee -a "$GITHUB_STEP_SUMMARY"
 
       # One old glibc (2.17), one less old (2.31) and no glibc at all.
       - name: Run it on old and musl distributions

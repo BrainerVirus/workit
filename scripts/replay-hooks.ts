@@ -277,11 +277,12 @@ export const layAttacks = (host: Replayed, home: string): string => {
  * stand-in does not have, and the binary answers none before. So every made-up
  * agent counts as past its first call.
  */
-const placeAgent = ({ session_id: session, agent_id: agent }: Json): void => {
+export const placeAgent = ({ session_id: session, agent_id: agent }: Json): void => {
   if (typeof session !== "string" || typeof agent !== "string") return;
   const file = activityFile(process.env, session, besideOf(agent, PLACED));
   mkdirSync(path.dirname(file), { recursive: true });
   if (!existsSync(file)) writeFileSync(file, `idle - - ${Date.now()}\n`);
+  writeFileSync(activityFile(process.env, session, agent), `busy - - ${Date.now()}\n`);
 };
 
 const runNative = (binary: string, host: Replayed, payload: string): NativeRun => {
