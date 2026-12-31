@@ -24,6 +24,8 @@ let configHome: ConfigHome;
 let root: string;
 let lead: string;
 let slice: string;
+/** One more worktree that Workit made. */
+let other: string;
 
 const git = (...args: string[]) => {
   const run = spawnSync("git", args, { cwd: lead, encoding: "utf8", timeout: 30_000 });
@@ -39,7 +41,10 @@ beforeAll(() => {
   git("init", "-q", "-b", "main");
   git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "--allow-empty", "-m", "base");
   git("worktree", "add", "-q", "-b", "feature/slice", slice);
-  writeFileSync(path.join(lead, ".git", "worktrees", "slice", FANOUT_TOKEN_FILE), "t");
+  other = path.join(root, "other");
+  git("worktree", "add", "-q", "-b", "feature/other", other);
+  for (const name of ["slice", "other"])
+    writeFileSync(path.join(lead, ".git", "worktrees", name, FANOUT_TOKEN_FILE), "t");
 });
 afterAll(() => {
   configHome.restore();
@@ -218,16 +223,17 @@ test("G the deadline is past, W a helper whose role is open writes, T the call i
   talk.calls(plain, "c1");
   talk.calls(builder(), "c2");
   const call = talk.payload("pre-tool-use-write-file-subagent");
-  const late = () => {
-    let now = 0;
-    return dispatchWithin(
+  const late = () =>
+    dispatchWithin(
       antigravityAdapter,
       call,
       process.env,
-      hookBudget(process.env, { startedAt: 0, now: () => (now += 60_000) }, "antigravity_cli"),
+      // Ten minutes in: past every limit, also the raised one of the tests.
+      hookBudget(process.env, { startedAt: 0, now: () => 600_000 }, "antigravity_cli"),
     );
-  };
-  expect((await late()).json).toMatchObject({ decision: "deny" });
+  const { json } = await late();
+  expect(json.decision).toBe("deny");
+  expect(json.reason).toContain("this call was not judged");
   talk.called(plain, "c1");
   expect((await late()).json).toEqual({});
 });
@@ -242,6 +248,49 @@ test("G a helper that itself starts an implementer, W that one writes, T the app
   expect(refused.decision).toBe("deny");
   expect(refused.reason).toContain("worktree confinement: implementer");
 });
+
+test("G an implementer that wrote in a worktree before its role was known, W it goes on in another one, T only the write after its role was known binds it", () => {
+  const talk = conversation(handleAntigravityHook);
+  talk.calls(plain, "c1");
+  talk.calls(builder(), "c2");
+  expect(talk.writes(path.join(slice, "form.ts"))).toEqual({});
+  talk.called(builder(), "c2");
+  expect(talk.writes(path.join(other, "form.ts"))).toEqual({});
+  const refused = talk.writes(path.join(slice, "form.ts"));
+  expect(refused.decision).toBe("deny");
+  expect(refused.reason).toContain(`is bound to the worktree ${other}`);
+});
+
+for (const [when, settle] of [
+  ["its role is known", true],
+  ["its role is open", false],
+] as const)
+  test(`G a helper whose folder is gone and ${when}, W it names a relative path, T its limits are read from the named folder`, () => {
+    // Two folders are gone: from the nearest one above, each path would lead elsewhere.
+    const cwd = path.join(lead, "packages", "one");
+    const from = (spec: ReturnType<typeof builder>) => {
+      const talk = conversation(handleAntigravityHook);
+      talk.calls(spec, "c1");
+      talk.calls(plain, "c2");
+      if (settle) talk.called(spec, "c1");
+      const call = (name: string, args: Record<string, string>) =>
+        talk.send("pre-tool-use-write-file-subagent", {
+          cwd,
+          toolCall: { id: "c9", name, args },
+        }).decision;
+      return {
+        write: (file: string) => call("write_file", { Path: file, Content: "x" }),
+        shell: (file: string) => call("run_command", { CommandLine: `echo x > ${file}` }),
+      };
+    };
+    const implementer = from(builder());
+    expect(implementer.write("../../lead.txt")).toBe("deny");
+    expect(implementer.shell("../../lead.txt")).toBe("deny");
+    const judge = from(reviewer);
+    expect(judge.write("../../.workit-scratch/note.txt")).toBeUndefined();
+    expect(judge.shell("../../.workit-scratch/note.txt")).toBeUndefined();
+    expect(judge.write("../../lead.txt")).toBe("deny");
+  });
 
 test("G a helper without a role of Workit, W it writes in the lead's checkout, T nothing holds it", () => {
   const talk = conversation(handleAntigravityHook);

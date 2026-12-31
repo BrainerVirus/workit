@@ -9,21 +9,14 @@ import type {
   RenderedHook,
 } from "../protocol";
 import { helperIsDue, helperRole, helperRoles, settleHelperCall } from "../antigravity-helpers";
+import { hookFolder } from "../cwd-normalize";
 import {
   ANTIGRAVITY_DESCRIPTOR,
   antigravityDescriptor,
   detectAntigravitySurface,
   type AntigravityHost,
 } from "./antigravity-descriptor";
-import {
-  commandText,
-  existingDirectory,
-  isRecord,
-  isWriteTool,
-  nonEmpty,
-  optionalText,
-  writeTargets,
-} from "./fields";
+import { commandText, isRecord, isWriteTool, nonEmpty, optionalText, writeTargets } from "./fields";
 
 export {
   ANTIGRAVITY_DESCRIPTOR,
@@ -64,6 +57,7 @@ export type AntigravityHookInput = {
   /** The lead's conversation; its own in a lead. */
   rootConversationId: string | null;
   cwd: string;
+  goneCwd?: string;
   modelName: string | null;
   transcriptPath: string | null;
   lastUserInput: string | null;
@@ -130,16 +124,14 @@ const inferWorkitAgentType = (explicitRole: string | null, promptText: string | 
   return explicitRole?.trim() || "unknown";
 };
 
-const resolveCwd = (value: Record<string, unknown>): string | null => {
-  const direct = existingDirectory(value.cwd);
+/** The folder of the call: the one it names, also when that is gone; else a workspace of the session. */
+const resolveCwd = (value: Record<string, unknown>): ReturnType<typeof hookFolder> => {
+  const direct = hookFolder(value.cwd);
   if (direct) return direct;
-  if (Array.isArray(value.workspacePaths)) {
-    for (const candidate of value.workspacePaths) {
-      const resolved = existingDirectory(candidate);
-      if (resolved) return resolved;
-    }
-  }
-  return null;
+  const workspaces = (Array.isArray(value.workspacePaths) ? value.workspacePaths : []).flatMap(
+    (candidate) => hookFolder(candidate) ?? [],
+  );
+  return workspaces.find(({ goneCwd }) => !goneCwd) ?? workspaces[0] ?? null;
 };
 
 /**
@@ -150,8 +142,8 @@ export const parseAntigravityHookInput = (value: unknown): AntigravityParseResul
   if (!isRecord(value) || !Object.hasOwn(EVENTS, String(value.hookEventName)))
     return { ok: false, error: "hookEventName is required" };
   const event = value.hookEventName as AntigravityHookEvent;
-  const cwd = resolveCwd(value);
-  if (!cwd) return { ok: false, error: "cwd must be an existing absolute directory" };
+  const folder = resolveCwd(value);
+  if (!folder) return { ok: false, error: "cwd must be an existing absolute directory" };
 
   const toolEvent = event === "PreToolUse" || event === "PostToolUse";
   let toolCall: AntigravityHookInput["toolCall"];
@@ -177,7 +169,7 @@ export const parseAntigravityHookInput = (value: unknown): AntigravityParseResul
       hookEventName: event,
       conversationId: nonEmpty(value.conversationId) ? value.conversationId : "",
       rootConversationId: nonEmpty(value.rootConversationId) ? value.rootConversationId : null,
-      cwd,
+      ...folder,
       modelName: optionalText(value.modelName),
       transcriptPath: optionalText(value.transcriptPath),
       lastUserInput: optionalText(value.lastUserInput),
@@ -537,6 +529,7 @@ export const createAntigravityAdapter = (t3State: T3StateReader = NO_T3_STATE): 
       input: {
         host,
         cwd: input.cwd,
+        ...(input.goneCwd ? { goneCwd: input.goneCwd } : {}),
         session: {
           id: session.id,
           agentId: session.agentId,
