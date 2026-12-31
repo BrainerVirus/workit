@@ -79,6 +79,28 @@
       "type": "string",
       "enum": ["on", "off"]
     },
+    "sessionWords": {
+      "description": "Whether Workit keeps what you typed and what the agents answered in your sessions for 400 days on this machine, secrets masked: on (default), off, or {\"except\": [\"<workspace>\"]} to leave workspaces out. `workit sessions forget --all --apply` deletes what is there.",
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": ["on", "off"]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "except": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              }
+            }
+          },
+          "required": ["except"],
+          "additionalProperties": false
+        }
+      ]
+    },
     "idleServers": {
       "description": "What happens to a server or stack of an agent's session that nobody used for 2 hours, its session idle too: report (default) names it, on stops it, off does not look.",
       "type": "string",

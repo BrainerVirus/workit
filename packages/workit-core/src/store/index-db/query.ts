@@ -27,7 +27,7 @@ export type SessionFilter = {
   sinceMs?: number;
 };
 
-const under = (cwd: string | null, repo: string): boolean => {
+export const under = (cwd: string | null, repo: string): boolean => {
   if (cwd === null) return false;
   const root = repo.replace(/\/+$/u, "");
   return cwd === root || cwd.startsWith(`${root}/`);

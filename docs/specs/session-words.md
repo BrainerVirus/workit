@@ -11,9 +11,10 @@ also after the host deleted a session. It changes no setting of a host.
    Never thinking, tool calls, tool output, attached files, or what a host, a plugin or a program put in. Each has its time; the session's row has
    the host, folder and model.
 4. **Masked first.** `redactProse` runs on each text before it is packed. A value of the hidden password field is in no text that is read.
-5. **The pack** (`store/pack.ts`): one row for each session and month in `index.db`, its texts as zstd. To add is to unpack, leave out what is
-   already there, and pack again, so a text that is read twice is kept once. When its month is over, a row is packed once more, as small as it gets.
-   A row goes when its last text is over 400 days old.
+5. **The pack** (`store/pack.ts`): one row for each session and month in `index.db`, its texts as one zstd body. To add is to unpack, leave out what is
+   already there, and pack again in the same transaction, so a text that is read twice is kept once. A row goes when its last text is over 400 days old.
+   Measured on 35 MB of texts: 11.6 MB so, 8.0 MB as one body a month. One body a month would have to be written anew to delete one session from
+   it, and files beside the database could not share a transaction with the mark, so the row stays.
 6. **Off.** `"sessionWords": "off"` in `config.json`, or `{ "except": ["<workspace>"] }`. What is written in that time is never taken in later. A value or a
    workspace that cannot be read counts as off.
 7. **Delete.** `workit sessions forget <id> | --repo <dir> | --all`, with `--apply`. What was said before that moment does not come back, though the host

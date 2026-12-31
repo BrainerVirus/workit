@@ -1,11 +1,13 @@
 // `workit sessions show <id|prefix>`: one indexed session in full, with its
-// title read from the host's own store at display time (never kept).
+// title read from the host's own store at display time (never kept); with
+// --words also all that was typed, answered, reported and decided in it.
 import { sessionTitle } from "@workit-dev/core/src/store/index-db/query";
 import type { SessionSummary } from "@workit-dev/core/src/store/index-db/sync";
+import { wordsOf } from "@workit-dev/core/src/store/index-db/words";
 import { emit, fail, ok, type Io } from "../../output";
-import { findSession, timeOf, withWarnings, type SessionsArgs } from "./shared";
+import { findSession, timeOf, withIndex, withWarnings, type SessionsArgs } from "./shared";
 
-export const USAGE = "workit sessions show <id|prefix>";
+export const USAGE = "workit sessions show <id|prefix> [--words]";
 
 const count = (value: number | null): string => (value === null ? "-" : String(value));
 
@@ -39,5 +41,13 @@ export const show = (args: SessionsArgs, io: Io): number => {
   if (typeof found === "number") return found;
   const { host, id } = found.session;
   const session = { ...found.session, title: sessionTitle(io.env, host, id) };
+  if (args.isWords)
+    return withIndex(io, ({ store, warnings }) =>
+      emit(io, withWarnings(ok({ session, words: wordsOf(store, host, id) }), warnings), (data) => [
+        ...detail(data.session),
+        ...(data.words.length ? [] : ["", "no words of it are kept"]),
+        ...data.words.flatMap(({ at, kind, text }) => ["", `${timeOf(at)}  ${kind}`, text]),
+      ]),
+    );
   return emit(io, withWarnings(ok({ session }), found.warnings), (data) => detail(data.session));
 };

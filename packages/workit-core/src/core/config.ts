@@ -454,6 +454,7 @@ export const CONFIG_KEYS = [
   "updates",
   "catchUp",
   "secretField",
+  "sessionWords",
   "idleServers",
   "delegation",
   "telemetry",

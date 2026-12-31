@@ -2,12 +2,14 @@
 // opened under the threads store's rules (0600, WAL, forward-only migrations).
 // It holds numbers read from the hosts' own session stores; the only TEXT
 // columns are the native session id, cwd, git branch and model (a repo rule,
-// `sqlite-text-column`, holds the allow-list). No title, prompt, preview or
-// tool input is ever stored.
+// `sqlite-text-column`, holds the allow-list). What was typed and answered is
+// packed in `packs`, secrets masked (docs/specs/session-words.md). No title,
+// thinking, tool input or tool output is ever stored.
 //
 // No hook loads this module.
 import path from "node:path";
 import { stateDir } from "../../core/workit-paths.mjs";
+import { PACK_TABLE } from "../pack";
 import type { SqlDb } from "../threads/sqlite";
 import { type Migration, openSqliteStore, type ThreadsStore } from "../threads/store";
 
@@ -109,6 +111,19 @@ const MIGRATIONS: readonly Migration[] = [
      last_message INTEGER
    ) STRICT;
    CREATE TABLE marks (host INTEGER PRIMARY KEY, mark INTEGER NOT NULL) STRICT;`,
+  },
+  {
+    // v2: the words of sessions. `repo` is a hash of the clone's git dir, `words_seq` the last OpenCode
+    // message read, and nothing said up to `words_after` is kept. The trigger also runs when an older
+    // Workit deletes a session: a new one could get its id.
+    change: "additive",
+    sql: `${PACK_TABLE}
+   ALTER TABLE sessions ADD COLUMN repo INTEGER;
+   ALTER TABLE sessions ADD COLUMN words_seq INTEGER;
+   ALTER TABLE sessions ADD COLUMN words_after INTEGER;
+   CREATE TABLE records (repo INTEGER PRIMARY KEY, read_ms INTEGER NOT NULL) STRICT;
+   CREATE TRIGGER sessions_gone AFTER DELETE ON sessions
+     BEGIN DELETE FROM packs WHERE owner = old.id; END;`,
   },
 ];
 
