@@ -302,7 +302,13 @@ export const userOnlyArgs = (
 };
 
 /** The user-only calls that ask the person in a window of the system themselves (the CLI's person-window.ts). */
-const WINDOW_CALLS: ReadonlySet<string> = new Set(["grant set", "workspace seal", "approve"]);
+const WINDOW_CALLS: ReadonlySet<string> = new Set([
+  "grant set",
+  "workspace seal",
+  "approve",
+  "setup",
+  "uninstall",
+]);
 
 /** Where each system keeps a program that can ask, by absolute path. */
 const windowPrograms = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string[] => {

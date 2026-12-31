@@ -1037,6 +1037,8 @@ export type PermissionChange = {
 export type PermissionPlan = {
   /** Why nothing may be written (an agent session, a state dir Workit cannot record in). */
   refused?: string;
+  /** `refused` is only that an agent runs it: the user's yes in a window clears it. */
+  byAgent?: true;
   /** What the user runs or changes to clear `refused`, when it is not the setup command itself. */
   unblock?: string;
   changes: PermissionChange[];
@@ -1224,11 +1226,12 @@ export function planHostPermissions(options: PlanOptions): PermissionPlan {
     });
   }
   const agent = agentSessionVar(paths.env);
-  if (agent && plan.changes.length > 0)
+  if (agent && plan.changes.length > 0) {
+    plan.byAgent = true;
     plan.refused = `refusing to change host permissions from inside an agent session (${agent} is set): they decide what agents may run, so run \`${setupCommand(
       plan.changes.map((c) => c.host),
     )}\` yourself in a terminal`;
-  else if (plan.changes.length > 0) {
+  } else if (plan.changes.length > 0) {
     const refusal = recordRefusal(paths.stateDir);
     if (refusal) Object.assign(plan, refusal);
   }
