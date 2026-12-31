@@ -1,15 +1,8 @@
 // Codex CLI and Desktop: command hooks (hooks/hooks.json) mapped onto the protocol.
 import type { HostDescriptor } from "../descriptor";
 import type { HookDecision, HookEvent, HookEventKind, HostAdapter } from "../protocol";
-import {
-  commandText,
-  existingDirectory,
-  isRecord,
-  isWriteTool,
-  nonEmpty,
-  optionalText,
-  writeTargets,
-} from "./fields";
+import { hookFolder } from "../cwd-normalize";
+import { commandText, isRecord, isWriteTool, nonEmpty, optionalText, writeTargets } from "./fields";
 
 export type CodexHost = "codex_cli" | "codex_desktop";
 export type CodexHookEvent =
@@ -27,6 +20,7 @@ export type CodexHookInput = {
   hook_event_name: CodexHookEvent;
   session_id: string;
   cwd: string;
+  goneCwd?: string;
   model: string | null;
   permission_mode: string | null;
   transcript_path: string | null;
@@ -214,8 +208,8 @@ export const parseCodexHookInput = (value: unknown): CodexParseResult => {
   if (!isRecord(value) || !Object.hasOwn(EVENTS, String(value.hook_event_name)))
     return { ok: false, error: "hook_event_name is required" };
   const event = value.hook_event_name as CodexHookEvent;
-  const cwd = existingDirectory(value.cwd);
-  if (!cwd) return { ok: false, error: "cwd must be an existing absolute directory" };
+  const folder = hookFolder(value.cwd);
+  if (!folder) return { ok: false, error: "cwd must be an existing absolute directory" };
   const toolEvent = event === "PreToolUse" || event === "PostToolUse";
   if (toolEvent && !nonEmpty(value.tool_name)) return { ok: false, error: "tool_name is required" };
   const command = isRecord(value.tool_input) ? commandText(value.tool_input.command) : null;
@@ -231,7 +225,7 @@ export const parseCodexHookInput = (value: unknown): CodexParseResult => {
       model: optionalText(value.model),
       permission_mode: optionalText(value.permission_mode),
       transcript_path: optionalText(value.transcript_path),
-      cwd,
+      ...folder,
       // An unknown start source restores context but never offers history.
       ...(event === "SessionStart"
         ? { source: SOURCES.has(String(value.source)) ? (value.source as SessionSource) : "resume" }
@@ -381,6 +375,7 @@ export const codexAdapter: HostAdapter = {
       input: {
         host,
         cwd: input.cwd,
+        ...(input.goneCwd ? { goneCwd: input.goneCwd } : {}),
         session: {
           id: input.session_id,
           agentId: input.agent_id ?? null,
