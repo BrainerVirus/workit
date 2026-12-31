@@ -64,7 +64,7 @@ native PR red, without a change of ours.
 
 | Path | What it holds |
 | --- | --- |
-| `crates/wk-core` | Rules without I/O: where the store, state and config dirs live (`store_dir`), FIPS 180-4 `sha256`, which SQLite may write the store, which file systems cannot hold it, the input-capped pure hook pre-filter (`hook::limits`, `hook::prefilter`), the budgeted POSIX/PowerShell tokenizer & wrapper unwrapper (`hook::shell_words`, `hook::shell_wrappers`), the delivery-verb / bypass / user-only / asked-verb judges (`hook::delivery_verbs`), the raw git/gh/glab invocation & action classifier (`hook::raw_git`), and the reader and rules of a plain shell command (`hook::shell_read`, `hook::shell_judge`). `unsafe` is forbidden and `wasm32-unknown-unknown` builds cleanly in CI |
+| `crates/wk-core` | Rules without I/O: where the store, state and config dirs live (`store_dir`), FIPS 180-4 `sha256`, which SQLite may write the store, which file systems cannot hold it, the input-capped pure hook pre-filter (`hook::limits`, `hook::prefilter`), the budgeted POSIX/PowerShell tokenizer & wrapper unwrapper (`hook::shell_words`, `hook::shell_wrappers`), the delivery-verb / bypass / user-only / asked-verb judges (`hook::delivery_verbs`), the raw git/gh/glab invocation & action classifier (`hook::raw_git`), and the allow-list of shell commands the binary answers itself (`hook::shell_read`). `unsafe` is forbidden and `wasm32-unknown-unknown` builds cleanly in CI |
 | `crates/wk-wasm` | Isolated `wasm32-unknown-unknown` FFI boundary (`wk_alloc`, `wk_dealloc`, `wk_out_ptr`, `wk_reset`, `wk_prefilter`, `wk_words`, `wk_judge`) over `wk-core`'s pure hook judges for OpenCode/Bun (`packages/workit-core/src/core/wk-wasm.ts`), with zero `wasm-bindgen`, zero WASI imports, and zero extra dependencies |
 | `crates/wk-store` | The per-user store ([store.md](../specs/store.md)): opens, migrates (with pre-migration `VACUUM INTO` backups), inspects, resolves repository identity (including read-only `find_repo`), incrementally imports ledger/mirror/set files with projections (`import`), serves indexed read-only queries, FTS5 search, and check retention pruning (`query`), writes/verifies the `gate_dir` gate journal (`journal`), and copies live stores (`backup`) |
 | `crates/workit-native` | The binary: asks the system, runs SQLite, prints |
@@ -90,49 +90,49 @@ in `ci.yml` additionally checks `mayRunUserOnly`, `maybeHeavy`,
 
 ### Which shell commands the binary answers
 
-`hook run` answers a shell command itself when Workit has nothing to say about it,
-and leaves every other call to the TypeScript judge: a refusal, a question or a
-note is always TypeScript's. It works in three steps (`judge_shell` in `hook.rs`):
+On Linux and macOS `hook run` answers a shell command itself, with silence, only when
+it knows all of it. Everything else goes to the TypeScript judge, which alone
+refuses, asks or notes (`judge_shell` in `hook.rs`):
 
-1. The pre-filter clears a command that names nothing a rule looks for.
-2. A reason only TypeScript can settle hands the call over: `workit_call`,
-   `user_only`, `workit_delivery`, `ytrack`, `bypass_flag` and the other verbs of
-   `runtime_rule`, and any PowerShell or Windows call.
-3. The command is read whole: `hook/shell_read.rs` lists each command line, written
-   file, git call and directory; `hook/shell_judge.rs` looks for heavy work, dev
-   servers and git, `gh` or `glab` calls that deliver; `shell_state.rs` checks the
-   written files against the guarded paths, the agent's worktree or scratch dir and
-   the live-session marker.
+1. `runtime_rule` hands over what TypeScript has to say or write down: `workit` calls,
+   user-only verbs, `ytrack`, bypass flags. So does a caller the payload does not settle.
+2. `hook/shell_read.rs` is an allow-list. Every program, subcommand, option and name set
+   must be in its tables, in a spelling known there. No program in them runs another,
+   delivers, builds or installs, so what is left is the list of files written.
+3. `shell_state.rs` resolves each of those files on disk and holds it to the guarded
+   places, the agent's worktree or scratch dir and the live-session marker.
 
-What step 3 cannot settle is a doubt, and a doubt hands the call over: `eval`, a
-variable, substitution or pattern in a written path, a name a loop, `read` or a
-function may change, a `..` after a named step, an unread directory, an odd or old
-marker. So does whatever TypeScript would write down (a new marker, an agent's first
-binding, a skill read). The hook writes to no store. `--json` names the reason.
+An unknown program is not harmless, it is unknown: a missing entry only costs time.
+Before you add one, read its manual for every option that writes a file, runs
+something or reads a configuration that does, and list only the options you checked.
+A program goes in `READS`, where any option passes, only if it has none of those.
 
-The reader is stricter than the TypeScript ones, never looser. When a TypeScript
-rule changes, change its Rust side in the same PR: `test/fixtures/shell-judge.json`
-holds both to the same lines, files, heavy commands and whole calls.
+Each `doubt_…` reason that `--json` names has a command in
+`test/fixtures/shell-judge.json` or `crates/workit-native/tests/shell_judge.rs` that
+only this doubt hands over. Both the binary and the TypeScript judge run the fixture.
+Add one with every new doubt, and undo the doubt once to see its test fail.
 
-| Rule | TypeScript, still the only one that refuses or notes | Rust, clears |
-| --- | --- | --- |
-| `maybe_gated`, live-session note | `write-gate.ts`, `core/live-session.ts` | `shell_state.rs` `live` |
-| `confined` | `worktree-confine.ts` | `shell_state.rs` `confined` |
-| `raw_tools` | `raw-git.ts` | `shell_judge.rs` `judge_tool` |
-| `heavy` | `core/heavy.ts` | `shell_judge.rs` `is_heavy`, `serves` |
-| `write_reach`, `guarded_mention` | `write-gate.ts`, `write-reach.ts` | `shell_state.rs` `guarded` |
+`scripts/fuzz-hooks.ts` looks for what those lists miss: it makes commands up and
+reports each one the binary answers and TypeScript does not leave alone.
 
-The TypeScript side stays for refusals and notes, for OpenCode, which has no
-binary beside it, and for an installation without the binary.
+```bash
+bun scripts/fuzz-hooks.ts --native target/release/workit-native --seed 7 --count 20000 --seconds 300
+```
 
-Outside step 3, a call that names the state or config directory goes to the runtime,
-whatever it names there (`mentions_guarded_text`, `namesGuarded`). The text is brought to
-one spelling before the rule looks (`guarded_forms`, `guardedForms`). In step 3 a
-command that names a store, a grant or a config file still goes there
-(`mentions_guarded_store`); one that names only a folder in the state directory, such
-as an agent's `worktrees` or `scratch`, is read, since each written path is resolved
-through its symlinks and parent steps. Do not narrow the pre-filters alone: nothing
-behind them does that.
+CI runs seed 1. A difference is a hole in the reader: fix the reader, and keep the
+command in the fixture. It cannot see a write that TypeScript misses too.
+
+The TypeScript side of these rules (`raw-git.ts`, `core/heavy.ts`, `write-gate.ts`,
+`worktree-confine.ts`, `core/live-session.ts`) stays: it refuses and notes, and it is
+all there is on OpenCode, on Windows and in an installation without the binary.
+
+On Windows and for PowerShell the older look at the words still decides
+(`classify_pre_tool_shell`). There, and for tools that are no shell, a call that names
+the state or config directory goes to the runtime, whatever it names there
+(`mentions_guarded_text`, `namesGuarded`). The text is brought to one spelling before
+the rule looks (`guarded_forms`, `guardedForms`). Do not narrow it for the agents' own
+`worktrees` and `scratch` folders: a symlink or a parent step leads out of them, and
+only the reader resolves those.
 
 The path test behind it (`may_reach_shell`, `mayReachWith`) resolves each word and
 knows what only Workit writes in the state directory. That list is `STATE_STORES`
