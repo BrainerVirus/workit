@@ -77,13 +77,13 @@ to use, and `workit doctor` names a setting that is no longer read.
 
 | Gone | Instead |
 | --- | --- |
-| `workit launch` | `workit upgrade`, then start the host itself |
-| `workit breaks`, the settings `breaks` and `breaksSetAt` | [your host's own setting](concepts.md#a-long-session) for when a long session is compacted |
-| `workit requests`, the settings `requests` and `requestsModels` | nothing; requests that were kept stay until you delete them, and `workit doctor` says where |
-| `workit sessions ask` | `workit sessions show <id>`, then ask in that session |
-| `workit sessions loop` | ask the agent to run `workit check <name>` until it passes |
-| `workit sessions resume` | the host's own command, such as `claude --resume <id>` |
-| `workit machine` | nothing |
+| the command `launch` | `workit upgrade`, then start the host itself |
+| the command `breaks`, the settings `breaks` and `breaksSetAt` | [your host's own setting](concepts.md#a-long-session) for when a long session is compacted |
+| the command `requests`, the settings `requests` and `requestsModels` | nothing; requests that were kept stay until you delete them, and `workit doctor` says where |
+| the command `sessions ask` | `workit sessions show <id>`, then ask in that session |
+| the command `sessions loop` | ask the agent to run `workit check <name>` until it passes |
+| the command `sessions resume` | the host's own command, such as `claude --resume <id>` |
+| the command `machine` | nothing |
 | `models.enforce`, `models.allowLeadOverride`, `fanout.tierModels` | [`models.roles`](configuration.md#models-per-role) |
 | the panel in OpenCode Desktop, `/workit-catch-up`, `/workit-next-model` | the [card](hosts.md#the-catch-up-in-opencode), `/wk-catch-up`, `/wk-next-model` |
 

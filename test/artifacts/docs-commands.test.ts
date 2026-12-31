@@ -26,14 +26,6 @@ const INTENTIONAL = new Map<string, string[]>([
   ["workit status", ["docs/guides/cli.md"]], // the wrong form whose unblock names `workit task status`
   ["workit migration pending", ["README.md", "docs/guides/configuration.md"]], // a hook message
   ["workit context skipped", ["README.md", "docs/guides/claude-code.md"]], // a hook message
-  // removed in 5.1 (migration notes)
-  ["workit launch", ["docs/guides/migration.md"]],
-  ["workit breaks", ["docs/guides/migration.md"]],
-  ["workit requests", ["docs/guides/migration.md"]],
-  ["workit sessions ask", ["docs/guides/migration.md"]],
-  ["workit sessions loop", ["docs/guides/migration.md"]],
-  ["workit sessions resume", ["docs/guides/migration.md"]],
-  ["workit machine", ["docs/guides/migration.md"]],
 ]);
 
 /** Whether `shown` is an intentional mention of a missing command, and `file` is where it may be. */
