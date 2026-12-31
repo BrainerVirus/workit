@@ -36,18 +36,22 @@ export type CatchUpCard = {
   rows: PersonLine[];
 };
 
+/** A picture would be fetched from wherever the agent's words say. */
+const noPictures = (text: string): string => text.replaceAll(/!+\[/gu, "[");
+
 const cardAsk = ({ text, recommend, piece, due }: OpenAsk, words: Words): CardAsk => {
   const advice = recommend ? words.recommend(recommend) : "";
   return {
-    // A picture would be fetched from wherever the agent's words say.
-    text: text.replaceAll("![", "["),
-    advice: [
-      advice,
-      ...(piece ? [words.blocks(plain(piece, 40))] : []),
-      ...(due ? [words.due(dueDay(due))] : []),
-    ]
-      .filter(Boolean)
-      .join(" · "),
+    text: noPictures(text),
+    advice: noPictures(
+      [
+        advice,
+        ...(piece ? [words.blocks(plain(piece, 40))] : []),
+        ...(due ? [words.due(dueDay(due))] : []),
+      ]
+        .filter(Boolean)
+        .join(" · "),
+    ),
     quote: quoteOf(text, advice),
   };
 };

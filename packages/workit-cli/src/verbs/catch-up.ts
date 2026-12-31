@@ -129,21 +129,23 @@ const leave = (
   ]);
 };
 
-/** What an agent closed, or what fell out of its list, waits again. */
+/** What an agent closed, what was taken as answered, or what fell out of a list, waits again. */
 const openAgain = (io: Io, actor: LedgerActor, session: string | null, id: string): number => {
   const read = readAsks(io.cwd, session);
   if (!read.ok) return emit(io, fail(read.code, read.error));
-  const { left, settled, done, theirs } = read.value;
+  const { left, settled, done, theirs, answered } = read.value;
   const named =
     id.length < 6
       ? []
-      : [...left, ...settled, ...done, ...theirs].filter(({ item }) => item.startsWith(id));
+      : [...left, ...settled, ...done, ...theirs, ...answered].filter(({ item }) =>
+          item.startsWith(id),
+        );
   if (named.length !== 1)
     return emit(
       io,
       fail(
         "not_found",
-        `--reopen takes the id of one item of --noted or one closed with --done, not "${id}"`,
+        `--reopen takes the id of one item of --noted, or of one that was answered or closed with --done, not "${id}"`,
         {
           unblock: "workit catch-up --noted",
         },

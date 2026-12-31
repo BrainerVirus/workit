@@ -291,9 +291,14 @@ const track = (rows: readonly AskRow[], now = Date.now()): Tracked[] => {
   return [...items.values()];
 };
 
+/** The words of something that nobody decided yet, as the inside of a pattern. */
+export const NOT_YET =
+  "(?:not|\\p{L}+n['’]t)(?: \\p{L}+)? (?:yet|decided|settled|answered|resolved|sure|clear|known|chosen|done)|not yet|undecided|unanswered|pending|pendientes?|todavía|aún|pendentes?|não (?:est(?:á|ão)|foi|foram|decidid[oa]s?|resolvid[oa]s?|respondid[oa]s?)|ainda";
 /** "none, all open": words that speak against the line that they stand in. "Open source" and "MIT, not Apache" are answers. */
-const DOUBT =
-  /(?<!\p{L})(?:(?:still |un)?open(?![- ]source)|(?:not|\p{L}+n['’]t)(?: \p{L}+)? (?:yet|decided|settled|answered|resolved|sure|clear|known|chosen|done)|not yet|none|nothing|undecided|unanswered|pending|wait(?:s|ing)?|abiert[oa]s?|pendientes?|ningun[oa]?|ningún|nada|todavía|aún|sigue[n]?|faltan?|no est[áa]n?|abert[oa]s?|pendentes?|nenhuma?|não (?:est(?:á|ão)|foi|foram|decidid[oa]s?|resolvid[oa]s?|respondid[oa]s?)|ainda|faltam)(?!\p{L})/iu;
+const DOUBT = new RegExp(
+  `(?<!\\p{L})(?:${NOT_YET}|(?:still |un)?open(?![- ]source)|none|nothing|wait(?:s|ing)?|abiert[oa]s?|ningun[oa]?|ningún|nada|sigue[n]?|faltan?|no est[áa]n?|abert[oa]s?|nenhuma?|faltam)(?!\\p{L})`,
+  "iu",
+);
 
 /**
  * Whether a closed ask is one to look at: closed since `since` (epoch ms), or by

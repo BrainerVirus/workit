@@ -6,7 +6,7 @@ import { mkdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import type { CatchUp } from "@/packages/workit-core/src/catch-up";
 import { cardOf, ownCard } from "@/packages/workit-core/src/catch-up-card";
-import { askedLines } from "@/packages/workit-core/src/catch-up-person";
+import { askedLines, dueDay } from "@/packages/workit-core/src/catch-up-person";
 import { wordsFor } from "@/packages/workit-core/src/catch-up-words";
 import {
   openAsksNote,
@@ -123,15 +123,31 @@ test("Given more questions than the text shows, Then the card has all of them, s
   const needsYou = Array.from({ length: 14 }, (_, at) => ask(at, `Question number ${at}?`));
   const { asks, rows } = cardOf({ ...TIDE, needsYou }, en);
   expect(asks).toHaveLength(14);
-  expect(JSON.stringify(rows)).not.toContain("5 more");
+  // And under them the same as under three: nothing of it is lost or counted as a question.
+  expect(rows).toEqual(cardOf(TIDE, en).rows);
 });
 
 test("Given a question with a picture or a line break, Then the card loads no picture and keeps one line", () => {
+  const picture = (marks: string) => `${marks}[it](https://example.com/a.png)`;
   const { asks } = cardOf(
-    { ...TIDE, needsYou: [ask(1, "Use ![it](https://example.com/a.png)?")] },
+    {
+      ...TIDE,
+      needsYou: ["!", "!!", "!!!"].map((marks, at) =>
+        ask(at, `Use ${picture(marks)}?`, { recommend: `yes, ${picture(marks)}` }),
+      ),
+    },
     en,
   );
-  expect(asks[0].text).toBe("Use [it](https://example.com/a.png)?");
+  for (const { text, advice } of asks) {
+    expect(text).toBe(`Use ${picture("")}?`);
+    expect(advice).toBe(`I recommend: yes, ${picture("")}`);
+  }
+});
+
+test("Given a question that the person has to do by a day, Then the card says the day", () => {
+  const due = "2026-05-06T21:00:00.000Z";
+  const { asks } = cardOf({ ...TIDE, needsYou: [ask(1, "Sign the lease?", { due })] }, en);
+  expect(asks[0].advice).toBe(en.due(dueDay(due)));
 });
 
 test("Given a session that only has its own questions to tell, Then the card has them and what was left out, and nothing of the rest", () => {
@@ -175,7 +191,7 @@ const session = () => {
     /** The metadata that Desktop 2.6.7 sends beside the message. */
     says: (body: string, comments: { text: string; comment?: string }[]) => {
       recordPersonSeen(input, body || "x");
-      recordQuotedAnswers(input, {
+      return recordQuotedAnswers(input, {
         displayText: body,
         comments: comments.map((each) => ({ type: "quote", ...each })),
         attachments: [],
@@ -270,4 +286,123 @@ test("Given an answered quote, Then the agent's note lists it no more, and an un
   expect(note).not.toContain("Publish");
   reopenSince(input, since);
   expect(open()).toContain(PUBLISH);
+});
+
+const COMMENTS = {
+  settles: [
+    "ok",
+    "blue, as the door",
+    "after the tide fix",
+    "despu\u00e9s del arreglo",
+    "wait for the tide fix",
+    "I think yes",
+    "only the harbor",
+    "none of them",
+    "yes, open it",
+    "n\u00e3o",
+  ],
+  waits: [
+    "not yet",
+    "later",
+    "Let me think about it",
+    "I don't understand",
+    "I don\u2019t know",
+    "explain it first",
+    "ok, but not yet",
+    "Which zone is that?",
+    "todav\u00eda no",
+    "luego",
+    "d\u00e9jame pensarlo",
+    "no entiendo",
+    "expl\u00edcame primero",
+    "ainda n\u00e3o",
+    "mais tarde",
+    "vou pensar",
+    "n\u00e3o entendi",
+    "explica primeiro",
+  ],
+};
+test("Given a comment on a quote, Then it settles the question, unless it asks back or puts it off, in three languages", () => {
+  for (const [isSettled, comments] of [
+    [true, COMMENTS.settles],
+    [false, COMMENTS.waits],
+  ] as const)
+    for (const comment of comments) {
+      const { quotes, says, open } = session();
+      says("", [{ text: quotes.map, comment }]);
+      expect(open().includes(MAP), comment).toBe(!isSettled);
+    }
+});
+
+const BODIES = {
+  settles: [
+    "yes",
+    "Yes, and look at the door too",
+    "yeah",
+    "ok",
+    "OK, do it",
+    "ok go",
+    "no",
+    "No. The new one is enough",
+    "do it",
+    "go",
+    "go ahead",
+    "s\u00ed",
+    "S\u00ed, con la zona",
+    "dale",
+    "dale, gracias",
+    "sim",
+    "n\u00e3o, obrigado",
+    "\u{1F44D}",
+  ],
+  waits: [
+    "By the way, the door is still broken",
+    "Let me think about it",
+    "not yet",
+    "explain it first",
+    "yes, but not yet",
+    "ok, let me think",
+    "yes?",
+    "nothing works since this morning",
+    "No funciona la puerta",
+    "no entiendo",
+    "go through the list of doors first",
+    "ok so the door is broken",
+    "Dale wrote that the door is broken",
+    "N\u00e3o funciona",
+    "si llueve no abras la puerta",
+    "I want the new one",
+  ],
+};
+test("Given one quote and a message, Then it settles the question only when it begins with a clear answer: it may be about something else", () => {
+  for (const [isSettled, bodies] of [
+    [true, BODIES.settles],
+    [false, BODIES.waits],
+  ] as const)
+    for (const body of bodies) {
+      const { quotes, says, open } = session();
+      says(body, [{ text: quotes.map }]);
+      expect(open().includes(MAP), body).toBe(!isSettled);
+    }
+});
+
+test("Given an answer on a quote, Then the agent hears which question was taken as answered, by its id, and how it waits again; else it hears nothing", () => {
+  const { quotes, says, asks } = session();
+  const [id] = asks().open.flatMap(({ text, item }) => (text === PUBLISH ? item.slice(0, 6) : []));
+  const note = says("", [{ text: quotes.publish, comment: "yes" }, { text: quotes.map }]);
+  expect(note).toContain(`[${id}] "${PUBLISH}"`);
+  expect(note).toContain("workit catch-up --reopen");
+  expect(note).not.toContain("old map view");
+  expect(says("not yet", [{ text: quotes.map }])).toBeNull();
+});
+
+test("Given a question that the newest list left out after the person quoted it, Then their answer still settles it", () => {
+  const { input, quotes, says, open, asks } = session();
+  recordPersonSeen(input, "go on");
+  recordAnswerAsks(input, `**Needs you**\n1. ${PUBLISH}`);
+  expect(open()).toEqual([PUBLISH]);
+  expect(asks().left.map(({ text }) => text)).toContain(MAP);
+  says("", [{ text: quotes.map, comment: "no" }]);
+  expect(asks().left.map(({ text }) => text)).not.toContain(MAP);
+  expect(asks().answered.map(({ text }) => text)).toEqual([MAP]);
 });

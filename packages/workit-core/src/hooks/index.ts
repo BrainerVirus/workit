@@ -41,6 +41,7 @@ export {
   type Answer,
   recordAnswers,
   recordQuotedAnswers,
+  withoutQuotes,
   recordQuestions,
   reopenSince,
 } from "./needs-you";

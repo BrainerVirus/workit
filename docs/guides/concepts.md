@@ -80,6 +80,7 @@ them, per session, in the ledger:
 `workit catch-up` lists what is open; `--agent` and `--json` give each item's short id. An item goes when
 
 - you answer it in the question tool;
+- you answer it on its quote in [OpenCode Desktop](hosts.md#the-catch-up-in-opencode); the agent is told which one, and `--reopen <id>` opens it again;
 - your answer in the chat settled it: the agent ends its next answer with a line such as
   `- Settled: license is MIT [a1b2c3]`, which closes that item and no other. Such a line can be
   wrong: `workit catch-up` counts what was closed so while you were away, or today, `--noted` lists all of it with the agent's words, and
