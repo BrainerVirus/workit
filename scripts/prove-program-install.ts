@@ -53,6 +53,10 @@ if (!positionals[0]) {
 }
 const binary = path.resolve(positionals[0]);
 const WINDOWS = process.platform === "win32";
+if (WINDOWS && process.env.CI !== "true") {
+  console.error("on Windows this changes the user's own PATH: it runs on a CI machine alone");
+  process.exit(2);
+}
 const target = programTarget();
 // Windows' own tar first: the one of Git for Windows takes `C:` for a host.
 if (WINDOWS)
@@ -176,6 +180,18 @@ const makeHome = async (name: string, registry: string, node: boolean): Promise<
   // A new terminal finds it too, as after the installer's own advice.
   for (const rc of [".profile", ".bash_profile", ".bashrc", ".zshenv", ".zshrc"])
     writeFileSync(path.join(dir, rc), `export PATH='${path.dirname(linked)}':"$PATH"\n`);
+  // Windows has no such file: a new terminal reads the user's PATH from the registry.
+  if (WINDOWS) {
+    const folder = path.dirname(linked).replaceAll("'", "''");
+    const set = `[Environment]::SetEnvironmentVariable('Path', '${folder};' + [Environment]::GetEnvironmentVariable('Path', 'User'), 'User')`;
+    const said = await run({ ...process.env, PROJECT: project } as Env, "powershell.exe", [
+      "-NoProfile",
+      "-NonInteractive",
+      "-Command",
+      set,
+    ]);
+    need(said.status === 0, `the user's PATH: ${said.stderr}`);
+  }
   const git = await run({ ...process.env, PROJECT: project } as Env, "git", ["init", "-q", "."]);
   need(git.status === 0, `git init: ${git.stderr}`);
   return { env, workit: linked, dir };

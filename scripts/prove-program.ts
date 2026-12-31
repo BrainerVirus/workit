@@ -3,29 +3,23 @@
 // throwaway home, and fails on any difference in what they print, how they exit
 // or what they decide (docs/agents/compiled.md):
 //
-//   bun scripts/prove-program.ts <workit-program> [--calls <calls.jsonl>]
+//   bun scripts/prove-program.ts <workit-program>
 //
-// Build the packages first (`bun run build`). `--calls` adds stored shell
-// commands, one `{"command"}` a line, as hook calls of all three hosts; none is
-// run. That file holds what people typed: keep it out of the repository.
+// Build the packages first (`bun run build`).
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { parseArgs } from "node:util";
 import { VERBS } from "../packages/workit-cli/src/verbs/registry";
 import fixture from "../test/fixtures/hook-prefilter.json" with { type: "json" };
 import { isolatedEnv } from "../test/shared/helpers/packages";
 
-const { values, positionals } = parseArgs({
-  allowPositionals: true,
-  options: { calls: { type: "string" } },
-});
-if (!positionals[0]) {
-  console.error("usage: bun scripts/prove-program.ts <workit-program> [--calls <calls.jsonl>]");
+const [given] = process.argv.slice(2);
+if (!given) {
+  console.error("usage: bun scripts/prove-program.ts <workit-program>");
   process.exit(2);
 }
-const program = path.resolve(positionals[0]);
+const program = path.resolve(given);
 const node = Bun.which("node");
 if (!node) throw new Error("no Node on PATH to compare with");
 
@@ -150,12 +144,6 @@ const steps: Step[] = [
     input: "{",
   })),
 ];
-const stepsOfOurs = steps.length;
-if (values.calls) {
-  const stored = readFileSync(values.calls, "utf8").split("\n").filter(Boolean);
-  const commands = stored.map((line) => String((JSON.parse(line) as { command: string }).command));
-  steps.push(...hookSteps([...new Set(commands)]));
-}
 
 /** What no two runs share: times, ids, process numbers and the runtime's own name. */
 const settle = (text: string): string =>
@@ -262,9 +250,7 @@ try {
       const [a, b] = [String(wanted[index][part]), String(got[index][part])];
       if (a === b) continue;
       differences += 1;
-      // A stored command is private: its number is enough to find it.
-      const name = index >= stepsOfOurs ? `run ${index}` : step.name;
-      console.log(`DIFFERENT ${part}: ${name.slice(0, 120)}: ${firstDifference(a, b)}`);
+      console.log(`DIFFERENT ${part}: ${step.name.slice(0, 120)}: ${firstDifference(a, b)}`);
     }
   });
 } finally {
