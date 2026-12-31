@@ -1,8 +1,9 @@
 // The command that a kept slice names ends it, whatever became of its worktree,
-// branch or plan file, and no cleanup deletes notes for good on its own (#1540).
+// branch or plan file, and no cleanup deletes notes unasked (#1540).
 import "@/test/shared/state-isolation";
 import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   readdirSync,
@@ -13,17 +14,10 @@ import {
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
-import { openSlicesCheck } from "@/packages/workit-cli/src/admin/doctor";
 import { main } from "@/packages/workit-cli/src/main";
 import { sweepBranches } from "@/packages/workit-core/src/core/cleanup";
 import { runAutoGc } from "@/packages/workit-core/src/core/cleanup-auto";
 import { sweepScratch, writeScratchOwner } from "@/packages/workit-core/src/core/cleanup-scratch";
-import {
-  purgeScratches,
-  restoreScratch,
-  trashedScratches,
-  trashScratch,
-} from "@/packages/workit-core/src/core/scratch-trash";
 import { stampActivity } from "@/packages/workit-core/src/core/procs-activity";
 import { activityFile } from "@/packages/workit-core/src/core/procs-stamp";
 import { recordHelperStarted } from "@/packages/workit-core/src/hooks/helper-runs";
@@ -116,28 +110,32 @@ test("Given an open slice whose worktree was deleted by hand, When the automatic
   const released = await obey(kept!.reason);
   expect(released.code).toBe(0);
   expect(released.out).toContain("was gone already");
-  expect(released.out).toContain("workit gc --restore scratch:x");
-  expect(existsSync(scratchOf("x"))).toBe(false);
-  expect(branchSweep().deleted).toEqual(["feature/x"]);
-  expect(await cli("gc", "--restore", "scratch:x")).toMatchObject({ code: 0 });
+  expect(released.out).toContain(`kept worker scratch ${scratchOf("x")}`);
+  expect(released.out).not.toContain("removed scratch");
   expect(note("x")).toBe("what I found\n");
+  expect(branchSweep().deleted).toEqual(["feature/x"]);
 });
 
-test("Given a worktree deleted by hand that is no open slice's, When the cleanup runs, Then its notes go to the trash and the notice names what brings them back", async () => {
+test("Given a worktree deleted by hand that is no open slice's, When a cleanup runs, Then its notes stay in place and the output names them", async () => {
   const dir = await create("x");
   commit(dir, "x.txt");
   git(world.main, "merge", "-q", "--ff-only", "feature/x");
   git(world.main, "push", "-q", "origin", "main");
+  // Its session ended hours ago.
+  const at = (Date.now() - 5 * 60 * 60 * 1000) / 1000;
+  writeScratchOwner(scratchOf("x"), { session: "ended", repo: world.main, now: at * 1000 });
+  for (const file of [...readdirSync(scratchOf("x")), "."])
+    utimesSync(path.join(scratchOf("x"), file), at, at);
+  const before = readFileSync(path.join(scratchOf("x"), "notes.md"));
   rmSync(dir, { recursive: true, force: true });
-  const { summary } = runAutoGc(world.main, { actor, env: world.env, force: true });
-  expect(existsSync(scratchOf("x"))).toBe(false);
-  expect(summary).toContain("trashed 1 scratch dir");
-  expect(summary).toContain("workit gc --restore scratch:x");
-  expect((await cli("gc", "--trash")).out).toContain("scratch:x: trashed");
-  expect(await cli("gc", "--restore", "scratch:x")).toMatchObject({ code: 0 });
-  expect(note("x")).toBe("what I found\n");
-  // It is not taken right back.
-  expect(sweepScratch(world.main, { apply: true, env: world.env }).removed).toEqual([]);
+  const swept = sweep(world);
+  expect(swept.removed).toEqual([dir]);
+  expect(swept.removedScratch).toEqual([]);
+  expect(swept.notes).toEqual([
+    `kept worker scratch ${scratchOf("x")}: its worktree is gone; workit gc --scratch lists it`,
+  ]);
+  expect(await cli("gc", "--auto", "--force")).toMatchObject({ code: 0 });
+  expect(readFileSync(path.join(scratchOf("x"), "notes.md"))).toEqual(before);
 });
 
 test("Given a branch with only a merge of the trunk, When its slice is released, Then no cleanup holds the branch any more", async () => {
@@ -336,63 +334,55 @@ test("Given a new branch x cut from origin/feature/x, which is gone since, Then 
   expect(branches(world)).toContain("x");
 });
 
-test("Given open slices nobody used for 14 days, When doctor runs, Then one line counts them and names what ends each; a younger one is not told", async () => {
-  const dirs = [];
-  for (const name of ["a", "b", "c", "d"]) dirs.push(await create(name));
-  expect(openSlicesCheck(world.main)).toBeNull();
-  for (const dir of dirs) old(dir, 15);
-  old(dirs[3], 13);
-  const said = openSlicesCheck(world.main);
-  expect(said).toMatchObject({ id: "open_slices", status: "warn" });
-  expect(said?.detail).toContain("3 open fan-out slices have worktrees");
-  expect(said?.fix).toContain(releaseOf("a"));
-  expect(said?.fix).not.toContain(releaseOf("d"));
-  for (const name of ["a", "b", "c"])
-    expect((await cli(...releaseOf(name).split(" ").slice(1))).code).toBe(0);
-  expect(openSlicesCheck(world.main)).toBeNull();
-});
-
-test("Given scratch dirs whose session ended, When the cleanup runs, Then those with something in them go to the trash, each under a name of its own, and an empty one for good", () => {
+/** A scratch dir of a session that ended five hours ago. */
+const ended = (name: string, file: string | null) => {
+  const dir = path.join(world.state, "scratch", "proj", name);
+  mkdirSync(dir, { recursive: true });
+  if (file) {
+    mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
+    writeFileSync(path.join(dir, file), "text\n");
+  }
   const at = Date.now() - 5 * 60 * 60 * 1000;
-  const make = (place: string, file: string | null) => {
-    const dir = path.join(world.state, "scratch", place);
-    mkdirSync(dir, { recursive: true });
-    if (file) writeFileSync(path.join(dir, file), "text\n");
-    writeScratchOwner(dir, { session: "ended", now: at });
-    for (const name of readdirSync(dir)) utimesSync(path.join(dir, name), at / 1000, at / 1000);
-    utimesSync(dir, at / 1000, at / 1000);
-    return dir;
-  };
-  const [one, two] = [make("proj/same", "1.md"), make("else/same", "2.md")];
-  const empty = make("proj/empty", null);
-  const swept = sweepScratch(world.main, { apply: true, env: world.env });
-  expect(swept.removed.toSorted()).toEqual([one, two, empty].toSorted());
-  const trash = trashedScratches(world.env);
-  expect(trash.map(({ from }) => from).toSorted()).toEqual([one, two].toSorted());
-  for (const { name } of trash) restoreScratch(name, world.env);
-  expect(readdirSync(one)).toContain("1.md");
-  expect(readdirSync(two)).toContain("2.md");
-  expect(trashedScratches(world.env)).toEqual([]);
+  writeScratchOwner(dir, { session: "ended", now: at });
+  for (const entry of [...readdirSync(dir, { recursive: true }).map(String), "."])
+    utimesSync(path.join(dir, entry), at / 1000, at / 1000);
+  return dir;
+};
+
+test("Given scratch dirs whose session ended, When the automatic cleanup runs, Then one with content stays and is counted, and an empty one goes; by hand both go", () => {
+  const [full, empty] = [ended("full", "deep/1.md"), ended("empty", null)];
+  const auto = sweepScratch(world.main, { apply: true, automatic: true, env: world.env });
+  expect(auto.removed).toEqual([empty]);
+  expect(auto.left).toBe(1);
+  expect(auto.leftBytes).toBeGreaterThan(0);
+  expect(auto.entries.find((entry) => entry.path === full)).toMatchObject({
+    action: "keep",
+    reason: expect.stringContaining("workit gc --scratch --apply"),
+  });
+  expect(readFileSync(path.join(full, "deep", "1.md"), "utf8")).toBe("text\n");
+
+  const again = ended("empty", null);
+  const byHand = sweepScratch(world.main, { apply: true, env: world.env });
+  expect(byHand.removed.toSorted()).toEqual([again, full]);
+  expect(byHand.left).toBe(0);
+  expect([full, again].some((dir) => existsSync(dir))).toBe(false);
 });
 
-test("Given trashed notes, Then they go for good after 14 days, sooner over the size limit but never on their first day; a taken place is not written over", () => {
-  const dir = scratchOf("x");
-  const fill = () => {
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(path.join(dir, "notes.md"), "what I found\n");
-  };
-  const purge = (days: number, limit?: number) =>
-    purgeScratches(world.env, undefined, limit, Date.now() + days * DAY);
-  fill();
-  const entry = trashScratch(dir, world.env)!;
-  fill();
-  expect(restoreScratch(entry.name, world.env)).toEqual({
-    error: `${dir} is taken; move that away, then restore ${entry.name} again`,
-  });
-  expect(purge(13)).toEqual([]);
-  expect(purge(0.5, 1)).toEqual([]);
-  expect(purge(2, 1)).toEqual([entry.name]);
-  const again = trashScratch(dir, world.env)!;
-  expect(purge(15)).toEqual([again.name]);
-  expect(restoreScratch(again.name, world.env)).toBeNull();
-});
+// Windows has no such mode, and root may delete there.
+test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "Given a scratch dir with a folder nothing can be deleted from, Then it is named and the next one still goes",
+  () => {
+    const [stuck, next] = [ended("a-stuck", "locked/1.md"), ended("b-next", "2.md")];
+    chmodSync(path.join(stuck, "locked"), 0o500);
+    try {
+      const swept = sweepScratch(world.main, { apply: true, env: world.env });
+      expect(swept.removed).toEqual([next]);
+      expect(swept.entries.find((entry) => entry.path === stuck)).toMatchObject({
+        action: "keep",
+        reason: expect.stringContaining("could not remove"),
+      });
+    } finally {
+      chmodSync(path.join(stuck, "locked"), 0o700);
+    }
+  },
+);

@@ -3,7 +3,7 @@
 // and again after every merge of the trunk into it. So the cleanup asks for
 // three things git's ancestry does not say: a commit made on the branch, an
 // open slice of a fan-out plan, and a helper at work. `sliceFacts` reads the
-// plans, the ledger and git once; worktrees, branches, scratch dirs and doctor
+// plans, the ledger and git once; worktrees, branches and scratch dirs
 // all ask it, and `fanout worktree release` ends what it holds.
 import fs from "node:fs";
 import os from "node:os";
@@ -24,10 +24,9 @@ import { currentBranch } from "../git/rev";
 import { ledgerPath, str, type StoredRow } from "../ledger";
 import { placeRows } from "../ledger-queries";
 import { personLine } from "./person-command";
-import { DAY_MS } from "./scratch-trash";
 
 /** What has no commit of its own is new, and left alone, this long after its last use. */
-export const FRESH_MS = DAY_MS;
+export const FRESH_MS = 24 * 60 * 60 * 1000;
 
 /** The rows of the last ledger read: a sweep looks again before each removal. */
 let read: { key: string; rows: StoredRow[] } | null = null;
@@ -160,16 +159,6 @@ export const sliceFacts = (cwd: string) => {
     hold,
     /** When `branch` last moved (epoch ms), or null without a reflog. */
     movedAt: (branch: string): number | null => moves()(branch)[0]?.at ?? null,
-    /** The open slices whose worktree is there. */
-    open: (): { plan: string; slice: string; worktree: string }[] =>
-      plans().plans.flatMap((plan) =>
-        plan.slices.flatMap((slice) => {
-          const worktree = slicePath(cwd, slice);
-          return fs.existsSync(worktree) && isOpen(plan, slice)
-            ? [{ plan: plan.name, slice: slice.id, worktree }]
-            : [];
-        }),
-      ),
   };
 };
 export type SliceFacts = ReturnType<typeof sliceFacts>;

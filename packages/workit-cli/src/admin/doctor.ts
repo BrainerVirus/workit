@@ -14,7 +14,6 @@ import {
 } from "./antigravity-install";
 import { findHostExecutable } from "./host-install";
 import {
-  personLine,
   personSteps,
   personStepsIn,
   posixLine,
@@ -61,8 +60,6 @@ import {
   describeReleaseTracks,
   releaseTracksReport,
 } from "@workit-dev/core/src/core/release-tracks";
-import { lastUsedMs } from "@workit-dev/core/src/core/cleanup";
-import { sliceFacts } from "@workit-dev/core/src/core/cleanup-new-work";
 import { releasePackagesDoctor } from "@workit-dev/core/src/core/release-packages";
 import { shippedChangelogFinding } from "@workit-dev/core/src/core/changelog-roll";
 import { repoBranchPreset } from "@workit-dev/core/src/core/branch-policy";
@@ -299,8 +296,7 @@ type DoctorCheckId =
   | "native_deny"
   | "native_runtime"
   | "git_answers"
-  | "unstaged_backups"
-  | "open_slices";
+  | "unstaged_backups";
 
 /** `info` is a true fact that needs no action (a normal install has no dev
  *  checkout, a newer host CLI than qualified); it counts as passed. */
@@ -2154,38 +2150,6 @@ export const unstagedBackupsCheck = (cwd: string): DoctorCheck | null => {
 };
 
 const checkUnstagedBackups = (res: Resolved): DoctorCheck | null => unstagedBackupsCheck(res.cwd);
-
-/** No cleanup takes the worktree of an open slice, so one that nobody used for so long is named here. */
-const SLICE_FORGOTTEN_MS = 14 * 24 * 60 * 60 * 1000;
-/** Releases spelled out; the rest is counted. */
-const SLICES_SHOWN = 3;
-
-/** Open slices whose worktree nobody used for two weeks (#1540): no row without one. */
-export const openSlicesCheck = (cwd: string, now = Date.now()): DoctorCheck | null => {
-  const left = sliceFacts(cwd)
-    .open()
-    .filter(({ worktree }) => now - lastUsedMs(worktree) >= SLICE_FORGOTTEN_MS);
-  if (!left.length) return null;
-  const more = left.length - SLICES_SHOWN;
-  return {
-    id: "open_slices",
-    status: "warn",
-    detail: `${left.length} open fan-out slice${left.length === 1 ? " has a worktree" : "s have worktrees"} that nobody used for 14 days: ${left
-      .slice(0, SLICES_SHOWN)
-      .map(({ slice, plan }) => `${slice} of ${plan}`)
-      .join(
-        ", ",
-      )}${more > 0 ? ` and ${more} more` : ""}; no cleanup takes them while they are open`,
-    fix: `what is over: ${left
-      .slice(0, SLICES_SHOWN)
-      .map(({ slice, plan }) =>
-        personLine(["workit", "fanout", "worktree", "release", slice, "--name", plan]),
-      )
-      .join("; ")}`,
-  };
-};
-
-const checkOpenSlices = (res: Resolved): DoctorCheck | null => openSlicesCheck(res.cwd);
 
 export type SessionHookFix =
   | (SessionHookInstall & { workspace: string })
@@ -4496,7 +4460,6 @@ const RUN_CHECKS: Array<(res: Resolved) => DoctorCheck | null> = [
   checkUpdates,
   checkNativeDeny,
   checkUnstagedBackups,
-  checkOpenSlices,
   checkHostPermissions("claude-code", "claude_permissions"),
   checkHostPermissions("codex", "codex_permissions"),
   checkGrantRules("claude-code", "claude_grant_rules"),

@@ -16,6 +16,7 @@ import {
   mkdtempSync,
   readdirSync,
   realpathSync,
+  truncateSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
@@ -23,7 +24,10 @@ import os from "node:os";
 import path from "node:path";
 import { cwdProbe } from "@/packages/workit-core/src/core/cleanup";
 import { runAutoGc } from "@/packages/workit-core/src/core/cleanup-auto";
-import { writeScratchOwner } from "@/packages/workit-core/src/core/cleanup-scratch";
+import {
+  SCRATCH_ATTENTION_BYTES,
+  writeScratchOwner,
+} from "@/packages/workit-core/src/core/cleanup-scratch";
 import { LAUNCHER_MARKER, ownedLauncherPath } from "@/packages/workit-core/src/core/cli-locate";
 import { endLiveSession, claimLiveSession } from "@/packages/workit-core/src/core/live-session";
 import {
@@ -217,11 +221,13 @@ test("Given a merged worktree, expired marker, ended scratch, PLUS uncommitted w
   const oldTime = new Date(clock - 10 * 86_400_000);
   utimesSync(oldMarker, oldTime, oldTime);
 
-  // 4. Ended-session owned scratch dir (past idleMs, should be removed).
+  // 4. Ended-session owned scratch dir with content (past idleMs, MUST stay and be counted).
   const endedScratch = path.join(stateDirPath, "scratch", "sessions", "sess-ended");
   mkdirSync(endedScratch, { recursive: true });
   const endedTarget = path.join(endedScratch, "target.bin");
   writeFileSync(endedTarget, "build output");
+  // Over what the notice mentions; no block of it is written.
+  truncateSync(endedTarget, SCRATCH_ATTENTION_BYTES);
   writeScratchOwner(endedScratch, { session: "sess-ended", now: clock - 3_600_000 });
   const oldScratchTime = new Date(clock - 3_600_000);
   utimesSync(endedTarget, oldScratchTime, oldScratchTime);
@@ -249,16 +255,17 @@ test("Given a merged worktree, expired marker, ended scratch, PLUS uncommitted w
   expect(report.ran).toBe(true);
   expect(report.counts.worktreesTrashed).toBe(1);
   expect(report.counts.markersRemoved).toBeGreaterThanOrEqual(1);
-  expect(report.counts.scratchTrashed).toBe(1);
+  expect(report.counts.scratchRemoved).toBe(0);
   expect(report.summary).toContain("Workit auto-cleanup:");
   expect(report.summary).toContain("trashed 1 merged worktree");
-  expect(report.summary).toContain("trashed 1 scratch dir");
+  expect(report.summary).toContain("2 scratch dirs that no cleanup removes unasked");
+  expect(report.summary).not.toMatch(/trashed \d+ scratch dir/u);
 
   // Safety invariants verified on disk:
   expect(existsSync(doneWt)).toBe(false);
   expect(existsSync(wipWt)).toBe(true);
   expect(existsSync(path.join(wipWt, "dirty.txt"))).toBe(true);
-  expect(existsSync(endedScratch)).toBe(false);
+  expect(existsSync(endedTarget)).toBe(true);
   expect(existsSync(keepScratch)).toBe(true);
   expect(existsSync(unknownScratch)).toBe(true);
 

@@ -51,6 +51,7 @@ import { workspaceRootFor } from "../task";
 import { requireGrant } from "@workit-dev/core/src/autonomy";
 import { pushTarget } from "@workit-dev/core/src/core/remotes";
 import {
+  directoryBytes,
   emptyTrash,
   purgeLines,
   restoreTrash,
@@ -99,14 +100,7 @@ import { announceResolution, forgeDeps, forgeFail, pushAuth } from "./forge-comm
 import { KEEP_DAYS, KEEP_NEWEST, sweepConfigBackups, type BackupSweep } from "../upgrade/backups";
 import { reapOrphans, type OrphanReport } from "@workit-dev/core/src/core/procs";
 import { pruneMarkers, type MarkerPrune } from "@workit-dev/core/src/core/markers";
-import { personLine } from "@workit-dev/core/src/core/person-command";
 import { stateDir } from "@workit-dev/core/src/core/workit-paths.mjs";
-import {
-  directoryBytes,
-  restoreScratch,
-  trashedScratches,
-  type ScratchEntryInTrash,
-} from "@workit-dev/core/src/core/scratch-trash";
 import { sweepScratch, type ScratchSweep } from "@workit-dev/core/src/core/cleanup-scratch";
 import { runAutoGc, type AutoGcReport } from "@workit-dev/core/src/core/cleanup-auto";
 import { samePath } from "@workit-dev/core/src/fanout-worktree";
@@ -427,7 +421,7 @@ const ageLabel = (ms: number): string =>
 const scratchLines = (data: ScratchSweep): string[] => {
   const removed = new Set(data.removed);
   return [
-    `workit gc --scratch${data.apply ? "" : " (dry run; --apply moves ended-session folders to the trash)"}`,
+    `workit gc --scratch${data.apply ? "" : " (dry run; --apply removes ended-session folders)"}`,
     ...(data.entries.length ? [] : ["no scratch folders found"]),
     ...data.entries.map((entry) => {
       const verb =
@@ -443,10 +437,6 @@ const scratchLines = (data: ScratchSweep): string[] => {
         entry.inUse === true ? "in use" : entry.inUse === false ? "not in use" : "use unknown";
       return `${verb} ${entry.path} (${megabytes(entry.bytes)} MB, ${ageLabel(entry.ageMs)} old, ${owner}, ${use}): ${entry.reason}`;
     }),
-    ...data.trashed.map(
-      (name) => `moved to the trash; undo: ${personLine(["workit", "gc", "--restore", name])}`,
-    ),
-    ...data.purged.map((name) => `purged ${name} from the trash`),
     ...data.notes,
   ];
 };
@@ -500,10 +490,6 @@ const sweepLines = (data: WorktreeSweep): string[] => {
     ),
     ...(data.purge ? purgeLines(data.purge) : []),
     ...data.removedScratch.map((dir) => `cleared worker scratch ${dir}`),
-    ...data.trashedScratch.map(
-      (name) =>
-        `moved a scratch dir to the trash; undo: ${personLine(["workit", "gc", "--restore", name])}`,
-    ),
     ...data.removedDirs.map((dir) => `removed empty ${dir}`),
     ...data.kept.map(
       (entry) =>
@@ -516,24 +502,14 @@ const sweepLines = (data: WorktreeSweep): string[] => {
   ];
 };
 
-type Trash = {
-  worktrees: (TrashEntry & { bytes: number })[];
-  branches: TrashedBranch[];
-  scratches: (ScratchEntryInTrash & { bytes: number })[];
-};
+type Trash = { worktrees: (TrashEntry & { bytes: number })[]; branches: TrashedBranch[] };
 
 const trashLines = (data: Trash): string[] => [
   "workit gc --trash (workit gc --restore <name> puts one back)",
-  ...(data.worktrees.length || data.branches.length || data.scratches.length
-    ? []
-    : ["the trash is empty"]),
+  ...(data.worktrees.length || data.branches.length ? [] : ["the trash is empty"]),
   ...data.worktrees.map(
     (entry) =>
       `${entry.name}${entry.branch ? ` [${entry.branch}]` : ""}: trashed ${entry.at.slice(0, 10)}, ${megabytes(entry.bytes)} MB, kept until ${entry.until}, was ${entry.from}`,
-  ),
-  ...data.scratches.map(
-    (entry) =>
-      `${entry.name}: trashed ${entry.at.slice(0, 10)}, ${megabytes(entry.bytes)} MB, kept until ${entry.until}, was ${entry.from}`,
   ),
   ...data.branches.map(
     (entry) =>
@@ -551,12 +527,10 @@ const purgeNowLines = (data: ReturnType<typeof emptyTrash>): string[] => [
     : []),
 ];
 
-const restoreLines = (data: TrashRestore & { scratch?: string }): string[] => [
-  data.scratch !== undefined
-    ? `restored ${data.scratch}`
-    : data.path
-      ? `restored ${data.path}${data.branch ? ` and ${data.branch}` : ""}; ignored build output and node_modules are not back: install and build again`
-      : `restored branch ${data.branch}`,
+const restoreLines = (data: TrashRestore): string[] => [
+  data.path
+    ? `restored ${data.path}${data.branch ? ` and ${data.branch}` : ""}; ignored build output and node_modules are not back: install and build again`
+    : `restored branch ${data.branch}`,
   ...data.notes,
 ];
 
@@ -680,20 +654,10 @@ export async function run(argv: string[], io: Io): Promise<number> {
       ...entry,
       bytes: directoryBytes(entry.path),
     }));
-    const scratches = trashedScratches(io.env).map((entry) => ({
-      ...entry,
-      bytes: directoryBytes(entry.path),
-    }));
-    return emit(io, ok({ worktrees, branches: trashedBranches(io.cwd), scratches }), trashLines);
+    return emit(io, ok({ worktrees, branches: trashedBranches(io.cwd) }), trashLines);
   }
   if (name) {
-    const scratch = restoreScratch(name, io.env);
-    const restored =
-      scratch === null
-        ? restoreTrash(io.cwd, name)
-        : "error" in scratch
-          ? scratch
-          : { path: null, branch: null, scratch: scratch.path, notes: [] };
+    const restored = restoreTrash(io.cwd, name);
     return "error" in restored
       ? emit(io, fail("blocked", restored.error, { unblock: "workit gc --trash" }))
       : emit(io, ok(restored), restoreLines);

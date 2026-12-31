@@ -62,9 +62,8 @@ import {
   type LinkedDependencies,
 } from "./worktree-deps";
 import { heldWithin, stopProcesses } from "./core/procs";
-import { personLine, personStepsIn } from "./core/person-command";
+import { personStepsIn } from "./core/person-command";
 import { removeTree } from "./core/remove-tree";
-import { trashScratch } from "./core/scratch-trash";
 import { recordBranchBase } from "./core/release-tracks";
 import { stateDir } from "./core/workit-paths.mjs";
 import { FANOUT_DEPS_MODES, workspaceFanoutDeps, type FanoutDepsMode } from "./core/workspaces";
@@ -1998,22 +1997,9 @@ async function releaseWorktree(
       out.head = branchRef(cwd, slice.branch);
       out.unpushed = unpushedCount(cwd, slice.branch);
       out.wasGone = true;
-      return removed(
-        scratches.filter((dir) => {
-          if (scratchProblem(dir, env)) return false;
-          try {
-            const entry = trashScratch(dir, env);
-            if (entry)
-              out.notes.push(
-                `its scratch is in the trash; undo: ${personLine(["workit", "gc", "--restore", entry.name])}`,
-              );
-            return true;
-          } catch (error) {
-            out.notes.push(`kept worker scratch ${dir}: ${(error as Error).message}`);
-            return false;
-          }
-        }),
-      );
+      for (const dir of scratches)
+        out.notes.push(`kept worker scratch ${dir}; workit gc --scratch lists it`);
+      return removed([]);
     }
     return { ok: true, data: out };
   }

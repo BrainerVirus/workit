@@ -1801,7 +1801,7 @@ fanout plan|worktree` (also behind `--json`, `--cwd`, `--session`). A
   user owns under `<state>/scratch`, never through a symlink. The branch is
   kept. `fanout.worktree.released` comes last, so a release that stopped goes on
   when it runs again. When the worktree is gone already, it records that the
-  slice is over and moves the scratch dir to the trash. When the plan file is gone
+  slice is over and leaves the scratch dir in place. When the plan file is gone
   or broken, `--name <plan>` still finds the slice in the ledger.
 
   It removes only a worktree that `create` made for this fanout, slice and

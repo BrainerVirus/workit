@@ -33,7 +33,6 @@ import {
   type LiveMarker,
 } from "./live-session";
 import { leaseDir, parseLease, staleReason } from "./resources";
-import { isRestoredScratch, purgeScratches, trashScratch } from "./scratch-trash";
 import { stateDir, worktreesDir } from "./workit-paths.mjs";
 
 export { writeScratchOwner };
@@ -74,18 +73,18 @@ export type ScratchEntry = {
   processHold: string | null;
   hasKeep: boolean;
   action: "remove" | "keep";
+  /** Only what is in it keeps it from an automatic cleanup. */
+  isLeft?: true;
   reason: string;
 };
 
 export type ScratchSweep = {
   apply: boolean;
   entries: ScratchEntry[];
-  /** What went: to the trash, or for good where nothing was in it. */
   removed: string[];
-  /** Their entries in the trash, for `workit gc --restore`. */
-  trashed: string[];
-  /** Entries that were in the trash long enough, or over its size limit, and are gone for good. */
-  purged: string[];
+  /** With `automatic`: how many stayed only for what is in them, and their size. */
+  left: number;
+  leftBytes: number;
   reclaimedBytes: number;
   /** True on macOS/Windows where Workit cannot probe other processes' working directories via `/proc`. */
   processProbeLimited: boolean;
@@ -94,6 +93,8 @@ export type ScratchSweep = {
 
 export type ScratchSweepOptions = {
   apply: boolean;
+  /** Nobody asked for it (`gc --auto`): only empty folders go. */
+  automatic?: boolean;
   env?: NodeJS.ProcessEnv;
   callerSession?: string | null;
   now?: number;
@@ -334,6 +335,19 @@ const measureDir = (dir: string): DirStats => {
     }
   }
   return { bytes, newestMtimeMs, hasKeep, unreadable };
+};
+
+/** A file or a link somebody put into `dir`, at any depth; what cannot be read counts as one. */
+const hasContent = (dir: string, own: readonly string[] = []): boolean => {
+  try {
+    return fs
+      .readdirSync(dir, { withFileTypes: true })
+      .some((entry) =>
+        entry.isDirectory() ? hasContent(path.join(dir, entry.name)) : !own.includes(entry.name),
+      );
+  } catch {
+    return true;
+  }
 };
 
 type CandidateDir = {
@@ -592,7 +606,7 @@ const processHoldFrom = (
 };
 
 /**
- * List (and with `apply`, move to the trash) scratch subfolders whose owner
+ * List (and with `apply`, safely remove) scratch subfolders whose owner
  * session has ended or gone idle. Unknown-owner folders, active-owner folders,
  * in-use folders, and `KEEP`-marked folders are always preserved.
  */
@@ -624,8 +638,8 @@ export function sweepScratch(cwd: string, options: ScratchSweepOptions): Scratch
     apply: options.apply,
     entries: [],
     removed: [],
-    trashed: [],
-    purged: [],
+    left: 0,
+    leftBytes: 0,
     reclaimedBytes: 0,
     processProbeLimited,
     notes: [],
@@ -679,8 +693,6 @@ export function sweepScratch(cwd: string, options: ScratchSweepOptions): Scratch
         reason: "worktree still exists (managed by gc --worktrees)",
       };
     if (owner.ownerState !== "ended") return { ...base, action: "keep", reason: owner.detail };
-    if (isRestoredScratch(candidate.path, snap.now))
-      return { ...base, action: "keep", reason: "restored from the trash in the last 24 hours" };
     // Its worktree is gone, but the notes in it are the slice's until that landed.
     const open =
       candidate.worktreePath &&
@@ -690,6 +702,13 @@ export function sweepScratch(cwd: string, options: ScratchSweepOptions): Scratch
         isGone: true,
       });
     if (open) return { ...base, action: "keep", reason: open };
+    if (options.automatic && hasContent(candidate.path, [SCRATCH_OWNER_FILE]))
+      return {
+        ...base,
+        action: "keep",
+        isLeft: true,
+        reason: `${owner.detail}, but it holds files; workit gc --scratch --apply removes it`,
+      };
     return { ...base, action: "remove", reason: owner.detail };
   };
 
@@ -715,8 +734,7 @@ export function sweepScratch(cwd: string, options: ScratchSweepOptions): Scratch
       continue;
     }
     try {
-      const trashed = trashScratch(candidate.path, env);
-      if (trashed) out.trashed.push(trashed.name);
+      fs.rmSync(candidate.path, { recursive: true, force: true });
       out.entries.push(freshCheck);
       out.removed.push(candidate.path);
       out.reclaimedBytes += freshCheck.bytes;
@@ -741,6 +759,10 @@ export function sweepScratch(cwd: string, options: ScratchSweepOptions): Scratch
       });
     }
   }
-  if (options.apply) out.purged.push(...purgeScratches(env));
+  for (const entry of out.entries)
+    if (entry.isLeft) {
+      out.left += 1;
+      out.leftBytes += entry.bytes;
+    }
   return out;
 }

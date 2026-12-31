@@ -166,8 +166,8 @@ worktree's own refs, also when `git gc --prune=now` ran meanwhile.
   is there, a `.workit-trashed` file in it says which entry it belongs to: without
   that file nothing deletes or moves it, and the output names it. A `KEEP`
   file in one, or a process, keeps the entry from being purged. A worktree whose
-  directory you deleted by hand has no entry, so its scratch dir gets one of its
-  own when the stale registration goes: see
+  directory you deleted by hand has no entry, so its scratch dir stays where it
+  is when the stale registration goes, and the output names it: see
   [Scratch folders](#sweeping-scratch-folders-workit-gc---scratch).
 - An old in-tree `.workit-scratch` stays in the worktree and comes back with it.
 - Every branch cleanup deletes keeps its commit under `refs/workit/trash/`, so
@@ -225,7 +225,7 @@ kept by a decision stays. So does whatever was trashed in the last 24 hours: whe
 only that is left, the trash stays over its limit and the output says so. The commits of a branch deleted with such a
 worktree stay restorable by the branch's name for the 14 days.
 
-`workit gc --trash --purge-now` deletes every worktree, branch backup and scratch folder in the
+`workit gc --trash --purge-now` deletes every worktree and branch backup in the
 trash at once, whatever its age, with the same checks. Nothing brings them back.
 
 ### Your own checkout
@@ -343,8 +343,7 @@ removal only when all of these hold:
   it; until then its worktree, branch and scratch dir stay, however old, also
   when the branch was renamed. The output names that command, which works when the
   worktree or the plan file is gone too. A plan file or a ledger that cannot be
-  read keeps what may be a slice's. `workit doctor` (`open_slices`) names open
-  slices whose worktree nobody used for 14 days.
+  read keeps what may be a slice's.
 - It is not the main checkout or the checkout the command runs in.
 
 Registrations whose directory no longer exists are listed as `stale`, and
@@ -474,22 +473,23 @@ and `KEEP` files:
   trash entries;
 - prunes expired hook and state markers;
 - prunes merged ledger `check` rows older than 30 days;
-- moves owned scratch folders whose session has ended to the trash (never
-  touching unknown-owner, active, in-use, or `KEEP` folders).
+- removes empty owned scratch folders whose session has ended (never touching
+  unknown-owner, active, in-use, or `KEEP` folders). One with content stays until
+  `workit gc --scratch --apply`.
 
 When nothing was cleaned up and nothing needs your attention, `--auto` is
 completely silent and writes no notice. When it cleaned something up or found
-items needing review (such as large unknown-owner scratch folders), it writes a
+items needing review (such as large scratch folders it leaves alone), it writes a
 single summary line to `<state>/gc/pending-notice.json` that the next hook
-surfaces once and clears. For each worktree and scratch folder it moved to the
-trash, up to three, the line has the `workit gc --restore <name>` that brings it
-back: a worktree with its files, branch and scratch dir.
+surfaces once and clears. For each worktree it moved to the
+trash, up to three, the line has the `workit gc --restore <name>` that brings
+back its files, branch and scratch dir.
 
 ## Sweeping scratch folders: `workit gc --scratch`
 
 ```bash
 workit gc --scratch           # dry run: list scratch folders with size, age, owner and in-use state
-workit gc --scratch --apply   # move folders whose owner session ended to the trash
+workit gc --scratch --apply   # remove folders whose owner session ended
 ```
 
 `workit gc --scratch` inspects subfolders under `<state>/scratch/` (worker
@@ -501,12 +501,8 @@ and whether a running process uses it.
 
 - Folders with a **known ended/idle owner session**, no `KEEP` file, no process
   working inside them, no active heavy-check lease, and no remaining managed
-  worktree go to the trash with `--apply` (and by `workit gc --auto`); an empty
-  one is deleted. They wait in `<state>/scratch/.trash/` for 14 days, or less
-  when all of them are over 5 GB (never less than a day).
-  `workit gc --trash` lists them as `scratch:<name>`, and
-  `workit gc --restore scratch:<name>` puts one back, where it is left alone for
-  a day.
+  worktree are removed with `--apply`, for good. `workit gc --auto` removes only
+  the empty ones.
 - Folders whose owner is **unknown** are reported only and **never** deleted
   automatically.
 - Folders owned by an active session (including the caller's session family),
@@ -642,8 +638,7 @@ until it is fixed.
 - Ignored files under a regenerable directory go for good, whatever they are.
 - An edit made in the milliseconds between the last check and the move goes to
   the trash with the worktree.
-- The 5 GB limit of the trash is per repository, with another 5 GB for scratch
-  folders without a worktree, and cannot be configured.
+- The 5 GB limit of the trash is per repository and cannot be configured.
   Without build output an entry is about the size of a checkout.
 - On macOS and Windows Workit cannot see which processes have their working
   directory in a worktree or scratch folder (only Linux `/proc/<pid>/cwd`
@@ -655,5 +650,4 @@ until it is fixed.
   `workit pr merge` run inside the worktree when the trunk changed that file
   too: git overwrites it when it leaves the branch, before the move.
 - `workit fanout worktree release` and `git worktree remove` do not use the
-  trash. Only a release that finds the worktree gone already moves its scratch
-  dir there.
+  trash.
