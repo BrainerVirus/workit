@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- In the terminals of Antigravity and T3 Code agents Workit no longer offers its update, and commits of an Antigravity session name that session
+
 ## [5.1.0] - 2026-12-31
 
 ### Added
