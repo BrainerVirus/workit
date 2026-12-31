@@ -24,6 +24,7 @@ export const SYNC_MANIFEST_PATHS = [
   // Claude Code reads the plugin version from here (the marketplace entry
   // carries none), so it must track the published npm version.
   "packages/workit-claude-code/.claude-plugin/plugin.json",
+  "packages/workit-antigravity/plugin.json",
 ];
 
 export type ManifestSyncResult = { version: string; changed: string[] };

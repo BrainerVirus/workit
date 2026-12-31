@@ -59,6 +59,7 @@ for (const pkg of [
 for (const file of [
   resolve(root, "packages/workit-codex/.codex-plugin/plugin.json"),
   resolve(root, "packages/workit-claude-code/.claude-plugin/plugin.json"),
+  resolve(root, "packages/workit-antigravity/plugin.json"),
 ]) {
   const data = JSON.parse(readFileSync(file, "utf8"));
   data.version = core.version;
