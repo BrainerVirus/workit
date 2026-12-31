@@ -4174,7 +4174,7 @@ const antigravityCommandsAreOurs = (plugin: string): boolean => {
  * that holds the recorded node.json. Null when it answers, and on Windows, where the command runs
  * in cmd.exe and only the PATH and the app's own Node count.
  */
-const antigravityBareStart = (plugin: string, res: Resolved): string | null => {
+const antigravityBareStart = (dir: string, res: Resolved): string | null => {
   if (process.platform === "win32") return null;
   const state = mkdtempSync(path.join(os.tmpdir(), "workit-doctor-agy-"));
   try {
@@ -4182,9 +4182,8 @@ const antigravityBareStart = (plugin: string, res: Resolved): string | null => {
     if (existsSync(record)) copyFileSync(record, path.join(state, "node.json"));
     const env: NodeJS.ProcessEnv = { ...res.env, HOME: res.home, WORKIT_STATE_DIR: state };
     env.PATH = "/usr/bin:/bin";
-    // react-doctor-disable-next-line react-doctor/import-metadata-execution-risk -- the command is the constant above, never one read from the installed files; the rule matches the word in `cwd: plugin`.
     const run = spawnSync("/bin/sh", ["-c", ANTIGRAVITY_HOOK_COMMAND], {
-      cwd: plugin,
+      cwd: dir,
       input: JSON.stringify({
         hookEventName: "SessionStart",
         conversationId: "workit-doctor-probe",
