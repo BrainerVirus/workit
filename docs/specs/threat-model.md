@@ -100,6 +100,20 @@ rest, and a pre-push hook is skipped by `--no-verify` and would write into
 user repositories. It is reconsidered if `workit stats` or the audit shows a
 raw push to a protected branch or of a release tag that landed.
 
+### The window that asks the person
+
+What only the person decides (`grant set`, the settings of `workspace set` that need them,
+`workspace seal`, `approve`) is refused in a shell that looks like an agent's. There the CLI asks
+them in a small window of the system (`packages/workit-cli/src/person-window.ts`; the user's
+decision of 2026-12-31). It guards against an agent or a script that errs, not against a program
+that controls the mouse and the keyboard. A yes is one pressed "Allow", for that one call; nothing
+is remembered as a standing yes. Everything else is a no: closed, no answer in 2 minutes, no
+screen, an SSH session, no window program, or a text too long for a small window. One window opens
+at a time on the machine, none while the person is away, and a "Don't allow" holds for that change
+for the rest of the session. The hook leaves its own question out only for the plain call, where a
+window can open; a call with anything before it (`env …`) is still asked or denied by the host.
+Pinned by `test/workit-cli/person-window.test.ts`.
+
 ### Gaps with no forge gate
 
 There the CLI refusal is the gate, and a raw command that skips the CLI skips

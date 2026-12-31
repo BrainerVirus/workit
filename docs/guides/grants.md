@@ -56,6 +56,39 @@ there until it can. When a cap refuses a grant, the unblock names the entry
 that capped it (or the tied entries, or the git failure), not the one you
 would widen by mistake.
 
+## When a window asks you
+
+Raising a grant needs your yes. In your own terminal Workit asks there. In a
+shell where it cannot tell you from an agent, it asks in a small window of
+your system: when you type the command in T3 Code's terminal, and when an
+agent runs it because you asked for the change.
+
+The window says what changes and from what to what, who asks, the exact
+command and how long a yes holds. "Don't allow" is the default. Closing the
+window or not answering within 2 minutes is a no too, and the command is
+refused.
+
+- The same window asks for `workit workspace set` where it needs you
+  (`remotes`, `glob`, `externalRepos`, `additiveRiskPaths`, lowering
+  `releaseNotes` from `review`, `youtrack.writes=auto`,
+  `unreportedChecks=allow`), for `workit workspace seal`, and for `workit
+  approve` where your host does not ask by itself ([approvals](approvals.md)).
+- Only one window opens at a time. After "Don't allow", the agent's session
+  is not asked for that same change again; type the command in your own
+  terminal if you change your mind.
+- While you are [away](concepts.md) no window opens: an agent's question
+  waits in your list.
+- No window opens over SSH, without a screen, or when the text is too long
+  for one. Then the command is refused with the line to run in your own
+  terminal.
+- Linux needs `zenity` or `kdialog`; macOS and Windows have what it takes. On
+  Windows the buttons say Yes and No.
+- An allowed answer is a row in the ledger (`person.allowed`) with who asked.
+
+If you ran `workit setup`, Claude Code and Codex also have a rule of their own
+that asks before these commands. There you see the host's question first and
+then the window.
+
 ## Remotes
 
 Grants follow the folder. A fresh repository inside a permissive workspace
@@ -234,8 +267,8 @@ workit workspace set personal externalRepos='["BrainerVirus/workit", "acme/*"]'
 ```
 
 Like `remotes`, it widens what an agent may do, so only you change it, at
-your own terminal: `workspace set` asks a y/N and refuses an agent or
-headless shell. It is sealed with the grants, and Workit reads it only while
+your own terminal or [in a window](#when-a-window-asks-you): `workspace set`
+asks you, and refuses a shell where it cannot. It is sealed with the grants, and Workit reads it only while
 the [seal](#the-seal) is valid; under `WORKIT_WORKSPACE_NAME` only the
 repositories both the named and the folder's entry list count.
 `workit feedback --post` is not affected: it always posts to Workit's own
@@ -299,9 +332,10 @@ judged per release line, the line a tag or release branch resolves to, not
 per track name, so remapping a review line's tags is lowering it too.
 
 Lowering it is yours, like a grant raise: a `workit workspace add`, `set` or
-`rm` that does either of these refuses an agent or headless shell
-(`grant_raise_refused`) and asks a y/N at your own terminal, where a yes
-writes and reseals:
+`rm` that does either of these asks a y/N at your own terminal, where a yes
+writes and reseals. A headless shell is refused (`grant_raise_refused`), and
+so is an agent's, except that `set` [asks you in a window](#when-a-window-asks-you)
+there:
 
 - takes `review` away from an entry or track: `releaseNotes=off|auto|null`,
   a track's own value, a whole-object `releaseTracks=…` that drops it, a
@@ -508,8 +542,9 @@ else keeps the seal at its version, so an agent never vouches for a
 
 `workit workspace seal`, in your own terminal, shows what changed since the
 last seal (the first time, every authority field) and writes the seal when
-you answer y; n writes nothing. It is refused in an agent's shell and without
-a terminal, and the hooks deny an agent's writes to the seal on every host,
+you answer y; n writes nothing. In an agent's shell it
+[asks you in a window](#when-a-window-asks-you), and it is refused where none
+can open. The hooks deny an agent's writes to the seal on every host,
 the same as to `workspaces.json`. The writers keep it current where that is
 safe: `workit grant set|unset`, `workit workspace add|set|rm` and the setup
 wizard reseal by themselves at your terminal when the seal matched before the
