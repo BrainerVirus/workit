@@ -156,7 +156,7 @@ const validPackageVersion = (value: string): boolean =>
 /** The Node that runs Workit, when the host packages accept it; null under Bun or compiled. */
 const ownNode = (): string | null => {
   const version = parseNodeVersion(process.versions.node);
-  return /^node(?:\.exe)?$/i.test(path.basename(process.execPath)) &&
+  return /^node(?:-\d+)?(?:\.exe)?$/i.test(path.basename(process.execPath)) &&
     version &&
     compareNodeVersions(version, HOOK_NODE_FLOOR) >= 0
     ? process.execPath

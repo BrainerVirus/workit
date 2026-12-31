@@ -17,6 +17,7 @@ import os from "node:os";
 import path from "node:path";
 import {
   hostCommand,
+  hostEnv,
   planHostInstall,
   runHostCommand,
   runHostInstall,
@@ -188,5 +189,29 @@ test.skipIf(process.platform === "win32")(
       /antigravity +FAILED +Workit needs Node\.js 24 or newer, but found Node 22\.23\.4 at /,
     );
     expect(ran).toEqual([]);
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "Given Workit runs on a binary named node-24, as on Fedora, When Antigravity is installed, Then that binary runs it",
+  () => {
+    const m = machine();
+    const node24 = path.join(path.dirname(m.newNode), "node-24");
+    symlinkSync("node", node24);
+    workitRunsOn(node24);
+    const steps = planHostInstall("antigravity", { home: m.home, cwd: m.home, env: m.env });
+    expect(steps.map((step) => step.command)).toEqual([node24, node24]);
+  },
+);
+
+test.skipIf(process.platform === "win32")(
+  "Given another Node 24 first on PATH, When a host command runs, Then PATH stays as it is",
+  () => {
+    const m = machine();
+    const other = path.join(m.home, "other/bin");
+    script(path.join(other, "node"), "#!/bin/sh\necho v24.1.0\n");
+    workitRunsOn(m.newNode);
+    const PATH = [other, m.oldBin].join(path.delimiter);
+    expect(hostEnv(m.home, { ...m.env, PATH }).PATH).toBe(PATH);
   },
 );
