@@ -71,8 +71,11 @@ refused.
 - The same window asks for `workit workspace set` where it needs you
   (`remotes`, `glob`, `externalRepos`, `additiveRiskPaths`, lowering
   `releaseNotes` from `review`, `youtrack.writes=auto`,
-  `unreportedChecks=allow`), for `workit workspace seal`, and for `workit
-  approve` where your host does not ask by itself ([approvals](approvals.md)).
+  `unreportedChecks=allow`), for `workit workspace add` or `rm` when folders
+  could get more than they had, for `workit workspace seal`, and for `workit
+  setup` and `workit uninstall --hosts` with `--yes`. Where your host does not
+  ask by itself, it also asks for `workit approve` ([approvals](approvals.md)),
+  `workit ledger void` and `workit pr merge --unreported-ok`.
 - Only one window opens at a time. After "Don't allow", the agent's session
   is not asked for that same change again; type the command in your own
   terminal if you change your mind.
@@ -85,9 +88,10 @@ refused.
   Windows the buttons say Yes and No.
 - An allowed answer is a row in the ledger (`person.allowed`) with who asked.
 
-If you ran `workit setup`, Claude Code and Codex also have a rule of their own
-that asks before these commands. There you see the host's question first and
-then the window.
+Workit adds no question of its own before the window. An older `workit setup`
+wrote rules that made Claude Code and Codex ask first; `workit upgrade` removes
+the ones Workit wrote and leaves yours. A host that you set to ask about every
+command still asks about these.
 
 ## Remotes
 
@@ -334,8 +338,7 @@ per track name, so remapping a review line's tags is lowering it too.
 Lowering it is yours, like a grant raise: a `workit workspace add`, `set` or
 `rm` that does either of these asks a y/N at your own terminal, where a yes
 writes and reseals. A headless shell is refused (`grant_raise_refused`), and
-so is an agent's, except that `set` [asks you in a window](#when-a-window-asks-you)
-there:
+an agent's [asks you in a window](#when-a-window-asks-you):
 
 - takes `review` away from an entry or track: `releaseNotes=off|auto|null`,
   a track's own value, a whole-object `releaseTracks=…` that drops it, a

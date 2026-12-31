@@ -51,7 +51,7 @@
 //   (releaseNotesLowered), is the user's like a grant raise: refused in an
 //   agent or headless shell, a y/N at their terminal. Raising or keeping it
 //   is free. The seal covers it all from seal version 2.
-import { personLine } from "@workit-dev/core/src/core/person-command";
+import { WINDOW_STEP, personLine } from "@workit-dev/core/src/core/person-command";
 import { existsSync } from "node:fs";
 import path from "node:path";
 import {
@@ -106,6 +106,7 @@ import { readReleasePackages } from "@workit-dev/core/src/core/release-packages"
 import { closest } from "../help";
 import { emit, fail, ok, type Io } from "../output";
 import { askLine, askOrCancel, cancelled, confirmKey } from "../prompt";
+import { sealWords, settingName } from "../person-window-words";
 import { createStyle, type Style } from "../style";
 import {
   FileChanged,
@@ -303,7 +304,7 @@ const raisedKinds = (before: Ceiling, after: Ceiling): string[] => [
 /**
  * Refuse, or ask the user, a write that lowers the release-notes gate
  * (`lowered`, releaseNotesLowered): like a grant raise, never from an agent
- * or headless shell; `inWindow` for a verb whose agent may ask in a window.
+ * or headless shell by itself (from an agent's, a window asks).
  * Null when nothing is lowered; else what personAllows says.
  */
 const releaseNotesGate = async (
@@ -311,7 +312,6 @@ const releaseNotesGate = async (
   deps: GrantDeps,
   lowered: readonly string[],
   command: string,
-  inWindow = false,
 ): Promise<"terminal" | "window" | number | null> => {
   if (lowered.length === 0) return null;
   return personAllows(io, deps, {
@@ -320,19 +320,16 @@ const releaseNotesGate = async (
     command,
     question: `Lower the release-notes gate (releaseNotes review) for ${lowered.join(", ")}? Release notes there then publish without your approval.`,
     declined: "release-notes gate change not confirmed; nothing was written",
-    ...(inWindow
-      ? {
-          window: {
-            title: "allow release notes without your approval?",
-            change: [
-              `Your approval of release notes for ${lowered.join(", ")}: needed \u2192 not needed`,
-            ],
-            holds: HOLDS,
-          },
-        }
-      : {}),
+    window: {
+      title: "allow release notes without your approval?",
+      change: [ungated(lowered)],
+      holds: HOLDS,
+    },
   });
 };
+
+const ungated = (lowered: readonly string[]): string =>
+  `Your approval of release notes for ${lowered.join(", ")}: needed \u2192 not needed`;
 
 /** How long a yes in the window holds, for a setting. */
 const HOLDS = "This stays allowed until you change it back.";
@@ -342,7 +339,7 @@ const PATH_LIKE_KEYS = new Set(["path", "dir", "directory", "root", "folder", "c
 /** What to say for a key `set` does not take: where a path lives, or the key it nearly is. */
 const unknownKeyHint = (key: string): string | null => {
   if (PATH_LIKE_KEYS.has(key.toLowerCase()))
-    return `a workspace's directories are set by its glob; the user changes it in their own terminal (workit workspace set <name> glob=<glob>) or edits "glob" in ${configFilePath("workspaces.json")}, or adds an entry: workit workspace add <name> --glob <g> --from <workspace>`;
+    return `a workspace's directories are set by its glob; only the user changes it (workit workspace set <name> glob=<glob> asks them) or edits "glob" in ${configFilePath("workspaces.json")}, or adds an entry: workit workspace add <name> --glob <g> --from <workspace>`;
   const near = closest(key, SETTABLE_KEYS) ?? closest(key.toLowerCase(), SETTABLE_KEYS);
   const caseMatch = [...SETTABLE_KEYS].find((known) => known.toLowerCase() === key.toLowerCase());
   const pick = caseMatch ?? near;
@@ -693,10 +690,10 @@ async function add(argv: string[], io: Io, deps: GrantDeps): Promise<number> {
     io,
     deps,
     releaseNotesLowered(entries, [...entries, entry]),
-    `workit workspace add ${argv.map((arg) => `'${arg}'`).join(" ")}`,
+    personLine(["workit", "workspace", "add", ...argv]),
   );
   if (typeof gate === "number") return gate;
-  const result = save(current, [...entries, entry], {}, atTerminal(io, deps));
+  const result = save(current, [...entries, entry], {}, gate === "window" || atTerminal(io, deps));
   if (!result.ok) return emit(io, fail("invalid_input", result.error));
   const seal = await settleSeal(io, deps, result.seal);
   const ceiling = ceilingOf(entry);
@@ -733,7 +730,7 @@ async function add(argv: string[], io: Io, deps: GrantDeps): Promise<number> {
         : `  no remotes: a checkout elsewhere whose origin is this workspace's remote keeps its own folder's grants; the user can set them: ${personLine(["workit", "workspace", "set", name])} remotes=<url>`,
       `  grants start at the strictest level of every workspace and the defaults:`,
       `  grants: ${ceilingLine(style, { grants: data.grants, endpoint: data.defaultEndpoint, verification: data.verification })}`,
-      `  raising a grant needs the user, in their own terminal: ${personLine(["workit", "grant", "set", name])} <kind>=<value>`,
+      `  raising a grant needs the user; if they want it, ${WINDOW_STEP}: ${personLine(["workit", "grant", "set", name])} <kind>=<value>`,
       ...sealLines(data.seal),
     ],
   );
@@ -932,7 +929,7 @@ async function set(rawArgv: string[], io: Io, deps: GrantDeps): Promise<number> 
         "blocked",
         `workspace set${global ? " --global" : ""} does not change grants, defaultEndpoint or verification (${grantSpecs.join(", ")})`,
         {
-          unblock: `ask the user to run, in their own terminal outside the agent host: ${global ? `workit grant set <workspace> ${personLine(grantSpecs)}` : personLine(["workit", "grant", "set", name, ...grantSpecs])}`,
+          unblock: `if the user wants this, ${WINDOW_STEP}: ${global ? `workit grant set <workspace> ${personLine(grantSpecs)}` : personLine(["workit", "grant", "set", name, ...grantSpecs])}`,
         },
       ),
     );
@@ -1035,9 +1032,9 @@ async function set(rawArgv: string[], io: Io, deps: GrantDeps): Promise<number> 
       deps,
       releaseNotesLowered(entriesOf(current), entries),
       personLine(["workit", "workspace", "set", name, ...specs]),
-      true,
     );
     if (typeof gate === "number") return gate;
+    if (gate) person = true;
   }
   if (!global && !wasAuto && autoWrites(entry)) {
     const said = await personAllows(io, deps, {
@@ -1219,14 +1216,15 @@ async function rm(argv: string[], io: Io, deps: GrantDeps): Promise<number> {
         },
       ),
     );
-  const gate = await releaseNotesGate(
-    io,
-    deps,
-    releaseNotesLowered(entries, remaining),
-    personLine(["workit", "workspace", "rm", ...names]),
-  );
-  if (typeof gate === "number") return gate;
+  const command = personLine(["workit", "workspace", "rm", ...names]);
+  const lowered = releaseNotesLowered(entries, remaining);
   const raised = mergeRaises(gone.flatMap((removed) => raisesOf(removed, remaining)));
+  // One window for one command: a raise below asks for both.
+  let person: "terminal" | "window" | number | null =
+    raised.length > 0 && !atTerminal(io, deps)
+      ? null
+      : await releaseNotesGate(io, deps, lowered, command);
+  if (typeof person === "number") return person;
   const takers = remaining.filter((entry) =>
     gone.some((removed) => intersectingEntries(removed.glob, [entry]).length > 0),
   );
@@ -1235,29 +1233,26 @@ async function rm(argv: string[], io: Io, deps: GrantDeps): Promise<number> {
     const kinds = [...new Set(raised.flatMap((raise) => raise.kinds))];
     const detail = describeRaises(raised, new Set(takers.map((entry) => entry.name)), style);
     const plain = describeRaises(raised, new Set(takers.map((entry) => entry.name)), createStyle());
-    const agent = agentMarker(io.env);
-    if (!deps.interactive() || agent)
-      return emit(
-        io,
-        fail(
-          "blocked",
-          `grant_raise_refused: removing ${label} may raise ${kinds.join(", ")} for the folders ${gone.length === 1 ? "it" : "they"} covered (${plain.join("; ")}); that needs the user at an interactive terminal${agent ? ` (this shell belongs to an agent: ${agent} is set)` : ""}; grants are never raised headless`,
-          {
-            unblock: `ask the user to run, in a terminal outside the agent host (not Claude Code's \`!\` prefix or an agent shell): ${personLine(["workit", "workspace", "rm", ...names])}`,
-          },
-        ),
-      );
-    const answer = await askOrCancel(io, () =>
-      confirmWith(
-        deps,
-        `Remove ${gone.length === 1 ? "workspace" : `${gone.length} workspaces`} ${names.map((name) => style.bold(`"${name}"`)).join(", ")}? It may raise ${kinds.join(", ")} for the folders ${gone.length === 1 ? "it" : "they"} covered:\n${detail.map((line) => `  - ${line}`).join("\n")}\nAn agent there may then do more without asking.`,
-      ),
-    );
-    if (answer === null) return cancelled(io);
-    if (!answer)
-      return emit(io, fail("blocked", "workspace removal not confirmed; nothing was written"));
+    const its = gone.length === 1 ? "it" : "they";
+    person = await personAllows(io, deps, {
+      refused: (agentShell) =>
+        `grant_raise_refused: removing ${label} may raise ${kinds.join(", ")} for the folders ${its} covered (${plain.join("; ")}); that needs the user at an interactive terminal${agentShell}; grants are never raised headless`,
+      command,
+      question: `Remove ${gone.length === 1 ? "workspace" : `${gone.length} workspaces`} ${names.map((name) => style.bold(`"${name}"`)).join(", ")}? It may raise ${kinds.join(", ")} for the folders ${its} covered:\n${detail.map((line) => `  - ${line}`).join("\n")}\nAn agent there may then do more without asking.`,
+      declined: "workspace removal not confirmed; nothing was written",
+      window: {
+        title: `remove ${names.join(", ")} from your workspaces?`,
+        change: [
+          `Agents may then do more in the folders ${its} covered:`,
+          ...kinds.map((kind) => `   ${settingName(kind)}`),
+          ...(lowered.length ? [ungated(lowered)] : []),
+        ],
+        holds: "This holds until you add it again.",
+      },
+    });
+    if (typeof person === "number") return person;
   }
-  const result = save(current, remaining, {}, atTerminal(io, deps));
+  const result = save(current, remaining, {}, person === "window" || atTerminal(io, deps));
   if (!result.ok) return emit(io, fail("invalid_input", result.error));
   const seal = await settleSeal(io, deps, result.seal);
   const results = gone.map((removed) => {
@@ -1342,8 +1337,8 @@ async function sealVerb(argv: string[], io: Io, deps: GrantDeps): Promise<number
         ? {
             window: {
               title: "accept these settings as yours?",
-              change: open.diff.length
-                ? open.diff
+              change: open.changes.length
+                ? sealWords(open.changes)
                 : ["No setting changes, only the seal is renewed."],
               holds: "Agents may act on them until the settings change again.",
             },

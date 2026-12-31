@@ -14,6 +14,7 @@
 // A bare `<n>` after any verb but create and template is `--pr <n>` (#1173).
 // ready/edit/threads/reply: the lifecycle steps `next` names (audit M13).
 import {
+  WINDOW_STEP,
   personLine,
   shellLine,
   shellQuote,
@@ -157,6 +158,7 @@ import { run as runGit } from "./git";
 import { land } from "./pr-land";
 import { triggerAutoGc } from "@workit-dev/core/src/hooks/auto-gc";
 import { emit, fail, ok, type Io } from "../output";
+import { askInWindow } from "../person-window";
 import {
   announce,
   connect,
@@ -1865,15 +1867,16 @@ const ASKING_HOSTS: Readonly<Record<string, string>> = {
 /**
  * The user's yes to `pr merge --unreported-ok` (#1038): the ticket the
  * host's prompt put on this very call, used once, or the user at their own
- * terminal outside an agent. Anything else refuses, naming how the user
+ * terminal outside an agent, or in a window where no host prompt asks
+ * (person-window.ts). Anything else refuses, naming how the user
  * gives it: the host asks on a plain call, or `unreportedChecks: allow`
  * pre-authorizes it.
  */
-function unreportedConsent(io: Io, argv: readonly string[]): UnreportedConsent {
+function unreportedConsent(io: Io, argv: readonly string[], reason: string): UnreportedConsent {
   const args = argv.filter((arg) => arg !== "--json");
   const call = `workit pr merge ${shellLine(args)}`;
   const { workspace } = workspacePrTemplate(io.cwd);
-  const setting = `or the user pre-authorizes it in their own terminal: ${workspace ? personLine(["workit", "workspace", "set", workspace, "unreportedChecks=allow"]) : "workit workspace set <workspace> unreportedChecks=allow"}`;
+  const setting = `or, if the user wants it allowed from now on, ${WINDOW_STEP}: ${workspace ? personLine(["workit", "workspace", "set", workspace, "unreportedChecks=allow"]) : "workit workspace set <workspace> unreportedChecks=allow"}`;
   const ticket = io.env[INLINE_TICKET_ENV];
   if (ticket) {
     const ask = unreportedMergeAsk(argv, io.cwd);
@@ -1906,13 +1909,25 @@ function unreportedConsent(io: Io, argv: readonly string[]): UnreportedConsent {
       ? `this shell belongs to an agent (${agent} is set) and no host prompt asked the user on this call`
       : "there is no interactive terminal";
   const host = unasked ? undefined : ASKING_HOSTS[agent ?? ""];
+  const said =
+    unasked || host
+      ? null
+      : askInWindow(io, {
+          title: "merge this pull request although its CI never reported?",
+          change: ["Merging without a CI result: refused \u2192 allowed", `Reason: ${reason}`],
+          command: call,
+          holds: "This holds for this one merge.",
+        });
+  if (said?.yes) return { ok: true, via: "ask" };
   return {
     ok: false,
     reason: "not_approved",
-    error: `not_approved: nothing was merged; --unreported-ok needs the user's yes and ${why}`,
-    unblock: host
-      ? `run it as its own plain call so ${host} asks the user: ${call}; ${setting}`
-      : `this host has no prompt on the call: the user runs it in their own terminal: ${workitAt(io.cwd, "pr merge", args)}; ${setting}`,
+    error: `not_approved: nothing was merged; --unreported-ok needs the user's yes and ${said?.why ?? why}`,
+    unblock: said?.why
+      ? said.unblock
+      : host
+        ? `run it as its own plain call so ${host} asks the user: ${call}; ${setting}`
+        : `no prompt or window can ask here: the user runs it in their own terminal: ${workitAt(io.cwd, "pr merge", args)}; ${setting}`,
   };
 }
 
@@ -2106,7 +2121,7 @@ async function merge(argv: string[], io: Io): Promise<number> {
             ? {
                 unreportedOk: {
                   reason: baseRedReason,
-                  consent: () => unreportedConsent(io, argv),
+                  consent: () => unreportedConsent(io, argv, baseRedReason),
                 },
               }
             : {}),

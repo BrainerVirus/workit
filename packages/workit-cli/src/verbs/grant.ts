@@ -31,7 +31,7 @@
 // seal matched before, and anywhere when it only lowers the sealed values;
 // otherwise the terminal shows the change and offers to seal, and the output
 // names `workit workspace seal` (autonomy.ts sealAfterWrite).
-import { personLine } from "@workit-dev/core/src/core/person-command";
+import { WINDOW_STEP, personLine } from "@workit-dev/core/src/core/person-command";
 import { isDeepStrictEqual } from "node:util";
 import {
   DEFAULT_ENDPOINT,
@@ -97,6 +97,7 @@ import { resolvePrTemplate } from "@workit-dev/core/src/core/pr-template";
 import { isChangelogGlob, resolveChangelogPaths } from "@workit-dev/core/src/core/changelog-gate";
 import { emit, fail, ok, type Io } from "../output";
 import { askInWindow, type WindowAsk } from "../person-window";
+import { GRANT_WORDS, settingChange } from "../person-window-words";
 import { askLine, askOrCancel, cancelled, confirmKey } from "../prompt";
 import { createStyle, type Style } from "../style";
 import { agentMarker } from "../upgrade/agent-marker";
@@ -270,40 +271,18 @@ export const sealLines = (seal: SealAfter): string[] =>
     ? ["  sealed: the authority fields above apply"]
     : seal === "mismatch"
       ? [
-          `  not sealed: a raise here applies only after the user runs, in their own terminal: ${SEAL_COMMAND}`,
+          `  not sealed: a raise here applies only once the user seals it; if they want that, ${WINDOW_STEP}: ${SEAL_COMMAND}`,
         ]
       : [];
 
-/** How the window names what a grant lets an agent do: as a question, and before its two values. */
-const GRANT_WORDS: Record<GrantKind, readonly [string, string]> = {
-  push: ["pushing", "Pushing"],
-  pr: ["opening pull requests", "Opening pull requests"],
-  merge: ["merging", "Merging"],
-  release: ["releasing", "Releasing"],
-  rerun: ["running CI again", "Running CI again"],
-};
-const VALUE_WORDS: Record<string, string> = {
-  true: "allowed",
-  false: "not allowed",
-  verified: "allowed after an independent check",
-  commit: "at a local commit",
-  pr: "at an open pull request",
-  green: "at a pull request that is ready to merge",
-  merged: "at a merged pull request",
-  independent: "always somebody else",
-  proportional: "it depends on the change",
-  self: "the agent itself",
-};
+/** What the window says of a raise. */
 type Raised = { kind: string; from: string; value: string };
 const windowOf = (workspace: string, raised: readonly Raised[]): Omit<WindowAsk, "command"> => {
   const [only] = raised;
   const named = raised.length === 1 && only && isGrantKind(only.kind) ? only.kind : null;
   return {
     title: `allow ${named ? GRANT_WORDS[named][0] : "more"} in ${workspace}?`,
-    change: raised.map(
-      ({ kind, from, value }) =>
-        `${isGrantKind(kind) ? GRANT_WORDS[kind][1] : kind === "verification" ? "Who checks a change" : "Where agents stop"}: ${VALUE_WORDS[from]} \u2192 ${VALUE_WORDS[value]}`,
-    ),
+    change: raised.map(({ kind, from, value }) => settingChange(kind, from, value)),
     holds: "This stays allowed until you turn it off.",
   };
 };

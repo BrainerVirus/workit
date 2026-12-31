@@ -62,7 +62,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { NO_VERDICT, ownMatch, type OwnFacts } from "./accepted-at";
 import { resolveStateDir } from "./core/logger";
-import { shellQuote, workitAt } from "./core/person-command";
+import { WINDOW_STEP, shellQuote, workitAt } from "./core/person-command";
 import { hostAwareLockTimeout } from "./core/store-lock";
 import { verdictDrift, type CarryRule, type Drift } from "./core/policy/carry";
 import { JUDGE_TIERS, type JudgeTier } from "./core/policy/lane";
@@ -1310,7 +1310,7 @@ export const personVoidCommand = (id: string, cwd: string): string =>
 
 /** The unblock of a merge or land refused over a failed verdict: fix and re-verify, or void a stray one. */
 export const failedVerdictUnblock = (id: string | null, cwd: string): string =>
-  `fix the change and have a non-author verify the new head, or the failing verdict's own session re-records with --supersedes; if it is wrong on its face (filed for another repo or branch), the user voids it in their own terminal: ${personVoidCommand(id ?? "<verdict id>", cwd)}`;
+  `fix the change and have a non-author verify the new head, or the failing verdict's own session re-records with --supersedes; if it is wrong on its face (filed for another repo or branch), if the user wants it voided, ${WINDOW_STEP}: ${personVoidCommand(id ?? "<verdict id>", cwd)}`;
 
 /** Sessions recorded in `Workit-Session:` trailers of `base...head` commits. */
 function trailerSessions(cwd: string, base: string | null, head: string | null): string[] {
@@ -2647,6 +2647,31 @@ export function branchNotInRepo(cwd: string, branch: string): LedgerError | null
   );
 }
 
+/** The verdict a void names and its reason, or why it cannot be voided: read before the user is asked. */
+export function verdictToVoid(
+  cwd: string,
+  input: { target: string; reason?: string },
+): LedgerResult<{ target: ReadRow; reason: string }> {
+  const reason = required(input.reason, "--reason");
+  if (!reason.ok) return reason;
+  const named = rowNamed(cwd, input.target);
+  if (!named.ok) return named;
+  const target = named.value;
+  if (!target)
+    return err("not_found", `no ledger row ${input.target}`, "workit ledger list --type verdict");
+  if (target.type !== "verdict")
+    return err("invalid_input", `${target.id} is a ${target.type} row, not a verdict`);
+  const voids = voidRows(cwd);
+  if (!voids.ok) return voids;
+  const already = verdictVoids(voids.value).get(target.id);
+  if (already)
+    return err(
+      "invalid_input",
+      `verdict ${target.id} is already voided (${already.id}: ${already.reason})`,
+    );
+  return { ok: true, value: { target, reason: reason.value } };
+}
+
 /**
  * Void a verdict that is wrong on its face (filed on the wrong repo or
  * branch, #759): the gates stop counting it, and it stays in the ledger with
@@ -2656,23 +2681,9 @@ export function recordVerdictVoid(
   context: RecordContext,
   input: { target: string; reason?: string },
 ): LedgerResult<VerdictVoidRow> {
-  const reason = required(input.reason, "--reason");
-  if (!reason.ok) return reason;
-  const named = rowNamed(context.cwd, input.target);
-  if (!named.ok) return named;
-  const target = named.value;
-  if (!target)
-    return err("not_found", `no ledger row ${input.target}`, "workit ledger list --type verdict");
-  if (target.type !== "verdict")
-    return err("invalid_input", `${target.id} is a ${target.type} row, not a verdict`);
-  const voids = voidRows(context.cwd);
-  if (!voids.ok) return voids;
-  const already = verdictVoids(voids.value).get(target.id);
-  if (already)
-    return err(
-      "invalid_input",
-      `verdict ${target.id} is already voided (${already.id}: ${already.reason})`,
-    );
+  const found = verdictToVoid(context.cwd, input);
+  if (!found.ok) return found;
+  const { target, reason } = found.value;
   const recorded = appendRaw<VerdictVoidRow>(
     context.cwd,
     {
@@ -2684,7 +2695,7 @@ export function recordVerdictVoid(
       target: target.id,
       targetResult: str(target.result),
       targetKind: str(target.kind) ?? "review",
-      reason: reason.value,
+      reason,
     },
     { now: context.now },
   );

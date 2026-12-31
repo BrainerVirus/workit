@@ -23,6 +23,7 @@ import {
 import { HOST_SHELL_VARS } from "@workit-dev/core/src/core/host-shell-vars";
 import { emit, fail, ok, type Io } from "../output";
 import { askInWindow, type WindowAnswer } from "../person-window";
+import { approvalWords } from "../person-window-words";
 import { askOrCancel, cancelled, confirmKey } from "../prompt";
 import { agentMarker } from "./grant";
 
@@ -115,8 +116,7 @@ export async function runApprove(
         : (deps.window ?? askInWindow)(
             io,
             {
-              title: requests.length === 1 ? "approve this?" : `approve these ${requests.length}?`,
-              change: rendered.flatMap((text) => text.split("\n")),
+              ...approvalWords(requests),
               command,
               holds: "A yes is used once and lasts 15 minutes.",
             },
@@ -130,7 +130,7 @@ export async function runApprove(
         : "no interactive terminal";
       return emit(io, ok<Shown>({ recorded: false, requests, reason }), () => [
         ...rendered,
-        `Not recorded by this shell: ${reason}. On Claude Code and OpenCode the host records the user's answer to its prompt on this call; on other hosts the user runs \`${command}\` in a terminal.`,
+        `Not recorded by this shell: ${reason}. On Claude Code and OpenCode the host records the user's answer to its prompt on this call; elsewhere a window asks them, and where none opens the user runs \`${command}\` in a terminal.`,
       ]);
     }
   } else {

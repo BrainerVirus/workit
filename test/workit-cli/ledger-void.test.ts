@@ -1,10 +1,20 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { appendFileSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  copyFileSync,
+  existsSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
 import { ledgerDeps } from "@/packages/workit-cli/src/verbs/ledger";
+import * as verbs from "@/packages/workit-core/src/hooks/delivery-verbs";
 import { checkVerdicts, readLedger } from "@/packages/workit-core/src/ledger";
 import { judgingTip } from "@/test/shared/helpers/judging-tip";
 
@@ -157,6 +167,36 @@ test("an agent shell cannot void a verdict, and neither can a headless one; noth
     await run(root, ["ledger", "list", "--type", "verdict.voided", "--json"], userEnv())
   ).json().data.rows;
   expect(voids).toEqual([]);
+});
+
+test("in an agent's shell the person's Allow in the window voids it, their no does not, and OpenCode's own prompt stays the only question there", async () => {
+  const root = featureRepo();
+  const stray = await strayFailure(root);
+  const asked = path.join(root, ".git", "asked");
+  const zenity = path.join(root, ".git", "zenity");
+  copyFileSync(path.join(import.meta.dir, "../fixtures/person-window/stand-in.sh"), zenity);
+  const program = spyOn(verbs, "windowProgram").mockReturnValue(zenity);
+  const agent = (exit: string, more: NodeJS.ProcessEnv) =>
+    voidVerdict(root, [stray, "--reason", "wrong repo"], {
+      ...userEnv(),
+      WORKIT_STATE_DIR: path.join(root, ".git", "state"),
+      STAND_IN_ASKED: asked,
+      STAND_IN_EXIT: exit,
+      ...more,
+    });
+  try {
+    const host = await agent("0", { OPENCODE: "1", OPENCODE_SESSION_ID: "o1" });
+    expect([host.code, existsSync(asked)]).toEqual([3, false]);
+    const no = await agent("1", { CODEX_THREAD_ID: "c1" });
+    expect(no.code).toBe(3);
+    expect(no.json().error).toEndWith('the user chose "Don\'t allow"');
+    expect(readFileSync(asked, "utf8")).toContain("Reason: wrong repo");
+    expect(await gateReasons(root)).toContain("failing_verdict");
+    expect((await agent("0", { CLAUDECODE: "1", WORKIT_SESSION_ID: "s9" })).code).toBe(0);
+    expect(await gateReasons(root)).not.toContain("failing_verdict");
+  } finally {
+    program.mockRestore();
+  }
 });
 
 test("void needs a --reason and a verdict row", async () => {

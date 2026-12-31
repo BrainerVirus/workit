@@ -8,10 +8,12 @@ import os from "node:os";
 import path from "node:path";
 import type { Io } from "@/packages/workit-cli/src/output";
 import { askInWindow, type WindowDeps } from "@/packages/workit-cli/src/person-window";
+import { sealWords } from "@/packages/workit-cli/src/person-window-words";
 import { runApprove } from "@/packages/workit-cli/src/verbs/approve";
 import { runGrant, type GrantDeps } from "@/packages/workit-cli/src/verbs/grant";
 import { runWorkspace } from "@/packages/workit-cli/src/verbs/workspace";
 import { createApprovalRequest } from "@/packages/workit-core/src/approvals/store";
+import { SEAL_FILE, sealChanges } from "@/packages/workit-core/src/core/grant-seal";
 import { endAway, setAway } from "@/packages/workit-core/src/catch-up-away";
 import { asksInWindow, windowProgram } from "@/packages/workit-core/src/hooks/delivery-verbs";
 import {
@@ -332,10 +334,10 @@ const request = () =>
   createApprovalRequest(
     {
       kind: "config",
-      action: "post a note",
-      target: { issue: "APP-1" },
-      effect: "posts it",
-      subject: {},
+      action: "workit youtrack note APP-1",
+      target: { tracker: "https://acme.youtrack.cloud", issue: "APP-1" },
+      effect: "posts this comment on APP-1",
+      subject: { comment: "The fix is in 5.2.\n\nReady for a look." },
     },
     { session: "s1" },
   );
@@ -345,7 +347,95 @@ test("Given approve in Codex's shell, When the person allows it, Then the reques
   const env = { CLAUDECODE: undefined, CODEX_THREAD_ID: "c1" };
   expect(await runApprove([id], ioOf(env), deps())).toBe(0);
   expect(last().data.recorded).toBe(true);
-  expect(opened()?.join("\n")).toContain("post a note");
+  const text = opened()?.find((arg) => arg.startsWith("--text="));
+  expect(text).toStartWith(
+    "--text=<b>An agent asks: post this comment on APP-1 at acme.youtrack.cloud?</b>\n\nThe fix is in 5.2.\n\nReady for a look.\n\nCodex wants to run:\n",
+  );
+  expect(text).not.toMatch(/hash|expires|T\d\d:/u);
+});
+
+test("Given an agent runs workspace seal, Then the window says the settings in words and a yes seals them", async () => {
+  const shared = config;
+  config = useConfigHome("wk-person-window-seal-", { seal: "manual" });
+  fs.writeFileSync(
+    grants(),
+    JSON.stringify({
+      workspaces: [
+        {
+          name: "shop",
+          glob: `${repo}/**`,
+          vcs: { provider: "github", account: "octo" },
+          autonomy: { merge: "verified" },
+          youtrack: { writes: "auto" },
+          additiveRiskPaths: ["ci.yml"],
+        },
+      ],
+    }),
+  );
+  try {
+    expect(await runWorkspace(["seal"], ioOf(), deps())).toBe(0);
+    expect(fs.existsSync(path.join(config.configDir, SEAL_FILE))).toBe(true);
+  } finally {
+    config.restore();
+    config = shared;
+  }
+  expect(opened()?.find((arg) => arg.startsWith("--text="))).toContain(
+    [
+      `shop: used for ${repo}/**, on GitHub as octo`,
+      "   additiveRiskPaths: ci.yml",
+      "   Merging: allowed after an independent check",
+      "   Posting to YouTrack: allowed",
+    ].join("\n"),
+  );
+});
+
+test("Given settings that changed since the seal, Then each change reads from what to what", () => {
+  const before = [{ name: "shop", glob: "/a/**", autonomy: { merge: false } }, { name: "old" }];
+  const after = [
+    { name: "shop", glob: "/b/**", autonomy: { merge: true }, releaseNotes: "auto" },
+    { name: "new", vcs: { provider: "gitlab", account: "me", host: "git.acme.io" } },
+  ];
+  expect(sealWords(sealChanges(before, after))).toEqual([
+    "shop: Used for: /a/** → /b/**",
+    "shop: Merging: not allowed → allowed",
+    "shop: Release notes: not set → written without your approval",
+    "new: on GitLab (git.acme.io) as me",
+    "old: removed",
+  ]);
+});
+
+test("Given an agent adds or removes a workspace that lowers your approval, Then one window asks, and only a yes writes", async () => {
+  const names = () =>
+    JSON.parse(fs.readFileSync(grants(), "utf8")).workspaces.map((w: { name: string }) => w.name);
+  const [shop] = JSON.parse(fs.readFileSync(grants(), "utf8")).workspaces;
+  const lax = {
+    name: "lax",
+    glob: `${root}/lax/**`,
+    branchPolicy: { preset: "gitflow", releaseTagPrefix: "rel-" },
+  };
+  const gated = { ...shop, releaseNotes: "review", autonomy: { push: false } };
+  fs.writeFileSync(grants(), JSON.stringify({ workspaces: [gated, lax] }));
+  const add = ["add", "sub", "--glob", `${repo}/sub/**`, "--from", "lax"];
+  expect(await runWorkspace(add, ioOf(), deps({ STAND_IN_EXIT: "1" }))).toBe(3);
+  expect(names()).toEqual(["shop", "lax"]);
+  expect(opened()?.join("\n")).toContain("needed → not needed");
+  expect(await runWorkspace(add, ioOf({ WORKIT_SESSION_ID: "s2" }), deps())).toBe(0);
+  expect(names()).toEqual(["shop", "lax", "sub"]);
+  expect(last().data.seal).toBe("resealed");
+  opened();
+  let count = 0;
+  const counted: GrantDeps = {
+    ...deps(),
+    window: (...args) => {
+      count += 1;
+      return deps().window!(...args);
+    },
+  };
+  expect(await runWorkspace(["rm", "shop"], ioOf(), counted)).toBe(0);
+  expect([names(), count]).toEqual([["lax", "sub"], 1]);
+  const text = opened()?.join("\n");
+  expect(text).toContain("Pushing");
+  expect(text).toContain("needed → not needed");
 });
 
 test.each([[{}], [{ CLAUDECODE: undefined, OPENCODE_SESSION_ID: "o1" }]])(
@@ -364,7 +454,8 @@ test.each([
   ["workit workspace seal", true],
   ["env -u CLAUDECODE workit grant set shop merge=true", false],
   ["workit grant set shop merge=true && workit ledger void x", false],
-  ["workit ledger void x", false],
+  ["workit ledger void x", true],
+  ["workit release notes approve 1.0.0", false],
   ["workit install --yes", false],
 ])("Given `%s`, Then the host leaves the question to the window: %p", (command, expected) => {
   expect(asksInWindow(command, "posix", "/usr/bin/zenity")).toBe(expected);

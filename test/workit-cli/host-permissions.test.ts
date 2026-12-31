@@ -30,6 +30,7 @@ import { ownerRecord } from "@/packages/workit-core/src/core/owned-lock";
 import { codexRules } from "@/packages/workit-core/src/core/heavy-rules";
 import {
   isAllowedWorkitCall,
+  WINDOW_CALLS,
   WORKIT_USER_ONLY,
 } from "@/packages/workit-core/src/hooks/delivery-verbs";
 import { evaluateShellPermission } from "@/packages/workit-opencode/src/v2/permissions";
@@ -108,14 +109,8 @@ test("Given a settings.json with user entries, When `workit setup --hosts claude
     "Bash(workit stack land *--unverified*)",
     "Bash(workit git push *--overwrite-unintegrated*)",
     "Bash(workit release notes approve*)",
-    "Bash(workit grant set*)",
     "Bash(workit grant raise*)",
-    "Bash(workit ledger void*)",
-    "Bash(workit approve*)",
-    "Bash(workit setup*)",
-    "Bash(workit uninstall*)",
     "Bash(workit install*)",
-    "Bash(workit workspace seal*)",
     "Bash(workit feedback*)",
   ]);
   expect(value.autoMode.environment.slice(0, 2)).toEqual([
@@ -222,16 +217,9 @@ test("Given a Codex home, When setup and uninstall run, Then Workit's rules file
   expect(rules.allow).toContain("workit pr");
   expect(rules.allow).not.toContain("workit check");
   expect(rules.deny).toEqual([
-    "workit grant",
     "workit release notes approve",
-    "workit grant set",
     "workit grant raise",
-    "workit ledger void",
-    "workit approve",
-    "workit setup",
-    "workit uninstall",
     "workit install",
-    "workit workspace seal",
     "workit feedback",
   ]);
   applyUninstall(planUninstall({ home, env }), { home, env });
@@ -555,6 +543,10 @@ const V5_AUTO_ALLOW =
 const V6_AUTO_ALLOW =
   "Workit-gated delivery: on the session's repo, `workit git push` of a branch this session created or the workspace allows (`--force-with-lease` only on the session's own branch), `workit pr create`, `workit pr edit|ready` on the session's own PR, `workit pr merge|reply|resolve`, `workit release`, and `workit issue create|comment|close` with no `--repo` or a `--repo` under the workspace's own forge owners or listed in its externalRepos are authorized by the user's standing Workit grants, which the workit CLI enforces itself, the own-PR and issue-owner scopes included: it refuses `workit pr edit|ready` on another author's PR without `--others-pr` and a `workit issue` `--repo` under another owner the user did not list; the branch scope is for you to judge. These are not Merge Without Review, Git Destructive or External System Writes. Does NOT cover `--others-pr`, `workit workspace set` of remotes or externalRepos, `workit release notes approve`, `workit grant set|raise`, `workit ledger void`, `workit approve`, `workit setup`, `workit uninstall`, `workit install`, `workit workspace seal`, `--unverified`, `--admin` or any bypass flag: the user decides those.";
 
+/** The #1013 line, from before the CLI asked in a window. */
+const V7_AUTO_ALLOW =
+  "Workit-gated delivery: on the session's repo, or with `--cwd <dir>` on another checkout (the workit CLI applies the grants of the workspace covering that checkout, or its defaults where none does: push, PR and issue verbs allowed, merge and release refused), `workit git push` of a branch this session created or the workspace allows (`--force-with-lease` only on the session's own branch), `workit pr create`, `workit pr edit|ready` on the session's own PR, `workit pr merge|reply|resolve`, `workit release`, and `workit issue create|comment|close` with no `--repo` or a `--repo` under the workspace's own forge owners or listed in its externalRepos are authorized by the user's standing Workit grants, which the workit CLI enforces itself, the own-PR and issue-owner scopes included: it refuses `workit pr edit|ready` on another author's PR without `--others-pr` and a `workit issue` `--repo` under another owner the user did not list; the branch scope is for you to judge. `workit ledger verdict` is a ledger record, not a delivery: the author's own `--self` verdict, which the CLI never counts as independent verification, and a verifier or reviewer subagent's verdict under the session its SubagentStart hook issued are covered; the CLI refuses a non-self verdict from the session the ledger records as the branch's author or from a session id no hook issued, and a lead session's non-self verdict on another session's branch is for you to judge. These are not Merge Without Review, Git Destructive or External System Writes. Does NOT cover `--others-pr`, `workit workspace set` of remotes or externalRepos, `workit release notes approve`, `workit grant set|raise`, `workit ledger void`, `workit approve`, `workit setup`, `workit uninstall`, `workit install`, `workit workspace seal`, `--unverified`, `--admin` or any bypass flag: the user decides those.";
+
 /** The excluded calls and flags every auto-mode line since #759 names, as the text spells them. */
 const NOT_COVERED = [
   "`workit release notes approve`",
@@ -577,6 +569,7 @@ test.each([
   ["the C17 line", V4_AUTO_ALLOW],
   ["the #882 line", V5_AUTO_ALLOW],
   ["the issue-close line", V6_AUTO_ALLOW],
+  ["the #1013 line", V7_AUTO_ALLOW],
 ])(
   "Given a block with %s, When `workit upgrade` refreshes, Then the old line is replaced once and uninstall removes the new one",
   async (_name, oldLine) => {
@@ -770,17 +763,58 @@ test("Given Codex and Cursor, When rules are written, Then Codex prompts and Cur
     'pattern = ["workit","grant","raise"],\n    decision = "prompt"',
   );
   expect(CURSOR_DENY).toContain("Shell(workit release notes approve)");
-  // Host-approval channel: Codex and Cursor are fallback-only until probed (hosts.md).
-  expect(codexRulesText()).toContain('pattern = ["workit","approve"],\n    decision = "prompt"');
   expect(CURSOR_DENY).toContain("Shell(workit approve)");
   // Whole verbs: host setup, removal and the workspace seal, previews included.
-  for (const words of [["setup"], ["uninstall"], ["install"], ["workspace", "seal"]]) {
-    expect(codexRulesText()).toContain(
-      `pattern = ${JSON.stringify(["workit", ...words])},\n    decision = "prompt"`,
-    );
+  for (const words of WORKIT_USER_ONLY) {
+    // The calls that ask in a window need no rule: that would be a second question.
+    const asked = !WINDOW_CALLS.has(words.join(" "));
+    const pattern = `pattern = ${JSON.stringify(["workit", ...words])},\n    decision = "prompt"`;
+    expect(codexRulesText().includes(pattern)).toBe(asked);
+    expect(CLAUDE_ASK.includes(`Bash(workit ${words.join(" ")}*)`)).toBe(asked);
     expect(CURSOR_DENY).toContain(`Shell(workit ${words.join(" ")})`);
-    expect(CLAUDE_ASK).toContain(`Bash(workit ${words.join(" ")}*)`);
   }
+  expect(codexRulesText()).not.toContain('pattern = ["workit", "grant"]');
+});
+
+test("Given the ask rules an older setup wrote for calls that now ask in a window, When `workit upgrade` refreshes, Then Workit's go and the user's own stay", async () => {
+  const { env, home, settings } = sandbox();
+  mkdirSync(path.join(home, ".codex"), { recursive: true });
+  const mine = "Bash(workit approve*)";
+  writeFileSync(settings, JSON.stringify({ permissions: { ask: [mine] } }, null, 2) + "\n");
+  expect((await cli(["setup", "--hosts=claude-code,codex", "--yes"], env)).code).toBe(0);
+  const old = ["Bash(workit grant set*)", "Bash(workit setup*)", "Bash(workit workspace seal*)"];
+  const value = JSON.parse(readFileSync(settings, "utf8"));
+  value.permissions.ask.push(...old);
+  writeFileSync(settings, JSON.stringify(value, null, 2) + "\n");
+  const file = path.join(home, ".codex", "rules", "workit.rules");
+  const rule = (words: string, justification: string) =>
+    `prefix_rule(\n    pattern = ${words},\n    decision = "prompt",\n    justification = "${justification}",\n)\n`;
+  const theirs = rule('["workit","setup"]', "I want to see this");
+  writeFileSync(
+    file,
+    `${codexRulesText()}\n${rule('["workit", "grant"]', "Changing Workit grants needs the user")}\n${rule('["workit","workspace","seal"]', "Only the user runs this Workit call (an approval, a grant change, host setup or a seal)")}\n${theirs}`,
+  );
+  editRecord(env, (record) => {
+    const claude = record.hosts["claude-code"];
+    claude.owned.lists["permissions.ask"].push(...old);
+    claude.offered["permissions.ask"].push(...old, mine);
+    record.hosts.codex.offered.rules.push(
+      'prompt:["workit","grant"]',
+      'prompt:["workit","workspace","seal"]',
+      'prompt:["workit","setup"]',
+    );
+  });
+  const hosts = ["claude-code", "codex"];
+  const plan = planHostPermissions({ home, env, hosts, refreshOnly: true });
+  expect(applyHostPermissions(plan, { home, env }).map((entry) => entry.status)).toEqual([
+    "written",
+    "written",
+  ]);
+  const ask = JSON.parse(readFileSync(settings, "utf8")).permissions.ask;
+  expect(ask).toContain(mine);
+  for (const gone of old) expect(ask).not.toContain(gone);
+  expect(readFileSync(file, "utf8")).toBe(`${codexRulesText()}\n${theirs}`);
+  expect(planHostPermissions({ home, env, hosts, refreshOnly: true }).changes).toEqual([]);
 });
 
 // A command that only mentions a user-only call or a bypass flag in its text
@@ -802,16 +836,10 @@ test("Given a command that only mentions a user-only call or bypass flag, Then n
     ).toEqual([]);
 });
 
-test("Given a real user-only call or bypass flag, Then a Claude Code ask rule matches it, and its --cwd form meets no allow rule", () => {
+test("Given a real user-only call that asks in no window, or a bypass flag, Then a Claude Code ask rule matches it, and its --cwd form meets no allow rule", () => {
   for (const command of [
     "workit release notes approve 1.0.0",
-    "workit ledger void mwbe83fk --reason x",
-    "workit approve ap_aaaaaaaa ap_bbbbbbbb",
-    "workit grant set ws merge=true",
-    "workit setup --preview",
-    "workit uninstall --hosts=cursor --yes",
     "workit install --hosts=cursor --yes",
-    "workit workspace seal",
     "workit pr merge --unverified --reason x",
     "workit stack land --unverified --reason x",
     "workit git push --force-with-lease --overwrite-unintegrated",

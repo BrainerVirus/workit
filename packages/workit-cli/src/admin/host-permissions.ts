@@ -55,7 +55,11 @@ import { HOST_SHELL_VARS } from "@workit-dev/core/src/core/host-shell-vars";
 import { testRunWriteRefusal } from "@workit-dev/core/src/core/account-home";
 
 import { configDir as workitConfigDir } from "@workit-dev/core/src/core/workit-paths.mjs";
-import { WORKIT_ALLOWED_VERBS, WORKIT_USER_ONLY } from "@workit-dev/core/src/hooks/delivery-verbs";
+import {
+  WINDOW_CALLS,
+  WORKIT_ALLOWED_VERBS,
+  WORKIT_USER_ONLY,
+} from "@workit-dev/core/src/hooks/delivery-verbs";
 import { configHome } from "../upgrade/skill-roots";
 import { claudeConfigDir } from "./host-install";
 
@@ -84,6 +88,14 @@ export const CLAUDE_ALLOW: readonly string[] = [
   ...LEASE_PREFIXES.map((rest) => `Bash(workit ${rest.join(" ")} *)`),
   "Bash(workit --version)",
 ];
+/**
+ * The user-only calls a host rule still asks on. The others ask the user in a
+ * window themselves and refuse without a yes (person-window.ts), so a rule
+ * would only be a second question.
+ */
+const asksItself = (words: readonly string[]): boolean => WINDOW_CALLS.has(words.join(" "));
+const ASKED_CALLS = WORKIT_USER_ONLY.filter((words) => !asksItself(words));
+const WINDOW_RULES = WORKIT_USER_ONLY.filter(asksItself);
 // Ask beats allow, so a bypass flag or a user-only call (WORKIT_USER_ONLY, #615)
 // still reaches the user (also in auto mode). Each rule is anchored at the verb
 // that takes it: a `*` reads quoted text too, so `workit * ledger void*` asked
@@ -93,18 +105,19 @@ export const CLAUDE_ASK: readonly string[] = [
   "Bash(workit pr merge *--unverified*)",
   "Bash(workit stack land *--unverified*)",
   "Bash(workit git push *--overwrite-unintegrated*)",
-  ...WORKIT_USER_ONLY.map((words) => `Bash(workit ${words.join(" ")}*)`),
+  ...ASKED_CALLS.map((words) => `Bash(workit ${words.join(" ")}*)`),
   // #777: an upstream report is the user's to approve, draft or post.
   "Bash(workit feedback*)",
 ];
 /**
- * The mid-command ask globs Workit wrote before they were anchored (#759): a
- * refresh drops each one only where the ownership record says Workit added it.
+ * The mid-command ask globs Workit wrote before they were anchored (#759), and
+ * the rules of the calls that now ask in a window: a refresh drops each one only where the ownership record says Workit added it.
  */
 const RETIRED_CLAUDE_ASK: readonly string[] = [
   "Bash(workit * --unverified*)",
   "Bash(workit * --overwrite-unintegrated*)",
   ...WORKIT_USER_ONLY.map((words) => `Bash(workit * ${words.join(" ")}*)`),
+  ...WINDOW_RULES.map((words) => `Bash(workit ${words.join(" ")}*)`),
 ];
 /** Verbs a Workit version allowed and a later one removed (`policy`, `evidence`: 4.0). */
 const REMOVED_VERBS = ["policy", "evidence"] as const;
@@ -122,8 +135,10 @@ const AUTO_MODE_ENVIRONMENT =
 /** The environment line before it stopped naming ~/.config/workit (wrong on Windows); a refresh replaces it. */
 const AUTO_MODE_ENVIRONMENT_V1 =
   "Org-specific CLIs: workit — the user's delivery CLI. Its push, pr merge, release and PR-thread verbs run only under per-workspace grants and non-author verdicts the user configured in ~/.config/workit, outside the agent's reach.";
-const AUTO_MODE_ALLOW =
+/** The line before the CLI asked in a window; a refresh replaces it. */
+const AUTO_MODE_ALLOW_V7 =
   "Workit-gated delivery: on the session's repo, or with `--cwd <dir>` on another checkout (the workit CLI applies the grants of the workspace covering that checkout, or its defaults where none does: push, PR and issue verbs allowed, merge and release refused), `workit git push` of a branch this session created or the workspace allows (`--force-with-lease` only on the session's own branch), `workit pr create`, `workit pr edit|ready` on the session's own PR, `workit pr merge|reply|resolve`, `workit release`, and `workit issue create|comment|close` with no `--repo` or a `--repo` under the workspace's own forge owners or listed in its externalRepos are authorized by the user's standing Workit grants, which the workit CLI enforces itself, the own-PR and issue-owner scopes included: it refuses `workit pr edit|ready` on another author's PR without `--others-pr` and a `workit issue` `--repo` under another owner the user did not list; the branch scope is for you to judge. `workit ledger verdict` is a ledger record, not a delivery: the author's own `--self` verdict, which the CLI never counts as independent verification, and a verifier or reviewer subagent's verdict under the session its SubagentStart hook issued are covered; the CLI refuses a non-self verdict from the session the ledger records as the branch's author or from a session id no hook issued, and a lead session's non-self verdict on another session's branch is for you to judge. These are not Merge Without Review, Git Destructive or External System Writes. Does NOT cover `--others-pr`, `workit workspace set` of remotes or externalRepos, `workit release notes approve`, `workit grant set|raise`, `workit ledger void`, `workit approve`, `workit setup`, `workit uninstall`, `workit install`, `workit workspace seal`, `--unverified`, `--admin` or any bypass flag: the user decides those.";
+const AUTO_MODE_ALLOW = `${AUTO_MODE_ALLOW_V7} On an agent's call, ${[...WINDOW_CALLS].map((call) => `\`workit ${call}\``).join(", ")} ask the user themselves, in a window or in the host's prompt, and do nothing only the user may do without their yes.`;
 /** The #882 line with `workit issue close`, before it named `--cwd` checkouts and verdicts (#1013); a refresh replaces it. */
 const AUTO_MODE_ALLOW_V6 =
   "Workit-gated delivery: on the session's repo, `workit git push` of a branch this session created or the workspace allows (`--force-with-lease` only on the session's own branch), `workit pr create`, `workit pr edit|ready` on the session's own PR, `workit pr merge|reply|resolve`, `workit release`, and `workit issue create|comment|close` with no `--repo` or a `--repo` under the workspace's own forge owners or listed in its externalRepos are authorized by the user's standing Workit grants, which the workit CLI enforces itself, the own-PR and issue-owner scopes included: it refuses `workit pr edit|ready` on another author's PR without `--others-pr` and a `workit issue` `--repo` under another owner the user did not list; the branch scope is for you to judge. These are not Merge Without Review, Git Destructive or External System Writes. Does NOT cover `--others-pr`, `workit workspace set` of remotes or externalRepos, `workit release notes approve`, `workit grant set|raise`, `workit ledger void`, `workit approve`, `workit setup`, `workit uninstall`, `workit install`, `workit workspace seal`, `--unverified`, `--admin` or any bypass flag: the user decides those.";
@@ -164,6 +179,25 @@ type CodexRuleBlock = { key: string; block: string };
 const codexRuleKey = (decision: "allow" | "prompt", pattern: readonly string[]): string =>
   `${decision}:${JSON.stringify(pattern)}`;
 
+const codexUserOnly = (words: readonly string[]): CodexRuleBlock => ({
+  key: codexRuleKey("prompt", ["workit", ...words]),
+  block: `prefix_rule(\n    pattern = ${JSON.stringify(["workit", ...words])},\n    decision = "prompt",\n    justification = "Only the user runs this Workit call (an approval, a grant change, host setup or a seal)",\n)\n`,
+});
+
+/**
+ * The rules of the calls that now ask in a window, `workit grant` whole
+ * included (it matches `grant set`): a refresh drops each one that is still
+ * Workit's own text and that the record says Workit wrote.
+ */
+const RETIRED_CODEX: readonly CodexRuleBlock[] = [
+  {
+    key: codexRuleKey("prompt", ["workit", "grant"]),
+    block: `prefix_rule(\n    pattern = ["workit", "grant"],\n    decision = "prompt",\n    justification = "Changing Workit grants needs the user",\n)\n`,
+  },
+  ...WINDOW_RULES.map(codexUserOnly),
+];
+const RETIRED_CODEX_KEYS: ReadonlySet<string> = new Set(RETIRED_CODEX.map(({ key }) => key));
+
 /** Each canonical Codex `prefix_rule` with its stable identity key (`decision:pattern`). */
 const codexRuleBlocks = (): CodexRuleBlock[] => {
   const rules: CodexRuleBlock[] = [...WORKIT_ALLOWED_VERBS, "--version"].map((verb) => {
@@ -180,19 +214,11 @@ const codexRuleBlocks = (): CodexRuleBlock[] => {
     key: codexRuleKey("allow", ["workit", ...rest]),
     block: `prefix_rule(\n    pattern = ${JSON.stringify(["workit", ...rest])},\n    decision = "allow",\n    justification = "Workit heavy-check lease: runs the repo's configured check, or reads the lease",\n)\n`,
   }));
-  const grant: CodexRuleBlock = {
-    key: codexRuleKey("prompt", ["workit", "grant"]),
-    block: `prefix_rule(\n    pattern = ["workit", "grant"],\n    decision = "prompt",\n    justification = "Changing Workit grants needs the user",\n)\n`,
-  };
-  const userOnly: CodexRuleBlock[] = WORKIT_USER_ONLY.map((words) => ({
-    key: codexRuleKey("prompt", ["workit", ...words]),
-    block: `prefix_rule(\n    pattern = ${JSON.stringify(["workit", ...words])},\n    decision = "prompt",\n    justification = "Only the user runs this Workit call (an approval, a grant change, host setup or a seal)",\n)\n`,
-  }));
   const feedback: CodexRuleBlock = {
     key: codexRuleKey("prompt", ["workit", "feedback"]),
     block: `prefix_rule(\n    pattern = ["workit", "feedback"],\n    decision = "prompt",\n    justification = "A report to the Workit tracker is posted only with the user's yes",\n)\n`,
   };
-  return [...rules, ...lease, grant, ...userOnly, feedback];
+  return [...rules, ...lease, ...ASKED_CALLS.map(codexUserOnly), feedback];
 };
 
 /** Identity keys (`decision:pattern`) of every `prefix_rule(...)` currently present in a Codex rules file. */
@@ -729,6 +755,7 @@ const PRIOR_ENTRIES: Record<JsonHost, Record<string, readonly string[]>> = {
       AUTO_MODE_ALLOW_V4,
       AUTO_MODE_ALLOW_V5,
       AUTO_MODE_ALLOW_V6,
+      AUTO_MODE_ALLOW_V7,
     ],
   },
   cursor: {},
@@ -1139,18 +1166,25 @@ export function planHostPermissions(options: PlanOptions): PermissionPlan {
         // hand-removals (including deleting the whole rules file) stay removed.
         const skip = new Set(previous?.offered?.rules ?? (previous ? canonicalKeys : []));
         const present = before !== null ? codexRuleKeysIn(before) : new Set<string>();
+        // A record from before `offered` stands for every rule of its version.
+        const wrote = previous?.offered?.rules;
+        const kept = RETIRED_CODEX.reduce(
+          (text, { key, block }) =>
+            wrote === undefined || wrote.includes(key) ? text.replace(`\n${block}`, "") : text,
+          before ?? "",
+        );
         const toAdd = blocks.filter(({ key }) => !present.has(key) && !skip.has(key));
         if (toAdd.length === 0) {
           if (before === null) {
             plan.notes.push(`${host}: ${target.file} was removed by hand; leaving it absent`);
             continue;
           }
-          after = before;
+          after = kept;
         } else if (before === null) {
           after = `${CODEX_HEADER}\n${toAdd.map(({ block }) => block).join("\n")}`;
         } else {
-          const sep = before.endsWith("\n\n") ? "" : before.endsWith("\n") ? "\n" : "\n\n";
-          after = `${before}${sep}${toAdd.map(({ block }) => block).join("\n")}`;
+          const sep = kept.endsWith("\n\n") ? "" : kept.endsWith("\n") ? "\n" : "\n\n";
+          after = `${kept}${sep}${toAdd.map(({ block }) => block).join("\n")}`;
         }
       } else {
         after = codexRulesText();
@@ -1343,10 +1377,14 @@ export function applyHostPermissions(
       // the changes that were written.
       const next = (change: PermissionChange): HostRecord => {
         const previous = record.hosts[change.host];
+        const offered = unionLists(previous?.offered, change.offered);
+        // A retired rule the user writes again is the user's.
+        if (change.host === "codex")
+          offered.rules = (offered.rules ?? []).filter((key) => !RETIRED_CODEX_KEYS.has(key));
         return {
           file: change.file,
           owned: forgetDropped(unionOwned(previous?.owned, change.owned), change),
-          offered: unionLists(previous?.offered, change.offered),
+          offered,
         };
       };
       const pending = plan.changes.filter((change) => readText(change.file) === change.before);

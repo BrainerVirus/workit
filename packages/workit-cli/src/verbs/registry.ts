@@ -292,10 +292,9 @@ export const VERBS: readonly VerbEntry[] = [
     name: "setup",
     group: "setup",
     usage: "workit setup [--hosts=claude-code,codex,opencode] [--no-shell] [--dry-run | --yes]",
-    summary:
-      "Write Workit's host permission block after showing the diff; run it in your own terminal",
+    summary: "Write Workit's host permission block after showing the diff and asking you",
     notes: [
-      "--hosts takes claude-code, codex, opencode (default: all three); --dry-run prints the diff and changes nothing; --yes writes it without asking; --no-shell leaves Claude Code's CLAUDE_CODE_SHELL unset for a zsh user. Only the user writes it, in their own terminal: from an agent session the CLI prints the diff and refuses to write it, handing over the command, and a host may also ask about or deny the agent's call.",
+      "--hosts takes claude-code, codex, opencode (default: all three); --dry-run prints the diff and changes nothing; --yes writes it without asking; --no-shell leaves Claude Code's CLAUDE_CODE_SHELL unset for a zsh user. Only the user allows it: from an agent session the CLI prints the diff, and --yes asks the user in a window; where none opens it refuses and hands over the command for their own terminal.",
     ],
     load: () => import("./setup"),
   },
@@ -350,7 +349,7 @@ export const VERBS: readonly VerbEntry[] = [
     usage: "workit uninstall [--hosts=<h,…> [--preview | --yes]]",
     summary: "Remove Workit from the picked or named hosts (keeps the Workit config)",
     notes: [
-      "No flags: the interactive picker (hosts and the owned CLI install). --hosts takes the lowercase ids claude-code, codex, cursor, opencode, pi; --preview prints the files, config keys and host commands it would remove and changes nothing; --yes removes them. Only the user applies it, in their own terminal: from an agent session the CLI runs --preview and refuses the rest, handing over the command, and a host may also ask about or deny the agent's call.",
+      "No flags: the interactive picker (hosts and the owned CLI install). --hosts takes the lowercase ids claude-code, codex, cursor, opencode, pi; --preview prints the files, config keys and host commands it would remove and changes nothing; --yes removes them. Only the user allows it: from an agent session the CLI runs --preview, and --hosts with --yes asks the user in a window; where none opens it refuses and hands over the command for their own terminal.",
     ],
     load: () => import("./uninstall"),
   },
@@ -390,7 +389,7 @@ export const VERBS: readonly VerbEntry[] = [
     usage: "workit approve <id>…",
     summary: "Ask the user to approve a Workit request; their yes is recorded once",
     notes: [
-      "Agent: run exactly `workit approve <id>…` as its own call; the host shows the user the request and records their answer (Claude Code). Elsewhere it prints the line for the user's own terminal.",
+      "Agent: run exactly `workit approve <id>…` as its own call; the host shows the user the request and records their answer (Claude Code, OpenCode); elsewhere a window asks them. Where neither can, the user runs it in their own terminal.",
     ],
     examples: ["workit approve ap_7k2m9q4x"],
     load: () => import("./approve"),
@@ -439,7 +438,7 @@ export const VERBS: readonly VerbEntry[] = [
           name: "rm",
           usage: "workit workspace rm <name>…",
           summary:
-            "Remove one or more entries; if another entry or the defaults could grant their folders more, the user confirms once (y/N) at their own terminal",
+            "Remove one or more entries; if another entry or the defaults could grant their folders more, the user confirms once, at their own terminal or in a window",
         },
         {
           name: "seal",
@@ -456,7 +455,7 @@ export const VERBS: readonly VerbEntry[] = [
         "workit workspace rm kit",
       ],
       notes: [
-        "A new entry starts with no grants of its own. It starts at the strictest level of every entry and the defaults, so its folders never get more than they had. rm counts every other entry and the defaults as a possible taker of the removed folders: when any could grant more, it is refused in an agent or headless shell and the user answers a y/N at their own terminal (one confirmation for several names); it never removes the last entry. Raising a grant, defaultEndpoint or verification needs the user: workit grant set <name> <kind>=<value> in their own terminal.",
+        "A new entry starts with no grants of its own. It starts at the strictest level of every entry and the defaults, so its folders never get more than they had. rm counts every other entry and the defaults as a possible taker of the removed folders: when any could grant more, the user answers once, a y/N at their own terminal or in a window for an agent's call, and a headless shell is refused (one confirmation for several names); it never removes the last entry. Raising a grant, defaultEndpoint or verification needs the user: workit grant set <name> <kind>=<value> in their own terminal.",
         "Every write keeps the previous file as workspaces.json.bak. `workit doctor` lists overlapping globs and which entry wins.",
         "The seal (workspaces.json.seal) holds the authority fields the user last accepted. While it is missing or does not match, each grant, the endpoint, verification and youtrack.writes are the stricter of the file and the last seal (the D4 defaults when there is none), and a changed forge identity blocks forge verbs. A write at the user's terminal reseals when the seal matched before; elsewhere only a write that lowers them reseals. Limit (D18): a process that forges the seal too passes it.",
       ],

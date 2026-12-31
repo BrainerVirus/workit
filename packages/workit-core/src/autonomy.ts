@@ -43,10 +43,11 @@ import {
 } from "./core/config";
 import { configDir as workitConfigDir } from "./core/workit-paths.mjs";
 import { evalWorld, evalWorldEntry } from "./core/eval-world";
-import { personLine } from "./core/person-command";
+import { WINDOW_STEP, personLine } from "./core/person-command";
 import {
   checkSeal,
   identityOf,
+  sealChanges,
   sealDiffLines,
   sealedProjection,
   sealProjection,
@@ -54,6 +55,7 @@ import {
   SEAL_FILE,
   SEAL_VERSION,
   writeSeal,
+  type SealChange,
   type SealCheck,
   type SealVersion,
 } from "./core/grant-seal";
@@ -191,8 +193,8 @@ const sealOf = (): SealCheck => {
 };
 
 /** The unblock of a value a broken seal, or an identity that differs from the sealed one, lowered. */
-export const SEAL_UNBLOCK = `if the user made this change, ask them to run, in their own terminal: ${SEAL_COMMAND}`;
-const NO_SEAL_UNBLOCK = `ask the user to review and seal the grants, in their own terminal: ${SEAL_COMMAND}`;
+export const SEAL_UNBLOCK = `if the user made this change, ${WINDOW_STEP}: ${SEAL_COMMAND}`;
+const NO_SEAL_UNBLOCK = `if the user wants to review and seal the grants, ${WINDOW_STEP}: ${SEAL_COMMAND}`;
 const NO_SEAL_NOTE = `workspaces.json has no seal yet (${SEAL_COMMAND} has never run), so grants, endpoint, verification and youtrack.writes stay at or below the D4 defaults; ${NO_SEAL_UNBLOCK}`;
 
 /**
@@ -1007,7 +1009,7 @@ function capAtOwnClaim(
     autonomy,
     autonomyOf(null),
     `${unclaimed.map((remote) => `remote ${remote.name} ${remote.url}`).join(", ") || "no target"}: not in workspace ${own.name}'s remotes, which matched this checkout by its origin; grants capped at the defaults`,
-    `ask the user to add that repository to workspace ${own.name}'s remotes, in their own terminal: ${setRemotes(own.name, unclaimed.length ? [...(own.remotes ?? []), ...unclaimed.map((remote) => remote.url)] : [])}`,
+    `if the user wants that repository in workspace ${own.name}'s remotes, ${WINDOW_STEP}: ${setRemotes(own.name, unclaimed.length ? [...(own.remotes ?? []), ...unclaimed.map((remote) => remote.url)] : [])}`,
   );
 }
 
@@ -1188,7 +1190,7 @@ export function remoteFindings(
     const free = listed.filter((remote) => !others.some((claim) => claim.url === remote.url));
     const suggest = free.find((remote) => remote.name === "origin") ?? free[0];
     notes.push(
-      `workspace ${own.name} claims no remotes, so a folder outside it whose origin is ${suggest ? suggest.url : "one of its remotes"} keeps that folder's grants; to claim it, the user runs in their own terminal: ${setRemotes(own.name, suggest ? [suggest.url] : [])}`,
+      `workspace ${own.name} claims no remotes, so a folder outside it whose origin is ${suggest ? suggest.url : "one of its remotes"} keeps that folder's grants; to claim it, if the user wants that, ${WINDOW_STEP}: ${setRemotes(own.name, suggest ? [suggest.url] : [])}`,
     );
   }
   return { warnings, notes };
@@ -1202,9 +1204,9 @@ const suggested = (kind: GrantKind): string => (kind === "merge" ? "verified" : 
 const accountHint = (workspace: string | null): string =>
   `set vcs.account for workspace "${workspace ?? "?"}" in ${configFilePath("workspaces.json")}`;
 
-/** The one way to clear a missing grant: the user raises it from a terminal. */
+/** The one way to clear a missing grant: the user raises it. */
 export const grantHint = (workspace: string | null, kind: GrantKind): string =>
-  `ask the user to run, in their own terminal: ${workspace ? personLine(["workit", "grant", "set", workspace, `${kind}=${suggested(kind)}`]) : `workit grant set <workspace> ${kind}=${suggested(kind)}`}`;
+  `if the user wants this, ${WINDOW_STEP}: ${workspace ? personLine(["workit", "grant", "set", workspace, `${kind}=${suggested(kind)}`]) : `workit grant set <workspace> ${kind}=${suggested(kind)}`}`;
 
 /**
  * The seam every delivery verb consults before an external effect. `forge`
@@ -1682,6 +1684,8 @@ export type SealStatus =
       version?: SealVersion;
       /** What sealing now would accept (sealDiffLines). */
       diff: string[];
+      /** The same, for the window that says it in words. */
+      changes: SealChange[];
       /** The account file cannot be read: nothing can be sealed. */
       error?: string;
       entries: WorkspaceConfig[];
@@ -1695,15 +1699,15 @@ export function sealStatus(): SealStatus {
   const read = readWorkspacesResult(dir);
   const error = read.status === "malformed" || read.status === "invalid" ? read.error : undefined;
   const version = check.state === "none" ? undefined : check.version;
+  const settled = check.state === "valid" && version === SEAL_VERSION;
+  const since = [sealedProjection(dir), read.entries, version ?? SEAL_VERSION] as const;
   return {
     state: check.state,
     dir,
     ...(check.state === "broken" ? { reason: check.reason } : {}),
     ...(version ? { version } : {}),
-    diff:
-      check.state === "valid" && version === SEAL_VERSION
-        ? []
-        : sealDiffLines(sealedProjection(dir), read.entries, version ?? SEAL_VERSION),
+    diff: settled ? [] : sealDiffLines(...since),
+    changes: settled ? [] : sealChanges(...since),
     ...(error ? { error } : {}),
     entries: read.entries,
   };

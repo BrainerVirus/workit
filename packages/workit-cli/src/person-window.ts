@@ -58,7 +58,7 @@ type Shown = { head: string; change: string[]; who: string; command: string; foo
 const paragraphs = (shown: Shown, line: string, bold: Mark = same, code: Mark = same): string =>
   [
     bold(shown.head),
-    shown.change.map(same).join(line),
+    ...(shown.change.length ? [shown.change.join(line)] : []),
     `${shown.who}${line}${code(shown.command)}`,
     shown.foot,
   ].join(line + line);

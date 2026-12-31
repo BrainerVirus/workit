@@ -45,6 +45,13 @@ export const personSteps = (
   return `in PowerShell: ${before.reduce((rest, step) => `${step}; if ($?) { ${rest} }`, last)}`;
 };
 
+/**
+ * Before a command that only the user's yes lets through: the agent runs it
+ * when the user wants it, and a window asks them (the CLI's person-window.ts).
+ */
+export const WINDOW_STEP =
+  "run this and a window asks them (where none opens, they run it in their own terminal)";
+
 /** `words` as one command for a person to paste. */
 export const personLine = (words: readonly string[], platform?: NodeJS.Platform): string =>
   personSteps([words], platform);

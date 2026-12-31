@@ -302,8 +302,9 @@ export const userOnlyArgs = (
 };
 
 /** The user-only calls that ask the person in a window of the system themselves (the CLI's person-window.ts). */
-const WINDOW_CALLS: ReadonlySet<string> = new Set([
+export const WINDOW_CALLS: ReadonlySet<string> = new Set([
   "grant set",
+  "ledger void",
   "workspace seal",
   "approve",
   "setup",

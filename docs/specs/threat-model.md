@@ -102,8 +102,9 @@ raw push to a protected branch or of a release tag that landed.
 
 ### The window that asks the person
 
-What only the person decides (`grant set`, the settings of `workspace set` that need them,
-`workspace seal`, `approve`) is refused in a shell that looks like an agent's. There the CLI asks
+What only the person decides (`grant set`, what of `workspace add|set|rm` needs them,
+`workspace seal`, `approve`, `ledger void`, `pr merge --unreported-ok`, `setup --yes`,
+`uninstall --hosts --yes`) is refused in a shell that looks like an agent's. There the CLI asks
 them in a small window of the system (`packages/workit-cli/src/person-window.ts`; the user's
 decision of 2026-12-31). It guards against an agent or a script that errs, not against a program
 that controls the mouse and the keyboard. A yes is one pressed "Allow", for that one call; nothing

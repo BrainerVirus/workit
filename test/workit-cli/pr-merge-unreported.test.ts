@@ -1,10 +1,11 @@
 import { printedAfter, FOLDER, pasteBoard, posix, SHELLS } from "@/test/shared/helpers/paste";
-import { mkdirSync } from "node:fs";
+import { copyFileSync, mkdirSync } from "node:fs";
 import { parseGlobals } from "@/packages/workit-cli/src/main";
-import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import * as verbs from "@/packages/workit-core/src/hooks/delivery-verbs";
 import { main } from "@/packages/workit-cli/src/main";
 import type { Io } from "@/packages/workit-cli/src/output";
 import { forgeDeps } from "@/packages/workit-cli/src/verbs/forge-common";
@@ -300,6 +301,36 @@ test("given no host prompt asked, when an agent runs pr merge --unreported-ok, t
   expect(out.unblock).toContain("unreportedChecks=allow");
   expect(merges(runner.calls)).toEqual([]);
   expect(rows(repo.cwd, "merge.unreported_ok")).toEqual([]);
+});
+
+test("given a host with no prompt on the call, when an agent runs pr merge --unreported-ok, then the window asks: a no merges nothing, Allow merges and is recorded", async () => {
+  const { repo, runner } = setup([]);
+  awaited(21 * MINUTE);
+  const zenity = path.join(repo.root, "zenity");
+  copyFileSync(path.join(import.meta.dir, "../fixtures/person-window/stand-in.sh"), zenity);
+  const program = spyOn(verbs, "windowProgram").mockReturnValue(zenity);
+  const codex = (exit: string, session: string) =>
+    run([...OVERRIDE, "--json"], repo.cwd, {
+      CLAUDECODE: "",
+      OPENCODE: "",
+      CODEX_THREAD_ID: session,
+      WORKIT_SESSION_ID: session,
+      WORKIT_STATE_DIR: path.join(repo.root, `state-${session}`),
+      STAND_IN_ASKED: path.join(repo.root, "asked"),
+      STAND_IN_EXIT: exit,
+    });
+  try {
+    const no = await codex("1", "c1");
+    expect(no.code).toBe(3);
+    expect(no.json().error).toEndWith('the user chose "Don\'t allow"');
+    expect(merges(runner.calls)).toEqual([]);
+    expect((await codex("0", "c2")).code).toBe(0);
+    expect(merges(runner.calls)).toHaveLength(1);
+    expect(rows(repo.cwd, "merge.unreported_ok")[0]).toMatchObject({ via: "ask" });
+    expect(rows(repo.cwd, "person.allowed")[0]).toMatchObject({ by: "Codex", via: "window" });
+  } finally {
+    program.mockRestore();
+  }
 });
 
 test("given --unreported-ok without --reason, when pr merge runs, then it is a usage error", async () => {

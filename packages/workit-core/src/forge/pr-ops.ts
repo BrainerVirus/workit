@@ -531,7 +531,7 @@ type MergeGrant =
   | GrantDecision
   | { allowed: true; source: "ask"; allowUnverified: false; workspace: string | null };
 
-/** The user's yes to `--unreported-ok`: the host's prompt (`ask`) or the user's own terminal. */
+/** The user's yes to `--unreported-ok`: the host's prompt or Workit's window (`ask`), or the user's own terminal. */
 export type UnreportedConsent =
   | { ok: true; via: "ask" | "terminal" }
   | { ok: false; reason: "not_approved" | "approval_not_bound"; error: string; unblock: string };

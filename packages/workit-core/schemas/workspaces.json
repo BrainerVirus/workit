@@ -378,14 +378,14 @@
             "description": "Heavy-check limits on this machine: slots, scope, heavy, light, memoryMax, cpuQuota, wait."
           },
           "remotes": {
-            "description": "Remote URLs this entry owns: a checkout pushing to or opening PRs on one never exceeds this entry's grants, wherever the folder is (`owner/*` claims a whole owner). Only the user changes it, in their own terminal.",
+            "description": "Remote URLs this entry owns: a checkout pushing to or opening PRs on one never exceeds this entry's grants, wherever the folder is (`owner/*` claims a whole owner). Only the user changes it: in a window, or in their own terminal.",
             "type": "array",
             "items": {
               "type": "string"
             }
           },
           "externalRepos": {
-            "description": "Repositories outside this workspace's own forge owners that `workit issue create|comment|close --repo` may write to: `owner/name`, or `owner/*` for a whole owner. Only the user changes it, in their own terminal.",
+            "description": "Repositories outside this workspace's own forge owners that `workit issue create|comment|close --repo` may write to: `owner/name`, or `owner/*` for a whole owner. Only the user changes it: in a window, or in their own terminal.",
             "type": "array",
             "items": {
               "type": "string",
@@ -486,7 +486,7 @@
                 "enum": ["ask", "auto"]
               },
               "autoHosts": {
-                "description": "With writes auto: the only YouTrack hosts (`acme.youtrack.cloud`) a write may reach without asking. A raw ytrack write must name one with --host; a write elsewhere asks. Only the user widens it, in their own terminal (`workit workspace seal`).",
+                "description": "With writes auto: the only YouTrack hosts (`acme.youtrack.cloud`) a write may reach without asking. A raw ytrack write must name one with --host; a write elsewhere asks. Only the user widens it (`workit workspace seal`: in a window, or in their own terminal).",
                 "type": "array",
                 "items": {
                   "type": "string",
@@ -901,7 +901,7 @@
           "unreportedChecks": {
             "type": "string",
             "enum": ["ask", "allow"],
-            "description": "How `workit pr merge` treats a PR head whose CI never reported for 20 minutes (`workit ci wait`'s default): `ask` (default: only `--unreported-ok --reason <why>` merges, after the user's yes in the host's prompt) or `allow` (agents merge past it without asking). A failing or running check is never overridden, and every override is recorded in the ledger. Raising it to `allow` is the user's, at their own terminal, and holds only under a valid seal."
+            "description": "How `workit pr merge` treats a PR head whose CI never reported for 20 minutes (`workit ci wait`'s default): `ask` (default: only `--unreported-ok --reason <why>` merges, after the user's yes in the host's prompt or a window) or `allow` (agents merge past it without asking). A failing or running check is never overridden, and every override is recorded in the ledger. Raising it to `allow` is the user's, in a window or their own terminal, and holds only under a valid seal."
           },
           "requests": {
             "deprecated": true,

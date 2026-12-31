@@ -236,16 +236,15 @@ keys and, on an entry with grants, `vcs`. `rm` hands the entry's folders to
 whichever entry or default matches them next, and a glob's text cannot say
 which (symlinks, linked worktrees), so every other entry and the defaults count
 as a possible taker. When any of them could grant more (or an equally specific
-entry could take a folder that was ambiguous), `rm` is a raise: refused in an
-agent or headless shell and confirmed with a y/N in your own terminal (one
-answer for several names). A removal that raises nothing proceeds anywhere and prints what now
+entry could take a folder that was ambiguous), `rm` is a raise: refused in a
+headless shell, and confirmed with a y/N in your own terminal or, for an agent's call,
+[in a window](grants.md#when-a-window-asks-you) (one answer for several names). A removal that raises nothing proceeds anywhere and prints what now
 covers the removed glob. `rm` never removes the last entry. Raise a grant
-with `workit grant set` in your own terminal. Each write keeps the previous file as `workspaces.json.bak`, and
+with `workit grant set`, which [asks you](grants.md#when-a-window-asks-you). Each write keeps the previous file as `workspaces.json.bak`, and
 `workit doctor` lists overlapping globs and which entry wins.
 
 `workspaces.json.seal`, beside it in the account's config dir, holds the
-authority fields you last accepted with `workit workspace seal` in your own
-terminal (grants, `defaultEndpoint`, `verification`, `youtrack.writes`,
+authority fields you last accepted with `workit workspace seal` (grants, `defaultEndpoint`, `verification`, `youtrack.writes`,
 `youtrack.autoHosts`, `unreportedChecks`, `name`, `glob`, entry order, `remotes`,
 `externalRepos` and the forge identity). While it is missing or does not match, Workit applies the stricter
 of the file and the last seal: [the seal](grants.md#the-seal) has the full
@@ -257,7 +256,7 @@ write gate denies an edit or a shell write (redirect, `tee`, `cp`, `mv`,
 covers the dir `WORKIT_CONFIG`, `WORKIT_CONFIG_DIR` or `XDG_CONFIG_HOME` points
 at and the default dir grants are read from, reached through `~`, a symlink or
 `..` too. The deny names the `workit grant set` or `workit workspace set`
-command for you to run in your own terminal. Reading the file,
+command, which [asks you](grants.md#when-a-window-asks-you). Reading the file,
 `workit grant show`, `workit workspace list` and writes to the dir's other
 files are unaffected. `workit setup` and `workit upgrade` also write the
 host's own deny rules for `workspaces.json`, its seal and Workit's approval
@@ -468,10 +467,10 @@ YouTrack, a GitLab one in GitLab issues.
 - `youtrack.writes` (default `ask`, in every workspace that does not set it):
   each `workit youtrack note|time|meeting|update|create` and each YouTrack PR
   backlink waits for your yes: one click on your host's prompt on that call
-  (Claude Code), else `workit approve` in a terminal
+  (Claude Code), else `workit approve`, which asks you in a window
   ([Approvals](approvals.md), [YouTrack](youtrack.md#writes-ask-you-first)). `auto` posts
-  without asking and needs `WORKIT_YT_WRITE=1` instead; set it yourself, in
-  your own terminal.
+  without asking and needs `WORKIT_YT_WRITE=1` instead; only you turn it on, in your own
+  terminal or [in a window](grants.md#when-a-window-asks-you).
 - `youtrack.autoHosts` (with `writes: "auto"`): the only YouTrack hosts a
   write posts to unasked, `["sandbox.youtrack.cloud"]`; a write to any other
   host asks as with `ask`, and a raw `ytrack` write must name an allowed host
@@ -713,17 +712,18 @@ never registers) once it was awaited 20 minutes, `workit ci wait`'s default
 overridden, and every override is a `merge.unreported_ok` ledger row.
 
 - `ask` (default): only `workit pr merge --unreported-ok --reason "<why>"`
-  merges it, after your yes in the host's prompt on that call (Claude Code)
+  merges it, after your yes in the host's prompt on that call (Claude Code) or in a window,
   or when you run it in your own terminal.
 - `allow`: agents merge past it without asking, with or without the flag.
 
 ```bash
-workit workspace set work unreportedChecks=allow   # your own terminal only
+workit workspace set work unreportedChecks=allow   # asks you
 workit workspace set work unreportedChecks=ask
 ```
 
-Raising it to `allow` is yours, like a grant: an agent or headless shell is
-refused (`grant_raise_refused`), and your terminal confirms with a y/N.
+Raising it to `allow` is yours, like a grant: your terminal confirms with a y/N, an agent's call
+asks you [in a window](grants.md#when-a-window-asks-you), and a headless shell
+is refused (`grant_raise_refused`).
 Lowering it to `ask`, or removing it, works from any shell and keeps the seal
 valid. The seal holds it, so `allow` applies only while the seal is valid; an unknown
 value reads as `ask`.
