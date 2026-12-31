@@ -8,17 +8,26 @@
       "name": "a wrapper, a pipe and a sum",
       "command": "nice -n 19 timeout -k 5 60 grep -rn x src | head -3; echo $((1+2))"
     },
-    { "name": "a loop over known words", "command": "for f in a.txt b.txt; do wc -l $f; done" },
+    {
+      "name": "a loop over known words",
+      "command": "for f in a.txt b.txt; do wc -l $f; done"
+    },
     {
       "name": "a loop over lines",
       "command": "while read -r line; do echo \"$line\"; done < a.txt"
     },
-    { "name": "a test and a branch", "command": "if [ -f a.txt ]; then cat a.txt; else ls; fi" },
+    {
+      "name": "a test and a branch",
+      "command": "if [ -f a.txt ]; then cat a.txt; else ls; fi"
+    },
     {
       "name": "a script of sed and one of awk",
       "command": "sed -n '1,5p;/a/,$p' a.txt; sed 's/a/b/g' a.txt; awk -F: '{ print $2 }' a.txt"
     },
-    { "name": "sed around a sum", "command": "n=3; sed -n \"$((n-1)),$((n+1))p\" a.txt" },
+    {
+      "name": "sed around a sum",
+      "command": "n=3; sed -n \"$((n-1)),$((n+1))p\" a.txt"
+    },
     {
       "name": "the programs of the table",
       "command": "sort -nrk2,2 a.txt; uniq -c a.txt; date -u +%s; find . -name '*.ts' -type f; tree -L 2; command -v ls; printf '%s' a; set -eu; mkdir -p src; docker ps -a; gh pr view 3 --json title; gh api repos/o/r/pulls --jq '.[0]'"
@@ -27,7 +36,10 @@
       "name": "listings of git",
       "command": "git branch --show-current; git branch -a; git tag -l; git worktree list; git remote -v; git stash list; git fetch -q origin main; git ls-files src; git show HEAD:a.txt; git rev-parse --short HEAD; git grep -n x"
     },
-    { "name": "a write in the lead's own marked checkout", "command": "echo ok > notes.txt" },
+    {
+      "name": "a write in the lead's own marked checkout",
+      "command": "echo ok > notes.txt"
+    },
     {
       "name": "a write behind a cd and a known name",
       "command": "D=src; cd $D && echo x >> a.txt; cp ../a.txt b.txt"
@@ -40,9 +52,18 @@
       "name": "a write in a scratch folder of the state dir",
       "command": "echo x > ~/.local/state/workit/scratch/app/a.txt"
     },
-    { "name": "a note", "command": "echo x >> .git/workit/notes/a.md" },
-    { "name": "a quoted heredoc", "command": "cat > a.txt <<'E'\n$(id) `id`\nE" },
-    { "name": "nothing is written to a device", "command": "ls missing 2>/dev/null" },
+    {
+      "name": "a note",
+      "command": "echo x >> .git/workit/notes/a.md"
+    },
+    {
+      "name": "a quoted heredoc",
+      "command": "cat > a.txt <<'E'\n$(id) `id`\nE"
+    },
+    {
+      "name": "nothing is written to a device",
+      "command": "ls missing 2>/dev/null"
+    },
     {
       "name": "a quoted text is no command",
       "command": "echo 'git push > a'; grep '$(git push)' a.txt"
@@ -65,7 +86,11 @@
       "at": "bound",
       "command": "git -C ~/repo log -3"
     },
-    { "name": "a read", "as": "verifier", "command": "git diff --stat && ls" },
+    {
+      "name": "a read",
+      "as": "verifier",
+      "command": "git diff --stat && ls"
+    },
     {
       "name": "its scratch dir",
       "as": "verifier",
@@ -205,9 +230,21 @@
       "command": "for s in w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 w16; do echo $s; done",
       "native": "doubt_loop"
     },
-    { "name": "a file without a name", "command": "touch ''", "native": "doubt_target" },
-    { "name": "an unknown program", "command": "frobnicate a.txt", "native": "doubt_program" },
-    { "name": "an unknown git subcommand", "command": "git frobnicate", "native": "doubt_program" },
+    {
+      "name": "a file without a name",
+      "command": "touch ''",
+      "native": "doubt_target"
+    },
+    {
+      "name": "an unknown program",
+      "command": "frobnicate a.txt",
+      "native": "doubt_program"
+    },
+    {
+      "name": "an unknown git subcommand",
+      "command": "git frobnicate",
+      "native": "doubt_program"
+    },
     {
       "name": "an unknown gh subcommand",
       "command": "gh pr frobnicate 3",
@@ -259,13 +296,26 @@
       "command": "timeout $X ls",
       "native": "doubt_expansion"
     },
-    { "name": "a program held in a name", "command": "$X status", "native": "doubt_program" },
+    {
+      "name": "a program held in a name",
+      "command": "$X status",
+      "native": "doubt_program"
+    },
     {
       "name": "a program inside its path",
       "command": "/usr/bin/git status",
       "native": "doubt_program"
     },
-    { "name": "a branch made", "command": "git branch feature/y", "native": "doubt_operand" },
+    {
+      "name": "a repository held in a name",
+      "command": "git -C $X status",
+      "native": "doubt_program"
+    },
+    {
+      "name": "a branch made",
+      "command": "git branch feature/y",
+      "native": "doubt_operand"
+    },
     {
       "name": "a branch made past its options",
       "command": "git branch -q feature/y",
@@ -284,15 +334,31 @@
       "command": "git fetch origin a:feature/y",
       "native": "doubt_operand"
     },
-    { "name": "the clock set", "command": "date 010203", "native": "doubt_operand" },
-    { "name": "a set name of printf", "command": "printf -v X a", "native": "doubt_option" },
-    { "name": "a format that a name holds", "command": "printf $X a", "native": "doubt_option" },
+    {
+      "name": "the clock set",
+      "command": "date 010203",
+      "native": "doubt_operand"
+    },
+    {
+      "name": "a set name of printf",
+      "command": "printf -v X a",
+      "native": "doubt_option"
+    },
+    {
+      "name": "a format that a name holds",
+      "command": "printf $X a",
+      "native": "doubt_option"
+    },
     {
       "name": "a name read that programs know",
       "command": "read -r PATH < a.txt",
       "native": "doubt_environment"
     },
-    { "name": "a setting of the shell", "command": "set -a", "native": "doubt_option" },
+    {
+      "name": "a setting of the shell",
+      "command": "set -a",
+      "native": "doubt_option"
+    },
     {
       "name": "a program run by command",
       "command": "command git push origin main",
@@ -325,13 +391,23 @@
       "native": "doubt_script"
     },
     {
+      "name": "a file of sed held in a name",
+      "command": "sed -n p $X",
+      "native": "doubt_expansion"
+    },
+    {
       "name": "a script of sed with a name in it",
-      "command": "sed -n \"${X}p\" a.txt",
+      "command": "sed -n \"${p}p\" a.txt",
       "native": "doubt_script"
     },
     {
       "name": "a delimiter of sed in brackets",
-      "command": "sed 's/[/]/x/' a.txt",
+      "command": "sed 's/[/]/;/p;/p' a.txt",
+      "native": "doubt_script"
+    },
+    {
+      "name": "a bracket of sed in brackets",
+      "command": "sed 's/[]/]/;/p;/p' a.txt",
       "native": "doubt_script"
     },
     {
@@ -344,13 +420,21 @@
       "command": "awk '{ getline; print }' a.txt",
       "native": "doubt_script"
     },
-    { "name": "a subshell", "command": "(ls)", "native": "doubt_group" },
+    {
+      "name": "a subshell",
+      "command": "(ls)",
+      "native": "doubt_group"
+    },
     {
       "name": "a sum that sets a name",
       "command": "D=src; echo $((D=1)); echo x > $D/a.txt",
       "native": "doubt_group"
     },
-    { "name": "an unclosed quote", "command": "echo 'a", "native": "doubt_unreadable" },
+    {
+      "name": "an unclosed quote",
+      "command": "echo 'a",
+      "native": "doubt_unreadable"
+    },
     {
       "name": "a command in a word",
       "command": "echo \"$(frobnicate)\"",
@@ -361,7 +445,11 @@
       "command": "ls > \"$(frobnicate).txt\"",
       "native": "doubt_program"
     },
-    { "name": "a name of the environment", "command": "PATH=/x ls", "native": "doubt_environment" },
+    {
+      "name": "a name of the environment",
+      "command": "PATH=/x ls",
+      "native": "doubt_environment"
+    },
     {
       "name": "a name of the environment, set for good",
       "command": "export HOME=/x",
@@ -372,8 +460,21 @@
       "command": "for PATH in a; do ls; done",
       "native": "doubt_environment"
     },
-    { "name": "a loop without `in`", "command": "for x; do echo $x; done", "native": "doubt_loop" },
-    { "name": "a target that a name holds", "command": "ls > $X", "native": "doubt_target" },
+    {
+      "name": "a loop without `in`",
+      "command": "for x; do echo $x; done",
+      "native": "doubt_loop"
+    },
+    {
+      "name": "a loop over the script's own words",
+      "command": "for x do git push origin main; done",
+      "native": "doubt_loop"
+    },
+    {
+      "name": "a target that a name holds",
+      "command": "ls > $X",
+      "native": "doubt_target"
+    },
     {
       "name": "a target set twice",
       "command": "F=~/plain/a; F=~/other/a.txt; echo x > $F",
@@ -382,7 +483,7 @@
     },
     {
       "name": "a target added to",
-      "command": "F=~/plain/a; F+=.txt; echo x > $F",
+      "command": "F+=a.txt; ls > $F",
       "native": "doubt_target"
     },
     {
@@ -420,7 +521,11 @@
       "command": "echo x > 'a;b'",
       "native": "doubt_target"
     },
-    { "name": "a target of a pattern", "command": "rm -f *.txt", "native": "doubt_expansion" },
+    {
+      "name": "a target of a pattern",
+      "command": "rm -f *.txt",
+      "native": "doubt_expansion"
+    },
     {
       "name": "a name beside a quoted dollar",
       "command": "F=a; echo x > '$F'\"$F\"",
@@ -438,7 +543,7 @@
     },
     {
       "name": "the folder before",
-      "command": "cd src; cd -; echo x > a.txt",
+      "command": "cd -; echo x > a.txt",
       "native": "doubt_directory"
     },
     {
@@ -456,7 +561,11 @@
       "command": "echo x > ~nobody/a.txt",
       "native": "doubt_target"
     },
-    { "name": "a skill's file", "command": "cat ~/plain/SKILL.md", "native": "skill_read" },
+    {
+      "name": "a skill's file",
+      "command": "cat ~/plain/SKILL.md",
+      "native": "skill_read"
+    },
     {
       "name": "too many texts for one line",
       "command": "for a in 1 2 3 4 5; do for b in 1 2 3 4 5; do echo $a $b; done; done",
@@ -474,7 +583,11 @@
       "native": "guarded_mention",
       "judge": "refuse"
     },
-    { "name": "a file of git", "command": "echo x > .git/config", "native": "write_reach" },
+    {
+      "name": "a file of git",
+      "command": "echo x > .git/config",
+      "native": "write_reach"
+    },
     {
       "name": "a ledger",
       "command": "rm -rf .git/workit/ledger",
@@ -492,12 +605,24 @@
       "native": "live_claim",
       "judge": "other"
     },
-    { "name": "an unmarked checkout", "command": "touch ~/fresh/a.txt", "native": "live_claim" },
+    {
+      "name": "an unmarked checkout",
+      "command": "touch ~/fresh/a.txt",
+      "native": "live_claim"
+    },
     {
       "name": "the lead's checkout",
       "as": "implementer",
       "at": "bound",
       "command": "echo x > ~/repo/a.txt",
+      "native": "confined",
+      "judge": "refuse"
+    },
+    {
+      "name": "the lead's checkout, edited by sed",
+      "as": "implementer",
+      "at": "bound",
+      "command": "sed -i s/a/b/ ~/repo/a.txt",
       "native": "confined",
       "judge": "refuse"
     },

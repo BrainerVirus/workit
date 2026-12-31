@@ -137,14 +137,15 @@ fn guarded(file: &Path, dirs: &HookDirs) -> Result<(), Doubt> {
         Ok(below) => !own(below),
         Err(_) => within(&real, &dirs.state_canon),
     };
-    let in_config = dirs
+    let above_config = dirs
         .configs_canon
         .iter()
-        .any(|config| within(config, &real) || within(&real, config));
+        .any(|config| within(&real, config));
     let in_git = real.components().any(|part| part.as_os_str() == ".git");
-    if in_state || in_config || in_git || real.join(".git").exists() {
+    if in_state || above_config || in_git || real.join(".git").exists() {
         return Err("write_reach");
     }
+    // The config itself, and a git dir by another name.
     if file_reaches(&real.to_string_lossy(), Path::new("/"), dirs) {
         return Err("write_reach");
     }

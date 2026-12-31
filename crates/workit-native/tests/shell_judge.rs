@@ -59,9 +59,20 @@ impl Home {
                 fs::create_dir_all(home.at(name).join(".git/workit").join(kind)).unwrap();
             }
         }
-        for dir in ["repo/src", "repo/.workit-scratch", "other/src", "plain/sub"] {
+        for dir in [
+            "repo/src",
+            "repo/.workit-scratch",
+            // By these names a `cd` that reads its word as a text goes on.
+            "repo/-",
+            "repo/$X",
+            "other/src",
+            "plain/sub",
+            "bare/objects",
+            "bare/workit/ledger",
+        ] {
             fs::create_dir_all(home.at(dir)).unwrap();
         }
+        write(&home.at("bare/HEAD"), "ref: refs/heads/main\n");
         // The agent's worktree, as `git worktree add` and `workit fanout` leave it.
         let bound = home.at("bound");
         let admin = home.at("repo/.git/worktrees/fix");
@@ -80,6 +91,7 @@ impl Home {
             (home.at("other/src"), bound.join("link")),
             (home.at("other/src"), home.at("linked")),
             (home.at("plain"), home.at("other/to-plain")),
+            (home.at("bare/workit"), home.at("shelf")),
             (home.at("other/a.txt"), home.at("plain/sub/a.txt")),
         ] {
             symlink(to, link).unwrap();
@@ -213,6 +225,7 @@ fn given_a_write_near_what_workit_keeps_when_the_hook_runs_then_the_judge_answer
         "touch .git/a",
         "rm -rf .git/workit/notes",
         "rm -rf ~/plain/nested",
+        "cd ~/shelf && rm -rf ledger",
     ] {
         let found = home.ask("codex", "lead", "repo", command);
         assert_eq!(found, "write_reach", "{command}");
@@ -227,15 +240,16 @@ fn given_a_write_near_what_workit_keeps_when_the_hook_runs_then_the_judge_answer
 #[test]
 fn given_a_long_script_when_the_hook_runs_then_the_judge_answers() {
     let home = Home::lay("Long");
-    let doubled: String = (0..40)
-        .map(|at| format!("A{}=$A{at}$A{at}\n", at % 9 + 1))
+    // Each name holds twice the text of the one before.
+    let doubled: String = ('b'..='n')
+        .zip('a'..)
+        .map(|(name, from)| format!("{name}=${from}${from}\n"))
         .collect();
-    let values = format!("D0=xxxxxxxx\n{}", doubled.replace('A', "D"));
     for (script, reason) in [
         ("ls\n".repeat(1100), "doubt_long"),
         ("echo $(ls)\n".repeat(600), "doubt_long"),
         ("ls > a.txt\n".repeat(300), "doubt_long"),
-        (format!("{values}ls > $D1"), "doubt_target"),
+        (format!("a=x\n{doubled}ls > $n"), "doubt_target"),
     ] {
         assert_eq!(home.ask("codex", "lead", "repo", &script), reason);
     }

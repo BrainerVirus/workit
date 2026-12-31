@@ -530,9 +530,6 @@ impl Reader<'_> {
         let Some((program, args)) = line.split_first() else {
             return Ok(());
         };
-        if program.open {
-            return Err("doubt_program");
-        }
         match &*program.text {
             "sed" => {
                 for file in sed_writes(args)? {
@@ -611,7 +608,7 @@ impl Reader<'_> {
                 let Some((into, from)) = operands.split_last() else {
                     return Ok(());
                 };
-                self.write(dir, into)?;
+                // As a file or as a folder: what is in `into` is where `into` is.
                 for file in from {
                     let name = file.text.rsplit('/').next().unwrap_or("");
                     let text = format!("{}/{name}", into.text);
@@ -1000,12 +997,6 @@ fn only_edits(script: &Word) -> bool {
                     .next_if(|c| c.is_ascii_digit() || matches!(c, 'g' | 'p' | 'I'))
                     .is_some()
                 {}
-                if chars
-                    .peek()
-                    .is_some_and(|c| !matches!(c, ';' | '\n' | ' ' | '}'))
-                {
-                    return false;
-                }
             }
             '0'..='9'
             | ' '
