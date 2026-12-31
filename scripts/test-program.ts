@@ -4,9 +4,10 @@
 //
 //   bun scripts/test-program.ts <workit-program>
 //
-// Build the packages first. A file with a failure runs once more on Node, and a failure counts only where
-// Node passes: not every test here runs on macOS or Windows in ci.yml. It also fails when the program answered too few of the starts:
-// then Node ran them, and the tests said nothing about the program.
+// Build the packages first. A file with a failure runs once more on Node, and a failure
+// counts only where Node passes: not every test here runs on macOS or Windows in ci.yml.
+// It also fails when the program answered too few of the starts: then Node ran them, and
+// the tests said nothing about the program.
 import { spawnSync } from "node:child_process";
 import { readFileSync, rmSync } from "node:fs";
 import path from "node:path";

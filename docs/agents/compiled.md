@@ -64,6 +64,13 @@ stops every matching call; for Codex and Antigravity no such setting was looked 
 - It needs glibc. On Alpine and other systems of musl Workit stays on Node.
 - Bun compiles only for the system it runs on, so each system has a CI job.
 
+## When CI proves it
+
+`program.yml` takes 11 to 12 minutes on Windows, so it runs on a PR, and on a push to `main`, only when
+a file of its `paths` changed; always before a release, on the released commit (`ci.yml` calls it and
+the `release` job needs it); and by hand: `gh workflow run program.yml --ref <branch>`. A new script or
+folder that the program or its proofs import goes into both lists.
+
 ## Try it
 
 ```bash

@@ -866,6 +866,14 @@ jobs:
       - name: Install, upgrade, run and uninstall Workit
         run: bun scripts/prove-install.ts
 
+  # The compiled program on its six systems, before each release; PRs and main run
+  # it by themselves where it can break (program.yml).
+  program:
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
+    permissions:
+      contents: read
+    uses: ./.github/workflows/program.yml # zizmor: ignore[self-repository]
+
   # Release only after every gate passed for this exact commit on main, and
   # only on the train (schedule) or an urgent dispatch: a push to main runs CI
   # only, and the next train releases everything merged since the last tag.
@@ -874,7 +882,7 @@ jobs:
   # main, and GitHub Actions skips downstream jobs whose implicit success() sees
   # any skipped transitive ancestor.
   release:
-    needs: [fast, test, portability, windows, install]
+    needs: [fast, test, portability, windows, install, program]
     if: >-
       ${{
         always() &&
@@ -884,6 +892,7 @@ jobs:
         needs.portability.result == 'success' &&
         needs.windows.result == 'success' &&
         needs.install.result == 'success' &&
+        needs.program.result == 'success' &&
         (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
         github.ref == 'refs/heads/main'
       }}

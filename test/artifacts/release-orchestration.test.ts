@@ -451,7 +451,7 @@ test("ci.yml release job guards direct needs with always() so skipped PR-only *-
     jobs: { release: { needs: string[]; if: string } };
   };
   const { needs, if: expr } = wf.jobs.release;
-  expect(needs).toEqual(["fast", "test", "portability", "windows", "install"]);
+  expect(needs).toEqual(["fast", "test", "portability", "windows", "install", "program"]);
   expect(expr).toContain("always()");
   expect(expr).toContain("!cancelled()");
   for (const gate of needs) {
@@ -461,4 +461,39 @@ test("ci.yml release job guards direct needs with always() so skipped PR-only *-
     "github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'",
   );
   expect(expr).toContain("github.ref == 'refs/heads/main'");
+});
+
+test("a release needs the compiled program proven on its own commit; PRs and main prove it under one filter (#1539)", () => {
+  type On = Record<string, { paths?: string[] } | null>;
+  const ci = Bun.YAML.parse(read(".github/workflows/ci.yml")) as {
+    jobs: { program: { uses: string; if: string; with?: unknown }; release: { if: string } };
+  };
+  const program = Bun.YAML.parse(read(".github/workflows/program.yml")) as {
+    on: On;
+    concurrency: Record<string, string>;
+    jobs: { program: { steps: Array<{ uses?: string; with?: Record<string, unknown> }> } };
+  };
+  // It runs whenever the release may, so it is never the reason one is skipped.
+  expect(ci.jobs.program.uses).toBe("./.github/workflows/program.yml");
+  expect(ci.jobs.release.if.replace(/\s+/g, " ")).toContain(ci.jobs.program.if);
+  // The caller's commit: nothing checks out another one.
+  const checkout = program.jobs.program.steps.find((step) => step.uses?.includes("checkout"));
+  expect(checkout).toBeDefined();
+  expect(checkout?.with?.ref).toBeUndefined();
+  // A push to main must not cancel the run a release waits for.
+  expect(program.concurrency["cancel-in-progress"]).toBe(
+    "${{ github.event_name == 'pull_request' }}",
+  );
+  expect(program.concurrency.group).toContain("github.run_id");
+
+  expect(Object.keys(program.on)).toEqual([
+    "pull_request",
+    "push",
+    "workflow_call",
+    "workflow_dispatch",
+  ]);
+  const paths = program.on.pull_request?.paths ?? [];
+  expect(program.on.push?.paths).toEqual(paths);
+  for (const own of ["packages/workit-core/**", "bun.lock", ".github/workflows/program.yml"])
+    expect(paths).toContain(own);
 });

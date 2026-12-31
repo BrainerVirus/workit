@@ -2,15 +2,79 @@ name: Compiled program
 
 # Workit compiled by `bun compile` (docs/agents/compiled.md). Bun compiles for the
 # system it runs on alone, so each system builds its own. Publishes nothing.
+#
+# It runs where a changed file can break the program, by hand, and before every
+# release: ci.yml calls it, and its `release` job needs it. No required check comes
+# from here, so a PR without one of these files has nothing to wait for.
 on:
   pull_request:
     branches: [main]
+    # What the program is built of, what proves it, and what those import. OpenCode's
+    # plugin is no part of it. One list for PRs and main
+    # (test/artifacts/release-orchestration.test.ts).
+    paths:
+      - "packages/workit-cli/**"
+      - "packages/workit-core/**"
+      - "packages/workit-claude-code/**"
+      - "packages/workit-codex/**"
+      - "packages/workit-antigravity/**"
+      - "packages/workit-mcp/**"
+      - "crates/workit-native/**"
+      - "scripts/prove-program*.ts"
+      - "scripts/test-program.ts"
+      - "scripts/replay-hooks.ts"
+      - "scripts/eval/tripwire.ts"
+      - "scripts/install.sh"
+      - "scripts/install.ps1"
+      - "test/workit-cli/**"
+      - "test/workit-core/**"
+      - "test/workit-claude-code/**"
+      - "test/workit-codex/**"
+      - "test/shared/**"
+      - "test/fixtures/**"
+      - "package.json"
+      - "bun.lock"
+      - "bunfig.toml"
+      - "tsconfig.json"
+      - ".node-version"
+      - ".github/workflows/program.yml"
+  push:
+    branches: [main]
+    paths:
+      - "packages/workit-cli/**"
+      - "packages/workit-core/**"
+      - "packages/workit-claude-code/**"
+      - "packages/workit-codex/**"
+      - "packages/workit-antigravity/**"
+      - "packages/workit-mcp/**"
+      - "crates/workit-native/**"
+      - "scripts/prove-program*.ts"
+      - "scripts/test-program.ts"
+      - "scripts/replay-hooks.ts"
+      - "scripts/eval/tripwire.ts"
+      - "scripts/install.sh"
+      - "scripts/install.ps1"
+      - "test/workit-cli/**"
+      - "test/workit-core/**"
+      - "test/workit-claude-code/**"
+      - "test/workit-codex/**"
+      - "test/shared/**"
+      - "test/fixtures/**"
+      - "package.json"
+      - "bun.lock"
+      - "bunfig.toml"
+      - "tsconfig.json"
+      - ".node-version"
+      - ".github/workflows/program.yml"
+  workflow_call:
+  workflow_dispatch:
 
 permissions: {}
 
 concurrency:
-  group: program-${{ github.ref }}
-  cancel-in-progress: true
+  # Only a newer push to the same PR cancels a run, never one that a release waits for.
+  group: program-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   program:
