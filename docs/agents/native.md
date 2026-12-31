@@ -308,12 +308,12 @@ read a command whole.
 
 | Host | Before | After | Differences |
 | --- | --- | --- | --- |
-| Claude Code | 83 (8.3%) | 313 (31.3%) | 0 |
-| Codex | 75 (7.5%) | 305 (30.5%) | 0 |
-| Antigravity | 75 (7.5%) | 123 (12.3%) | 0 |
+| Claude Code | 83 (8.3%) | 299 (29.9%) | 0 |
+| Codex | 75 (7.5%) | 294 (29.4%) | 0 |
+| Antigravity | 75 (7.5%) | 112 (11.2%) | 0 |
 
 606 of the calls are an agent's, and on Antigravity those go to TypeScript. Of its 394
-others the binary answers 123 (31.2%, before 74).
+others the binary answers 112 (28.4%, before 74).
 
 ### What stops a command
 
@@ -354,9 +354,9 @@ With five rules, `write_reach` in place of `guarded_mention` gives a little more
 These are upper bounds: a ported rule must then judge every command it stops,
 the refusals too. The table above has what is reached. What still goes to
 TypeScript on Claude Code, by the first reason the binary names: a program that is not
-in the list 21.3% (Python, Node, `awk`, builds, tests, git writes), `workit_call` 19.1%,
-`user_only` 6.8%, a sum (`$((…))`) 6.2%, an expansion that is not a plain name 3.1%, a
-folder that is not certain 2.4%.
+in the list 21.4% (Python, Node, `awk`, builds, tests, git writes), `workit_call` 19.1%,
+`user_only` 6.8%, a sum (`$((…))`) 6.2%, a file written 3.1%, an expansion that is not a
+plain name 3.0%.
 
 The binary with its start takes about 3 ms at the median (p95 about 5 ms), the
 TypeScript judge in a warm process 1 to 2 ms (p95 5 to 7 ms). So the judge itself is
