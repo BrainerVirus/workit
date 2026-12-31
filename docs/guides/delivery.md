@@ -964,7 +964,11 @@ order on every poll; the `ci wait` bullets below give each case in detail.
 - `ci rerun --run <id>` reruns the failed jobs of that one workflow run
   (GitLab: retries that pipeline), with the same `--reason`, `rerun` grant,
   record and once-per-head rule as the other forms. A run that passed is
-  `not_found`, one still running `busy`; `--check` does not combine with it.
+  `not_found`; `--check` does not combine with it.
+- `ci rerun` waits while other jobs of the failed run still go, since the forge
+  reruns only a run that is over. It says so, waits up to 20 minutes, then ends
+  with exit 4 and `busy`. A commit pushed meanwhile is not rerun (exit 3).
+  With `--check` it does not wait.
 - Piping `ci wait`, `check`, `pr merge`, `release …` or `verify-delivery` into
   `tail` or `head` hides the exit code (the pipeline's status is the filter's),
   so the shell hook on every host denies it with the unpiped call. Their

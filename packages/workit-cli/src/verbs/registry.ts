@@ -866,7 +866,7 @@ export const VERBS: readonly VerbEntry[] = [
         usage:
           "workit ci rerun [--pr <n> | --branch <b> | --ref <branch> | --run <id>] [--check <name>… | --failed] --reason flake|infra [--force]",
         summary:
-          "Rerun failed jobs once per head, with a recorded reason: the PR's (--pr, --branch, default this branch's), a branch's latest run (--ref, e.g. a red main) or one workflow run (--run, e.g. a tag's release run)",
+          "Rerun failed jobs once per head, with a recorded reason: the PR's (--pr, --branch, default this branch's), a branch's latest run (--ref, e.g. a red main) or one workflow run (--run, e.g. a tag's release run); while other jobs of the run still go, it waits up to 20 minutes for them (not with --check)",
       },
       {
         name: "logs",
