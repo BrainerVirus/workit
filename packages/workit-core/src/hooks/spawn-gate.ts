@@ -106,6 +106,43 @@ const gate = (descriptor: HostDescriptor, tool: Record<string, unknown>): Gate =
 };
 
 /**
+ * An Antigravity call: its own fields, then each helper of a list it carries
+ * (`subagents`, hosts/antigravity.ts). One refused helper refuses the call,
+ * since the host starts all of them or none; the answer names every such one.
+ */
+const antigravityDecision = (
+  descriptor: HostDescriptor,
+  host: "antigravity_cli" | "antigravity_t3",
+  cwd: string,
+  tool: Record<string, unknown>,
+  session: string | null,
+): HookDecision => {
+  const judge = (helper: Record<string, unknown>): HookDecision => {
+    const checked = gate(descriptor, helper);
+    return checked.kind === "deny"
+      ? checked.decision
+      : antigravityModelDecision(cwd, host, checked.input, { session });
+  };
+  const own = judge(tool);
+  if (own.kind === "deny" || !Array.isArray(tool.subagents)) return own;
+  const refused = (tool.subagents as Record<string, unknown>[]).flatMap((helper) => {
+    const decision = judge(helper);
+    return decision.kind === "deny"
+      ? [{ ...decision, name: `${String(helper.entry)} (${String(helper.subagent_type)})` }]
+      : [];
+  });
+  if (refused.length === 0) return own;
+  return {
+    kind: "deny",
+    reason: [
+      `workit: no helper of this call starts, because of ${refused.map(({ name }) => name).join(" and ")}.`,
+      ...refused.map(({ name, reason }) => `${name}: ${reason}`),
+    ].join("\n"),
+    unblock: refused[0].unblock,
+  };
+};
+
+/**
  * The gate, then the role's model (agent-model.ts) on what it lets run: one
  * `updatedInput` for both, or under auto mode one deny naming the exact args.
  */
@@ -116,10 +153,10 @@ export const spawnDecision = (
   permissionMode: string | null = null,
   session: string | null = null,
 ): HookDecision => {
+  if (descriptor.host === "antigravity_cli" || descriptor.host === "antigravity_t3")
+    return antigravityDecision(descriptor, descriptor.host, cwd, tool, session);
   const checked = gate(descriptor, tool);
   if (checked.kind === "deny") return checked.decision;
-  if (descriptor.host === "antigravity_cli" || descriptor.host === "antigravity_t3")
-    return antigravityModelDecision(cwd, descriptor.host, checked.input, { session });
   return agentModelDecision(cwd, checked.input, {
     change: checked.change,
     permissionMode,
