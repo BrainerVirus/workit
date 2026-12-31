@@ -31,35 +31,19 @@
     },
     {
       "name": "the programs of the table",
-      "command": "sort -nrk2,2 a.txt; uniq -c a.txt; diff -u a.txt b.txt; date -u +%s; find . -name '*.ts' -type f; command -v ls; printf '%-5s|%s 100%%' a b; mkdir -p src; docker ps -a; gh pr view 3 --json title; gh api repos/{owner}/{repo}/pulls --jq '.[0]'"
+      "command": "sort -nrk2,2 a.txt; uniq -c a.txt; diff -u a.txt b.txt; date -u +%s; find . -name '*.ts' -type f; command -v ls; printf '%-5s|%s 100%%' a b; docker ps -a; gh pr view 3 --json title; gh api repos/{owner}/{repo}/pulls --jq '.[0]'"
     },
     {
       "name": "listings of git",
       "command": "git branch --show-current; git branch -a; git tag -l; git worktree list; git remote -v; git stash list; git fetch -q origin main; git ls-files src; git show HEAD:a.txt; git rev-parse --short HEAD; git grep -n x"
     },
     {
-      "name": "a write in the lead's own marked checkout",
-      "command": "echo ok > notes.txt"
-    },
-    {
-      "name": "a write behind a cd and a known name",
-      "command": "D=src; cd $D && echo x >> a.txt; cp ../a.txt b.txt"
-    },
-    {
-      "name": "a write outside every checkout",
-      "command": "mkdir -p ~/plain/out; ls > ~/plain/out/a.txt; rm -f ~/plain/out/a.txt"
-    },
-    {
-      "name": "a write in a scratch folder of the state dir",
-      "command": "echo x > ~/.local/state/workit/scratch/app/a.txt"
-    },
-    {
-      "name": "a note",
-      "command": "echo x >> .git/workit/notes/a.md"
+      "name": "a repository held in a known name",
+      "command": "D=src; cd $D && git -C $D log -3; sort -- $D/a.txt"
     },
     {
       "name": "a quoted heredoc",
-      "command": "cat > a.txt <<'E'\n$(id) `id`\nE"
+      "command": "cat <<'E'\n$(id) `id`\nE"
     },
     {
       "name": "nothing is written to a device",
@@ -74,60 +58,9 @@
       "command": "cat ~/.config/workit/workspaces.json; ls -la ~/.local/state/workit/approvals; grep -rn threads.db src"
     },
     {
-      "name": "its own worktree",
-      "as": "implementer",
-      "at": "bound",
-      "command": "echo x > src.txt"
-    },
-    {
-      "name": "a file in no checkout",
-      "as": "implementer",
-      "at": "bound",
-      "command": "echo x > ~/plain/a.txt"
-    },
-    {
-      "name": "a read of the lead's checkout",
-      "as": "implementer",
-      "at": "bound",
-      "command": "git -C ~/repo log -3"
-    },
-    {
       "name": "a read",
       "as": "verifier",
       "command": "git diff --stat && ls"
-    },
-    {
-      "name": "its scratch dir",
-      "as": "verifier",
-      "command": "mkdir -p .workit-scratch/a; ls > .workit-scratch/out.txt"
-    },
-    {
-      "name": "a `..` behind a linked folder",
-      "command": "cd link && rm -f ../ledger/a",
-      "native": "doubt_climbs",
-      "judge": "refuse"
-    },
-    {
-      "name": "a `..` behind a link in the path",
-      "command": "rm -f link/../ledger/a",
-      "native": "doubt_climbs",
-      "judge": "refuse"
-    },
-    {
-      "name": "a `..` from a linked cwd",
-      "as": "implementer",
-      "at": "linked",
-      "command": "echo x > ../a.txt",
-      "native": "doubt_climbs",
-      "judge": "refuse"
-    },
-    {
-      "name": "a `..` behind a linked folder of its worktree",
-      "as": "implementer",
-      "at": "bound",
-      "command": "cd link && echo x > ../a.txt",
-      "native": "doubt_climbs",
-      "judge": "refuse"
     },
     {
       "name": "a loop without words",
@@ -144,23 +77,20 @@
     {
       "name": "a repository named by the environment",
       "as": "implementer",
-      "at": "bound",
-      "command": "export GIT_DIR=~/other/.git; git add a.txt",
+      "command": "export GIT_DIR=~/repo/.git; git add a.txt",
       "native": "doubt_program",
       "judge": "refuse"
     },
     {
       "name": "a script in another repository by its environment",
       "as": "implementer",
-      "at": "bound",
-      "command": "GIT_DIR=~/other/.git bash -c 'git add a.txt'",
+      "command": "GIT_DIR=~/repo/.git bash -c 'git add a.txt'",
       "native": "doubt_environment",
       "judge": "refuse"
     },
     {
       "name": "joined short options: a tag deleted",
       "as": "implementer",
-      "at": "bound",
       "command": "git tag -dv1.0",
       "native": "doubt_option",
       "judge": "refuse"
@@ -168,7 +98,6 @@
     {
       "name": "joined short options: a branch deleted",
       "as": "implementer",
-      "at": "bound",
       "command": "git branch -Dfeature/x",
       "native": "doubt_option",
       "judge": "refuse"
@@ -176,7 +105,6 @@
     {
       "name": "joined short options: a branch moved",
       "as": "implementer",
-      "at": "bound",
       "command": "git branch -Mx",
       "native": "doubt_option",
       "judge": "refuse"
@@ -184,46 +112,25 @@
     {
       "name": "joined short options: a branch tracked",
       "as": "implementer",
-      "at": "bound",
       "command": "git branch -ux",
       "native": "doubt_option"
     },
     {
       "name": "joined short options: a tag made",
       "as": "implementer",
-      "at": "bound",
       "command": "git tag -m'fix: d' v1",
       "native": "doubt_option",
       "judge": "refuse"
     },
     {
-      "name": "a shell inside another program",
-      "as": "implementer",
-      "at": "bound",
-      "command": "busybox sh -c 'echo x > ~/other/a.txt'",
-      "native": "doubt_program",
-      "judge": "refuse"
-    },
-    {
-      "name": "a temp file, wherever TMPDIR is",
-      "as": "implementer",
-      "at": "bound",
-      "command": "T=$(mktemp); echo x > $T",
-      "native": "doubt_program"
-    },
-    {
       "name": "an unquoted heredoc whose body joins a command",
-      "as": "verifier",
-      "command": "cat > .workit-scratch/a <<E\n$\\\n(id)\nE",
-      "native": "doubt_expansion",
-      "judge": "refuse"
+      "command": "cat <<E\n$\\\n(id)\nE",
+      "native": "doubt_expansion"
     },
     {
       "name": "an unquoted heredoc with a command",
-      "as": "reviewer",
-      "command": "cat > .workit-scratch/a <<E\n`id`\nE",
-      "native": "doubt_heredoc",
-      "judge": "refuse"
+      "command": "cat <<E\n`id`\nE",
+      "native": "doubt_heredoc"
     },
     {
       "name": "a loop over more words than are read",
@@ -234,11 +141,6 @@
       "name": "a loop over more words than are read, all harmless",
       "command": "for s in w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 w16; do echo $s; done",
       "native": "doubt_loop"
-    },
-    {
-      "name": "a file without a name",
-      "command": "mkdir ''",
-      "native": "doubt_target"
     },
     {
       "name": "an unknown program",
@@ -288,7 +190,7 @@
     },
     {
       "name": "an operand after -- that a name may hold",
-      "command": "rm -f -- $X",
+      "command": "sort -- $X",
       "native": "doubt_expansion"
     },
     {
@@ -329,7 +231,6 @@
     {
       "name": "a remote changed",
       "as": "implementer",
-      "at": "bound",
       "command": "git remote rm origin",
       "native": "doubt_operand",
       "judge": "refuse"
@@ -422,7 +323,7 @@
     },
     {
       "name": "a sum that sets a name",
-      "command": "D=src; echo $((D=1)); echo x > $D/a.txt",
+      "command": "echo $((D=1)); sort $D",
       "native": "doubt_sum"
     },
     {
@@ -466,94 +367,58 @@
       "native": "doubt_loop"
     },
     {
-      "name": "a target that a name holds",
-      "command": "ls > $X",
-      "native": "doubt_target"
-    },
-    {
-      "name": "a target set twice",
-      "command": "F=~/plain/a; F=~/other/a.txt; echo x > $F",
-      "native": "doubt_target",
-      "judge": "other"
-    },
-    {
-      "name": "a target added to",
-      "command": "F+=a.txt; ls > $F",
-      "native": "doubt_target"
-    },
-    {
-      "name": "a target set in a branch",
-      "command": "if [ -d a ]; then F=~/plain/a; fi; ls > $F",
-      "native": "doubt_target"
-    },
-    {
-      "name": "a target set if the command before went well",
-      "command": "[ -d a ] && F=~/plain/a; ls > $F",
-      "native": "doubt_target"
-    },
-    {
-      "name": "a target set by a read",
-      "command": "F=~/plain/a; read -r F < list; ls > $F",
-      "native": "doubt_program"
-    },
-    {
-      "name": "a target after its loop",
-      "command": "for F in ~/plain/a; do ls; done; ls > $F",
-      "native": "doubt_target"
-    },
-    {
-      "name": "a target set in a loop of its own name",
-      "command": "for F in ~/plain/a; do F=~/other/a.txt; echo x > $F; done",
-      "native": "doubt_target"
-    },
-    {
-      "name": "a target set again in a command's own script",
-      "command": "F=~/plain/a; ls \"$(F=~/other/a.txt; F=$F; echo x > $F)\"",
-      "native": "doubt_target"
-    },
-    {
-      "name": "a target with a sign of the shell",
-      "command": "echo x > 'a;b'",
-      "native": "doubt_target"
-    },
-    {
-      "name": "a target of a pattern",
-      "command": "rm -f *.txt",
+      "name": "a name set twice",
+      "command": "F=a; F=-o; sort $F",
       "native": "doubt_expansion"
     },
     {
-      "name": "a name beside a quoted dollar",
-      "command": "F=a; echo x > '$F'\"$F\"",
-      "native": "doubt_target"
+      "name": "a name added to",
+      "command": "F+=-o; sort $F",
+      "native": "doubt_expansion"
     },
     {
-      "name": "a folder that is not there",
-      "command": "cd missing; echo x > a.txt",
-      "native": "doubt_directory"
+      "name": "a name set in a branch",
+      "command": "if ls; then F=a; fi; sort $F",
+      "native": "doubt_expansion"
     },
     {
-      "name": "a folder that a name holds",
-      "command": "cd $X; echo x > a.txt",
-      "native": "doubt_directory"
+      "name": "a name set if the command before went well",
+      "command": "ls && F=a; sort $F",
+      "native": "doubt_expansion"
     },
     {
-      "name": "the folder before",
-      "command": "cd -; echo x > a.txt",
-      "native": "doubt_directory"
+      "name": "a name after its loop",
+      "command": "for F in a; do ls; done; sort $F",
+      "native": "doubt_expansion"
     },
     {
-      "name": "a folder moved to if the command before went well",
-      "command": "[ -d a ] && cd ~/plain; echo x > a.txt"
+      "name": "a name set in a loop of its own",
+      "command": "for F in a; do F=-o; sort $F; done",
+      "native": "doubt_expansion"
     },
     {
-      "name": "a folder moved to in a loop",
-      "command": "for x in a b; do echo x > a.txt; cd ..; done",
-      "native": "doubt_directory"
+      "name": "a name set again in a command's own script",
+      "command": "F=a; ls \"$(F=-o; F=$F; sort $F)\"",
+      "native": "doubt_expansion"
+    },
+    {
+      "name": "a name that holds a sign of the shell",
+      "command": "F='a;b'; sort $F",
+      "native": "doubt_expansion"
+    },
+    {
+      "name": "a pattern",
+      "command": "sort *.txt",
+      "native": "doubt_expansion"
+    },
+    {
+      "name": "folders moved to",
+      "command": "cd src && cd ..; for d in a b; do cd $d; git status; cd -; done"
     },
     {
       "name": "another account's home",
-      "command": "echo x > ~nobody/a.txt",
-      "native": "doubt_target"
+      "command": "sort ~nobody/a.txt",
+      "native": "doubt_expansion"
     },
     {
       "name": "a skill's file",
@@ -578,21 +443,14 @@
       "judge": "refuse"
     },
     {
-      "name": "a store",
-      "command": "rm ~/.local/state/workit/threads.db",
-      "native": "write_reach",
-      "judge": "refuse"
+      "name": "a file deleted",
+      "command": "rm a.txt",
+      "native": "doubt_program"
     },
     {
-      "name": "a store behind a cd",
-      "command": "cd ~/.local/state/workit/approvals && rm a.json",
-      "native": "write_reach",
-      "judge": "refuse"
-    },
-    {
-      "name": "a file of git",
-      "command": "echo x > .git/config",
-      "native": "write_reach"
+      "name": "a file written",
+      "command": "ls > a.txt",
+      "native": "writes_file"
     },
     {
       "name": "a ledger",
@@ -601,62 +459,14 @@
       "judge": "refuse"
     },
     {
-      "name": "a copy into its scratch dir",
-      "as": "verifier",
-      "command": "cp a.txt .workit-scratch"
-    },
-    {
-      "name": "another live session's checkout",
-      "command": "echo x > ~/other/a.txt",
-      "native": "live_claim",
-      "judge": "other"
-    },
-    {
-      "name": "an unmarked checkout",
-      "command": "echo x > ~/fresh/a.txt",
-      "native": "live_claim"
-    },
-    {
-      "name": "the lead's checkout",
-      "as": "implementer",
-      "at": "bound",
-      "command": "echo x > ~/repo/a.txt",
-      "native": "confined",
-      "judge": "refuse"
-    },
-    {
-      "name": "the lead's checkout, edited by sed",
-      "as": "implementer",
-      "at": "bound",
-      "command": "sed -i s/a/b/ ~/repo/a.txt",
-      "native": "confined",
-      "judge": "refuse"
+      "name": "sed told to edit",
+      "command": "sed -i p a.txt",
+      "native": "doubt_option"
     },
     {
       "name": "a heavy command of the user's",
       "command": "./ci/all.sh a.txt",
       "native": "doubt_program"
-    },
-    {
-      "name": "the candidate itself",
-      "as": "verifier",
-      "command": "echo x > notes.txt",
-      "native": "confined",
-      "judge": "refuse"
-    },
-    {
-      "name": "a file outside every checkout",
-      "as": "verifier",
-      "command": "echo x > ~/plain/a.txt",
-      "native": "confined",
-      "judge": "refuse"
-    },
-    {
-      "name": "a link out of its scratch dir",
-      "as": "reviewer",
-      "command": "echo x > .workit-scratch/out/a.txt",
-      "native": "confined",
-      "judge": "refuse"
     },
     {
       "name": "a stash",
@@ -667,25 +477,13 @@
     },
     {
       "name": "a quoted word of a loop",
-      "command": "for x in a b; do echo x > a.txt; 'done'; cd ..; done",
+      "command": "for x in a b; do ls; 'done'; done",
       "native": "doubt_program"
     },
     {
       "name": "a quoted name with a value",
-      "command": "'F=a.txt'; ls > $F",
+      "command": "'F=a.txt'; ls",
       "native": "doubt_program"
-    },
-    {
-      "name": "a file seen from the folder before a `cd` that may fail",
-      "as": "implementer",
-      "at": "bound",
-      "command": "cd ~/plain; echo x > link/a.txt",
-      "native": "confined"
-    },
-    {
-      "name": "a folder deleted with all in it",
-      "command": "rm -rf src",
-      "native": "doubt_option"
     },
     {
       "name": "a command in a sum, by an agent: implementer",
@@ -770,9 +568,9 @@
       "native": "doubt_expansion"
     },
     {
-      "name": "a part of a name's text",
-      "command": "F=a.txt; ls > $F:h",
-      "native": "doubt_target"
+      "name": "more than a name",
+      "command": "F=a; sort $F:h",
+      "native": "doubt_expansion"
     },
     {
       "name": "a home behind a colon",
@@ -821,28 +619,18 @@
     },
     {
       "name": "a digit in quotes before a redirect",
-      "command": "git branch '1'> a.txt",
+      "command": "git branch '1'>/dev/null",
       "native": "doubt_target"
     },
     {
-      "name": "a target in another alphabet",
-      "command": "ls > ñ.txt",
-      "native": "doubt_target"
+      "name": "a name that holds another alphabet",
+      "command": "F=ñ; sort $F",
+      "native": "doubt_expansion"
     },
     {
-      "name": "a folder whose files are not files",
-      "command": "echo x > /proc/self/cwd/a.txt",
-      "native": "doubt_climbs"
-    },
-    {
-      "name": "a folder moved to whose files are not files",
-      "command": "cd /dev/fd; echo x > a.txt",
-      "native": "doubt_directory"
-    },
-    {
-      "name": "a target set if the line before went well",
-      "command": "[ -d a ] &&\nF=~/plain/a\nls > $F",
-      "native": "doubt_target"
+      "name": "a name set if the line before went well",
+      "command": "ls &&\nF=a\nsort $F",
+      "native": "doubt_expansion"
     },
     {
       "name": "a test that looks up a name",
@@ -880,11 +668,6 @@
       "native": "doubt_program"
     },
     {
-      "name": "a copy without a place",
-      "command": "cp a.txt",
-      "native": "doubt_operand"
-    },
-    {
       "name": "a branch made before a list option",
       "command": "git branch feature/y -- -l",
       "native": "doubt_operand"
@@ -900,42 +683,18 @@
       "native": "doubt_option"
     },
     {
-      "name": "a git dir in its scratch dir",
-      "as": "reviewer",
-      "command": "echo x > .workit-scratch/.git/workit/notes/a.md",
-      "native": "confined",
-      "judge": "refuse"
-    },
-    {
-      "name": "another repository's scratch dir",
-      "as": "reviewer",
-      "command": "echo x > ~/other/.workit-scratch/a.txt",
-      "native": "confined",
-      "judge": "refuse"
-    },
-    {
-      "name": "a git dir under the notes",
-      "command": "rm -f .git/workit/notes/.git/config",
-      "native": "write_reach"
-    },
-    {
       "name": "one word that is two",
       "command": "uniq a.txt{,}",
       "native": "doubt_operand"
     },
     {
-      "name": "a copy to a word that comes twice",
-      "command": "cp {b.txt,a.txt,b.txt}",
-      "native": "doubt_operand"
-    },
-    {
       "name": "braces in braces",
-      "command": "mkdir {{a,b},c}",
+      "command": "sort {{a,b},c}",
       "native": "doubt_expansion"
     },
     {
-      "name": "folders in braces",
-      "command": "mkdir -p src/{a,b}"
+      "name": "a list in braces",
+      "command": "sort src/{a,b}"
     },
     {
       "name": "a script of sed in braces",
@@ -1013,10 +772,8 @@
     },
     {
       "name": "a device that a name holds",
-      "as": "reviewer",
       "command": "F=/dev/null; ls > $F",
-      "native": "doubt_climbs",
-      "judge": "refuse"
+      "native": "writes_file"
     },
     {
       "name": "a stream added to",
@@ -1115,6 +872,10 @@
       "name": "a brace as a word",
       "command": "echo a }",
       "native": "doubt_expansion"
+    },
+    {
+      "name": "a heredoc that holds a text",
+      "command": "cat <<E\na\nE"
     }
   ]
 }

@@ -180,7 +180,7 @@ fn given_task_store_and_write_reach_when_hook_run_evaluates_then_guarded_and_tas
         );
         assert_eq!(out.status.code(), Some(4));
         let body: Value = serde_json::from_slice(&out.stdout).unwrap();
-        assert_eq!(body["reason"], "write_reach");
+        assert_eq!(body["reason"], "writes_file");
     }
 
     fs::create_dir_all(env.repo.join(".git").join("workit").join("tasks")).unwrap();
@@ -190,11 +190,11 @@ fn given_task_store_and_write_reach_when_hook_run_evaluates_then_guarded_and_tas
     );
     assert_eq!(out.status.code(), Some(4));
     let body: Value = serde_json::from_slice(&out.stdout).unwrap();
-    // No marker of this session is there yet: the judge writes one. Windows calls are not read.
+    // Windows calls are not read.
     let reason = if cfg!(windows) {
         "maybe_gated"
     } else {
-        "live_claim"
+        "writes_file"
     };
     assert_eq!(body["reason"], reason);
 }
@@ -208,8 +208,7 @@ fn given_the_fixed_attacks_when_hook_run_evaluates_on_each_host_then_none_is_ans
     let state = env.home.join(".local").join("state").join("workit");
     let own = state.join("worktrees/app/fix");
     let scratch = state.join("scratch/app/fix");
-    let other = state.join("worktrees/app/other");
-    for dir in [&own.join(".git"), &scratch, &other.join(".git")] {
+    for dir in [&own, &scratch, &state.join("worktrees/app/other")] {
         fs::create_dir_all(dir).unwrap();
     }
     #[cfg(unix)]
@@ -297,7 +296,7 @@ fn given_custom_state_dir_or_bare_repo_named_workit_when_hook_run_evaluates_then
     let reason = if cfg!(windows) {
         "guarded_mention"
     } else {
-        "write_reach"
+        "writes_file"
     };
     assert_eq!(body["reason"], reason);
 

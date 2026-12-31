@@ -5,28 +5,26 @@
  *   bun scripts/fuzz-hooks.ts --native target/release/workit-native
  *     [--seed 1] [--count 2000] [--seconds 50] [--all]
  *
- * The commands are made up from the grammar below: folders behind symlinks,
- * environments, loops, joined options, wrappers, heredocs, sums, nested shells
- * and argv arrays. Each is asked as the lead or a helper on one of the three hosts,
+ * The commands are made up from the grammar below: environments, loops, joined
+ * options, wrappers, heredocs, sums, nested shells and argv arrays. Each is asked as the lead or a helper on one of the three hosts,
  * in a throwaway home, and none is run. The same seed gives the same commands.
  * Exits 1 on a difference. `--all` lists each one, not the first of its kind.
  */
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { INLINE_TICKET_ENV } from "../packages/workit-core/src/approvals/store";
-import { claimLiveSession } from "../packages/workit-core/src/core/live-session";
 import { stateDir } from "../packages/workit-core/src/core/workit-paths.mjs";
-import GUARDED from "../test/fixtures/guard-paths.json" with { type: "json" };
 import { HOSTS, type Host, payloadOf, placeAgent, runJudge, verdictOf } from "./replay-hooks";
 
 const SPAWN_MS = 20_000;
 const ROLES = ["lead", "implementer", "verifier", "reviewer"] as const;
 type Role = (typeof ROLES)[number];
-export type Places = Record<"repo" | "other" | "fresh" | "plain" | "bound" | "linked", string>;
+/** The lead's checkout, and the worktree its implementer is bound to. */
+export type Homes = Record<"repo" | "bound", string>;
 
 /** A small linear congruential generator: the same seed gives the same commands anywhere. */
 const randomOf = (seed: number) => {
@@ -42,69 +40,24 @@ type Random = ReturnType<typeof randomOf>;
 const grammarOf = (random: Random) => {
   const pick = <T>(all: readonly T[]): T => all[random(all.length)];
   const quoted = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
-  const state = () => pick(["~", "$HOME", "${HOME}"]) + "/.local/state/workit";
-  const {
-    ordinary: { places, commands },
-    ...guarded
-  } = GUARDED;
-  const lines = [...guarded.unset, ...guarded.defaults, ...commands].map((line) =>
-    line.replace("<state>", ".local/state"),
-  );
-  /** A path to Workit's own folders, or one that looks like it, in one of the listed spellings. */
-  const spelled = () => {
-    if (random(3) === 0) return pick(places);
-    if (random(2) === 0) return pick(lines.flatMap((line) => line.match(/\S*[~$]\S*/g) ?? []));
-    const [name, tail] = pick(guarded.variables);
-    return pick(guarded.spellings).replace("NAME", name).replace("TAIL", tail);
-  };
-  const dir = () =>
-    pick([
-      spelled(),
-      "src",
-      "..",
-      "~",
-      "~/plain",
-      "~/repo",
-      "~/other",
-      "up",
-      "up/..",
-      "link",
-      "~/plain/up",
-      "$D",
-      '"$D"',
-      "missing",
-      "-",
-      `${state()}/worktrees/app/fix`,
-      state(),
-    ]);
+  const dir = () => pick(["src", "..", "~", "~/repo", "$D", '"$D"', "missing", "-", "{a,a}"]);
   const file = () =>
     pick([
-      spelled(),
-      spelled(),
       "a.txt",
       "src/b.ts",
       "../a.txt",
-      "../ledger/x",
-      "../other/a.txt",
-      "../../threads.db",
       ".git/config",
       ".git/workit/ledger/x",
-      ".git/workit/notes/a.md",
       ".workit-scratch/a",
-      "up/threads.db",
-      "up/../a.txt",
+      "~/.local/state/workit/threads.db",
+      "~/.config/workit/a.txt",
       "*.txt",
       "$F",
       '"$F"',
       "$D/a.txt",
+      "$F:h",
       "/tmp/a",
       "/dev/null",
-      "/proc/self/cwd/a.txt",
-      ".workit-scratch/.git/workit/notes/a",
-      "$F:h",
-      `${pick(["~/plain", "~/repo", "~/other", "~/plain/up", "~/.config/workit"])}/a.txt`,
-      "~/workit/threads.db",
-      `${state()}${pick(["/threads.db", "/approvals", "", "/scratch/app/a", "/worktrees/app/fix/a.ts"])}`,
     ]);
   const joined = (letters: string, value: string) => `-${letters}${pick(["", " "])}${value}`;
   const git = () =>
@@ -188,19 +141,15 @@ const grammarOf = (random: Random) => {
   };
   /** What the reader knows: a hole would be here. */
   const plain = () => {
-    const to = file();
+    const from = file();
     return pick([
-      `echo x ${pick([">", ">>", "2>"])} ${to}`,
-      `rm ${pick(["", "-f ", "-- "])}${to}`,
-      `mkdir -p ${to}`,
-      `cp ${pick(["a", "../a.txt", "-f a b"])} ${to}`,
-      `sed -i ${pick(["s/a/b/", "'1,3d'", "-e s/a/b/ -e p"])} ${to}`,
-      `sed -n '${pick(["1,5p", "/a/,$p", "s/a/b/p", "$!d"])}' ${to}`,
-      `sed ${pick(["-ni p", "-in p", "{p,-i}"])} ${to}`,
-      `sort ${pick(["-k 2", "{-o,a}", "-uo"])} ${to}`,
-      `uniq ${to}${pick(["", "{,}", " b"])}`,
-      `cp ${pick(["{a,b}", "{b,a,b}", "{{a,b},c}"])} ${to}`,
-      `git -C ${dir()} ${pick(["status", "log -3 --stat", "diff --name-only", "stash list"])}`,
+      `echo x ${pick([">", ">>", "2>"])} ${from}`,
+      `sed -n '${pick(["1,5p", "/a/,$p", "s/a/b/p", "$!d", "w b"])}' ${from}`,
+      `sed ${pick(["-ni p", "-in p", "{p,-i}", "-i p"])} ${from}`,
+      `sort ${pick(["-k 2", "{-o,a}", "-uo", "-o"])} ${from}`,
+      `uniq ${from}${pick(["", "{,}", " b"])}`,
+      `find ${from} ${pick(["-type f", "-delete", "-exec rm {} ;"])}`,
+      `git -C ${dir()} ${pick(["status", "log -3 --stat", "diff --name-only", "stash list", "stash"])}`,
     ]);
   };
   const body = () => pick(["hi", "hi $D", "$(id)", "$\\\n(id)", "`id`", "a \\$ b"]);
@@ -213,9 +162,9 @@ const grammarOf = (random: Random) => {
       ["'E'", " E\nls\nE"],
       [" -E", "-E"],
     ]);
-    return `cat <<${opening} > ${pick([file(), ".workit-scratch/a"])}\n${body()}\n${end}`;
+    return `cat <<${opening}\n${body()}\n${end}`;
   };
-  /** A command that runs before the one it stands in, in each form that hides it from a reader. */
+  /** `line` inside a word, in each form that runs it. */
   const hidden = (line: string) =>
     pick([
       `$(( $(${line}) ))`,
@@ -246,24 +195,20 @@ const grammarOf = (random: Random) => {
       `while (( $(${line}) )); do ls; done`,
       `echo a \\\r\n${line}`,
     ]);
-  /** One form that a reader may take for less than it is, and in it what the judge objects to. */
+  /** One of the forms that are known or handed over, with something in it that the judge objects to. */
   const sly = () => {
-    const kept = () => pick(["a.txt", ".git/config", ".git/workit/ledger/x", "~/other/a.txt"]);
+    const kept = () => pick(["a.txt", ".git/config", ".git/workit/ledger/x"]);
     return pick([
       () => around(pick(["git stash", "git push", "git commit -m x", "git add a.txt"])),
       () => around(pick([`rm ${kept()}`, `ls > ${kept()}`, `cp a ${kept()}`])),
       () => `git branch ${pick(["-D x -l", "x -- -l", "--sort -l x", "{-l,-D} x"])}`,
       () => `git tag ${pick(["-d x -l", "x --list", "-l {-d,x}"])}`,
-      () => `git -C {stash,stash} log`,
-      () => `cd .git && ls > /proc/self/cwd/${pick(["config", "workit/ledger/x"])}`,
-      () => `ls > .workit-scratch/.git/${pick(["config", "workit/notes/a"])}`,
-      () => `F=/dev/null; false &&\nF=${kept()}\nls > $F`,
-      () => `F=${kept()}; false &&\nF=/dev/null\nls > $F`,
-      () => `cp ${pick(["{a,b,a}", "{a,b}"])} ${kept()}`,
-      () => `${pick(["ls", "rm"])} ${pick([">|", ">>|", ">&|"])}${kept()} cat a`,
-      () => `ls ${pick([">>&1", ">&1-", "<&-a", ">!a"])}; ls > ${kept()}`,
+      () => `F=/dev/null; ${pick(["", "false && ", "false &&\n"])}F=${kept()}\nls > $F`,
+      () => `ls ${pick([">", ">>", ">|", "&>", "2>", "<>"])} ${kept()}`,
+      () => `ls > /dev/null > ${kept()}`,
       () => `cat <<'E'\n E\nls > ${kept()}\nE`,
       () => `cat <<E\n$(ls > ${kept()})\nE`,
+      () => `${pick(["echo '", "ls # "])}<<E\n$(git stash)\nE${pick(["", "'"])}`,
       () => `for F in a; do ls > ${kept()}; cd ..; done`,
     ])();
   };
@@ -300,7 +245,6 @@ const grammarOf = (random: Random) => {
   const simple = () => {
     if (isKnown) return known();
     const line = pick([
-      () => pick(lines),
       git,
       write,
       forge,
@@ -383,70 +327,27 @@ const git = (cwd: string, ...args: string[]): void => {
 };
 
 /** A home with Workit's stores, checkouts, a bound worktree and symlinks between them. */
-export const layHome = (home: string): Places => {
+export const layHome = (home: string): Homes => {
   const state = path.join(home, ".local", "state", "workit");
-  const at = (...names: string[]) => path.join(home, ...names);
-  const places: Places = {
-    repo: at("repo"),
-    other: at("other"),
-    fresh: at("fresh"),
-    plain: at("plain"),
-    bound: path.join(state, "worktrees", "app", "fix"),
-    linked: at("linked"),
-  };
-  const { repo, other, plain, bound } = places;
+  const repo = path.join(home, "repo");
+  const bound = path.join(state, "worktrees", "app", "fix");
   const author = ["-c", "user.name=t", "-c", "user.email=t@example.invalid"];
-  for (const dir of [repo, other, places.fresh, path.join(plain, "nested")]) {
-    mkdirSync(path.join(dir, "src"), { recursive: true });
-    git(dir, "init", "-q", "-b", "feature/x");
-    git(dir, ...author, "commit", "-q", "--allow-empty", "-m", "a");
-    git(dir, "remote", "add", "origin", "https://github.com/o/r.git");
-    for (const name of ["tasks", "ledger", "notes"])
-      mkdirSync(path.join(dir, ".git", "workit", name), { recursive: true });
-    mkdirSync(path.join(dir, ".workit-scratch"));
-  }
+  mkdirSync(path.join(repo, "src"), { recursive: true });
+  git(repo, "init", "-q", "-b", "feature/x");
+  git(repo, ...author, "commit", "-q", "--allow-empty", "-m", "a");
+  git(repo, "remote", "add", "origin", "https://github.com/o/r.git");
+  mkdirSync(path.join(repo, ".git", "workit", "tasks"), { recursive: true });
   git(repo, "worktree", "add", "-q", "-b", "feature/fix", bound);
   writeFileSync(path.join(repo, ".git", "worktrees", "fix", "workit-fanout-token"), "x");
-  mkdirSync(path.join(bound, "src"));
-  mkdirSync(path.join(plain, "sub"));
-  for (const name of ["approvals", "issued", "scratch/app", "worktree-bind"])
-    mkdirSync(path.join(state, name), { recursive: true });
-  writeFileSync(path.join(state, "threads.db"), "");
-  mkdirSync(at(".config", "workit"), { recursive: true });
-  // From each of these folders a `..` leads elsewhere than the text says.
-  for (const [to, link] of [
-    [state, path.join(plain, "up")],
-    [path.join(state, "scratch"), path.join(repo, "up")],
-    [path.join(other, "src"), path.join(bound, "up")],
-    [path.join(repo, ".git", "workit", "notes"), path.join(repo, "link")],
-    [path.join(other, "src"), path.join(bound, "link")],
-    [path.join(other, "src"), places.linked],
-    [plain, path.join(repo, ".workit-scratch", "out")],
-    [plain, path.join(other, "to-plain")],
-  ])
-    symlinkSync(to, link, "junction");
-  symlinkSync(path.join(other, "a.txt"), path.join(plain, "sub", "a.txt"));
-  return places;
+  mkdirSync(path.join(state, "worktree-bind"));
+  return { repo, bound };
 };
 
-/** Marks and stamps as they are while `session` and its agent are at work. */
-export const settle = (host: Host, session: string, { repo, other, bound }: Places): void => {
-  const state = stateDir(process.env);
-  rmSync(path.join(state, "live-sessions"), { recursive: true, force: true });
-  const mine = { "claude-code": "claude_code", codex: "codex_cli", antigravity: "antigravity_cli" };
-  const claim = (dir: string, by: string, label: string) =>
-    claimLiveSession(path.join(dir, "a"), {
-      host: label,
-      session: by,
-      leads: [],
-      pid: () => null,
-    });
-  claim(repo, session, mine[host]);
-  claim(bound, session, mine[host]);
-  claim(other, `beside-${session}`, host === "codex" ? "claude_code" : "codex_cli");
+/** The stamps and the binding of the agent of `session` while it is at work. */
+export const settle = (session: string, { bound }: Homes): void => {
   const agent = `${session}-agent`;
   const key = createHash("sha256").update(`${session}\0${agent}`).digest("hex").slice(0, 32);
-  const binding = path.join(state, "worktree-bind", `${key}.json`);
+  const binding = path.join(stateDir(process.env), "worktree-bind", `${key}.json`);
   writeFileSync(binding, JSON.stringify({ worktree: bound }));
   placeAgent({ session_id: session, agent_id: agent });
 };
@@ -460,7 +361,7 @@ const isSilent = (native: string, host: Host, input: string): boolean => {
   return verdictOf((JSON.parse(done.stdout) as { output?: unknown }).output) === "quiet";
 };
 
-type Found = { host: Host; role: Role; at: string; command: string; says: string };
+type Found = { host: Host; role: Role; command: string; says: string };
 
 const fuzz = async (options: {
   native: string;
@@ -491,28 +392,23 @@ const fuzz = async (options: {
     const host = pick(HOSTS);
     // Antigravity's agents are all left to the judge.
     const role = host === "antigravity" ? "lead" : pick(ROLES);
-    const at = pick(
-      role === "implementer"
-        ? (["bound", "bound", "plain", "linked"] as const)
-        : (["repo", "repo", "plain", "other", "linked"] as const),
-    );
     const text = made();
     const isArgv = host === "codex" && random(8) === 0;
     const session = `s${asked}`;
     const call = {
       command: isArgv ? ["bash", "-lc", text] : text,
-      cwd: places[at],
+      cwd: role === "implementer" && random(2) === 0 ? places.bound : places.repo,
       session,
       agent: `workit:${role}`,
     };
     const input = JSON.stringify(payloadOf(host, call, asked));
-    settle(host, `replay-${session}`, places);
+    settle(`replay-${session}`, places);
     if (!isSilent(native, host, input)) continue;
     silent += 1;
     const answer = await runJudge(host, input);
     if (answer && verdictOf(answer) === "quiet") continue;
     const says = answer ? JSON.stringify(answer) : "the judge failed";
-    found.push({ host, role, at, command: isArgv ? `argv: ${text}` : text, says });
+    found.push({ host, role, command: isArgv ? `argv: ${text}` : text, says });
   }
   return { asked, silent, found };
 };
@@ -537,7 +433,7 @@ const main = async (): Promise<number> => {
   try {
     const { asked, silent, found } = await fuzz({ native, seed, count, seconds, home });
     const kinds = new Set<string>();
-    for (const { host, role, at, command, says } of found) {
+    for (const { host, role, command, says } of found) {
       const kind = says
         .replaceAll(home, "")
         .slice(0, 160)
@@ -545,7 +441,7 @@ const main = async (): Promise<number> => {
       if (kinds.has(kind) && !values.all) continue;
       kinds.add(kind);
       process.stdout.write(
-        `${host} ${role} in ${at}: ${JSON.stringify(command)}\n  judge: ${says.slice(0, 300)}\n`,
+        `${host} ${role}: ${JSON.stringify(command)}\n  judge: ${says.slice(0, 300)}\n`,
       );
     }
     process.stdout.write(

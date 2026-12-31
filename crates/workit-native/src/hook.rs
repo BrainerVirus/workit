@@ -23,11 +23,11 @@ use wk_core::hook::prefilter::{
 use wk_core::hook::raw_git::{
     DirState, ExpandedArgs, RawAction, RawInvocation, raw_action, raw_invocations,
 };
+use wk_core::hook::shell_read::read_shell;
 use wk_core::hook::shell_words::{Segment, SegmentOptions, ShellDialect, segments_of};
 
 use crate::Failure;
 use crate::hook_state::{self, HookDirs};
-use crate::shell_state::{Caller, Role, answer_shell};
 
 /// Exit code when the payload requires the full runtime.
 pub const NEEDS_RUNTIME: u8 = 4;
@@ -732,9 +732,9 @@ fn evaluate_with_fs(
                 HostKind::ClaudeCode => evaluate_claude_pre_tool(
                     tool, tool_input, &cwd, dirs, session_id, agent_id, agent_type,
                 ),
-                HostKind::Codex => evaluate_codex_pre_tool(
-                    tool, tool_input, &cwd, dirs, session_id, agent_id, agent_type,
-                ),
+                HostKind::Codex => {
+                    evaluate_codex_pre_tool(tool, tool_input, &cwd, dirs, agent_id, agent_type)
+                }
                 HostKind::Antigravity => PreFilterDecision::NeedsRuntime("other_event"),
             }
         }
@@ -966,19 +966,7 @@ fn evaluate_antigravity_with_fs(
                 is_powershell: false,
                 extra_heavy_patterns: &pattern_refs,
             };
-            // Any other sign of an agent is worked out by the TypeScript judge.
-            let caller = lead_id
-                .filter(|_| {
-                    payload.get("agent_id").or(payload.get("agentId")).is_none()
-                        && !is_t3_lead
-                        && !is_argv(HostKind::Antigravity, tool_input)
-                })
-                .map(|session| Caller {
-                    session,
-                    agent: None,
-                    role: Role::Free,
-                });
-            judge_shell(&ctx, cwd, dirs, caller.as_ref())
+            judge_shell(&ctx, cwd, dirs, tool_input)
         }
         _ => PreFilterDecision::NeedsRuntime("other_event"),
     }
@@ -1017,8 +1005,7 @@ fn evaluate_claude_pre_tool(
             is_powershell: tool == "PowerShell",
             extra_heavy_patterns: &pattern_refs,
         };
-        let caller = caller_of(session_id, agent_id, agent_type, "workit:");
-        return judge_shell(&ctx, cwd, dirs, caller.as_ref());
+        return judge_shell(&ctx, cwd, dirs, tool_input);
     }
 
     if matches!(tool, "Agent" | "Task") {
@@ -1095,7 +1082,6 @@ fn evaluate_codex_pre_tool(
     tool_input: Option<&Value>,
     cwd: &Path,
     dirs: &HookDirs,
-    session_id: Option<&str>,
     agent_id: Option<&str>,
     agent_type: Option<&str>,
 ) -> PreFilterDecision {
@@ -1107,12 +1093,14 @@ fn evaluate_codex_pre_tool(
     if matches!(normalized.as_str(), "applypatch" | "edit" | "write") {
         return PreFilterDecision::NeedsRuntime("write_tool");
     }
-    let role = role_of(agent_type, "workit-");
     if !is_codex_shell(Some(tool)) {
-        return if role == Role::Free {
-            PreFilterDecision::FastAllow
-        } else {
+        return if matches!(
+            agent_type,
+            Some("workit-implementer" | "workit-verifier" | "workit-reviewer")
+        ) {
             PreFilterDecision::NeedsRuntime("confined")
+        } else {
+            PreFilterDecision::FastAllow
         };
     }
     let Some(command) = extract_command(HostKind::Codex, tool_input) else {
@@ -1133,43 +1121,17 @@ fn evaluate_codex_pre_tool(
         is_powershell: false,
         extra_heavy_patterns: &pattern_refs,
     };
-    let caller = caller_of(session_id, agent_id, agent_type, "workit-")
-        .filter(|_| !is_argv(HostKind::Codex, tool_input));
-    judge_shell(&ctx, cwd, dirs, caller.as_ref())
+    judge_shell(&ctx, cwd, dirs, tool_input)
 }
 
-/// Who runs a command, when the payload says it in full: an agent type without an agent's
-/// id is somebody the TypeScript judge has to tell.
-fn caller_of<'a>(
-    session: Option<&'a str>,
-    agent: Option<&'a str>,
-    agent_type: Option<&str>,
-    prefix: &str,
-) -> Option<Caller<'a>> {
-    let known = agent.is_some() || agent_type.is_none();
-    session.filter(|_| known).map(|session| Caller {
-        session,
-        agent,
-        role: role_of(agent_type, prefix),
-    })
-}
-
-fn role_of(agent_type: Option<&str>, prefix: &str) -> Role {
-    match agent_type.and_then(|name| name.strip_prefix(prefix)) {
-        Some("implementer") => Role::Implementer,
-        Some("verifier" | "reviewer") => Role::Judge,
-        _ => Role::Free,
-    }
-}
-
-/// The answer to one shell command: silence for what is known in full (`shell_state.rs`),
-/// and the TypeScript judge for the rest. Windows and PowerShell have no reader yet, only
-/// a look at the words.
+/// The answer to one shell command: silence for what is known in full and writes nothing
+/// (`hook/shell_read.rs`), and the TypeScript judge for the rest. Windows and PowerShell
+/// have no reader yet, only a look at the words.
 fn judge_shell(
     ctx: &ShellContext<'_>,
     cwd: &Path,
     dirs: &HookDirs,
-    caller: Option<&Caller<'_>>,
+    tool_input: Option<&Value>,
 ) -> PreFilterDecision {
     if ctx.is_windows || ctx.is_powershell {
         if hook_state::mentions_guarded_dirs(ctx.command, dirs) {
@@ -1183,17 +1145,19 @@ fn judge_shell(
             looked
         };
     }
-    let Some(caller) = caller else {
-        return PreFilterDecision::NeedsRuntime("caller_unsure");
-    };
-    // The reader follows a `cd` from here.
-    if !cwd.is_absolute() || !cwd.is_dir() {
-        return PreFilterDecision::NeedsRuntime("no_cwd");
+    // The words of a list are no command line.
+    if is_argv(ctx.host, tool_input) {
+        return PreFilterDecision::NeedsRuntime("argv");
     }
     if let Some(reason) = only_runtime(ctx) {
         return PreFilterDecision::NeedsRuntime(reason);
     }
-    match answer_shell(ctx.command, cwd, dirs, caller, ctx.extra_heavy_patterns) {
+    // A skill read by its file is recorded.
+    if ctx.command.contains("SKILL.md") {
+        return PreFilterDecision::NeedsRuntime("skill_read");
+    }
+    let home = dirs.home.to_string_lossy();
+    match read_shell(ctx.command, &home, ctx.extra_heavy_patterns) {
         Ok(()) => PreFilterDecision::FastAllow,
         Err(doubt) => PreFilterDecision::NeedsRuntime(doubt),
     }

@@ -20,7 +20,6 @@ on:
       - "test/fixtures/delivery-verbs.json"
       - "test/fixtures/raw-git.json"
       - "test/fixtures/shell-judge.json"
-      - "test/fixtures/guard-paths.json"
       - "scripts/fuzz-hooks.ts"
       - "test/fixtures/forge-readiness.json"
       - "test/workit-core/hooks/shell-oracle.allowlist.json"
@@ -68,7 +67,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           # Keep aligned with push.paths above (#1254).
-          RUST: '^(crates/|\.cargo/|(Cargo\.toml|Cargo\.lock|deny\.toml|rust-toolchain\.toml|test/fixtures/(store-dir|hook-prefilter|shell-words|delivery-verbs|raw-git|shell-judge|guard-paths|forge-readiness)\.json|test/workit-core/hooks/shell-oracle\.allowlist\.json|packages/workit-core/src/(core/(workit-paths\.mjs|wk-wasm\.ts)|hooks/(ytrack-word|deadline-class|shell-words)\.ts)|scripts/fuzz-hooks\.ts|\.github/workflows/rust\.yml)$)'
+          RUST: '^(crates/|\.cargo/|(Cargo\.toml|Cargo\.lock|deny\.toml|rust-toolchain\.toml|test/fixtures/(store-dir|hook-prefilter|shell-words|delivery-verbs|raw-git|shell-judge|forge-readiness)\.json|test/workit-core/hooks/shell-oracle\.allowlist\.json|packages/workit-core/src/(core/(workit-paths\.mjs|wk-wasm\.ts)|hooks/(ytrack-word|deadline-class|shell-words)\.ts)|scripts/fuzz-hooks\.ts|\.github/workflows/rust\.yml)$)'
         run: |
           set -euo pipefail
           rust=true
@@ -210,7 +209,7 @@ jobs:
               | "$BINARY" hook prefilter --json
           }
           hook_run() {
-            printf '{"hook_event_name":"PreToolUse","session_id":"ci","cwd":"%s","tool_name":"Bash","tool_input":{"command":"ls -la"}}\n' "$PWD" \
+            printf '{"hook_event_name":"PreToolUse","session_id":"ci","cwd":".","tool_name":"Bash","tool_input":{"command":"ls -la"}}\n' \
               | "$BINARY" hook run --check-only --json
           }
           hook_words() {

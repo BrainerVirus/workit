@@ -518,7 +518,7 @@ fn names_variable(text: &str) -> bool {
 }
 
 /// Whether `file` is a folder that holds the state dir or a config dir: a delete or a move takes them along.
-pub fn holds_guarded(file: &str, cwd: &Path, dirs: &HookDirs) -> bool {
+fn holds_guarded(file: &str, cwd: &Path, dirs: &HookDirs) -> bool {
     let target = canon(&cwd.join(file));
     std::iter::once(&dirs.state_canon)
         .chain(&dirs.configs_canon)
@@ -533,24 +533,16 @@ fn is_windows_path(dir: &str) -> bool {
     }
 }
 
-/// `real_path`, in one case where the system ignores case: to compare with, not to
-/// open (`write-reach.ts` `canon`).
-pub fn canon(file: &Path) -> PathBuf {
-    fold_case(real_path(file))
-}
-
-/// A path to compare with, in one case where the system ignores case.
-pub fn fold_case(real: PathBuf) -> PathBuf {
-    if cfg!(any(target_os = "macos", windows)) {
-        PathBuf::from(real.to_string_lossy().to_lowercase())
-    } else {
-        real
-    }
-}
-
 /// Canonicalizes `file` by resolving the nearest existing ancestor and following
-/// dangling symlinks up to 40 hops.
-pub fn real_path(file: &Path) -> PathBuf {
+/// dangling symlinks up to 40 hops (`write-reach.ts` `canon`).
+pub fn canon(file: &Path) -> PathBuf {
+    let fold = |p: PathBuf| -> PathBuf {
+        if cfg!(any(target_os = "macos", windows)) {
+            PathBuf::from(p.to_string_lossy().to_lowercase())
+        } else {
+            p
+        }
+    };
     let mut dir = resolve_lexical(file);
     let mut rest = PathBuf::new();
     let mut hops = 0usize;
@@ -561,7 +553,7 @@ pub fn real_path(file: &Path) -> PathBuf {
             } else {
                 real.join(&rest)
             };
-            return combined;
+            return fold(combined);
         }
         let link = fs::read_link(&dir).ok().map(|to| {
             let from = dir.parent().unwrap_or_else(|| Path::new(""));
@@ -581,10 +573,10 @@ pub fn real_path(file: &Path) -> PathBuf {
             continue;
         }
         let Some(parent) = dir.parent() else {
-            return resolve_lexical(file);
+            return fold(resolve_lexical(file));
         };
         if parent == dir {
-            return resolve_lexical(file);
+            return fold(resolve_lexical(file));
         }
         if let Some(name) = dir.file_name() {
             rest = if rest.as_os_str().is_empty() {
@@ -616,7 +608,7 @@ fn in_state_store(rel: &Path) -> bool {
     })
 }
 
-pub(crate) fn within(parent: &Path, child: &Path) -> bool {
+fn within(parent: &Path, child: &Path) -> bool {
     child == parent || child.starts_with(parent)
 }
 
@@ -780,7 +772,7 @@ fn sanitize_name(value: &str, allow_dot: bool) -> String {
     }
 }
 
-pub(crate) fn read_json(file: &Path) -> Option<Value> {
+fn read_json(file: &Path) -> Option<Value> {
     let text = fs::read_to_string(file).ok()?;
     serde_json::from_str(&text).ok()
 }
@@ -1083,7 +1075,7 @@ pub fn subagent_session_id(session: &str, agent_id: &str) -> String {
     session_safe(&combined).chars().take(128).collect()
 }
 
-pub(crate) fn session_safe(value: &str) -> String {
+fn session_safe(value: &str) -> String {
     value
         .chars()
         .map(|c| {

@@ -5,15 +5,14 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { layHome, type Places, settle } from "@/scripts/fuzz-hooks";
+import { type Homes, layHome, settle } from "@/scripts/fuzz-hooks";
 import { HOSTS, payloadOf, runJudge, verdictOf } from "@/scripts/replay-hooks";
 import FIXTURE from "../../fixtures/shell-judge.json" with { type: "json" };
 
-/** One command: the lead's in `repo`, answered by the binary and silent here, unless it says so. */
+/** One command: the lead's, answered by the binary and silent here, unless it says so. */
 type Call = {
   name: string;
   as?: string;
-  at?: string;
   command: string;
   native?: string;
   judge?: string;
@@ -29,7 +28,7 @@ const env = {
   WORKIT_SESSION_ID: "",
 };
 const saved = { ...process.env };
-let places: Places;
+let places: Homes;
 
 beforeAll(() => {
   Object.assign(process.env, env);
@@ -46,17 +45,17 @@ posixTest.each(HOSTS)(
   async (host) => {
     const wrong: string[] = [];
     for (const [at, call] of (FIXTURE.calls as Call[]).entries()) {
-      const { as = "lead", at: place = "repo", judge = "quiet" } = call;
+      const { as = "lead", judge = "quiet" } = call;
       if (host === "antigravity" && as !== "lead") continue;
       const session = `s${at}`;
       const agent = `workit:${as}`;
       const stored = {
         command: call.command,
-        cwd: places[place as keyof Places],
+        cwd: places.repo,
         session,
         agent,
       };
-      settle(host, `replay-${session}`, places);
+      settle(`replay-${session}`, places);
       const answer = await runJudge(host, JSON.stringify(payloadOf(host, stored, at)));
       const verdict = answer && verdictOf(answer);
       // A note beside a call that runs shows at once on two hosts only.

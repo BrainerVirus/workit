@@ -91,19 +91,21 @@ in `ci.yml` additionally checks `mayRunUserOnly`, `maybeHeavy`,
 ### Which shell commands the binary answers
 
 On Linux and macOS `hook run` answers a shell command itself, with silence, only when
-it knows all of it. Everything else goes to the TypeScript judge, which alone
-refuses, asks or notes (`judge_shell` in `hook.rs`):
+it knows all of it and it writes no file. Everything else goes to the TypeScript judge,
+which alone refuses, asks or notes (`judge_shell` in `hook.rs`):
 
 1. `runtime_rule` hands over what TypeScript has to say or write down: `workit` calls,
-   user-only verbs, `ytrack`, bypass flags. So does a caller the payload does not settle.
+   user-only verbs, `ytrack`, bypass flags, a named approval ticket. So does a command
+   given as a list of words.
 2. `hook/shell_read.rs` is an allow-list. Every program, subcommand, option and name set
    must be in its tables, and every word and sign of the shell in a form known there. A
-   rule says what is allowed, never what is not. No program in the tables runs another
-   because of what it is told, delivers, builds or installs, so what is left is the list
-   of files written.
-3. `shell_state.rs` resolves each of those files on disk and holds it to the guarded
-   places, the agent's worktree or scratch dir and the live-session marker. So a command
-   may name a store or a config file, and only a write to it is handed over.
+   rule says what is allowed, never what is not. No program in the tables writes a file,
+   runs another because of what it is told, delivers, builds or installs.
+
+A command that writes a file is always handed over, so the binary reads no marker, no
+binding and no checkout for it. Answering those too was worth at most 2.0 points of the
+share (**measured** with a fresh marker and an existing folder for every call), for a
+second copy of the rules about files.
 
 An unknown program is not harmless, it is unknown: a missing entry only costs time.
 Before you add one, read its manual for every option that writes a file, runs
@@ -111,42 +113,26 @@ something or reads a configuration that does, and list only the options you chec
 A program goes in `READS`, where any option passes, only if it has none of those. Add
 only what stored commands use: a form nobody types is one more thing to get wrong.
 
-Each `doubt_…` reason that `--json` names has a command in
+Each reason that `--json` names for the reader has a command in
 `test/fixtures/shell-judge.json` or `crates/workit-native/tests/shell_judge.rs` that
 only this doubt hands over. Both the binary and the TypeScript judge run the fixture.
 Add one with every new doubt, and undo the doubt once to see its test fail.
 
-`test/fixtures/guard-paths.json` lists the spellings of a path to Workit's own folders.
-The judge of every host refuses a write to each, the binary hands each over, and the
-fuzzer builds commands from them.
-
 `scripts/fuzz-hooks.ts` looks for what those lists miss: it makes commands up and
-reports each one the binary answers and TypeScript does not leave alone. Half of them
-hold only programs that the reader knows, since anything else hides a fault, and a
-quarter hide one command inside another. After a change of the grammar, undo a rule about
-files or roles and see that the fuzzer finds it.
+reports each one the binary answers and TypeScript does not leave alone.
 
 ```bash
 bun scripts/fuzz-hooks.ts --native target/release/workit-native --seed 7 --count 20000 --seconds 300
 ```
 
 CI runs seed 1. A difference is a hole in the reader: fix the reader, and keep the
-command in the fixture. It cannot see what TypeScript misses too, and that is so for most
-forms that hide a command: only the fixture holds those, and only a run in a real shell
-finds a new one. So **every
-later fix of a TypeScript guard adds its command to `test/fixtures/shell-judge.json`**:
-the binary answers before that guard is asked, and only the fixture holds both to it.
+command in the fixture. The fuzzer sees only what TypeScript objects to. So **every later
+fix of a TypeScript guard adds its command to `test/fixtures/shell-judge.json`**: the
+binary answers before that guard is asked, and only the fixture holds both to it.
 
-Open, since the reader looks at the text of a command and at the files it writes:
-
-- **A repository's configuration.** Git may start a program that the configuration names
-  when it only reads: `diff.external`, a `textconv`, a pager, `core.fsmonitor`. The
-  reader does not look at it; neither does the TypeScript judge.
-- **What only zsh expands.** The host decides which shell runs a command, and the payload
-  does not say which. Known zsh forms are handed over (`=name`, `$F:h`, `$F[1]`), but the
-  tokenizer follows bash.
-- **A skill file read by a pattern.** The launchers send a command that names `SKILL.md`
-  to the runtime, which notes the skill. `cat skills/*/*.md` does not name it.
+Open: the reader looks at the text of a command only. It does not look at what a
+repository's own configuration adds to it, nor at what one shell reads otherwise than
+another.
 
 The TypeScript side of these rules (`raw-git.ts`, `core/heavy.ts`, `write-gate.ts`,
 `worktree-confine.ts`, `core/live-session.ts`) stays: it refuses and notes, and it is
@@ -157,8 +143,7 @@ On Windows and for PowerShell the older look at the words still decides
 the state or config directory goes to the runtime, whatever it names there
 (`mentions_guarded_text`, `namesGuarded`). The text is brought to one spelling before
 the rule looks (`guarded_forms`, `guardedForms`). Do not narrow it for the agents' own
-`worktrees` and `scratch` folders: a symlink or a parent step leads out of them, and
-only the reader resolves those.
+`worktrees` and `scratch` folders: a symlink or a parent step leads out of them.
 
 The path test behind it (`may_reach_shell`, `mayReachWith`) resolves each word and
 knows what only Workit writes in the state directory. That list is `STATE_STORES`
@@ -329,10 +314,6 @@ read a command whole.
 
 606 of the calls are an agent's, and on Antigravity those go to TypeScript. Of its 394
 others the binary answers 123 (31.2%, before 74).
-
-The throwaway home holds no marker of the calling session, so every write in a
-checkout goes to TypeScript there; a working session has one that is renewed while it
-writes.
 
 ### What stops a command
 
