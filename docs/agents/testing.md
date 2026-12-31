@@ -233,7 +233,11 @@ unmapped or wide diffs) run `bun scripts/test.ts ci <ubuntu|macos|windows> <i>/<
 bun picks each shard's files (`bun test --shard`), balanced by the per-file
 durations in `test/timings/<leg>.json`. Ubuntu runs the unit tier as six
 shards plus a separate packaging job; macOS (six shards) and Windows (sixteen)
-run `test/workit-core` and `test/artifacts`. Bounded PRs run only the affected
+run `test/workit-core` and `test/artifacts`, and Windows also every
+`*launcher.test.ts` (`scripts/system-tests.ts`). A test whose point is Windows or
+macOS lives in those two folders: the repo rule `test-on-its-system` catches a
+gate (`skipIf(process.platform !== "win32")`) elsewhere, not a test that names no
+system. Bounded PRs run only the affected
 tests (`scripts/test-affected.ts --ci-plan` + `bun scripts/test.ts ci-affected`)
 on a single runner per affected OS leg. Every shard spreads its files across
 workers (`bun test --parallel`); Windows ran serially until Bun 1.5, since its

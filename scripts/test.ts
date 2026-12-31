@@ -16,6 +16,7 @@ import path from "node:path";
 import { settleRuntime } from "../test/shared/node-runtime";
 import { changedStoreFiles, storeFiles, storeOf } from "../test/shared/store-dir";
 import { LOADED_TIMEOUT_MS } from "../test/shared/timeouts";
+import { SYSTEM_TESTS, runsByName, runsOn } from "./system-tests";
 
 export const PACKAGING = [
   "test/artifacts/**",
@@ -66,8 +67,11 @@ const LEGS = {
     select: PACKAGING.map((pattern) => `--path-ignore-patterns=${pattern}`),
     parallel: true,
   },
-  macos: { select: ["./test/workit-core", "./test/artifacts"], parallel: true },
-  windows: { select: ["./test/workit-core", "./test/artifacts"], parallel: true },
+  macos: { select: SYSTEM_TESTS.macos.folders.map((folder) => `./${folder}`), parallel: true },
+  windows: {
+    select: SYSTEM_TESTS.windows.folders.map((folder) => `./${folder}`),
+    parallel: true,
+  },
 } as const;
 
 /**
@@ -132,7 +136,7 @@ export function legTestFiles(root: string, leg: CiLeg): string[] {
   walkTests(root, "test", all);
   all.sort();
   if (leg === "ubuntu") return all.filter((file) => !isPackagingTest(file));
-  return all.filter((file) => /^test\/(?:workit-core|artifacts)\//u.test(file));
+  return all.filter((file) => runsOn(leg, file));
 }
 
 /**
@@ -210,6 +214,14 @@ export function prepareCiTimings(
   };
 }
 
+/** The single files a leg runs beside its folders, as `bun test` takes them. */
+const namedFiles = (leg: CiLeg, root: string): string[] =>
+  leg === "ubuntu"
+    ? []
+    : legTestFiles(root, leg)
+        .filter((file) => runsByName(leg, file))
+        .map((file) => `./${file}`);
+
 // bun picks this shard's files, balanced by the per-file durations in
 // test/timings/<leg>.json, then rewrites that file with what this shard
 // measured; CI uploads it, and scripts/refresh-timings.ts reads those back.
@@ -218,6 +230,7 @@ export function ciShardArgs(
   leg: string | undefined,
   spec: string | undefined,
   timingsFile?: string,
+  root = REPO_ROOT,
 ): string[] | null {
   const config = LEGS[leg as CiLeg];
   if (!config || !/^\d+\/\d+$/.test(spec ?? "")) return null;
@@ -231,8 +244,13 @@ export function ciShardArgs(
     ...(config.parallel ? ["--parallel"] : ["--isolate"]),
     `--timeout=${LOADED_TIMEOUT_MS}`,
     ...config.select,
+    ...namedFiles(leg as CiLeg, root),
   ];
 }
+
+/** Of a PR's affected test files, those that `leg` runs: one plan serves macOS and Windows. */
+export const affectedOn = (leg: string | undefined, files: readonly string[]): string[] =>
+  leg === "macos" || leg === "windows" ? files.filter((file) => runsOn(leg, file)) : [...files];
 
 const SAFE_TEST_FILE = /^test\/[A-Za-z0-9_./-]+\.test\.tsx?$/;
 
@@ -389,16 +407,17 @@ if (import.meta.main) {
       );
       process.exit(2);
     }
-    if (parsed.length === 0) {
+    const files = affectedOn(leg, parsed);
+    if (files.length === 0) {
       console.log(`ci-affected (${leg ?? "unknown"}): no tests to run`);
       process.exit(0);
     }
-    const args = ciAffectedArgs(leg, parsed);
+    const args = ciAffectedArgs(leg, files);
     if (!args) {
       console.error(`invalid ci-affected leg or file list for ${leg ?? "unknown"}`);
       process.exit(2);
     }
-    console.log(`ci-affected (${leg}): running ${parsed.length} test file(s)`);
+    console.log(`ci-affected (${leg}): running ${files.length} test file(s)`);
     process.exit(bunTest(args));
   }
   if (tier === "docs") {
