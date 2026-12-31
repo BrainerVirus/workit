@@ -4,9 +4,10 @@
 // are compiled in, and only Node would need them.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { cpSync, mkdirSync, readFileSync, rmSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import path from "node:path";
 import { programTarget } from "@workit-dev/core/src/core/program-bin.mjs";
+import { cpSync, mkdirSync, rmSync } from "../admin/guarded-fs";
 
 type Manifest = {
   name: string;
