@@ -7,7 +7,6 @@ import fs from "node:fs";
 import path from "node:path";
 import { pipeline } from "node:stream";
 import { createZstdDecompress } from "node:zlib";
-import { TaskReader } from "../../core/task-read";
 import { typedText } from "../../hooks/prompt-text";
 import { cloneResolver, eachLine, type Clone } from "../../stats/ledgers";
 import type { SqlRow } from "../threads/sqlite";
@@ -335,31 +334,51 @@ const ledgerRecords = (file: string): (Recorded | null)[] => {
   return found;
 };
 
-const taskRecords = (top: string, since: number): (Recorded | null)[] => {
-  const reader = new TaskReader(top);
-  const listed = reader.listStoreIndex();
-  if (!listed.ok) return [];
-  return listed.data
-    .filter(({ updatedAt }) => Date.parse(updatedAt) >= since)
-    .flatMap(({ id }) => {
-      const task = reader.readStoreTask(id);
-      if (!task.ok || !task.data) return [];
-      const by = ({ session }: { session: unknown }) => {
-        const { host, handle } = Object(session) as { host?: unknown; handle?: unknown };
-        return { host, session: handle };
-      };
-      return [
-        ...task.data.decisions.map(({ provenance, recordedAt, data }) =>
-          recorded(by(provenance), "decision", recordedAt, [
-            data.binding.presented,
-            data.binding.statedChoice?.text ?? data.response,
-          ]),
-        ),
-        ...task.data.findings.map(({ provenance, recordedAt, data }) =>
-          recorded(by(provenance), "finding", recordedAt, [data.claim, data.consequence]),
-        ),
-      ];
+type TaskRecord = {
+  provenance?: { session?: { host?: unknown; handle?: unknown } | null };
+  recordedAt?: unknown;
+  data?: {
+    claim?: unknown;
+    consequence?: unknown;
+    disposition?: unknown;
+    binding?: { presented?: unknown; statedChoice?: { text?: unknown } | null };
+    response?: unknown;
+  };
+};
+
+/** Each decision and finding in `value`, however deep: a change of a task, or the whole task where its log was made short. */
+const recordsIn = (value: unknown): (Recorded | null)[] => {
+  if (typeof value !== "object" || value === null) return [];
+  const { provenance, recordedAt, data } = value as TaskRecord;
+  if (!recordedAt || !data) return Object.values(value).flatMap(recordsIn);
+  const by = { host: provenance?.session?.host, session: provenance?.session?.handle };
+  // A check has a claim too, but nothing to decide about it.
+  if (data.disposition)
+    return [recorded(by, "finding", recordedAt, [data.claim, data.consequence])];
+  const { presented, statedChoice } = data.binding ?? {};
+  return presented
+    ? [recorded(by, "decision", recordedAt, [presented, statedChoice?.text ?? data.response])]
+    : [];
+};
+
+/** Read from the logs line by line: to load the tasks takes some hundred MB. */
+const taskRecords = (common: string, since: number): (Recorded | null)[] => {
+  const tasks = path.join(common, "workit", "tasks");
+  if (!fs.existsSync(tasks)) return [];
+  const found: (Recorded | null)[] = [];
+  for (const task of fs.readdirSync(tasks)) {
+    const log = path.join(tasks, task, "events.jsonl");
+    if ((fs.statSync(log, { throwIfNoEntry: false })?.mtimeMs ?? 0) < since) continue;
+    eachLine(log, (line) => {
+      if (!line.includes('"disposition":') && !line.includes('"presented":')) return;
+      try {
+        found.push(...recordsIn(JSON.parse(line)));
+      } catch {
+        // A torn last line: it is whole at the next look.
+      }
     });
+  }
+  return found;
 };
 
 const takeRecords: Take = async (store, _env, words, isLate) => {
@@ -377,7 +396,7 @@ const takeRecords: Take = async (store, _env, words, isLate) => {
     const since = Number(last ?? 0) - OVERLAP_MS;
     const found = [
       ...(ledger && fs.statSync(ledger).mtimeMs >= since ? ledgerRecords(ledger) : []),
-      ...taskRecords(top, since),
+      ...taskRecords(common, since),
     ].filter((each) => each !== null && each.word.at >= since) as Recorded[];
     for (const key of new Set(found.map(sessionOf))) {
       const group = found.filter((each) => sessionOf(each) === key);

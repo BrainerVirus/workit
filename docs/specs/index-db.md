@@ -67,9 +67,10 @@ SQL built from template interpolations, same-file `const`s and `+` joins.
   of any size) is read again from the start instead of from the old offset.
 - `marks (host, mark)`: the Codex and OpenCode `updated` watermark.
 - v2, for the words: `packs (owner, month, last_ms, body)`, one row per session and month; `records (repo, read_ms)`, when
-  Workit's own records of a clone were last read; in `sessions` `repo` (a hash of the clone's git dir), `words_seq`
-  (the last OpenCode message read) and `words_after` (nothing said up to then is kept). `sources` also holds the
-  mark of each Codex rollout. Deleting a session deletes its packs (a trigger). A session with `updated_ms` NULL is
+  Workit's own records of a clone were last read; `places (session, place)`, hashes of the folders a session was in, of
+  those above them and of its clone; `forgotten (place, at)`, what `forget --repo` deleted; in `sessions` `words_state`
+  ([left out or waiting](session-words.md)), `words_seq` (the last OpenCode message read) and `words_after` (nothing said up to then is kept). `sources` also holds the
+  mark of each Codex rollout. Deleting a session deletes its packs and places (a trigger). A session with `updated_ms` NULL is
   known only from Workit's own records.
 
 ## Reader version

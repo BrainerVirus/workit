@@ -15,11 +15,19 @@ also after the host deleted a session. It changes no setting of a host.
    already there, and pack again in the same transaction, so a text that is read twice is kept once. A row goes when its last text is over 400 days old.
    Measured on 35 MB of texts: 11.6 MB so, 8.0 MB as one body a month. One body a month would have to be written anew to delete one session from
    it, and files beside the database could not share a transaction with the mark, so the row stays.
-6. **Off.** `"sessionWords": "off"` in `config.json`, or `{ "except": ["<workspace>"] }`: every folder a session was in, its lead's and the clone of its worktree count. What is written in that time is never taken in later. A value or a
-   workspace that cannot be read counts as off.
-7. **Delete.** `workit sessions forget <id> | --repo <dir> | --all`, with `--apply`. What was said before that moment does not come back, though the host
-   still has it.
-8. **Find.** `workit sessions search <words>` answers with date, session and the text around the match; `workit sessions show <id> --words` prints all of one.
+6. **Off.** `"sessionWords": "off"` in `config.json`. What is said in that time is never taken in later. A file or a value that cannot be read is
+   not "off": that run takes nothing in and marks nothing.
+7. **Left out.** `{ "except": ["<workspace>"] }`. One rule for all hosts: a session is left out for good (`words_state` 2) as soon as a folder it was
+   ever in, or one that a lead above it was ever in, belongs to such a workspace, also through the clone of a worktree. Its packs and those of all helpers
+   below it go in the same transaction. While a lead is not read yet, nothing is taken in (1), and the session is read again from its start once it is. A folder
+   that was gone before it was read keeps the session out (3) until the setting changes. The folders are kept as hashes in `places`, with every
+   folder above each and the clone; `forget --repo` and `search --repo` use the same list. Another setting is applied to what is there at the next run.
+8. **Delete.** `workit sessions forget <id> | --repo <dir> | --all`, with `--apply`. What was said before that moment does not come back, though the host
+   still has it. `secure_delete` overwrites the rows and a checkpoint empties the WAL; while another process reads the file the checkpoint is left to
+   the end of the next run, and the command says so.
+9. **A wrong clock.** Old rows go by the clock, but by none that is over 10 days ahead of the third newest day with a session. A mark that
+   lies in the future is set back to now.
+10. **Find.** `workit sessions search <words>` answers with date, session and the text around the match; `workit sessions show <id> --words` prints all of one.
 
 **Measured** on one machine's history (Claude Code 7.4 GB, Codex 1 GB packed, OpenCode's 16 GB database), two busy cores: 63,000 texts of 2,900 sessions
-and months, 11.8 MB. The first pass took 8 runs, 80 s of CPU, at most 0.6 GB of memory; a run with little new takes about 1 s and 0.1 GB. A search takes 0.05 to 0.7 s.
+and months, 11.8 MB. The first pass took 8 runs, 122 s of CPU, at most 0.23 GB of memory; a run with little new takes 1 to 2 s and 0.15 GB. A search takes 0.05 to 0.4 s.

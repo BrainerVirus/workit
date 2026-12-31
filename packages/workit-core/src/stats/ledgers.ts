@@ -116,17 +116,18 @@ export const siblingClones = (
   return [...found];
 };
 
-const CHUNK = 4 * 1024 * 1024;
+const CHUNK = 1024 * 1024;
 
 /** Calls `onLine` with every full line of `file`, read in chunks (ledgers run to tens of MB). */
 export const eachLine = (file: string, onLine: (line: string) => void): void => {
   const fd = fs.openSync(file, "r");
   try {
-    const buffer = Buffer.alloc(CHUNK);
+    // Most logs are small, and there may be hundreds of them.
+    const buffer = Buffer.alloc(Math.min(CHUNK, fs.fstatSync(fd).size + 1));
     // Split on bytes, not decoded text: a chunk may end inside a multi-byte character.
     let carry = Buffer.alloc(0);
     for (;;) {
-      const got = fs.readSync(fd, buffer, 0, CHUNK, null);
+      const got = fs.readSync(fd, buffer);
       if (got <= 0) break;
       const data = Buffer.concat([carry, buffer.subarray(0, got)]);
       const last = data.lastIndexOf(0x0a);

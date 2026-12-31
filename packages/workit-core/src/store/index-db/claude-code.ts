@@ -337,42 +337,34 @@ const eachLine = (
   let end = offset;
   try {
     let position = offset;
+    const buffer = Buffer.alloc(limits.chunk);
     // The unterminated line so far: its chunks and their byte count, or skipping once over the cap.
     let carry: Buffer[] = [];
     let carried = 0;
     let skipping = false;
     while (position < size) {
-      const buffer = Buffer.alloc(Math.min(limits.chunk, size - position));
-      const got = fs.readSync(fd, buffer, 0, buffer.length, position);
+      const got = fs.readSync(fd, buffer, 0, Math.min(limits.chunk, size - position), position);
       if (got <= 0) break;
-      position += got;
       const data = buffer.subarray(0, got);
-      const first = data.indexOf(0x0a);
-      if (first < 0) {
-        if (!skipping) {
-          carry.push(data);
-          carried += got;
-        }
-        if (carried > limits.maxLine) {
-          skipping = true;
-          carry = [];
-          carried = 0;
-        }
-        continue;
-      }
-      if (!skipping && carried + first <= limits.maxLine) {
-        const line = carried ? Buffer.concat([...carry, data.subarray(0, first)]) : data;
-        const raw = line.toString("utf8", 0, carried + first);
-        if (raw && onLine(raw)) return end;
-      }
-      skipping = false;
-      const last = data.lastIndexOf(0x0a);
-      if (last > first)
-        for (const raw of data.toString("utf8", first + 1, last).split("\n"))
+      let start = 0;
+      for (let at = data.indexOf(0x0a); at >= 0; at = data.indexOf(0x0a, start)) {
+        const line = data.subarray(start, at);
+        start = at + 1;
+        if (!skipping && carried + line.length <= limits.maxLine) {
+          // One string for each line: a string of the whole chunk stays in memory far longer.
+          const raw = (carried ? Buffer.concat([...carry, line]) : line).toString("utf8");
           if (raw && onLine(raw)) return end;
-      end = position - (got - last - 1);
-      carry = last + 1 < got ? [data.subarray(last + 1)] : [];
-      carried = got - last - 1;
+        }
+        end = position + start;
+        carry = [];
+        carried = 0;
+        skipping = false;
+      }
+      position += got;
+      carried += got - start;
+      if (carried > limits.maxLine) skipping = true;
+      if (skipping) carry = [];
+      else if (start < got) carry.push(Buffer.from(data.subarray(start)));
     }
   } finally {
     fs.closeSync(fd);

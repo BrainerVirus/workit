@@ -122,8 +122,13 @@ test("Given a decision and a finding in a task of Workit, which names no host, W
     const { code, out } = await cli(w, ...argv);
     expect(code, out).toBe(0);
   }
+  w.env.WORKIT_SESSION_ID = CLAUDE;
+  const check = await cli(w, "check", "--name", "unit", "--", "git", "--version");
+  expect(check.code, check.out).toBe(0);
   await cli(w, "gc", "--auto", "--force");
   expect(w.words("claude-code", CLAUDE).at(-1)).toBe("decision: Which store?\nOne table");
   expect(w.words("opencode", "ses_gone").at(-1)).toBe("finding: A row is lost\nThe count is wrong");
   expect(w.find("BY-HAND").found).toEqual([]);
+  // A check's record has a claim too.
+  expect(w.find("").found.filter(({ kind }) => kind === "finding")).toHaveLength(1);
 });

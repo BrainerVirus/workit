@@ -354,7 +354,8 @@ it like `trailers`.
 ### The words of your sessions
 
 Workit keeps what was said in your sessions of Claude Code, OpenCode and Codex for 400 days, also after
-the host deleted a session, so that you and your agents can find it again:
+the host deleted a session, so that you and your agents can find it again. It begins by itself with the upgrade, and says so
+once:
 
 ```bash
 workit sessions search "login form" --repo ~/work/shop --since 2026-10-01
@@ -370,8 +371,10 @@ workit sessions show 3f2a --words
 
 - **Where.** In `index.db` in Workit's state folder on this machine, readable by you only. It is never sent anywhere
   and never in a repository. Expect a few MB for each month of heavy use.
-- **Secrets.** Tokens, keys and passwords in a known form are replaced by `[REDACTED]` before anything is written. A
-  secret that looks like any other word cannot be recognised. Text that you pasted counts as typed when the
+- **Secrets.** Known forms are replaced by `[REDACTED]` before anything is written: the tokens of GitHub, GitLab, AWS and others,
+  private keys, a password in a URL, `password=…`, `"apiKey": "…"`, `<password>…</password>`, and the values of `Authorization:` and `Cookie:`.
+  A bare random string is not recognised, nor is a password in a plain sentence.
+- **Quotes.** An answer can quote a file or the output of a command: that part is kept with it. Text that you pasted counts as typed when the
   host does not mark it, as in OpenCode's terminal.
 - **When.** Workit's cleanup in the background reads what is new, at the lowest priority and for about
   half a minute at a time. The first days of an old history may take a few of these runs.
@@ -381,10 +384,15 @@ workit sessions show 3f2a --words
   said while it is off is not taken in later. What is there already stays until you delete it:
   `workit sessions forget --all --apply`.
 - **Leave out a workspace.** `"sessionWords": { "except": ["acme"] }` with names from `workspaces.json`. A session that was in
-  such a workspace even once is left out from then on, with its helpers. While a workspace is named here, a session whose folder no longer exists is left
-  out too, because nobody can tell where it belonged. A name that `workspaces.json` does not have turns it off for all.
+  such a workspace even once is left out for good, with its helpers and theirs, and what was kept of them before is deleted at the
+  next run. While a workspace is named here, a session whose folder was gone before Workit read it is left
+  out too, because nobody can tell where it belonged. While a file cannot be read, or has a value or a name that Workit does not know, nothing
+  new is kept; it is taken in once the file is right again.
 - **Delete.** `workit sessions forget <id>`, `--repo <dir>` or `--all` says how many sessions it would take;
-  with `--apply` it deletes them for good.
+  with `--apply` it deletes them for good, and overwrites them in the file. While another process reads the file, that waits for the
+  next cleanup, and the command says so. A forked session has its own copy of what was said before the fork: delete it too.
+- **An older Workit.** After going back to 5.0.1 or older, nothing new is kept, and what is there stays without an end: delete it
+  before, with `workit sessions forget --all --apply`.
 
 ### Branch and commit policy
 
