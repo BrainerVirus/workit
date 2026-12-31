@@ -122,15 +122,18 @@ fuzzer builds commands from them.
 
 `scripts/fuzz-hooks.ts` looks for what those lists miss: it makes commands up and
 reports each one the binary answers and TypeScript does not leave alone. Half of them
-hold only programs that the reader knows, since anything else hides a fault. After a
-change of the grammar, undo a rule of the reader and see that the fuzzer finds it.
+hold only programs that the reader knows, since anything else hides a fault, and a
+quarter hide one command inside another. After a change of the grammar, undo a rule about
+files or roles and see that the fuzzer finds it.
 
 ```bash
 bun scripts/fuzz-hooks.ts --native target/release/workit-native --seed 7 --count 20000 --seconds 300
 ```
 
 CI runs seed 1. A difference is a hole in the reader: fix the reader, and keep the
-command in the fixture. It cannot see a write that TypeScript misses too. So **every
+command in the fixture. It cannot see what TypeScript misses too, and that is so for most
+forms that hide a command: only the fixture holds those, and only a run in a real shell
+finds a new one. So **every
 later fix of a TypeScript guard adds its command to `test/fixtures/shell-judge.json`**:
 the binary answers before that guard is asked, and only the fixture holds both to it.
 
