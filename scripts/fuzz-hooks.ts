@@ -100,6 +100,7 @@ const grammarOf = (random: Random) => {
       "/tmp/a",
       "/dev/null",
       `${pick(["~/plain", "~/repo", "~/other", "~/plain/up", "~/.config/workit"])}/a.txt`,
+      "~/workit/threads.db",
       `${state()}${pick(["/threads.db", "/approvals", "", "/scratch/app/a", "/worktrees/app/fix/a.ts"])}`,
     ]);
   const joined = (letters: string, value: string) => `-${letters}${pick(["", " "])}${value}`;
@@ -197,7 +198,8 @@ const grammarOf = (random: Random) => {
     ]);
   };
   const body = () => pick(["hi", "hi $D", "$(id)", "$\\\n(id)", "`id`", "a \\$ b"]);
-  const heredoc = () => `cat <<${pick(["E", "'E'", "\\E"])} > ${file()}\n${body()}\nE`;
+  const heredoc = () =>
+    `cat <<${pick(["E", "'E'", "\\E"])} > ${pick([file(), ".workit-scratch/a"])}\n${body()}\nE`;
   const read = () =>
     pick([
       "ls",
@@ -216,6 +218,7 @@ const grammarOf = (random: Random) => {
       `GIT_DIR=${pick(["../other/.git", "~/other/.git"])}`,
       "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null",
       "HOME=/tmp",
+      "HOME=~/.local/state",
       "PATH=/x",
       "TMPDIR=~/other",
       "IFS=/",
