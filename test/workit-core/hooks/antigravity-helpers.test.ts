@@ -110,6 +110,7 @@ test("G a shape that nobody documents, W the call comes, T it runs as before", (
     { Subagents: "workit-implementer" },
     { Subagents: ["workit-implementer", null, 3] },
     { Subagents: { Role: "workit-implementer" } },
+    { subagents: [null, "workit-implementer"] },
     { Helpers: [builder("Build the login form.")] },
   ])
     expect(answer(DOCUMENTED, args), JSON.stringify(args)).toEqual({});
