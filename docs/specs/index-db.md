@@ -4,10 +4,11 @@ Status: step 0 of #1047 (measure first). Decisions mxdsho0u and mxdshoc3.
 
 Workit needs before/after numbers (tokens, hook denials, refusals, tool calls)
 across hosts, and the hosts already record them in their own session stores.
-`index.db` copies those numbers, never the text around them, into one per-user
+`index.db` copies those numbers into one per-user
 SQLite file that a later `workit stats` reads. It is rebuildable from the host
 files only while they last (Claude Code transcripts age out), so it lives in
-the state dir, not the cache.
+the state dir, not the cache. Since schema v2 it also holds the packed words of the
+sessions: [session-words.md](session-words.md).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../assets/diagrams/stores-dark.svg">
@@ -25,18 +26,18 @@ the state dir, not the cache.
   build lacks refused before any write;
   [migrations](threads.md#migrations)), plus `PRAGMA synchronous = NORMAL` (losing the last commits on a power cut
   only means the next sync reads those bytes again).
-- No hook loads it. `workit sessions list` syncs it on demand; there is no
+- No hook loads it. `workit sessions list` syncs it on demand, and `workit gc --auto` in the background; there is no
   watcher.
 - Only Workit writes it: the write gate's ledger guard denies an agent's edit
   or shell write to `<state>/index.db*` (as for `workit.db*`); reads pass.
 
-## Schema (v1)
+## Schema (v2)
 
 All tables are `STRICT`. TEXT is allowed only where the repo rule
 `sqlite-text-column` (`scripts/repo-rules/plugin.mts`, `TEXT_COLUMNS`) lists
 it: `meta (key, value)` (on a table named `meta` only), and in `sessions` the
-native session id, cwd, git branch and model. No title, preview, prompt, tool
-input or tool output is stored. The rule also counts a column typed `ANY`, an
+native session id, cwd, git branch and model. No title, preview, thinking, tool
+input or tool output is stored; what was typed and answered is only in the packed bodies of `packs`. The rule also counts a column typed `ANY`, an
 untyped one and one whose type it cannot read as able to hold text, and reads
 SQL built from template interpolations, same-file `const`s and `+` joins.
 
@@ -65,6 +66,11 @@ SQL built from template interpolations, same-file `const`s and `+` joins.
   under the watermark, so a file replaced in place (a reused inode, a rewrite
   of any size) is read again from the start instead of from the old offset.
 - `marks (host, mark)`: the Codex and OpenCode `updated` watermark.
+- v2, for the words: `packs (owner, month, last_ms, body)`, one row per session and month; `records (repo, read_ms)`, when
+  Workit's own records of a clone were last read; in `sessions` `repo` (a hash of the clone's git dir), `words_seq`
+  (the last OpenCode message read) and `words_after` (nothing said up to then is kept). `sources` also holds the
+  mark of each Codex rollout. Deleting a session deletes its packs (a trigger). A session with `updated_ms` NULL is
+  known only from Workit's own records.
 
 ## Reader version
 
@@ -77,7 +83,8 @@ counts bumps it, so a session still on disk never mixes old and new counts. A
 session whose transcript the host has since pruned keeps its row, counted by
 the reader of its day: the index is the only record left of it (so an OpenCode
 copy indexed before version 3 stays when its transcript is already gone).
-Version 4 counts again what two syncs at once could double before it.
+Version 4 counts again what two syncs at once could double before it, and version 5
+reads the words of Claude Code's sessions.
 
 ## Readers
 

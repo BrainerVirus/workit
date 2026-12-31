@@ -201,6 +201,8 @@ setup wizard offers), `catchUp` (`auto`, the default, shows the
 `workit catch-up --set <mode>`),
 `secretField` (`on`, the default, or `off`: whether an agent in OpenCode may open
 [a hidden field](hosts.md#a-password-for-one-command) for a password that one command needs),
+`sessionWords` (`on`, the default, `off`, or `{ "except": ["<workspace>"] }`: whether Workit keeps
+[the words of your sessions](#the-words-of-your-sessions)),
 `delegation` (`{ "maxDepth": 1 | 2 }`, default `2`: helper delegation by workers on OpenCode, opt out with `1`; see [Delegation](#delegation)), `telemetry` (`{ "dir"?, "github"?, "account"? }`, unset by default: optional cross-machine anonymous counter sync destination set by `workit stats sync --setup`) and the global `branchPolicy`/`commitPolicy`. `vcs.json`
 holds the fallback `provider` (`github` or `gitlab`) and
 `defaultTargetBranch`, `github`/`gitlab` blocks whose `host` names a
@@ -348,6 +350,41 @@ name your personal tooling. With `workit workspace set <name> shared=true`,
 names Workit: the title, a body line, or a Markdown doc the branch adds
 ([shared workspaces](delivery.md#shared-workspaces)). Nested workspaces inherit
 it like `trailers`.
+
+### The words of your sessions
+
+Workit keeps what was said in your sessions of Claude Code, OpenCode and Codex for 400 days, also after
+the host deleted a session, so that you and your agents can find it again:
+
+```bash
+workit sessions search "login form" --repo ~/work/shop --since 2026-10-01
+workit sessions show 3f2a --words
+```
+
+| Kept | Never kept |
+| --- | --- |
+| what you typed | what a tool, a command or a file gave back, and what was passed to it |
+| what the agents answered, and the reports of their helpers | their thinking |
+| decisions and findings that Workit recorded in a session | what the host, a plugin or a program put into a session |
+| for each: the time, the session, its folder, host and model | what you type into the [hidden password field](hosts.md#a-password-for-one-command) |
+
+- **Where.** In `index.db` in Workit's state folder on this machine, readable by you only. It is never sent anywhere
+  and never in a repository. Expect a few MB for each month of heavy use.
+- **Secrets.** Tokens, keys and passwords in a known form are replaced by `[REDACTED]` before anything is written. A
+  secret that looks like any other word cannot be recognised. Text that you pasted counts as typed when the
+  host does not mark it, as in OpenCode's terminal.
+- **When.** Workit's cleanup in the background reads what is new, at the lowest priority and for about
+  half a minute at a time. The first days of an old history may take a few of these runs.
+- **How long.** Texts are packed by session and month, and a pack goes when its newest text is 400 days old. The oldest text in
+  it can be up to a month older. An answer you gave in a question form is not kept.
+- **Turn it off.** `"sessionWords": "off"` in `~/.config/workit/config.json`. Nothing new is kept from then on, and what is
+  said while it is off is not taken in later. What is there already stays until you delete it:
+  `workit sessions forget --all --apply`.
+- **Leave out a workspace.** `"sessionWords": { "except": ["acme"] }` with names from `workspaces.json`. A session that was in
+  such a workspace even once is left out from then on, with its helpers. While a workspace is named here, a session whose folder no longer exists is left
+  out too, because nobody can tell where it belonged. A name that `workspaces.json` does not have turns it off for all.
+- **Delete.** `workit sessions forget <id>`, `--repo <dir>` or `--all` says how many sessions it would take;
+  with `--apply` it deletes them for good.
 
 ### Branch and commit policy
 
