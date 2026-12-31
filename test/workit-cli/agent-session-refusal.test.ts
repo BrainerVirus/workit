@@ -103,7 +103,7 @@ for (const [host, marker] of Object.entries(MARKERS)) {
 test("one list of agent shell markers: every described host has its variable there, and every host session variable is one of them", () => {
   const listed: Record<string, string | undefined> = HOST_SHELL_VARS;
   expect(Object.keys(HOST_DESCRIPTORS).filter((host) => !listed[host])).toEqual([]);
-  const names = Object.values(HOST_SHELL_VARS);
+  const names: readonly string[] = Object.values(HOST_SHELL_VARS);
   expect(HOST_SESSION_VARS.map(([name]) => name).filter((name) => !names.includes(name))).toEqual(
     [],
   );

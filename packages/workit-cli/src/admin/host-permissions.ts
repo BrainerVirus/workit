@@ -944,8 +944,8 @@ export const permissionTarget = (
  * Agent-session markers: `workit setup`, `upgrade`'s permission refresh and `workit uninstall --hosts` refuse on any.
  * WORKIT_SESSION_ID counts here only: host config is never changed from a shell that acts as a session.
  */
-export const AGENT_SESSION_VARS: readonly string[] = [
-  ...new Set([...Object.values(HOST_SHELL_VARS), "WORKIT_SESSION_ID"]),
+export const AGENT_SESSION_VARS = [
+  ...new Set([...Object.values(HOST_SHELL_VARS), "WORKIT_SESSION_ID" as const]),
 ];
 
 /** The variable showing this process runs inside an agent session, or null. */

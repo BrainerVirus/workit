@@ -4,7 +4,7 @@
 import type { HostId } from "../hooks/protocol";
 
 /** Per host, the variable it sets in the shells its agent runs (Cursor and Pi: hosts Workit no longer installs on). */
-export const HOST_SHELL_VARS: Readonly<Record<HostId | "cursor" | "pi", string>> = {
+export const HOST_SHELL_VARS = {
   claude_code: "CLAUDECODE",
   opencode: "OPENCODE_SESSION_ID",
   codex_cli: "CODEX_THREAD_ID",
@@ -14,4 +14,4 @@ export const HOST_SHELL_VARS: Readonly<Record<HostId | "cursor" | "pi", string>>
   antigravity_t3: "T3CODE_THREAD_ID",
   cursor: "CURSOR_AGENT",
   pi: "PI_SESSION_ID",
-};
+} as const satisfies Record<HostId | "cursor" | "pi", string>;
