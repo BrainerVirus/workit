@@ -337,6 +337,15 @@ test.if(STEADY)(
     }),
 );
 
+test.if(STEADY)(
+  "Given another process got the pid of the killed commit and ends while its start is read, Then the commit does not count as running",
+  () => {
+    // Windows takes a good part of a second for the answer, longer than this process lives.
+    const { pid } = spawn(process.execPath, ["-e", ""]);
+    expect(stillRuns(pid!, Date.now() - 10 * 60_000)).toBe(false);
+  },
+);
+
 test.if(!STEADY)(
   "Given the clock was put ahead while a commit runs, so its process seems to have started after its folder, Then it still counts as running",
   () => later((pid, at) => expect(stillRuns(pid, at)).toBe(true)),
