@@ -963,7 +963,7 @@ export function quotedAsksNote(input: HookInput, metadata: unknown): string | nu
       120,
     );
     const named = asks.map((ask, nth) => `[${shortId(ask)}] "${texts[nth]}"`).join(" · ");
-    return `Workit: the user wrote on a quote of what you asked: ${named}. Where their words answer it, end with \`- Settled: <what> [<id>]\`; where they will do it themselves, \`- Yours: <what> [<id>]\`; one line for each id. A question back, "not yet" or words about something else answer nothing: write no line for it; it stays open, and Workit keeps it.`;
+    return `Workit: the user wrote on a quote of what you asked: ${named}. Where their words answer it, end with \`- Settled: <what> [<id>]\`; where they will do it themselves, \`- Yours: <what> [<id>]\`; one line for each id. A question back, "not yet", "yes, but not now" or words about something else answer nothing: write no line for it. What has no line stays open, and Workit keeps it: no new **Needs you** list for that.`;
   } catch {
     // Fail open: the agent still reads the quote itself.
     return null;
