@@ -4,7 +4,7 @@ import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
 import { forgeDeps } from "@/packages/workit-cli/src/verbs/forge-common";
 import { pictureAdvice } from "@/packages/workit-core/src/core/pr-proof";
-import { PROOF_END, PROOF_START } from "@/packages/workit-core/src/core/pr-template";
+import { PROOF_END, PROOF_START, honestPrBody } from "@/packages/workit-core/src/core/pr-template";
 import { recordIssuedSession } from "@/packages/workit-core/src/host-session";
 import { actorFromEnv, appendObserved } from "@/packages/workit-core/src/ledger";
 import { spawnHeavyTimeout } from "@/test/shared/timeouts";
@@ -20,6 +20,11 @@ import {
 // The proof block of a PR body: `workit pr create` and `workit pr edit` write
 // it from the ledger rows real `workit check` and `workit ledger verdict` runs
 // left, over the one line an agent may have typed there; no other text goes.
+//
+// One `workit` call here starts 16 to 54 git processes, which is what this file's
+// time is made of. The first test runs every command for real; a test that is
+// not about `pr create` or about recording a verdict starts from the ledger row
+// that command leaves (`opened`, `judged`).
 
 setDefaultTimeout(spawnHeavyTimeout());
 
@@ -40,9 +45,19 @@ afterEach(() => {
 
 const GL = "projects/group%2Fproject";
 
-/** A pushed feature/x with three configured checks, and a forge that keeps PR 12's body. */
-const setup = (kind: "github" | "gitlab" = "github", entry: Record<string, unknown> = {}) => {
-  const repo = makeForgeRepo(kind);
+const CHECKS = {
+  ".workit/checks.json": JSON.stringify({
+    checks: { lint: ["git", "--version"], test: ["git", "--version"], types: ["git", "--version"] },
+  }),
+};
+
+/** A pushed feature/x that ends in a commit of `files`, and a forge that keeps PR 12's body. */
+const setup = (
+  files: Record<string, string> = CHECKS,
+  kind: "github" | "gitlab" = "github",
+  entry: Record<string, unknown> = {},
+) => {
+  const repo = makeForgeRepo(kind, files);
   cleanup.push(() => repo.cleanup());
   writeFileSync(
     path.join(configHome.configDir, "config.json"),
@@ -54,8 +69,8 @@ const setup = (kind: "github" | "gitlab" = "github", entry: Record<string, unkno
       workspaces: [{ name: "w", glob: `${repo.root.replaceAll("\\", "/")}/**`, ...entry }],
     }),
   );
-  const commit = (files: Record<string, string>): string => {
-    for (const [rel, text] of Object.entries(files)) {
+  const commit = (changed: Record<string, string>): string => {
+    for (const [rel, text] of Object.entries(changed)) {
       mkdirSync(path.dirname(path.join(repo.cwd, rel)), { recursive: true });
       writeFileSync(path.join(repo.cwd, rel), text);
     }
@@ -159,6 +174,25 @@ const setup = (kind: "github" | "gitlab" = "github", entry: Record<string, unkno
       ["ledger", "verdict", result, "--kind", "review", "--how", "ran it privately", ...extra],
       session,
     );
+  const record = (session: string, row: Record<string, unknown> & { type: string }): void => {
+    const actor = actorFromEnv({ WORKIT_SESSION_ID: session });
+    expect(appendObserved(repo.cwd, { branch: "feature/x", ...row, actor }).ok).toBe(true);
+  };
+  /** PR 12 as `pr create` leaves it: its row in the ledger and `text` on the forge. */
+  const opened = (text: string): void => {
+    record("author-1", { type: "pr.created", head: forge.head, pr: 12, base: "main" });
+    forge.body = text;
+  };
+  /** The row of a review of `head` by another session. */
+  const judged = (result: string, session: string, head: string | undefined = forge.head): void =>
+    record(session, {
+      type: "verdict",
+      ...(head ? { head } : {}),
+      result,
+      kind: "review",
+      how: "x",
+      self: false,
+    });
   return {
     calls: runner.calls,
     commit,
@@ -167,15 +201,12 @@ const setup = (kind: "github" | "gitlab" = "github", entry: Record<string, unkno
     edit,
     forge,
     git: repo.git,
+    head: repo.head.slice(0, 7),
+    judged,
+    opened,
     verdict,
     workit,
   };
-};
-
-const CHECKS = {
-  ".workit/checks.json": JSON.stringify({
-    checks: { lint: ["git", "--version"], test: ["git", "--version"], types: ["git", "--version"] },
-  }),
 };
 
 /** The lines between the markers; fails unless there is exactly one block. */
@@ -185,12 +216,14 @@ const block = (body: string): string => {
   return body.split(PROOF_START)[1].split(PROOF_END)[0].trim();
 };
 
+/** The block of `head` before anything is recorded for it. */
+const unproven = (head: string): string => `No check recorded for ${head} · Review: none`;
+
 const body = (typed = "") =>
   `It broke. Now it works.\n\n## Proof\n\nRan it.\n\n${PROOF_START}\n${typed}\n${PROOF_END}\n\n## Not tried\n\nWindows.\n`;
 
 test("Given one passed check and one verdict, When the PR is created and later edited, Then the block names exactly those two; When an agent edits the block, Then the next write restores it", async () => {
-  const { commit, create, edit, forge, verdict, workit } = setup();
-  const head = commit(CHECKS);
+  const { create, edit, forge, head, verdict, workit } = setup();
   await workit(["check", "lint"]);
   await workit(["check", "--name", "handmade", "--", "git", "--version"]);
   await create(body("lint, test, types passed · Review: verified by three people"));
@@ -210,8 +243,7 @@ test("Given one passed check and one verdict, When the PR is created and later e
 });
 
 test("Given a verdict on an older commit, a failed check or the author's own verdict, Then the block says so", async () => {
-  const { commit, edit, forge, verdict, workit } = setup();
-  const old = commit(CHECKS);
+  const { commit, edit, forge, head: old, verdict, workit } = setup();
   await verdict("verified");
   const head = commit({ "src/new.ts": "export const changed = true;\n" });
   await edit(body());
@@ -235,8 +267,7 @@ test("Given a verdict on an older commit, a failed check or the author's own ver
 
 test("Given an old-style body, When pr edit sends it, Then its text stays and the block goes last; with nothing recorded it is sent as written", async () => {
   const old = "## Summary\n\nx\n\n## Merge danger\n\nTwo-way door.\n";
-  const { commit, edit, forge, workit } = setup();
-  const head = commit(CHECKS);
+  const { edit, forge, head, workit } = setup();
   await edit(old);
   expect(forge.body).toBe(old);
   await workit(["check", "test"]);
@@ -247,16 +278,14 @@ test("Given an old-style body, When pr edit sends it, Then its text stays and th
 });
 
 test("Given a ticked box no check backs, When pr edit sends it, Then it goes out unticked, as pr create does", async () => {
-  const { commit, edit, forge } = setup();
-  commit(CHECKS);
+  const { edit, forge } = setup();
   await edit("- [x] everything: `workit check test`\n");
   expect(forge.body).toStartWith("- [ ] everything");
 });
 
 test("Given a block typed on the forge and nothing recorded here for the head, When pr edit runs with or without a body, Then it goes and one line says so", async () => {
-  const { commit, edit, forge, workit } = setup();
-  const head = commit(CHECKS);
-  const none = `No check recorded for ${head} · Review: none`;
+  const { edit, forge, head, workit } = setup();
+  const none = unproven(head);
   const typed = body(
     `Head ${head}: lint, test passed · Review: verified (live), not by the author`,
   );
@@ -269,8 +298,7 @@ test("Given a block typed on the forge and nothing recorded here for the head, W
 });
 
 test("Given a block that is current, When pr edit has nothing else to do, Then it says already current, exits 0 and writes nothing", async () => {
-  const { calls, commit, create, workit } = setup();
-  commit(CHECKS);
+  const { calls, create, workit } = setup();
   await create(body());
   const out = await workit(["pr", "edit", "--pr", "12"]);
   expect(out).toContain("PR #12: the proof block is already current");
@@ -283,14 +311,14 @@ test.each([
   ["the markers in a code fence", `\`\`\`md\n${PROOF_START}\nan example\n${PROOF_END}\n\`\`\``],
   ["a marker without its partner", `${PROOF_START}\nRan it.`],
 ])(
-  "Given a body with %s, When three verdicts are recorded, Then it holds one block, the last one: %#",
+  "Given a body with %s, When it is sent and three verdicts refresh it, Then it holds one block, the last one: %#",
   async (_name, text) => {
-    const { commit, create, forge, verdict } = setup();
-    commit(CHECKS);
-    await create(`It broke.\n\n## Proof\n\n${text}\n\n## Not tried\n\nWindows.\n`);
-    await verdict("verified", "reviewer-1");
-    await verdict("failed", "reviewer-2");
-    await verdict("failed", "reviewer-3");
+    const { edit, forge, judged, workit } = setup();
+    await edit(`It broke.\n\n## Proof\n\n${text}\n\n## Not tried\n\nWindows.\n`);
+    for (const [at, result] of ["verified", "failed", "failed"].entries()) {
+      judged(result, `reviewer-${at + 1}`);
+      await workit(["pr", "edit", "--pr", "12"]);
+    }
     expect(block(forge.body)).toContain("Review: failed (review), not by the author");
     expect(forge.body).toContain("## Not tried\n\nWindows.\n");
   },
@@ -321,13 +349,13 @@ test.each([
     `> ${PROOF_START}\n> Head 1234567: lint passed\n> ${PROOF_END}\n\n${SECTIONS}`,
   ],
 ])(
-  "Given a body with %s, When the PR is created and a verdict recorded, Then every typed word stays beside one block, and a second write changes nothing: %#",
+  "Given a body with %s, When it is sent and a verdict refreshes it, Then every typed word stays beside one block, and a second write changes nothing: %#",
   async (_name, typed) => {
-    const { commit, create, forge, verdict, workit } = setup();
-    const head = commit(CHECKS);
-    await create(typed);
+    const { edit, forge, head, judged, workit } = setup();
+    await edit(typed);
     expect(typedText(forge.body)).toBe(typedText(typed));
-    await verdict("failed");
+    judged("failed", "reviewer-1");
+    await workit(["pr", "edit", "--pr", "12"]);
     const line = `No check recorded for ${head} · Review: failed (review), not by the author`;
     expect(typedText(forge.body)).toBe(typedText(typed));
     expect(forge.body.split(`\n${PROOF_START}\n${line}\n${PROOF_END}\n`)).toHaveLength(2);
@@ -345,11 +373,9 @@ test.each([
 ])(
   "Given a published body with %s, When a verdict refreshes the block, Then every other byte stays: %#",
   async (_name, shape) => {
-    const { commit, create, forge, verdict } = setup();
-    commit(CHECKS);
-    await create(body());
-    const before = shape(forge.body);
-    forge.body = before;
+    const { forge, head, opened, verdict } = setup();
+    const before = shape(body(unproven(head)));
+    opened(before);
     await verdict("failed");
     const outside = (text: string) => text.replace(/workit:proof -->[^]*?<!-- \/workit/u, "");
     expect(forge.body).not.toBe(before);
@@ -365,10 +391,8 @@ test.each([
 ])(
   "Given a person who edits the body on the forge while %s runs, Then their text is in what is written: %#",
   async (_name, argv) => {
-    const { calls, commit, create, forge, workit } = setup();
-    commit(CHECKS);
-    await create(body());
-    forge.body = forge.body.replace("Review: none", "Review: typed by hand");
+    const { calls, forge, head, opened, workit } = setup();
+    opened(body(`No check recorded for ${head} · Review: typed by hand`));
     // At every call that is not for the PR itself, up to the one before the write.
     let typed = 0;
     forge.before = (args) => {
@@ -396,23 +420,11 @@ test.each([
 ])(
   "Given another session whose failed verdict lands while %s talks to the forge, Then the block says failed: %#",
   async (_name, argv, endpoint, nth) => {
-    const { commit, create, cwd, forge, workit } = setup();
-    commit(CHECKS);
-    await create(body());
+    const { forge, head, judged, opened, workit } = setup();
+    opened(body(unproven(head)));
     let seen = 0;
     forge.before = (args) => {
-      if (!args.includes(endpoint) || ++seen !== nth) return;
-      const row = {
-        type: "verdict",
-        branch: "feature/x",
-        head: forge.head,
-        result: "failed",
-        kind: "review",
-        how: "x",
-        self: false,
-        actor: actorFromEnv({ WORKIT_SESSION_ID: "reviewer-2" }),
-      };
-      expect(appendObserved(cwd, row).ok).toBe(true);
+      if (args.includes(endpoint) && ++seen === nth) judged("failed", "reviewer-2");
     };
     await workit(argv, "reviewer-1");
     expect(seen).toBeGreaterThanOrEqual(nth);
@@ -421,9 +433,8 @@ test.each([
 );
 
 test("Given a forge that hangs, When a set verdict is recorded, Then the verdict and its set are stored and printed before the first forge call, and the wait is a few seconds", async () => {
-  const { commit, create, cwd, forge, verdict, workit } = setup();
-  commit(CHECKS);
-  await create(body());
+  const { cwd, forge, head, opened, verdict, workit } = setup();
+  opened(body(unproven(head)));
   let clock = 0;
   let printed = "";
   forgeDeps.now = () => clock;
@@ -449,14 +460,13 @@ test("Given a forge that hangs, When a set verdict is recorded, Then the verdict
 });
 
 test("Given checks the head's own config does not name, When they passed or failed, Then the block counts them and gives no name", async () => {
-  const { commit, create, cwd, edit, forge, workit } = setup();
-  const head = commit({ ".gitignore": ".workit/\n" });
+  const { cwd, edit, forge, head, workit } = setup({ ".gitignore": ".workit/\n" });
   mkdirSync(path.join(cwd, ".workit"));
   const local = (checks: Record<string, string[]>) =>
     writeFileSync(path.join(cwd, ".workit/checks.json"), JSON.stringify({ checks }));
   local({ "client-x-e2e": ["git", "--version"], "client-y-e2e": ["git", "no-such-command"] });
   await workit(["check", "client-x-e2e"]);
-  await create(body());
+  await edit(body());
   expect(block(forge.body)).toBe(`Head ${head}: 1 private check passed · Review: none`);
   await expect(workit(["check", "client-y-e2e"])).rejects.toThrow();
   local({ "client-x-e2e": ["git", "--version"], lint: ["git", "--version"] });
@@ -469,18 +479,8 @@ test("Given checks the head's own config does not name, When they passed or fail
 });
 
 test("Given a verdict that names no commit, Then the block never shows it as current", async () => {
-  const { commit, cwd, edit, forge } = setup();
-  commit(CHECKS);
-  const row = {
-    type: "verdict",
-    branch: "feature/x",
-    result: "verified",
-    kind: "review",
-    how: "x",
-    self: false,
-    actor: actorFromEnv({ WORKIT_SESSION_ID: "reviewer-1" }),
-  };
-  expect(appendObserved(cwd, row).ok).toBe(true);
+  const { edit, forge, judged } = setup();
+  judged("verified", "reviewer-1", "");
   await edit(body());
   expect(block(forge.body)).toContain("(stale: names no commit)");
 });
@@ -526,34 +526,33 @@ const WORDINGS: Array<[string, string, "unticked" | "kept"]> = [
   ["command after the list", "- [x] read it\n\nThen `bun run lint`.", "kept"],
 ];
 
-test("Given ticked boxes in many wordings, When pr edit sends each, Then one that names a check that never passed here loses its tick, and keeps it once the check passed", async () => {
-  const { commit, edit, forge, workit } = setup();
-  commit({
+test("Given ticked boxes in many wordings, When a body goes out, Then one that names a check that never passed here loses its tick, and keeps it once the check passed", async () => {
+  const { cwd, edit, forge, workit } = setup({
     ".workit/checks.json": JSON.stringify({ checks: { lint: ["bun", "run", "lint"] } }),
     "package.json": JSON.stringify({ scripts: { lint: "git --version" } }),
   });
-  const sent = async (): Promise<Array<[string, string]>> => {
-    const results: Array<[string, string]> = [];
-    for (const [name, text] of WORDINGS) {
-      await edit(`${text}\n`);
-      const ticked = forge.body.startsWith(text);
-      results.push([name, ticked ? "kept" : "unticked"]);
-      if (!ticked) expect(forge.body).toStartWith(text.replace("[x]", "[ ]"));
-    }
-    return results;
-  };
-  expect(await sent()).toEqual(WORDINGS.map(([name, , result]) => [name, result]));
+  // What `pr edit` and `pr create` both ask, with this repository's config and ledger.
+  const sent = (): Array<[string, string]> =>
+    WORDINGS.map(([name, text]) => {
+      const out = honestPrBody(cwd, `${text}\n`).body;
+      const ticked = out.startsWith(text);
+      if (!ticked) expect(out).toStartWith(text.replace("[x]", "[ ]"));
+      return [name, ticked ? "kept" : "unticked"];
+    });
+  const LINT = "- [x] `bun run lint`\n";
+  expect(sent()).toEqual(WORDINGS.map(([name, , result]) => [name, result]));
   // A run of another command under the check's name backs nothing.
   await workit(["check", "--name", "lint", "--", "git", "--version"]);
-  await edit("- [x] `bun run lint`\n");
-  expect(forge.body).toStartWith("- [ ]");
+  await edit(LINT);
+  expect(forge.body).toBe("- [ ] `bun run lint`\n");
   await workit(["check", "lint"]);
-  expect((await sent()).filter(([, result]) => result === "unticked")).toEqual([]);
+  expect(sent().filter(([, result]) => result === "unticked")).toEqual([]);
+  await edit(LINT);
+  expect(forge.body).toStartWith(LINT);
 });
 
 test("Given a shared workspace, whose PRs never name Workit, Then no block is written and typed markers go", async () => {
-  const { commit, edit, forge, workit } = setup("github", { shared: true });
-  commit(CHECKS);
+  const { edit, forge, workit } = setup(CHECKS, "github", { shared: true });
   await workit(["check", "lint"]);
   await edit(body("typed"));
   expect(forge.body).toBe(
@@ -562,18 +561,16 @@ test("Given a shared workspace, whose PRs never name Workit, Then no block is wr
 });
 
 test("Given a GitLab MR, When pr edit runs, Then its description gets the block for the MR's head", async () => {
-  const { commit, edit, forge, workit } = setup("gitlab");
-  const head = commit(CHECKS);
+  const { edit, forge, head, workit } = setup(CHECKS, "gitlab");
   await workit(["check", "types"]);
   await edit(body());
   expect(block(forge.body)).toBe(`Head ${head}: types passed · Review: none`);
 });
 
 test("Given an open PR and a forge that fails, When a verdict is recorded, Then it is stored, exits 0 and one line says the block was not refreshed", async () => {
-  const { commit, create, edit, forge, verdict, workit } = setup();
-  const head = commit(CHECKS);
-  await create(body());
-  const before = forge.body;
+  const { edit, forge, head, opened, verdict, workit } = setup();
+  const before = body(unproven(head));
+  opened(before);
   forge.down = true;
   const out = await verdict("failed");
   expect(out.match(/note: the verdict is stored; the proof block of PR 12/gu)).toHaveLength(1);
@@ -585,8 +582,7 @@ test("Given an open PR and a forge that fails, When a verdict is recorded, Then 
 });
 
 test("Given a PR opened on another machine, When the verdict names it with --pr, Then its block is refreshed", async () => {
-  const { commit, cwd, forge, git, verdict } = setup();
-  const head = commit(CHECKS);
+  const { cwd, forge, git, head, verdict } = setup();
   git("push", "-q", path.join(cwd, "..", "remote.git"), "HEAD:refs/pull/12/head");
   forge.body = body();
   await verdict("failed", "reviewer-1", "--pr", "12");
@@ -597,14 +593,12 @@ test("Given a PR opened on another machine, When the verdict names it with --pr,
 
 test("Given no PR the ledger knows, or a PR at another head, When a verdict is recorded, Then the forge is not called, or not written", async () => {
   const none = setup();
-  none.commit(CHECKS);
   await none.verdict("failed");
   expect(none.calls).toEqual([]);
   const moved = setup();
-  moved.commit(CHECKS);
-  await moved.create(body());
+  const before = body(unproven(moved.head));
+  moved.opened(before);
   moved.forge.head = "0".repeat(40);
-  const before = moved.forge.body;
   expect(await moved.verdict("failed")).toContain("the PR is at 000000000000, not ");
   expect(moved.forge.body).toBe(before);
 });
@@ -615,37 +609,36 @@ test.each([
 ])(
   "Given %s, When pr create gets a body that already carries the block, Then it opens with one block, written again",
   async (_name, files, entry) => {
-    const { commit, create, forge } = setup("github", entry);
-    const head = commit({ ...CHECKS, ...files });
+    const { create, forge, head } = setup({ ...CHECKS, ...files }, "github", entry);
     await create(body("Head 1234567: lint passed · Review: none"));
-    expect(block(forge.body)).toBe(`No check recorded for ${head} · Review: none`);
+    expect(block(forge.body)).toBe(unproven(head));
   },
 );
 
 test("Given a body in Workit's shape without markers and nothing recorded, Then its Proof says so", async () => {
-  const { commit, create, forge } = setup();
-  const head = commit(CHECKS);
+  const { create, forge, head } = setup();
   await create("It works.\n\n## Proof\n\nRan it.\n\n## Not tried\n\nWindows.\n");
-  expect(block(forge.body)).toBe(`No check recorded for ${head} · Review: none`);
+  expect(block(forge.body)).toBe(unproven(head));
   expect(forge.body).toEndWith(`${PROOF_END}\n\n## Not tried\n\nWindows.\n`);
 });
 
+const PAGE = { "src/page.tsx": "export const Page = () => null;\n" };
 const ASKS = "src/page.tsx is something a person sees and the body has no picture";
 
 test("Given a changed page and no picture, When the PR is created, Then it opens and one line asks for a picture; given a docs change, nothing does", async () => {
-  const page = setup();
-  page.commit({ "src/page.tsx": "export const Page = () => null;\n" });
+  const page = setup(PAGE);
   const out = await page.create(body());
   expect(out.split(ASKS)).toHaveLength(2);
-  const docs = setup();
-  docs.commit({ "docs/page.md": "words\n", "test/page.test.tsx": "export {};\n" });
+  const docs = setup({ "docs/page.md": "words\n", "test/page.test.tsx": "export {};\n" });
   expect(await docs.create(body())).not.toContain("picture");
 });
 
 test("Given a page that was only moved, one that was removed or one under docs, Then no picture is asked for; a page moved and changed asks", () => {
-  const { commit, cwd, git } = setup();
-  commit({ "src/page.tsx": "export const a = 1;\n", "src/gone.tsx": "export const b = 2;\n" });
-  const from = git("rev-parse", "HEAD");
+  const { commit, cwd, forge, git } = setup({
+    "src/page.tsx": "export const a = 1;\n",
+    "src/gone.tsx": "export const b = 2;\n",
+  });
+  const from = forge.head;
   git("mv", "src/page.tsx", "src/moved.tsx");
   git("rm", "-q", "src/gone.tsx");
   commit({ "docs/guide.html": "<p>words</p>\n", "src/new.ts": "export {};\n" });
@@ -667,9 +660,8 @@ test.each([
   ["a picture only in a comment", "<!-- ![before](b.png) -->", true],
   ["a picture only in a fence", "```md\n![before](b.png)\n```", true],
 ])("Given a changed page and %s, Then the advice is given: %#", (_name, text, asked) => {
-  const { commit, cwd, git } = setup();
-  commit({ "src/page.tsx": "export const Page = () => null;\n" });
-  const advice = pictureAdvice(cwd, git("rev-parse", "HEAD~1"), text);
+  const { cwd } = setup(PAGE);
+  const advice = pictureAdvice(cwd, "HEAD~1", text);
   if (asked) expect(advice).toStartWith(ASKS);
   else expect(advice).toBeNull();
 });

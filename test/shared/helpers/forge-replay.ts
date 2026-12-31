@@ -3,7 +3,7 @@
 // match on the API endpoint (REST) or the GraphQL operation + variables, and
 // `{{HEAD}}` / `{{BASE}}` in a fixture are replaced with real test-repo SHAs.
 import { spawnSync, type SpawnSyncReturns } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -198,7 +198,7 @@ const git = (cwd: string, ...args: string[]): string => {
 
 export type ForgeRepo = {
   root: string;
-  /** Checkout of feature/x: 1 commit ahead of and 3 behind origin/main. */
+  /** Checkout of feature/x: 1 commit ahead of and 3 behind origin/main, 2 ahead with `files`. */
   cwd: string;
   head: string;
   base: string;
@@ -208,12 +208,27 @@ export type ForgeRepo = {
   cleanup: () => void;
 };
 
-/**
- * A checkout whose fetch URL is a local bare repo and whose push URL is the
- * forge (https, so no ~/.ssh/config alias lookup): the forge is derived from
- * the push URL while `git fetch` stays offline.
- */
-export function makeForgeRepo(kind: "github" | "gitlab"): ForgeRepo {
+const PUSH_URLS = {
+  github: "https://github.com/o/r.git",
+  gitlab: "https://gitlab.com/group/project.git",
+};
+
+type Built = { root: string; head: string; base: string };
+
+/** The repositories this test file built, by the files of their last commit. */
+const built = new Map<string, Built>();
+
+/** Write `files` under `cwd` and commit them. */
+const commitFiles = (cwd: string, files: Record<string, string>, message: string): void => {
+  for (const [rel, text] of Object.entries(files)) {
+    mkdirSync(path.dirname(path.join(cwd, rel)), { recursive: true });
+    writeFileSync(path.join(cwd, rel), text);
+  }
+  git(cwd, "add", "-A");
+  git(cwd, "commit", "-q", "-m", message);
+};
+
+function buildForgeRepo(files: Record<string, string>): Built {
   const root = mkdtempSync(path.join(os.tmpdir(), "wk-forge-"));
   const bare = path.join(root, "remote.git");
   const cwd = path.join(root, "work");
@@ -225,35 +240,59 @@ export function makeForgeRepo(kind: "github" | "gitlab"): ForgeRepo {
     git(dir, "config", "core.autocrlf", "false");
     git(dir, "config", "gc.auto", "0");
   }
-  writeFileSync(path.join(cwd, "a.txt"), "a\n");
-  git(cwd, "add", "-A");
-  git(cwd, "commit", "-q", "-m", "base");
-  git(cwd, "switch", "-q", "-c", "feature/x");
-  writeFileSync(path.join(cwd, "feature.txt"), "x\n");
-  git(cwd, "add", "-A");
-  git(cwd, "commit", "-q", "-m", "feature");
-  git(cwd, "switch", "-q", "main");
-  for (const n of [1, 2, 3]) {
-    writeFileSync(path.join(cwd, `main-${n}.txt`), `${n}\n`);
-    git(cwd, "add", "-A");
-    git(cwd, "commit", "-q", "-m", `main ${n}`);
+  // The sample hooks do nothing, and every copy would carry them.
+  for (const hooks of [path.join(bare, "hooks"), path.join(cwd, ".git", "hooks")]) {
+    rmSync(hooks, { recursive: true, force: true });
+    mkdirSync(hooks);
   }
+  commitFiles(cwd, { "a.txt": "a\n" }, "base");
+  git(cwd, "switch", "-q", "-c", "feature/x");
+  commitFiles(cwd, { "feature.txt": "x\n" }, "feature");
+  if (Object.keys(files).length) commitFiles(cwd, files, "chore: more");
+  git(cwd, "switch", "-q", "main");
+  for (const n of [1, 2, 3]) commitFiles(cwd, { [`main-${n}.txt`]: `${n}\n` }, `main ${n}`);
   git(cwd, "remote", "add", "origin", bare);
   git(cwd, "push", "-q", "origin", "main", "feature/x");
   const base = git(cwd, "rev-parse", "main");
   // Local main falls back to the shared base, so only the fetch can see 3.
   git(cwd, "switch", "-q", "feature/x");
-  git(cwd, "branch", "-q", "-f", "main", "HEAD~1");
+  git(cwd, "branch", "-q", "-f", "main", Object.keys(files).length ? "HEAD~2" : "HEAD~1");
   git(cwd, "update-ref", "-d", "refs/remotes/origin/main");
-  git(
-    cwd,
-    "remote",
-    "set-url",
-    "--push",
-    "origin",
-    kind === "github" ? "https://github.com/o/r.git" : "https://gitlab.com/group/project.git",
+  git(cwd, "remote", "set-url", "--push", "origin", PUSH_URLS.github);
+  return { root, head: git(cwd, "rev-parse", "HEAD"), base };
+}
+
+/** `root` as git writes it in a config file, where a backslash is escaped. */
+const inConfig = (root: string): string => root.replaceAll("\\", "\\\\");
+
+/**
+ * A checkout whose fetch URL is a local bare repo and whose push URL is the
+ * forge (https, so no ~/.ssh/config alias lookup): the forge is derived from
+ * the push URL while `git fetch` stays offline. `files` are one more pushed
+ * commit on feature/x.
+ *
+ * Git builds it once per test file (some 30 processes, seconds on Windows);
+ * each caller gets a copy of its own, with its own path in the config.
+ */
+export function makeForgeRepo(
+  kind: "github" | "gitlab",
+  files: Record<string, string> = {},
+): ForgeRepo {
+  const key = JSON.stringify(files);
+  const from = built.get(key) ?? buildForgeRepo(files);
+  built.set(key, from);
+  const { head, base } = from;
+  const root = mkdtempSync(path.join(os.tmpdir(), "wk-forge-"));
+  cpSync(from.root, root, { recursive: true });
+  const cwd = path.join(root, "work");
+  const config = path.join(cwd, ".git", "config");
+  const text = readFileSync(config, "utf8");
+  if (!text.includes(inConfig(from.root)))
+    throw new Error(`no ${from.root} in ${config}:\n${text}`);
+  writeFileSync(
+    config,
+    text.replaceAll(inConfig(from.root), inConfig(root)).replace(PUSH_URLS.github, PUSH_URLS[kind]),
   );
-  const head = git(cwd, "rev-parse", "HEAD");
   return {
     root,
     cwd,
