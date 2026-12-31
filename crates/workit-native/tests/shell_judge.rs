@@ -18,6 +18,7 @@ use serde_json::{Value, json};
 use wk_core::sha256;
 
 const FIXTURE: &str = include_str!("../../../test/fixtures/shell-judge.json");
+const GUARDED: &str = include_str!("../../../test/fixtures/guard-paths.json");
 const SESSION: &str = "replay-lead";
 const AGENT: &str = "replay-lead-agent";
 const HOSTS: [&str; 3] = ["claude-code", "codex", "antigravity"];
@@ -73,6 +74,7 @@ impl Home {
             fs::create_dir_all(home.at(dir)).unwrap();
         }
         write(&home.at("bare/HEAD"), "ref: refs/heads/main\n");
+        fs::create_dir_all(home.state("approvals")).unwrap();
         // The agent's worktree, as `git worktree add` and `workit fanout` leave it.
         let bound = home.at("bound");
         let admin = home.at("repo/.git/worktrees/fix");
@@ -92,6 +94,7 @@ impl Home {
             (home.at("other/src"), home.at("linked")),
             (home.at("plain"), home.at("other/to-plain")),
             (home.at("bare/workit"), home.at("shelf")),
+            (home.state(""), home.at("repo/up")),
             (home.at("other/a.txt"), home.at("plain/sub/a.txt")),
         ] {
             symlink(to, link).unwrap();
@@ -234,6 +237,44 @@ fn given_a_write_near_what_workit_keeps_when_the_hook_runs_then_the_judge_answer
     for command in ["rm ~/other/to-plain", "cp ../a.txt ~/plain/sub"] {
         let found = home.ask("codex", "implementer", "bound", command);
         assert_eq!(found, "confined", "{command}");
+    }
+}
+
+/// The list that every host's judge refuses (`test/workit-core/hooks/guard-paths.test.ts`).
+#[test]
+fn given_another_spelling_of_a_guarded_path_when_a_command_writes_it_then_the_judge_answers() {
+    let home = Home::lay("Guarded");
+    fs::create_dir_all(home.at(".config/workit")).unwrap();
+    let list: Value = serde_json::from_str(GUARDED).unwrap();
+    let texts = |list: &Value| -> Vec<String> { serde_json::from_value(list.clone()).unwrap() };
+    let mut calls: Vec<String> = [&list["unset"], &list["defaults"]]
+        .into_iter()
+        .flat_map(texts)
+        .map(|command| command.replace("<state>", ".local/state"))
+        .collect();
+    for variable in list["variables"].as_array().unwrap() {
+        let [name, tail] = texts(variable).try_into().unwrap();
+        for spelling in texts(&list["spellings"]) {
+            let file = spelling.replace("NAME", &name).replace("TAIL", &tail);
+            for write in [
+                "rm", "echo x >", "touch", "cp a.txt", "ls | tee", "sed -i p",
+            ] {
+                calls.push(format!("{write} {file}"));
+            }
+        }
+    }
+    assert!(calls.len() > 150);
+    let above = home.at(".local/state");
+    let env = [("XDG_STATE_HOME", above.as_os_str())];
+    for command in &calls {
+        for host in HOSTS {
+            let asked = payload(host, "lead", &home.at("repo"), &json!(command));
+            assert_ne!(
+                home.send(host, &asked, &env),
+                Value::Null,
+                "{host}: {command}"
+            );
+        }
     }
 }
 

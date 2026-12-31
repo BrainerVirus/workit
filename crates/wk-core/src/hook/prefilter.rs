@@ -413,29 +413,6 @@ pub fn mentions_guarded_text(text: &str) -> bool {
     })
 }
 
-/// Whether `text` names a store, a grant or a config file, not only the state dir
-/// they are in: Workit's worktrees and scratch folders live there too.
-#[must_use]
-pub fn mentions_guarded_store(text: &str) -> bool {
-    guarded_forms(text).iter().any(|all| {
-        [
-            "workspaces.json",
-            ".config/workit",
-            "workit_approval",
-            "store.db",
-            "workit/ledger",
-        ]
-        .iter()
-        .any(|name| all.contains(name))
-            || STATE_STORES
-                .iter()
-                .filter_map(|store| store.split(['*', '#', '/']).next())
-                .filter(|name| *name != "folders")
-                .any(|name| all.contains(name))
-            || all.contains("workit/folders")
-    })
-}
-
 #[must_use]
 pub fn classify_post_tool_shell(host: HostKind, command: &str) -> PreFilterDecision {
     if host != HostKind::ClaudeCode && command.trim_matches(is_js_whitespace).is_empty() {
@@ -487,6 +464,10 @@ fn runtime_rule(ctx: &ShellContext<'_>) -> Option<&'static str> {
     let cmd = ctx.command;
     if cmd.trim().is_empty() {
         return Some("empty_command");
+    }
+    // Only the host names a ticket: the judge refuses a command that does, a read too.
+    if cmd.contains("WORKIT_APPROVAL_") {
+        return Some("approval_ticket");
     }
     if ctx.host == HostKind::Antigravity && ctx.agent_id_present {
         return Some("subagent");

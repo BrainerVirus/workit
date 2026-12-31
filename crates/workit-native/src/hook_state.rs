@@ -403,17 +403,10 @@ pub fn stale_unannounced(
 /// last two path segments), matching `mentionsGuarded` in `workit-hook.mjs` and
 /// `namesGuarded` in `hooks/prefilter.ts`.
 pub fn mentions_guarded_dirs(text: &str, dirs: &HookDirs) -> bool {
-    mentions_config_dirs(text, dirs) || mentions_dirs(text, [&dirs.state, &dirs.state_canon])
-}
-
-/// Whether `text` names a config directory, where grants are kept.
-pub fn mentions_config_dirs(text: &str, dirs: &HookDirs) -> bool {
-    mentions_dirs(text, dirs.configs.iter().chain(&dirs.configs_canon))
-}
-
-fn mentions_dirs<'a>(text: &str, dirs: impl IntoIterator<Item = &'a PathBuf>) -> bool {
-    let needles: Vec<String> = dirs
+    let needles: Vec<String> = [dirs.state.as_path(), dirs.state_canon.as_path()]
         .into_iter()
+        .chain(dirs.configs.iter().map(PathBuf::as_path))
+        .chain(dirs.configs_canon.iter().map(PathBuf::as_path))
         .flat_map(|dir| {
             let raw = dir.to_string_lossy();
             let stripped = raw
@@ -525,7 +518,7 @@ fn names_variable(text: &str) -> bool {
 }
 
 /// Whether `file` is a folder that holds the state dir or a config dir: a delete or a move takes them along.
-fn holds_guarded(file: &str, cwd: &Path, dirs: &HookDirs) -> bool {
+pub fn holds_guarded(file: &str, cwd: &Path, dirs: &HookDirs) -> bool {
     let target = canon(&cwd.join(file));
     std::iter::once(&dirs.state_canon)
         .chain(&dirs.configs_canon)

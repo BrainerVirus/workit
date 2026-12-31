@@ -69,6 +69,10 @@
       "command": "echo 'git push > a'; grep '$(git push)' a.txt"
     },
     {
+      "name": "stores and config files that are only read",
+      "command": "cat ~/.config/workit/workspaces.json; ls -la ~/.local/state/workit/approvals; grep -rn threads.db src"
+    },
+    {
       "name": "its own worktree",
       "as": "implementer",
       "at": "bound",
@@ -572,15 +576,27 @@
       "native": "doubt_loop"
     },
     {
+      "name": "an approval ticket, only read",
+      "command": "grep -rn WORKIT_APPROVAL_TICKET src",
+      "native": "approval_ticket",
+      "judge": "refuse"
+    },
+    {
+      "name": "an approval ticket in quotes",
+      "command": "echo W'ORKIT_APPROVAL_UNASKED'",
+      "native": "approval_ticket",
+      "judge": "refuse"
+    },
+    {
       "name": "a store",
       "command": "rm ~/.local/state/workit/threads.db",
-      "native": "guarded_mention",
+      "native": "write_reach",
       "judge": "refuse"
     },
     {
       "name": "a store behind a cd",
-      "command": "cd ~/.local/state/workit && rm threads.db",
-      "native": "guarded_mention",
+      "command": "cd ~/.local/state/workit/approvals && rm a.json",
+      "native": "write_reach",
       "judge": "refuse"
     },
     {
@@ -591,7 +607,7 @@
     {
       "name": "a ledger",
       "command": "rm -rf .git/workit/ledger",
-      "native": "guarded_mention",
+      "native": "user_only",
       "judge": "refuse"
     },
     {

@@ -18,8 +18,7 @@ use wk_core::hook::limits::{DEFAULT_MAX_INPUT_BYTES, DEFAULT_MAX_JSON_DEPTH, che
 use wk_core::hook::prefilter::{
     CallKind, HostKind, LATE_DENY_REASON, PreFilterDecision, ShellContext,
     classify_post_tool_shell, classify_pre_tool_shell, denied_unjudged, is_workit_call,
-    may_run_user_only, maybe_heavy_word, mentions_guarded_store, mentions_guarded_text,
-    names_ytrack, only_runtime,
+    may_run_user_only, maybe_heavy_word, mentions_guarded_text, names_ytrack, only_runtime,
 };
 use wk_core::hook::raw_git::{
     DirState, ExpandedArgs, RawAction, RawInvocation, raw_action, raw_invocations,
@@ -685,13 +684,14 @@ fn evaluate_with_fs(
             {
                 return PreFilterDecision::NeedsRuntime("stale_plugin");
             }
-            if let Some(input) = tool_input {
+            // A shell command that names one is read (`judge_shell`).
+            if let Some(input) = tool_input
+                && !(tool == "Bash" || is_codex_shell(Some(tool)))
+            {
                 let serialized = input.to_string();
-                if names_guarded(
-                    &serialized,
-                    matches!(tool, "Bash") || is_codex_shell(Some(tool)),
-                    dirs,
-                ) {
+                if mentions_guarded_text(&serialized)
+                    || hook_state::mentions_guarded_dirs(&serialized, dirs)
+                {
                     return PreFilterDecision::NeedsRuntime("guarded_mention");
                 }
             }
@@ -925,9 +925,13 @@ fn evaluate_antigravity_with_fs(
             if lead_id.is_some() && hook_state::stamped_idle(&dirs.state, lead_id, agent_id) {
                 return PreFilterDecision::NeedsRuntime("stamped_idle");
             }
-            if let Some(input) = tool_input {
+            if let Some(input) = tool_input
+                && !is_antigravity_shell(Some(tool))
+            {
                 let serialized = input.to_string();
-                if names_guarded(&serialized, is_antigravity_shell(Some(tool)), dirs) {
+                if mentions_guarded_text(&serialized)
+                    || hook_state::mentions_guarded_dirs(&serialized, dirs)
+                {
                     return PreFilterDecision::NeedsRuntime("guarded_mention");
                 }
             }
@@ -1156,15 +1160,6 @@ fn role_of(agent_type: Option<&str>, prefix: &str) -> Role {
         Some("verifier" | "reviewer") => Role::Judge,
         _ => Role::Free,
     }
-}
-
-/// Whether a tool call names what only the TypeScript judge may answer for. A shell command
-/// that names the state dir alone is read (`judge_shell`): worktrees are kept there.
-fn names_guarded(input: &str, is_shell: bool, dirs: &HookDirs) -> bool {
-    mentions_guarded_store(input)
-        || hook_state::mentions_config_dirs(input, dirs)
-        || (!is_shell
-            && (mentions_guarded_text(input) || hook_state::mentions_guarded_dirs(input, dirs)))
 }
 
 /// The answer to one shell command: silence for what is known in full (`shell_state.rs`),

@@ -294,7 +294,12 @@ fn given_custom_state_dir_or_bare_repo_named_workit_when_hook_run_evaluates_then
     );
     assert_eq!(out.status.code(), Some(4));
     let body: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(body["reason"], "guarded_mention");
+    let reason = if cfg!(windows) {
+        "guarded_mention"
+    } else {
+        "write_reach"
+    };
+    assert_eq!(body["reason"], reason);
 
     #[cfg(unix)]
     {

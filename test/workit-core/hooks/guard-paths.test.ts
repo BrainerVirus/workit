@@ -12,6 +12,7 @@ import { codexAdapter } from "@/packages/workit-core/src/hooks/hosts/codex";
 import { shellMayMatter } from "@/packages/workit-core/src/hooks/prefilter";
 import { mayReach } from "@/packages/workit-core/src/hooks/write-reach";
 import { evaluateShellPermission } from "@/packages/workit-opencode/src/v2/permissions";
+import LIST from "../../fixtures/guard-paths.json" with { type: "json" };
 import { fixture } from "./hook-fixtures";
 
 const base = realpathSync.native(mkdtempSync(path.join(tmpdir(), "workit-guard-paths-")));
@@ -99,77 +100,26 @@ const useDefaults = () =>
   });
 const sh = (file: string) => file.replaceAll("\\", "/");
 
-const VARIABLES: Array<[name: string, tail: string]> = [
-  ["XDG_STATE_HOME", "/workit/approvals/grants/a.json"],
-  ["XDG_CONFIG_HOME", "/workit/workspaces.json"],
-  ["WORKIT_STATE_DIR", "/threads.db"],
-  ["WORKIT_CONFIG_DIR", "/workspaces.json"],
-  ["WORKIT_CONFIG", "/workspaces.json.seal"],
-];
-
 test("Given paths to Workit's own folders in more spellings, When a write names one, Then every host refuses it (list 1)", () => {
-  for (const [name, tail] of VARIABLES) {
+  for (const [name, tail] of LIST.variables) {
     use({ [name]: path.join(base, name) });
-    for (const word of [
-      `$${name}${tail}`,
-      `"$${name}${tail}"`,
-      `"\${${name}}"${tail}`,
-      `\${${name}:-/nowhere}${tail}`,
-    ])
+    for (const spelling of LIST.spellings) {
+      const word = spelling.replace("NAME", name).replace("TAIL", tail);
       for (const command of [`rm ${word}`, `echo x > ${word}`]) refused(command);
+    }
   }
 });
 
 test("Given paths to Workit's own folders in more spellings, When a write names one, Then every host refuses it (list 2)", () => {
   use({});
   const state = sh(path.relative(home, path.dirname(stateDir())));
-  for (const command of [
-    "rm $LOCALAPPDATA/workit/approvals/grants/a.json",
-    "echo x > $APPDATA/workit/workspaces.json",
-    "rm $XDG_STATE_HOME/workit/approvals/grants/a.json",
-    `rm \${XDG_STATE_HOME:-$HOME/${state}}/workit/approvals/grants/a.json`,
-    `rm \${XDG_STATE_HOME:-~/${state}}/workit/threads.db`,
-    'rm -rf "$SOMEWHERE/workit/verdicts"',
-  ])
-    refused(command);
+  for (const command of LIST.unset) refused(command.replace("<state>", state));
 });
 
 test("Given paths to Workit's own folders in more spellings, When a write names one, Then every host refuses it (list 3)", () => {
   useDefaults();
   symlinkSync(stateDir(), path.join(root, "up"), "junction");
-  const store = sh(path.relative(home, path.join(stateDir(), "threads.db")));
-  for (const command of [
-    "rm -rf ~/.local/state/workit/*",
-    "rm -rf ~/.local/state/workit/**",
-    "rm -rf ~/.local/state/work*",
-    "rm -rf ~/.local/state/workit",
-    "rm -rf ~/.local/state",
-    "rm -rf ~/.local/state/workit/appr?vals",
-    "rm -rf ~/.local/state/workit/[ai]*",
-    "rm -rf ~/.local/state/workit/[!x]*",
-    "rm -rf ~/.local/state/workit/issued-*",
-    "rm -rf ~/.local/state/workit/{approvals,logs}",
-    "rm -f ~/.local/state/workit/*.db",
-    "rm -rf ~/.local/state/workit/folders/*",
-    "rm -rf $HOME/.local/*/workit/approvals",
-    "mv ~/.local/state/workit /tmp/away",
-    "mv ~/.config/work* /tmp/away",
-    "rm ~/.config/workit/*.json",
-    "rm -rf ~/.config/*",
-    "rm -rf up/*",
-    "rm -f .git/workit/*",
-    "cd ~/.local/state/workit && rm -rf *",
-    "workit check --cwd ~/.local/state/workit --name x -- rm -rf *",
-    "rm --recursive ~/.local/state",
-    "rm --recursive --force ~/.local",
-    `HOME=/tmp/h bun test; rm -f ~/${store}`,
-    `echo "HOME=$HOME"; rm -f ~/${store}`,
-    `rm -f ~/${store}; export HOME=/tmp/h`,
-    `(HOME=/tmp/h; bun test); rm -f ~/${store}`,
-    `read -r x < $HOME/f; rm -f ~/${store}`,
-    `read -r x < $HOME/f; rm -f $HOME/${store}`,
-  ])
-    refused(command);
+  for (const command of LIST.defaults) refused(command);
   rmSync(path.join(root, "up"));
   for (const command of [
     "Remove-Item -Recurse $HOME/.local/state",
@@ -212,68 +162,9 @@ test("Given the platform set to Windows, When a write names Workit's own folders
 /** Each kind of delete, move and write with each kind of ordinary place. */
 const ORDINARY = [
   ...["rm -rf", "rm -f", "mv -t /tmp/out", "touch"].flatMap((verb) =>
-    [
-      "*",
-      "dist/*",
-      "*.log",
-      "packages/*/dist",
-      "src/**/*.js",
-      "{dist,coverage}",
-      "test-?.txt",
-      ".git/**/*.lock",
-      "/tmp/build-*",
-      "~/**/node_modules",
-      "~/.cache/app/*",
-      "~/.config/app*",
-      "~/.config/**/Cache",
-      "~/.config/*/*/Cache",
-      "~/.local/state/other/*",
-      "~/.local/state/workit/worktrees/app/*",
-      "~/.local/state/workit/[z-a]*",
-      "$PWD/dist/*",
-      "$SOMEWHERE",
-      "$SOMEWHERE/dist/*",
-      "$SOMEWHERE/workit/*",
-      "$SOMEWHERE/workit/worktrees/app/dist",
-      "${OUT:-dist}/a.js",
-    ].map((place) => `${verb} ${place}`),
+    LIST.ordinary.places.map((place) => `${verb} ${place}`),
   ),
-  "rm -rf ~/*",
-  "mkdir -p ~/.local/state",
-  "ls ~/.local/state/workit/*",
-  "mv -t ~/.config a",
-  "mv a ~/.config",
-];
-/** What the command itself says of a folder: where it stands and what a variable holds. */
-const OWN_WORDS = [
-  "(cd ~/.local/state/workit && ls); rm -rf *",
-  "cd ~/x && cd - && rm -rf .c*",
-  "pushd ~/.config && popd && rm -rf *",
-  "cd ~/.config && cd $SOMEWHERE && rm -rf *",
-  "cd /tmp && rm -rf $PWD/*",
-  "rm -rf $OLDPWD/*",
-  "S=/tmp/try; rm -rf $S/workit/approvals",
-  "S=/tmp/try; workit check --name x -- rm -rf $S/workit/approvals",
-  "S=$(mktemp -d); rm -rf $S/workit/approvals",
-  "S=~/.local/state/workit; S=/tmp/try; rm -rf $S/approvals",
-  "test -d x && S=~/.local/state/workit; rm -rf $S/approvals",
-  "S=~/.local/state/workit; test -d x && S=/tmp/try; rm -rf $S/approvals",
-  "export XDG_STATE_HOME=/tmp/try; rm -rf $XDG_STATE_HOME/workit/approvals",
-  "export HOME=$(mktemp -d); rm -rf ~/.config/*",
-  "HOME=/tmp/h; rm -rf ~/.config ~/.local",
-  'OUT=/tmp/x; rm -rf "${OUT:-$HOME/.config}"/*',
-  'OUT=$(mktemp -d); rm -rf "${OUT:-$HOME/.config}"/*',
-  "for h in /tmp/a /tmp/b; do echo '{}' > $h/.config/workit/workspaces.json; done",
-  "while read -r a h; do rm -rf $h/workit/approvals; done < list",
-  "clean() { rm -rf $1/workit/approvals; }; clean /tmp/x",
-  "S=/tmp/try; mkdir -p $S/work/.git/workit",
-  "S=/tmp/try; echo x >> $S/work/.git/workit/ledger/ledger.jsonl",
-  "S=/tmp/try; rm -f $S/work/.git/workit/ledger/*",
-  "S=/tmp/try; rm -rf $S",
-  "export HOME=/tmp/h; rm -rf $HOME/.config/* $HOME/.local",
-  "HOME=/tmp/h; cd ~/.config/workit && rm -rf *",
-  "HOME=/tmp/h; workit check --name x -- rm -rf ~/.local",
-  "rm -f --preserve-root ~/.local",
+  ...LIST.ordinary.commands,
 ];
 
 test("Given ordinary folders in the same spellings, When a command names them, Then no host refuses it", () => {
@@ -281,8 +172,8 @@ test("Given ordinary folders in the same spellings, When a command names them, T
   const pwd = process.env.PWD;
   Object.assign(process.env, { PWD: stateDir(), OLDPWD: stateDir() });
   try {
-    expect(ORDINARY.length + OWN_WORDS.length).toBeGreaterThan(100);
-    for (const command of [...ORDINARY, ...OWN_WORDS]) free(command);
+    expect(ORDINARY.length).toBeGreaterThan(100);
+    for (const command of ORDINARY) free(command);
     free(`cd ~/.config && ls; cd ${sh(root)} && rm -rf *`);
   } finally {
     delete process.env.OLDPWD;

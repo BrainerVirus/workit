@@ -17,7 +17,8 @@ use wk_core::hook::shell_read::{Doubt, Setting, read_shell};
 use wk_core::sha256;
 
 use crate::hook_state::{
-    HookDirs, canon, file_reaches, fold_case, read_json, real_path, session_safe, within,
+    HookDirs, canon, file_reaches, fold_case, holds_guarded, read_json, real_path, session_safe,
+    within,
 };
 
 /// A marker of one's own is written again after this long.
@@ -133,20 +134,16 @@ fn guarded(file: &Path, dirs: &HookDirs) -> Result<(), Doubt> {
             .is_some_and(|kind| kind == "worktrees" || kind == "scratch")
             && steps.next().is_some()
     };
-    let in_state = match real.strip_prefix(&dirs.state_canon) {
-        Ok(below) => !own(below),
-        Err(_) => within(&real, &dirs.state_canon),
-    };
-    let above_config = dirs
-        .configs_canon
-        .iter()
-        .any(|config| within(&real, config));
+    let in_state = real
+        .strip_prefix(&dirs.state_canon)
+        .is_ok_and(|below| !own(below));
     let in_git = real.components().any(|part| part.as_os_str() == ".git");
-    if in_state || above_config || in_git || real.join(".git").exists() {
+    if in_state || in_git || real.join(".git").exists() {
         return Err("write_reach");
     }
     // The config itself, and a git dir by another name.
-    if file_reaches(&real.to_string_lossy(), Path::new("/"), dirs) {
+    let (text, root) = (real.to_string_lossy(), Path::new("/"));
+    if file_reaches(&text, root, dirs) || holds_guarded(&text, root, dirs) {
         return Err("write_reach");
     }
     Ok(())
