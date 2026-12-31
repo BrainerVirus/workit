@@ -107,17 +107,43 @@ export function trunkRefresher(cwd: string, trunk: string): (() => string | null
 const isAncestor = (cwd: string, a: string, b: string): boolean =>
   gitRun(cwd, ["merge-base", "--is-ancestor", a, b]).ok;
 
-/** Where a local branch began (its oldest reflog entry), or null. */
-export function branchCreatedAt(cwd: string, branch: string): string | null {
-  if (!branch || branch.startsWith("-")) return null;
-  const log = gitRun(cwd, ["log", "-g", "--format=%H", `refs/heads/${branch}`, "--"]);
+/** One entry of a branch's reflog: the commit it moved to, when (epoch ms) and how. */
+export type Moved = { sha: string; at: number; subject: string };
+
+const reflogsOf = (cwd: string, which: string): Map<string, Moved[]> | null => {
+  const log = gitRun(cwd, ["log", "-g", "--date=unix", "--format=%H%x00%gD%x00%gs", which, "--"]);
   if (!log.ok) return null;
-  return log.stdout.trim().split("\n").findLast(Boolean) ?? null;
-}
+  const out = new Map<string, Moved[]>();
+  for (const line of log.stdout.split("\n")) {
+    const [sha, where = "", subject = ""] = line.split("\0");
+    // `--branches` leaves out where the name begins.
+    const [, branch, at] = /^(?:refs\/heads\/)?(.+)@\{(\d+)\}$/u.exec(where) ?? [];
+    if (!branch) continue;
+    const entry = { sha, at: Number(at) * 1000, subject };
+    out.set(branch, [...(out.get(branch) ?? []), entry]);
+  }
+  return out;
+};
+
+/** How a local branch moved, newest first; none without a reflog. */
+const movesOf = (cwd: string, branch: string): Moved[] =>
+  !branch || branch.startsWith("-")
+    ? []
+    : (reflogsOf(cwd, `refs/heads/${branch}`)?.get(branch) ?? []);
+
+/** movesOf for every branch, in one git call; where one broken reflog refuses that, each by itself. */
+export const allMoves = (cwd: string): ((branch: string) => Moved[]) => {
+  const all = reflogsOf(cwd, "--branches");
+  return (branch) => (all ? (all.get(branch) ?? []) : movesOf(cwd, branch));
+};
+
+/** Where a local branch began (its oldest reflog entry), or null. */
+export const branchCreatedAt = (cwd: string, branch: string): string | null =>
+  movesOf(cwd, branch).at(-1)?.sha ?? null;
 
 /**
  * Does the branch's reflog show a commit made on it inside `start..head`?
- * A commit, cherry-pick or rebased pick counts; a fast-forward, reset or
+ * A commit, cherry-pick, revert, applied mail or rebased pick counts; a fast-forward, reset or
  * branch creation does not, and neither does a rebase that only moved it.
  */
 export function hasOwnCommits(
@@ -126,14 +152,21 @@ export function hasOwnCommits(
   start: string | null,
   head: string,
 ): boolean {
-  if (!branch || branch.startsWith("-")) return false;
-  const log = gitRun(cwd, ["log", "-g", "--format=%H%x00%gs", `refs/heads/${branch}`, "--"]);
-  if (!log.ok) return false;
-  for (const line of log.stdout.split("\n")) {
-    const [sha, subject = ""] = line.split("\0");
-    if (!sha) continue;
+  return hasCommitIn(cwd, movesOf(cwd, branch), start, head);
+}
+
+/** hasOwnCommits, from the branch's reflog. */
+export function hasCommitIn(
+  cwd: string,
+  moves: readonly Moved[],
+  start: string | null,
+  head: string,
+): boolean {
+  for (const { sha, subject } of moves) {
     const made =
-      /^(?:commit(?: \((?:initial|amend)\))?|cherry-pick|rebase(?: -i)? \(pick\)):/u.test(subject);
+      /^(?:commit(?: \((?:initial|amend|cherry-pick)\))?|cherry-pick|revert|am|rebase(?: -i)? \(pick\)):/u.test(
+        subject,
+      );
     const onto = /^rebase(?: -i)? \(finish\): \S+ onto ([0-9a-f]+)/u.exec(subject)?.[1];
     if (!made && !(onto && !sha.startsWith(onto) && !onto.startsWith(sha))) continue;
     if (sha !== head && !isAncestor(cwd, sha, head)) continue;

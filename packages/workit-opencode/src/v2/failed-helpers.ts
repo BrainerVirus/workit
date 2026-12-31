@@ -29,19 +29,22 @@ const WATCHED: ReadonlySet<string> = new Set([
 ]);
 type Data = { sessionID?: unknown; error?: { type?: unknown; message?: unknown } };
 
-/** The lead at the top of a helper, and the branch of the worktree that its host names. */
-type Known = { lead: string; branch: string | null };
+/** The worktree that its host names for a helper, and the branch there; a detached one has none. */
+type Place = { worktree: string | null; branch: string | null };
+const NOWHERE: Place = { worktree: null, branch: null };
+/** With the lead at the top of the helper. */
+type Known = Place & { lead: string };
 
 const promptOf = (ctx: Context, id: string): Promise<string | null> =>
   launchPrompt({ messages: async (sessionID) => await ctx.session.context({ sessionID }) }, id);
 
 /** The worktree of a child: its worker's, else the one its first prompt names. */
-const branchOf = async (
+const placeOf = async (
   ctx: Context,
   root: string,
   id: string,
   said?: string | null,
-): Promise<string | null> => {
+): Promise<Place> => {
   const listed = new TaskStore(root).listTasks();
   const row = (listed.ok ? listed.data : [])
     .flatMap(({ workers }) => workers)
@@ -51,7 +54,7 @@ const branchOf = async (
     const prompt = said === undefined ? await promptOf(ctx, id) : said;
     worktree = launchTarget(root, { prompt }).target?.worktree ?? null;
   }
-  return worktree && currentBranch(worktree);
+  return { worktree, branch: worktree && currentBranch(worktree) };
 };
 
 /** `leadOf`: the session at the top of a child's family. */
@@ -95,7 +98,7 @@ export const createFailedHelpers = (
       const child = await childAt(id);
       known = child?.isChild
         ? // Without its branch, where git hangs, the steps it had there say it.
-          { lead: await leadOf(id), branch: await branchOf(ctx, root, id).catch(() => null) }
+          { lead: await leadOf(id), ...(await placeOf(ctx, root, id).catch(() => NOWHERE)) }
         : null;
     }
     if (!known) return false;
@@ -116,7 +119,7 @@ export const createFailedHelpers = (
       lead: await leadOf(id),
       helper: id,
       title: child.title,
-      branch: await branchOf(ctx, root, id),
+      branch: (await placeOf(ctx, root, id)).branch,
       at: timeOf(event),
       error: typeof error?.message === "string" ? error.message : "",
     });
@@ -142,17 +145,17 @@ export const createFailedHelpers = (
       return false;
     }
     const prompt = await promptOf(ctx, id);
-    const known = { lead: await leadOf(id), branch: await branchOf(ctx, root, id, prompt) };
+    const known = { lead: await leadOf(id), ...(await placeOf(ctx, root, id, prompt)) };
     early.set(id, known);
     const isAgain = stopped.delete(id);
-    if (!isStep && !isAgain && known.branch === null) return false;
+    if (!isStep && !isAgain && known.worktree === null) return false;
     early.delete(id);
     looked.set(id, known);
     const run = { host: "opencode" as const, helper: id, ...known };
     if (helperWaits(root))
       takeUpHelper(root, { ...run, title: child.title, createdAt: child.created });
     // Without a worktree of its own its steps say where it works.
-    if (known.branch === null && !isAgain) return true;
+    if (known.worktree === null && !isAgain) return true;
     const ran = { ...roleRan(child.agent, prompt), ...refRanOn(child.model) };
     return recordHelperStarted(root, { ...run, ran, once: child.busy, began: child.busy });
   };

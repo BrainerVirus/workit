@@ -24,6 +24,7 @@ import {
 } from "../fanout-worktree";
 import { gitDirs } from "../git/facts";
 import { cwdProbe, type ProcessCwd } from "./cleanup";
+import { sliceFacts, type SliceFacts } from "./cleanup-new-work";
 import {
   checkoutKey,
   leadOf,
@@ -55,6 +56,7 @@ type ScratchOwnerMarker = {
   machine?: string;
   createdAt?: string;
   endedAt?: string;
+  repo?: string;
 };
 
 export type ScratchOwnerState = "active" | "ended" | "unknown";
@@ -71,6 +73,8 @@ export type ScratchEntry = {
   processHold: string | null;
   hasKeep: boolean;
   action: "remove" | "keep";
+  /** Only what is in it keeps it from an automatic cleanup. */
+  isLeft?: true;
   reason: string;
 };
 
@@ -78,6 +82,9 @@ export type ScratchSweep = {
   apply: boolean;
   entries: ScratchEntry[];
   removed: string[];
+  /** With `automatic`: how many stayed only for what is in them, and their size. */
+  left: number;
+  leftBytes: number;
   reclaimedBytes: number;
   /** True on macOS/Windows where Workit cannot probe other processes' working directories via `/proc`. */
   processProbeLimited: boolean;
@@ -86,6 +93,8 @@ export type ScratchSweep = {
 
 export type ScratchSweepOptions = {
   apply: boolean;
+  /** Nobody asked for it (`gc --auto`): only empty folders go. */
+  automatic?: boolean;
   env?: NodeJS.ProcessEnv;
   callerSession?: string | null;
   now?: number;
@@ -158,6 +167,7 @@ const readScratchOwner = (dir: string): ScratchOwnerMarker | null => {
       ...(typeof raw.pid === "number" ? { pid: raw.pid } : {}),
       ...(typeof raw.pidStart === "string" ? { pidStart: raw.pidStart } : {}),
       ...(typeof raw.machine === "string" ? { machine: raw.machine } : {}),
+      ...(typeof raw.repo === "string" && raw.repo ? { repo: raw.repo } : {}),
       ...(typeof raw.createdAt === "string" ? { createdAt: raw.createdAt } : {}),
       ...(typeof raw.endedAt === "string" && !Number.isNaN(Date.parse(raw.endedAt))
         ? { endedAt: raw.endedAt }
@@ -325,6 +335,19 @@ const measureDir = (dir: string): DirStats => {
     }
   }
   return { bytes, newestMtimeMs, hasKeep, unreadable };
+};
+
+/** A file or a link somebody put into `dir`, at any depth; what cannot be read counts as one. */
+const hasContent = (dir: string, own: readonly string[] = []): boolean => {
+  try {
+    return fs
+      .readdirSync(dir, { withFileTypes: true })
+      .some((entry) =>
+        entry.isDirectory() ? hasContent(path.join(dir, entry.name)) : !own.includes(entry.name),
+      );
+  } catch {
+    return true;
+  }
 };
 
 type CandidateDir = {
@@ -615,6 +638,8 @@ export function sweepScratch(cwd: string, options: ScratchSweepOptions): Scratch
     apply: options.apply,
     entries: [],
     removed: [],
+    left: 0,
+    leftBytes: 0,
     reclaimedBytes: 0,
     processProbeLimited,
     notes: [],
@@ -624,6 +649,13 @@ export function sweepScratch(cwd: string, options: ScratchSweepOptions): Scratch
       `process-cwd probe unavailable on ${process.platform}; relies on live-session markers, heavy leases, KEEP files and idle age`,
     );
 
+  // One read of the plans for each repository that has scratch dirs here.
+  const repos = new Map<string, SliceFacts>();
+  const factsOf = (repo: string): SliceFacts => {
+    const facts = repos.get(repo) ?? sliceFacts(repo);
+    repos.set(repo, facts);
+    return facts;
+  };
   const evaluate = (candidate: CandidateDir, snap: EvalSnapshot): ScratchEntry => {
     const stats = measureDir(candidate.path);
     const ageMs = stats.newestMtimeMs > 0 ? Math.max(0, snap.now - stats.newestMtimeMs) : 0;
@@ -661,6 +693,22 @@ export function sweepScratch(cwd: string, options: ScratchSweepOptions): Scratch
         reason: "worktree still exists (managed by gc --worktrees)",
       };
     if (owner.ownerState !== "ended") return { ...base, action: "keep", reason: owner.detail };
+    // Its worktree is gone, but the notes in it are the slice's until that landed.
+    const open =
+      candidate.worktreePath &&
+      factsOf(readScratchOwner(candidate.path)?.repo ?? cwd).hold({
+        branch: null,
+        worktree: candidate.worktreePath,
+        isGone: true,
+      });
+    if (open) return { ...base, action: "keep", reason: open };
+    if (options.automatic && hasContent(candidate.path, [SCRATCH_OWNER_FILE]))
+      return {
+        ...base,
+        action: "keep",
+        isLeft: true,
+        reason: `${owner.detail}, but it holds files; workit gc --scratch --apply removes it`,
+      };
     return { ...base, action: "remove", reason: owner.detail };
   };
 
@@ -711,5 +759,10 @@ export function sweepScratch(cwd: string, options: ScratchSweepOptions): Scratch
       });
     }
   }
+  for (const entry of out.entries)
+    if (entry.isLeft) {
+      out.left += 1;
+      out.leftBytes += entry.bytes;
+    }
   return out;
 }
