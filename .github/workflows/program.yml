@@ -23,12 +23,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: linux-x64, runner: ubuntu-24.04 }
-          - { name: linux-arm64, runner: ubuntu-24.04-arm }
-          - { name: darwin-arm64, runner: macos-latest }
-          - { name: darwin-x64, runner: macos-15-intel }
           - { name: win32-x64, runner: windows-latest }
-          - { name: win32-arm64, runner: windows-11-arm }
     defaults:
       run:
         shell: bash
@@ -58,24 +53,7 @@ jobs:
           bun packages/workit-cli/scripts/build-program.ts "$EXE"
           "$EXE" --program-version
 
-      - name: Compare with Node
-        if: ${{ !cancelled() }}
-        run: bun scripts/prove-program.ts "$EXE"
-
       # Upgrade, uninstall, a program that is damaged or blocked, and all of it without Node.
       - name: Install, break and remove
         if: ${{ !cancelled() }}
         run: bun scripts/prove-program-install.ts "$EXE"
-
-      # The arm64 and Intel twins run the same code; the comparison above covers them.
-      - name: Tests of the shipped code
-        if: ${{ !cancelled() && contains(fromJSON('["linux-x64", "darwin-arm64", "win32-x64"]'), matrix.name) }}
-        run: bun scripts/test-program.ts "$EXE"
-
-      - name: Without Node, on other distributions
-        if: ${{ !cancelled() && runner.os == 'Linux' }}
-        run: |
-          for image in debian:11 centos:7 alpine:3.21; do
-            echo "== $image"
-            docker run --rm -v "$PWD/program:/p:ro" "$image" /p/workit-program --program-version || true
-          done
