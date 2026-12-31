@@ -181,6 +181,10 @@ const stampKey = (
 const resendsOnChange = (descriptor: HostDescriptor): boolean =>
   descriptor.context.turnResend === "on-change" && usable(descriptor.context.perTurn);
 
+/** The input as seen from the folder the host named: where a relative path starts, also when it is gone. */
+const asNamed = (input: HookInput): HookInput =>
+  input.goneCwd ? { ...input, cwd: input.goneCwd } : input;
+
 /** Sessions already offered unfinished tasks in this process. */
 const offered = new Set<string>();
 
@@ -513,11 +517,12 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
       // Only a host's own prompt puts an approval ticket on a call (#864).
       if (canDeny && namesTicket(event.command))
         return { kind: "deny", reason: TICKET_DENY, unblock: null };
-      const policy = canDeny ? shellPolicy(input.cwd, event.command, event.dialect) : NONE;
+      const named = asNamed(input);
+      const policy = canDeny ? shellPolicy(named.cwd, event.command, event.dialect) : NONE;
       // A raw `ytrack` write asks the user first (#780), only on YouTrack-configured workspaces.
       const ytrack = canDeny
         ? runYtrackGate(
-            input.cwd,
+            named.cwd,
             event.command,
             event.dialect ?? "posix",
             input.host === "claude_code",
@@ -573,20 +578,20 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
       const role = canDeny ? agentRole(input, descriptor) : null;
       if (role) {
         const confined = (role === "implementer" ? confineImplementerShell : confineJudgeShell)(
-          input,
+          named,
           event.command,
           event.dialect,
         );
         if (confined.kind === "deny") return confined;
       }
       // After confinement: an implementer outside its worktree first hears where to work.
-      const raw = canDeny ? rawGitPre(input, event.command, { nudge: false }) : NONE;
+      const raw = canDeny ? rawGitPre(named, event.command, { nudge: false }) : NONE;
       if (raw.kind === "deny") return raw;
       // The before-write gate and the live-session note (#274); a judge, held
       // to its scratch dir above, neither meets nor claims a live checkout.
       const owner = role === "judge" ? null : liveOwner(input, descriptor.transport);
       const gate = usable(descriptor.events["write.pre"].support)
-        ? shellGate(input.cwd, event.command, owner, event.dialect)
+        ? shellGate(named.cwd, event.command, owner, event.dialect)
         : NONE;
       if (gate.kind === "deny") return gate;
       // A heavy command runs under the machine lease: rewritten where the
@@ -627,7 +632,7 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
       // The command will run: note HEAD so the post-tool hook (or the next
       // command, without one) can tell whether a raw commit moved it.
       noteRawCommit(
-        input,
+        named,
         event.command,
         postTool ? callKey(event.toolUseId, event.command) : NEXT_COMMAND,
       );
@@ -671,7 +676,7 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
         type: input.session.agentType,
         id: input.session.agentId,
       });
-      const nudge = canDeny ? rawGitPre(input, event.command, { nudge: nudges || "advice" }) : NONE;
+      const nudge = canDeny ? rawGitPre(named, event.command, { nudge: nudges || "advice" }) : NONE;
       const nudged = withContextLine(nudge, aside);
       // A deny always wins over the cwd rewrite.
       if (!lease) {
@@ -688,7 +693,7 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
     }
     case "shell.post":
       if (usable(descriptor.events["shell.post"].support))
-        rawGitPost(input, event.command, callKey(event.toolUseId, event.command));
+        rawGitPost(asNamed(input), event.command, callKey(event.toolUseId, event.command));
       if (stampsAgents(descriptor))
         dropAgentStamps(
           process.env,
@@ -702,17 +707,18 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
       // Only a host's own prompt puts an approval ticket on a call (#864).
       if (event.text && namesTicket(event.text))
         return { kind: "deny", reason: TICKET_DENY, unblock: null };
+      const named = asNamed(input);
       const role = agentRole(input, descriptor);
       if (role) {
-        const targets = liveTargets(input.cwd, event.paths);
+        const targets = liveTargets(named.cwd, event.paths);
         const confined =
           role === "implementer"
-            ? confineImplementer(input, targets)
-            : confineJudge(input, targets);
+            ? confineImplementer(named, targets)
+            : confineJudge(named, targets);
         if (confined.kind === "deny") return confined;
       }
       return writeGate(
-        input.cwd,
+        named.cwd,
         event.paths,
         role === "judge" ? null : liveOwner(input, descriptor.transport),
       );

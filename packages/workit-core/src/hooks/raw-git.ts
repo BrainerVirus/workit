@@ -46,7 +46,9 @@ import { stateDir, userHome } from "../core/workit-paths.mjs";
 import { insideTempDir } from "../store/folder-store";
 import { resolveStore, resolveTaskKey, type StoreLocation } from "../store/paths";
 import { deniedUnjudged } from "./deadline-class";
+import { hookFolder } from "./cwd-normalize";
 import { mayRunUserOnly } from "./delivery-verbs";
+import { existingDirectory } from "./hosts/fields";
 import type { HookDecision, HookInput } from "./protocol";
 import { readSessionMarker, sessionMarkerFile, updateSessionMarker } from "./session-marker";
 import { segmentsOf, ShellAnalysisError, type Segment, type ShellDialect } from "./shell-words";
@@ -2519,6 +2521,25 @@ type Located = {
 };
 
 /**
+ * The raw invocations of a command run in `cwd`. When `cwd` is gone (a removed
+ * worktree, or a file stands there now), each one is placed by itself: in the folder it names, or the
+ * nearest one above that still exists.
+ */
+const placedInvocations = (
+  cwd: string,
+  command: string,
+  dialect: ShellDialect,
+): readonly RawInvocation[] => {
+  const found = rawInvocations(command, dialect);
+  if (found.length === 0 || existingDirectory(cwd)) return found;
+  return found.map((raw) =>
+    raw.dir === undefined
+      ? raw
+      : { ...raw, dir: hookFolder(path.resolve(cwd, raw.dir ?? "."))?.cwd ?? raw.dir },
+  );
+};
+
+/**
  * Raw invocations with a meaning, each with its Workit repository. A git
  * subcommand that is not one of git's own is resolved as an alias first
  * (inside a Workit workspace only: that costs one config read). `all` keeps
@@ -2542,7 +2563,7 @@ const actionsIn = (
     }
     return repos.get(dir) ?? null;
   };
-  for (const raw of rawInvocations(command, dialect)) {
+  for (const raw of placedInvocations(cwd, command, dialect)) {
     if (raw.dir === undefined) continue;
     const known = raw.tool !== "git" || GIT_COMMANDS.has(raw.args[0] ?? "");
     // An alias outside a Workit workspace is read only when a grant could stop a push.
@@ -2924,7 +2945,7 @@ const hooksBypassIn = (
   dialect: ShellDialect,
   cache: ConfigCache,
 ): string | null => {
-  for (const raw of rawInvocations(command, dialect)) {
+  for (const raw of placedInvocations(cwd, command, dialect)) {
     if (raw.tool !== "git" || raw.dir === undefined) continue;
     if (GIT_COMMANDS.has(raw.args[0] ?? "") && !hooksBypass(raw)) continue;
     if (!inWorkitWorkspace(path.resolve(cwd, raw.dir ?? "."))) continue;
