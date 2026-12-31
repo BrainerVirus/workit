@@ -4,7 +4,7 @@ import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { DOCS_TESTS, ciAffectedArgs, localWorkers, runArgs } from "@/scripts/test";
+import { DOCS_TESTS, affectedOn, ciAffectedArgs, localWorkers, runArgs } from "@/scripts/test";
 import {
   buildGraphFromModules,
   buildImportGraph,
@@ -470,6 +470,15 @@ describe("Given PR CI planning (planCiTests & ciAffectedArgs)", () => {
       },
     });
     expect(plan.mode).toBe("full");
+  });
+
+  test("When a launcher test changes, Then the plan hands it to the ported legs, and only Windows runs it", () => {
+    const file = "test/workit-codex/guard-launcher.test.ts";
+    const plan = planCiTests([file], [...TESTS, { file, specifiers: [] }], PACKAGES);
+    expect(plan).toMatchObject({ mode: "affected", ubuntuTests: [file], portedTests: [file] });
+    expect(affectedOn("windows", [file])).toEqual([file]);
+    expect(affectedOn("macos", [file])).toEqual([]);
+    expect(affectedOn("ubuntu", [file])).toEqual([file]);
   });
 
   test("When ciAffectedArgs builds args per leg, Then every leg runs --parallel, and bad paths are rejected", () => {
