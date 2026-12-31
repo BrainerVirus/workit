@@ -828,7 +828,7 @@ test.each(ORDERS)(
         )?.text;
         const kind = text === undefined ? null : /away/i.test(text) ? "all" : "own";
         const where = `${seenSoFar.join(", ")} -> ${how} ${session}`;
-        expect(kind, where).toBe(shows && Object.keys(shows)[0]);
+        expect(kind, where).toBe(shows ? Object.keys(shows)[0] : null);
         if (shows) expect(text, where).toContain(Object.values(shows)[0]);
         seenSoFar.push(`${how} ${session}`);
       }
