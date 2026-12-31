@@ -27,8 +27,9 @@ const BARE_NEEDS_YOU = /^[\W_]{0,20}needs you[\W_]{0,20}(?:\d+[\W_]{0,20})?$/i;
 /** The same in Spanish and Portuguese, where it is also a sentence: a heading only right above its items. */
 const BARE_OTHER =
   /^[^\p{L}\p{N}?¿*+•-]{0,20}(?:te necesita|precisa de você)[^\p{L}\p{N}?]{0,20}(?:\d+[^\p{L}\p{N}?]{0,20})?$/iu;
+/** The last way is an id without a marker, "[a1b2c3] Pick a…", as the note asks for it; a link is none. */
 const BULLET =
-  /^(\s*)(?:#{1,6}\s+)?(?:[-*+•]\s+(?:\*\*)?(?:\d+[.)](?:\*\*)?\s+)?|(?:\*\*)?\d+[.)](?:\*\*)?\s+)(.*)$/;
+  /^(\s*)(?:#{1,6}\s+)?(?:[-*+•]\s+(?:\*\*)?(?:\d+[.)](?:\*\*)?\s+)?|(?:\*\*)?\d+[.)](?:\*\*)?\s+|(?=(?:\*\*)?\[[0-9a-f]{6}\](?!\()))(.*)$/;
 const CHECKBOX = /^\[ \]\s+/;
 const TABLE_ROW = /^\s*\|(.*)\|\s*$/;
 /** "nothing", "nothing right now", "nada, the tests run": no ask, so no list. */
@@ -206,8 +207,8 @@ type Level = { hash: number } | { bold: true };
 const levelOf = (line: string): Level | null => {
   const hash = /^\s{0,3}(#{1,6})\s*\S/.exec(line);
   if (hash) return { hash: hash[1].length };
-  // "**1. Pick a color**" is an item, and "__init__" a name.
-  return /^\s{0,3}(\*\*|__(?![a-z\d_]+__))(?!\d+[.)])[^*]{2,70}\1:?\s*$/.test(line)
+  // "**1. Pick a color**" and "**[a1b2c3] Pick a color**" are items, and "__init__" a name.
+  return /^\s{0,3}(\*\*|__(?![a-z\d_]+__))(?!\d+[.)]|\[[0-9a-f]{6}\])[^*]{2,70}\1:?\s*$/.test(line)
     ? { bold: true }
     : null;
 };
@@ -222,6 +223,8 @@ const ends = (own: Level, next: Level): boolean => {
 class Listed {
   /** Paragraphs that belong to no item. */
   private readonly prose: string[] = [];
+  /** How many items have no marker, only their id. */
+  private unmarked = 0;
   private indent = 0;
   private open = false;
   private blank = true;
@@ -278,6 +281,7 @@ class Listed {
       // A ticked one is done.
       this.open = !/^\[x\]/i.test(bullet[2]);
       if (this.open) this.items.push(bullet[2].replace(CHECKBOX, ""));
+      if (bullet[0] === bullet[1] + bullet[2]) this.unmarked += 1;
       this.blank = false;
     } else if (levelOf(line)) {
       this.settle();
@@ -287,8 +291,11 @@ class Listed {
     } else {
       if (this.open && (!this.blank || /^\s/.test(line)))
         this.items[this.items.length - 1] += ` ${line.trim()}`;
-      else if (this.blank || !this.prose.length) this.prose.push(line.trim());
-      else this.prose[this.prose.length - 1] += `\n${line.trim()}`;
+      else if (this.blank || !this.prose.length) {
+        this.prose.push(line.trim());
+        // Its next line is no part of the item above.
+        if (this.unmarked) this.open = false;
+      } else this.prose[this.prose.length - 1] += `\n${line.trim()}`;
       this.blank = false;
     }
   }
@@ -303,8 +310,8 @@ class Listed {
   end(): void {
     this.tableEnds();
     this.settle();
-    // Without items each paragraph is an ask.
-    if (this.items.length > this.from) return;
+    // Without a marked item each paragraph is an ask: a new question has no id yet.
+    if (this.items.length > this.from + this.unmarked) return;
     this.items.push(...this.prose.map((text) => text.replace(/\n/g, " ")));
   }
 }

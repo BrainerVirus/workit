@@ -16,6 +16,7 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { processAlive } from "@/packages/workit-core/src/git/hide-unstaged";
 import { sweepUnstagedBackups } from "@/packages/workit-core/src/git/unstaged-backups";
 
 setDefaultTimeout(120_000);
@@ -94,6 +95,22 @@ const stores = (cwd: string) => {
 
 const strays = (cwd: string) => readdirSync(cwd).filter((name) => name.startsWith(".workit-"));
 
+/**
+ * What the sweep did with each folder. Windows may give the pid of the killed process to a new one,
+ * which reads as a commit in progress: then it sweeps once more when that pid is free.
+ */
+const sweep = (cwd: string): string => {
+  const swept = () =>
+    sweepUnstagedBackups(cwd, { apply: true })
+      .backups.map(({ action, reason }) => `${action}: ${reason}`)
+      .join("; ");
+  const first = swept();
+  const pid = /commit in progress \(pid (\d+)\)/.exec(first)?.[1];
+  if (!pid) return first;
+  for (let tries = 0; tries < 100 && processAlive(Number(pid)); tries++) Bun.sleepSync(100);
+  return `${first}; then ${swept()}`;
+};
+
 test("Given no interruption, Then the hooks see the staged content and the file gets its original back", () => {
   const { root, cwd, file } = partly();
   const run = child(root, cwd, 0, "kill");
@@ -117,9 +134,9 @@ test("Given a kill before any one of the steps, When gc --unstaged --apply runs,
     }
     // Killed, not failed: it had nothing to say.
     expect(run.stderr).toBe("");
-    sweepUnstagedBackups(cwd, { apply: true });
-    expect(readFileSync(file, "utf8"), `killed before call ${at}`).toBe(ORIGINAL);
-    expect(strays(cwd), `killed before call ${at}`).toEqual([]);
+    const step = `killed before call ${at}, sweep: ${sweep(cwd)}`;
+    expect(readFileSync(file, "utf8"), step).toBe(ORIGINAL);
+    expect(strays(cwd), step).toEqual([]);
   }
 });
 

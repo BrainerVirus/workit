@@ -256,6 +256,40 @@ for (const host of HOSTS)
     expect(note.slice(note.indexOf(GONE))).toContain(`"${PASSWORD}"`);
   });
 
+for (const host of HOSTS)
+  test(`${host.host}: Given the note on open questions, When the agent lists them as its words ask, without a marker, Then each stays open under its id and none is left out`, () => {
+    const cwd = repo();
+    answers(host, cwd, list(COLOR, PASSWORD));
+    const before = open(cwd);
+    const note = told(host, cwd);
+    expect(note).toContain("each line starting with its [id]");
+    // The note's own lines are in the form that it asks for.
+    const lines = note.split("\n").filter((line) => line.startsWith("["));
+    expect(lines).toHaveLength(2);
+    forget(cwd);
+    answers(host, cwd, `Done.\n\n**Needs you**\n${lines.join("\n")}\n\nTabs or one page?`);
+    expect(open(cwd).slice(0, 2)).toEqual(before);
+    expect(became(cwd)).toEqual([[BLUE, PASSWORD, "Tabs or one page?"], [], []]);
+  });
+
+test("Given an answer that was cut in a list whose lines start with their id, When the next one goes on, Then no half item is kept", () => {
+  for (const [first, rest] of [
+    ["[a1b2c3] Pick a color\n[d4e5f6] Keep the ma", "p view?"],
+    ["[a1b2c3] Pick a color\n[d4e5f6] Keep the ma", "[d4e5f6] Keep the map view?"],
+    ["[a1b2c3] Pick a color.", "[d4e5f6] Keep the map view?"],
+  ]) {
+    const input = inputOf(repo());
+    recordRunAsks(input, [
+      { text: `**Needs you**\n${first}`, cut: true, goesOn: true },
+      { text: rest },
+    ]);
+    expect(texts(input.cwd), rest).toEqual([
+      expect.stringMatching(/^\[a1b2c3\] Pick a color\.?$/),
+      "[d4e5f6] Keep the map view?",
+    ]);
+  }
+});
+
 // The three ways in which a question was lost (#1510).
 const LICENSE = "Which license, MIT or Apache?";
 
