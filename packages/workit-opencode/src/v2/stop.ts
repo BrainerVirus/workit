@@ -94,6 +94,14 @@ const textsOf = (message: unknown): string[] => {
     .flatMap(({ type, text }) => (type === "text" && typeof text === "string" ? [text] : []));
 };
 
+/** What the agent wrote in the messages that it began at `since` (epoch ms) or later. */
+export const textsSince = (messages: readonly unknown[], since: number): string[] =>
+  messages.flatMap((message) => {
+    const { type, time } = record(message);
+    const isLater = Number(record(time).created) >= since;
+    return type === "assistant" && isLater ? textsOf(message) : [];
+  });
+
 /** The text of the last assistant message, or null. */
 export const lastAssistantText = (messages: readonly unknown[]): string | null => {
   const last = messages.findLast((message) => record(message).type === "assistant");

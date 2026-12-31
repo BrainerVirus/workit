@@ -75,6 +75,8 @@ export const fakeHost = async (
     outcome: "succeeded",
     /** An undo that the next prompt commits. */
     revert: undefined as { messageID: string } | undefined,
+    /** The rules that a client wrote into the lead's session. */
+    permissions: undefined as object[] | undefined,
     sent: [] as Sent[],
     /** So many of the next messages does the server refuse. */
     refuses: 0,
@@ -105,6 +107,7 @@ export const fakeHost = async (
     time: state.time,
     outcome: state.outcome,
     ...(state.revert ? { revert: state.revert } : {}),
+    permissions: state.permissions,
     location: { directory: root },
     ...(id === lead ? { model: state.chosen } : { parentID: lead }),
   });
