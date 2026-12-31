@@ -223,7 +223,7 @@ export const planOwnedRemoval = (
 /**
  * Windows removes no program that runs, and this one may be the compiled program inside
  * `versions`; it does let it move. So it goes to the temp folder, and a last command
- * deletes it there once this process is gone.
+ * deletes it there once this process is gone, trying for a minute: a scanner may hold it too.
  */
 const moveOwnProgramAway = (versions: string, platform: NodeJS.Platform): void => {
   if (platform !== "win32" || !isCompiled()) return;
@@ -235,7 +235,8 @@ const moveOwnProgramAway = (versions: string, platform: NodeJS.Platform): void =
   if (!inside(own, realpathSync.native(versions))) return;
   const away = path.join(os.tmpdir(), `workit-program-${process.pid}.exe`);
   renameSync(own, away);
-  spawn("cmd.exe", ["/d", "/s", "/c", `"ping -n 4 127.0.0.1 >nul & del /f /q "${away}""`], {
+  const again = `if exist "${away}" (ping -n 3 127.0.0.1 >nul & del /f /q "${away}")`;
+  spawn("cmd.exe", ["/d", "/s", "/c", `"for /l %i in (1,1,30) do @${again}"`], {
     detached: true,
     stdio: "ignore",
     windowsHide: true,

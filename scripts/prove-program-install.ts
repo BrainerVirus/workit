@@ -275,11 +275,13 @@ const uninstall = async (home: Home): Promise<string> => {
   child.terminal!.write("y");
   const code = await Promise.race([child.exited, Bun.sleep(120_000).then(() => -1)]);
   need(code === 0, `workit uninstall exited ${code}\n${screen.slice(-3000)}`);
-  await Bun.sleep(WINDOWS ? 6000 : 0);
   const { root, launcher, linked, versions } = ownedPaths(home.env);
   for (const left of [launcher, linked, versions])
     need(!existsSync(left), `${path.relative(root, left)} is still there\n${screen.slice(-3000)}`);
-  const strays = readdirSync(os.tmpdir()).filter((name) => /^workit-program-\d+\.exe$/.test(name));
+  const inTemp = () =>
+    readdirSync(os.tmpdir()).filter((name) => /^workit-program-\d+\.exe$/.test(name));
+  for (let look = 0; look < 70 && inTemp().length > 0; look += 1) await Bun.sleep(1000);
+  const strays = inTemp();
   need(strays.length === 0, `left in the temp folder: ${strays.join(", ")}`);
   return "launcher, link and versions are gone";
 };

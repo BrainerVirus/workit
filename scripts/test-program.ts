@@ -43,7 +43,7 @@ if (process.platform === "win32")
 
 /** The tests that fail, each with its file; null when the run itself did not end. */
 const failures = (files: string[], env: Record<string, string>): Map<string, string> | null => {
-  const run = spawnSync(process.execPath, ["test", ...files], {
+  const run = spawnSync(process.execPath, ["test", "--timeout", "30000", ...files], {
     cwd: root,
     encoding: "utf8",
     timeout: 15 * 60_000,
