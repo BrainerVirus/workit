@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.1.0] - 2026-12-31
+
 ### Added
 
 - **OpenCode Desktop shows the catch-up in a card** above the message box. It opens by itself when you come back after four hours, on a new day or after you said you were leaving; `/wk-catch-up` shows it at any time. Quote a question, write your comment, and both go into your message. Desktop asks once to enable Workit's window part (#1548, #1562)
@@ -2714,7 +2716,8 @@ acquire --actor <id>` binds a writer to a Codex session the hook matches,
 
 - Hardened workflow boundaries, repository mutations, changelog roots, branch contracts, handoff selection, runtime safety, and time-log validation.
 
-[Unreleased]: https://github.com/BrainerVirus/workit/compare/workit-dev-v5.0.1...HEAD
+[Unreleased]: https://github.com/BrainerVirus/workit/compare/workit-dev-v5.1.0...HEAD
+[5.1.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v5.0.1...workit-dev-v5.1.0
 [5.0.1]: https://github.com/BrainerVirus/workit/compare/workit-dev-v5.0.0...workit-dev-v5.0.1
 [5.0.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v4.4.1...workit-dev-v5.0.0
 [4.4.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v4.3.1...workit-dev-v4.4.0

@@ -32,7 +32,7 @@
     },
     "packages/workit-antigravity": {
       "name": "@workit-dev/antigravity",
-      "version": "5.0.1",
+      "version": "5.1.0",
       "bin": {
         "workit-antigravity-hook": "dist/workit-hook.js",
         "workit-antigravity-install": "bin/install-plugin.mjs",
@@ -45,7 +45,7 @@
     },
     "packages/workit-claude-code": {
       "name": "@workit-dev/claude-code",
-      "version": "5.0.1",
+      "version": "5.1.0",
       "devDependencies": {
         "@workit-dev/cli": "workspace:*",
         "@workit-dev/core": "workspace:*",
@@ -53,7 +53,7 @@
     },
     "packages/workit-cli": {
       "name": "@workit-dev/cli",
-      "version": "5.0.1",
+      "version": "5.1.0",
       "bin": {
         "workit": "dist/index.js",
       },
@@ -69,7 +69,7 @@
     },
     "packages/workit-codex": {
       "name": "@workit-dev/codex",
-      "version": "5.0.1",
+      "version": "5.1.0",
       "bin": {
         "workit-codex-hook": "dist/workit-hook.js",
         "workit-codex-mcp": "dist/launch-mcp.js",
@@ -81,7 +81,7 @@
     },
     "packages/workit-core": {
       "name": "@workit-dev/core",
-      "version": "5.0.1",
+      "version": "5.1.0",
       "dependencies": {
         "@openclaw/fs-safe": "0.29.0",
         "zod": "4.6.7",
@@ -89,7 +89,7 @@
     },
     "packages/workit-mcp": {
       "name": "@workit-dev/mcp",
-      "version": "5.0.1",
+      "version": "5.1.0",
       "bin": {
         "workit-mcp": "dist/index.js",
       },
@@ -101,7 +101,7 @@
     },
     "packages/workit-opencode": {
       "name": "@workit-dev/opencode",
-      "version": "5.0.1",
+      "version": "5.1.0",
       "devDependencies": {
         "@opencode/plugin": "2.5.0",
         "@workit-dev/core": "workspace:*",
