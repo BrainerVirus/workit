@@ -2557,6 +2557,9 @@ for (const accepted of [true, false])
       const workers = structuredClone(task.workers);
       const row = workers.find(({ id }) => id === value.by("ses_a")!.id)!;
       row.data.state = "stopped";
+      // A run is awaited for a second after its message: the steps above can take longer on a slow runner.
+      const kept = row.data.assignment.scope;
+      kept.description = kept.description.replace(/(?<=hold:)\d+/u, String(Date.now()));
       return success(revision, null, { ...task, workers });
     });
     value.sessions.ses_a.time = { busy, idle: Date.now() };
