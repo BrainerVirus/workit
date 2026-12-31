@@ -290,9 +290,13 @@ struct Word {
 }
 
 impl Word {
-    /// Whether it is `text` and nothing more: what only the shell knows is not in `text`.
+    /// Whether it is one word, and all of it is known.
+    fn is_one(&self) -> bool {
+        !self.open && !self.wide
+    }
+
     fn is(&self, text: &str) -> bool {
-        !self.open && self.text == text
+        self.is_one() && self.text == text
     }
 }
 
@@ -540,7 +544,7 @@ impl Reader<'_> {
         let target = match words {
             [_] => Some(self.setting.home),
             [_, target] => match target.as_slice() {
-                [target] if !target.open && is_path(&target.text) => Some(&*target.text),
+                [target] if target.is_one() && is_path(&target.text) => Some(&*target.text),
                 _ => None,
             },
             _ => None,
@@ -586,7 +590,7 @@ impl Reader<'_> {
         let Some((program, args)) = line.split_first() else {
             return Ok(());
         };
-        if program.open {
+        if !program.is_one() {
             return Err("doubt_program");
         }
         match &*program.text {
@@ -600,7 +604,7 @@ impl Reader<'_> {
             // Any other conversion works its argument out, or sets a name.
             "printf" => {
                 return match args.first() {
-                    Some(format) if !format.open && only_texts(&format.text) => Ok(()),
+                    Some(format) if format.is_one() && only_texts(&format.text) => Ok(()),
                     _ => Err("doubt_option"),
                 };
             }
@@ -972,7 +976,7 @@ fn past_git_options(line: &[Word]) -> Result<Vec<Word>, Doubt> {
     let mut at = 1;
     while let Some(word) = line.get(at) {
         at += match line.get(at + 1) {
-            Some(dir) if word.is("-C") && !dir.open => 2,
+            Some(dir) if word.is("-C") && dir.is_one() => 2,
             _ if word.is("--no-pager") => 1,
             _ => break,
         };
@@ -984,7 +988,7 @@ fn past_git_options(line: &[Word]) -> Result<Vec<Word>, Doubt> {
 /// What `timeout` runs, after its times.
 fn past_timeout(words: &[Word]) -> Result<&[Word], Doubt> {
     let is_time = |word: &Word| {
-        !word.open
+        word.is_one()
             && word.text.starts_with(|c: char| c.is_ascii_digit())
             && word
                 .text
@@ -1002,12 +1006,12 @@ fn past_timeout(words: &[Word]) -> Result<&[Word], Doubt> {
 }
 
 fn is_number(word: &Word) -> bool {
-    !word.open && !word.text.is_empty() && word.text.bytes().all(|b| b.is_ascii_digit())
+    word.is_one() && !word.text.is_empty() && word.text.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// `test` with one question whose sign is known: any other form may look up a name.
 fn asks(words: &[Word]) -> Result<(), Doubt> {
-    let is = |list: &str, word: &Word| !word.open && listed(list, &word.text);
+    let is = |list: &str, word: &Word| word.is_one() && listed(list, &word.text);
     let known = match words {
         [ask, _] => is(ASKS, ask),
         [_, compare, _] => is(COMPARES, compare),
@@ -1071,7 +1075,7 @@ fn operands_of<'a>(args: &'a [Word], options: &str) -> Result<Vec<&'a Word>, Dou
         if takes_next
             && words
                 .next()
-                .is_none_or(|value| value.open || value.text.starts_with('-'))
+                .is_none_or(|value| !value.is_one() || value.text.starts_with('-'))
         {
             return Err("doubt_option");
         }

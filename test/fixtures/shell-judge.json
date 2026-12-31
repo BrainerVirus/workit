@@ -1036,6 +1036,36 @@
       "name": "a word behind a closed stream",
       "command": "ls <&-a",
       "native": "doubt_input"
+    },
+    {
+      "name": "a program that comes twice",
+      "command": "{ls,ls} a.txt",
+      "native": "doubt_program"
+    },
+    {
+      "name": "a folder of git that comes twice",
+      "command": "git -C {log,log} log",
+      "native": "doubt_program"
+    },
+    {
+      "name": "a time that comes twice",
+      "command": "timeout {5,5} ls",
+      "native": "doubt_option"
+    },
+    {
+      "name": "a value that comes twice",
+      "command": "sort -k {2,2} a.txt",
+      "native": "doubt_option"
+    },
+    {
+      "name": "a format that comes twice",
+      "command": "printf {a,a}",
+      "native": "doubt_option"
+    },
+    {
+      "name": "a way out that comes twice",
+      "command": "exit {1,1}",
+      "native": "doubt_program"
     }
   ]
 }
