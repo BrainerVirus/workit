@@ -876,6 +876,11 @@
     {
       "name": "a heredoc that holds a text",
       "command": "cat <<E\na\nE"
+    },
+    {
+      "name": "a word of a loop that is two",
+      "command": "for F in 'a.txt b.txt'; do uniq $F; done",
+      "native": "doubt_expansion"
     }
   ]
 }
