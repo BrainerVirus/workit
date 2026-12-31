@@ -313,6 +313,9 @@ type Dirs = Option<Vec<String>>;
 impl Reader<'_> {
     fn script(&mut self, text: &str, mut dirs: Dirs, mut values: Values) -> Result<(), Doubt> {
         known_signs(text)?;
+        if opens_heredoc(text) {
+            return Err("doubt_heredoc");
+        }
         let options = SegmentOptions {
             spans: true,
             budget: None,
@@ -339,7 +342,7 @@ impl Reader<'_> {
             if segment.group.is_some() {
                 return Err("doubt_group");
             }
-            if !segment.stdin.is_empty() && (text.contains("<<<") || opens_heredoc(text, segment)) {
+            if !segment.stdin.is_empty() && text.contains("<<<") {
                 return Err("doubt_heredoc");
             }
             if !known_inputs(&segment.inputs) {
@@ -430,6 +433,10 @@ impl Reader<'_> {
     /// the names in it. Only the forms below are known, and the tokenizer has to have read
     /// it as `word` too.
     fn word(&self, raw: &str, word: &str, values: &Values) -> Result<Vec<Word>, Doubt> {
+        // As a word of its own a brace may begin or end a command, in zsh anywhere.
+        if matches!(raw, "{" | "}") {
+            return Err("doubt_expansion");
+        }
         let mut texts = vec![String::new()];
         // The word as the tokenizer gives it: with the names in it.
         let mut typed = String::new();
@@ -830,10 +837,10 @@ fn has_plain_braces(raw: &str) -> bool {
         && raw.split('{').skip(1).all(is_list)
 }
 
-/// Whether a script may set `name`, and nothing else reads it.
+/// Whether a script may set `name`, and nothing else reads or sets it: `_` is the shell's.
 fn is_harmless(name: &str) -> bool {
     let word = !name.is_empty() && name.chars().all(is_name_char);
-    word && (name.len() <= 2 || listed(NAMES, name))
+    word && name != "_" && (name.len() <= 2 || listed(NAMES, name))
 }
 
 /// The names a script sets.
@@ -947,19 +954,15 @@ fn is_path(text: &str) -> bool {
             .all(|c| is_name_char(c) || "./:@%+,=- ".contains(c))
 }
 
-/// Whether a text given on standard input may hold a command: the shell reads it unless
-/// its end word is quoted.
-fn opens_heredoc(text: &str, segment: &Segment) -> bool {
-    let reads = text.split("<<").skip(1).any(|after| {
-        !after
-            .trim_start_matches(['-', ' ', '\t'])
-            .starts_with(['\'', '"'])
-    });
-    reads
-        && segment
-            .stdin
-            .iter()
-            .any(|body| body.contains(['$', '`', '\\']))
+/// Whether `text` has a heredoc that may hold a command: the shell reads its body unless
+/// the end word is quoted. The judge finds one in a quoted text and in a comment too.
+fn opens_heredoc(text: &str) -> bool {
+    text.contains(['$', '`', '\\'])
+        && text.split("<<").skip(1).any(|after| {
+            !after
+                .trim_start_matches(['-', ' ', '\t'])
+                .starts_with(['\'', '"'])
+        })
 }
 
 /// The words after `name` (`git stash list`), when `line` begins with it.

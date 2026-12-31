@@ -1081,6 +1081,40 @@
       "name": "a program with more to its quoted name",
       "command": "\"ls$(echo a)\"",
       "native": "doubt_program"
+    },
+    {
+      "name": "a text that looks like a heredoc, by an agent",
+      "as": "reviewer",
+      "command": "echo '<<E\n$(ls)\nE'",
+      "native": "doubt_heredoc",
+      "judge": "refuse"
+    },
+    {
+      "name": "a comment that looks like a heredoc, by an agent",
+      "as": "verifier",
+      "command": "ls # <<E\necho `ls`",
+      "native": "doubt_heredoc",
+      "judge": "refuse"
+    },
+    {
+      "name": "a name the shell writes itself",
+      "command": "_=a; ls $_",
+      "native": "doubt_environment"
+    },
+    {
+      "name": "a loop over a name the shell writes itself",
+      "command": "for _ in a; do ls; done",
+      "native": "doubt_environment"
+    },
+    {
+      "name": "braces with a word behind them",
+      "command": "{ ls } always { ls }",
+      "native": "doubt_expansion"
+    },
+    {
+      "name": "a brace as a word",
+      "command": "echo a }",
+      "native": "doubt_expansion"
     }
   ]
 }
