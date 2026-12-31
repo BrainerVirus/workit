@@ -18,7 +18,7 @@ use wk_core::hook::limits::{DEFAULT_MAX_INPUT_BYTES, DEFAULT_MAX_JSON_DEPTH, che
 use wk_core::hook::prefilter::{
     CallKind, HostKind, LATE_DENY_REASON, PreFilterDecision, ShellContext,
     classify_post_tool_shell, classify_pre_tool_shell, denied_unjudged, is_workit_call,
-    may_run_user_only, maybe_heavy_word, mentions_guarded_store, mentions_guarded_text, names_word,
+    may_run_user_only, maybe_heavy_word, mentions_guarded_store, mentions_guarded_text,
     names_ytrack, only_runtime,
 };
 use wk_core::hook::raw_git::{
@@ -716,6 +716,12 @@ fn evaluate_with_fs(
             if hook_state::stamped_idle(&dirs.state, session_id, agent_id) {
                 return PreFilterDecision::NeedsRuntime("stamped_idle");
             }
+            // The judge writes an agent's first stamp, which says that it is at work.
+            if let (Some(session), Some(_)) = (session_id, agent_id)
+                && !hook_state::activity_file(&dirs.state, session, agent_id).exists()
+            {
+                return PreFilterDecision::NeedsRuntime("agent_unstamped");
+            }
             if host == HostKind::ClaudeCode
                 && let Some(aid) = agent_id
                 && !hook_state::agent_placed(&dirs.state, session_id, aid)
@@ -937,7 +943,7 @@ fn evaluate_antigravity_with_fs(
             let Some(command) = extract_command(HostKind::Antigravity, tool_input) else {
                 return PreFilterDecision::NeedsRuntime("no_command");
             };
-            if is_t3_subagent {
+            if agent_id.is_some() || is_t3_subagent {
                 return PreFilterDecision::NeedsRuntime("subagent");
             }
             let cwd = Path::new(cwd_str);
@@ -956,12 +962,19 @@ fn evaluate_antigravity_with_fs(
                 is_powershell: false,
                 extra_heavy_patterns: &pattern_refs,
             };
-            let caller = Caller {
-                session: lead_id,
-                agent: agent_id,
-                role: antigravity_role(payload, agent_id),
-            };
-            judge_shell(&ctx, cwd, dirs, &caller)
+            // Any other sign of an agent is worked out by the TypeScript judge.
+            let caller = lead_id
+                .filter(|_| {
+                    payload.get("agent_id").or(payload.get("agentId")).is_none()
+                        && !is_t3_lead
+                        && !is_argv(HostKind::Antigravity, tool_input)
+                })
+                .map(|session| Caller {
+                    session,
+                    agent: None,
+                    role: Role::Free,
+                });
+            judge_shell(&ctx, cwd, dirs, caller.as_ref())
         }
         _ => PreFilterDecision::NeedsRuntime("other_event"),
     }
@@ -1000,12 +1013,8 @@ fn evaluate_claude_pre_tool(
             is_powershell: tool == "PowerShell",
             extra_heavy_patterns: &pattern_refs,
         };
-        let caller = Caller {
-            session: session_id,
-            agent: agent_id,
-            role: role_of(agent_type, "workit:"),
-        };
-        return judge_shell(&ctx, cwd, dirs, &caller);
+        let caller = caller_of(session_id, agent_id, agent_type, "workit:");
+        return judge_shell(&ctx, cwd, dirs, caller.as_ref());
     }
 
     if matches!(tool, "Agent" | "Task") {
@@ -1120,40 +1129,25 @@ fn evaluate_codex_pre_tool(
         is_powershell: false,
         extra_heavy_patterns: &pattern_refs,
     };
-    let caller = Caller {
-        session: session_id,
-        agent: agent_id,
-        role,
-    };
-    judge_shell(&ctx, cwd, dirs, &caller)
+    let caller = caller_of(session_id, agent_id, agent_type, "workit-")
+        .filter(|_| !is_argv(HostKind::Codex, tool_input));
+    judge_shell(&ctx, cwd, dirs, caller.as_ref())
 }
 
-/// Antigravity never names an agent's role: its first prompt does
-/// (`hooks/hosts/antigravity.ts` `inferWorkitAgentType`).
-fn antigravity_role(payload: &Value, agent_id: Option<&str>) -> Role {
-    if agent_id.is_none() {
-        return Role::Free;
-    }
-    if payload.get("agent_id").or(payload.get("agentId")).is_some() {
-        return Role::Untold;
-    }
-    let text = payload
-        .get("lastUserInput")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_lowercase();
-    let named = |role: &str| {
-        ["workit-", "workit:"]
-            .iter()
-            .any(|prefix| names_word(&text, &format!("{prefix}{role}")))
-    };
-    if named("implementer") {
-        Role::Implementer
-    } else if named("reviewer") || named("verifier") {
-        Role::Judge
-    } else {
-        Role::Free
-    }
+/// Who runs a command, when the payload says it in full: an agent type without an agent's
+/// id is somebody the TypeScript judge has to tell.
+fn caller_of<'a>(
+    session: Option<&'a str>,
+    agent: Option<&'a str>,
+    agent_type: Option<&str>,
+    prefix: &str,
+) -> Option<Caller<'a>> {
+    let known = agent.is_some() || agent_type.is_none();
+    session.filter(|_| known).map(|session| Caller {
+        session,
+        agent,
+        role: role_of(agent_type, prefix),
+    })
 }
 
 fn role_of(agent_type: Option<&str>, prefix: &str) -> Role {
@@ -1173,29 +1167,31 @@ fn names_guarded(input: &str, is_shell: bool, dirs: &HookDirs) -> bool {
             && (mentions_guarded_text(input) || hook_state::mentions_guarded_dirs(input, dirs)))
 }
 
-/// The answer to one shell command: a cheap look clears most of what can touch nothing,
-/// and the rest is read whole (`shell_state.rs`) or left to the TypeScript judge.
+/// The answer to one shell command: silence for what is known in full (`shell_state.rs`),
+/// and the TypeScript judge for the rest. Windows and PowerShell have no reader yet, only
+/// a look at the words.
 fn judge_shell(
     ctx: &ShellContext<'_>,
     cwd: &Path,
     dirs: &HookDirs,
-    caller: &Caller<'_>,
+    caller: Option<&Caller<'_>>,
 ) -> PreFilterDecision {
-    let looked = classify_pre_tool_shell(ctx);
-    // The cheap look does not know the role of Antigravity's agents.
-    let cleared = ctx.host != HostKind::Antigravity || caller.role == Role::Free;
-    if cleared
-        && looked == PreFilterDecision::FastAllow
-        && !hook_state::mentions_guarded_dirs(ctx.command, dirs)
-        && !hook_state::may_reach_shell(ctx.command, cwd, dirs)
-    {
-        return PreFilterDecision::FastAllow;
-    }
     if ctx.is_windows || ctx.is_powershell {
-        return match looked {
-            PreFilterDecision::FastAllow => PreFilterDecision::NeedsRuntime("write_reach"),
-            reason @ PreFilterDecision::NeedsRuntime(_) => reason,
+        let looked = classify_pre_tool_shell(ctx);
+        let reaches = hook_state::mentions_guarded_dirs(ctx.command, dirs)
+            || hook_state::may_reach_shell(ctx.command, cwd, dirs);
+        return if looked == PreFilterDecision::FastAllow && reaches {
+            PreFilterDecision::NeedsRuntime("write_reach")
+        } else {
+            looked
         };
+    }
+    let Some(caller) = caller else {
+        return PreFilterDecision::NeedsRuntime("caller_unsure");
+    };
+    // The reader follows a `cd` from here.
+    if !cwd.is_absolute() || !cwd.is_dir() {
+        return PreFilterDecision::NeedsRuntime("no_cwd");
     }
     if let Some(reason) = only_runtime(ctx) {
         return PreFilterDecision::NeedsRuntime(reason);
@@ -1460,15 +1456,24 @@ fn is_antigravity_write(tool_name: &str) -> bool {
     )
 }
 
-fn extract_command(host: HostKind, tool_input: Option<&Value>) -> Option<String> {
+fn command_of(host: HostKind, tool_input: Option<&Value>) -> Option<&Value> {
     let input = tool_input?;
-    let command = match host {
+    match host {
         HostKind::Antigravity => input
             .get("CommandLine")
             .or_else(|| input.get("commandLine"))
-            .or_else(|| input.get("command"))?,
-        HostKind::ClaudeCode | HostKind::Codex => input.get("command")?,
-    };
+            .or_else(|| input.get("command")),
+        HostKind::ClaudeCode | HostKind::Codex => input.get("command"),
+    }
+}
+
+/// Whether the command is a list of words, whose quoting `extract_command` loses.
+fn is_argv(host: HostKind, tool_input: Option<&Value>) -> bool {
+    command_of(host, tool_input).is_some_and(Value::is_array)
+}
+
+fn extract_command(host: HostKind, tool_input: Option<&Value>) -> Option<String> {
+    let command = command_of(host, tool_input)?;
     if let Some(text) = command.as_str() {
         return Some(text.to_owned());
     }

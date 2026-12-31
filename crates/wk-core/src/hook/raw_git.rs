@@ -159,7 +159,7 @@ pub struct CheckTail {
     pub cwd: Option<String>,
 }
 
-pub(crate) const SHELLS: &[&str] = &[
+const SHELLS: &[&str] = &[
     "sh", "bash", "zsh", "dash", "ksh", "ash", "mksh", "yash", "fish",
 ];
 const KEYWORDS: &[&str] = &[
@@ -599,7 +599,7 @@ fn is_powershell_var(word: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b':')
 }
 
-pub(crate) fn parse_assignment(word: &str) -> Option<(&str, &str)> {
+fn parse_assignment(word: &str) -> Option<(&str, &str)> {
     let eq = word.find('=')?;
     let raw_name = word.get(..eq)?;
     let name = raw_name.strip_suffix('+').unwrap_or(raw_name);
@@ -654,7 +654,7 @@ fn is_raw_git_wrapper(name: &str) -> bool {
     !matches!(name, "chrt" | "npx" | "bunx" | "busybox" | "!") && lookup_wrapper(name).is_some()
 }
 
-pub(crate) fn strip_prefixes(input: &[String]) -> (Vec<String>, BTreeMap<String, String>) {
+fn strip_prefixes(input: &[String]) -> (Vec<String>, BTreeMap<String, String>) {
     let mut slice = input;
     let mut env = BTreeMap::new();
     loop {
@@ -873,7 +873,7 @@ fn process_substitution_text(word: &str) -> Option<String> {
     literal_output(Some(&seg))
 }
 
-pub(crate) fn raw_shell_script(words: &[String], stdin: Option<&str>) -> Option<String> {
+fn raw_shell_script(words: &[String], stdin: Option<&str>) -> Option<String> {
     if let Some(flag) = words
         .iter()
         .enumerate()
@@ -897,7 +897,7 @@ pub(crate) fn raw_shell_script(words: &[String], stdin: Option<&str>) -> Option<
     stdin.map(str::to_owned)
 }
 
-pub(crate) fn stdin_of(segment: &Segment, previous: Option<&Segment>) -> Option<String> {
+fn stdin_of(segment: &Segment, previous: Option<&Segment>) -> Option<String> {
     if !segment.stdin.is_empty() {
         Some(segment.stdin.join("\n"))
     } else {
@@ -905,7 +905,7 @@ pub(crate) fn stdin_of(segment: &Segment, previous: Option<&Segment>) -> Option<
     }
 }
 
-pub(crate) fn cd_target(words: &[String]) -> Option<&str> {
+fn cd_target(words: &[String]) -> Option<&str> {
     let args = words.get(1..)?;
     if let Some(idx) = args
         .iter()
@@ -1052,7 +1052,7 @@ fn strip_dot_git_suffix(path: &str) -> &str {
     path
 }
 
-pub(crate) fn git_invocation(
+fn git_invocation(
     words: &[String],
     dir: DirState,
     env: BTreeMap<String, String>,
@@ -1320,7 +1320,7 @@ pub fn push_action(args: &[String]) -> Option<RawAction> {
     })
 }
 
-pub(crate) fn asks_help(invocation: &RawInvocation) -> bool {
+fn asks_help(invocation: &RawInvocation) -> bool {
     let args = &invocation.args;
     if args.first().map(String::as_str) == Some("help")
         || (invocation.tool != RawTool::Git && args.get(1).map(String::as_str) == Some("help"))

@@ -229,7 +229,7 @@ fn is_chdir_flag(flag: &str) -> bool {
     matches!(flag, "-C" | "-D" | "--chdir" | "--cd")
 }
 
-fn parse_assignment(word: &str) -> Option<(&str, &str)> {
+pub(crate) fn parse_assignment(word: &str) -> Option<(&str, &str)> {
     let eq = word.find('=')?;
     let lhs = word.get(..eq)?;
     let key = lhs.strip_suffix('+').unwrap_or(lhs);

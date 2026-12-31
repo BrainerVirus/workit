@@ -1,200 +1,136 @@
-//! What a shell command does and what the hook answers to it, held to the
-//! TypeScript judge by `test/fixtures/shell-judge.json` (#1254).
+//! What the hook answers to a shell command, asked of the binary itself (#1254).
+//!
+//! `test/fixtures/shell-judge.json` has the commands, and the TypeScript judge
+//! is held to the same list (`test/workit-core/hooks/shell-judge-fixture.test.ts`).
+//! Every doubt of the reader has a command there that only it leaves to the judge.
+#![cfg(unix)]
 #![allow(clippy::indexing_slicing, clippy::panic, clippy::unwrap_used)]
 
-use serde_json::Value;
-use wk_core::hook::raw_git::DirState;
-use wk_core::hook::shell_judge::judge_reading;
-use wk_core::hook::shell_read::{joined, read_shell};
+use std::ffi::OsStr;
+use std::fs;
+use std::io::Write;
+use std::os::unix::fs::symlink;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use serde_json::{Value, json};
+use wk_core::sha256;
 
 const FIXTURE: &str = include_str!("../../../test/fixtures/shell-judge.json");
+const SESSION: &str = "replay-lead";
+const AGENT: &str = "replay-lead-agent";
+const HOSTS: [&str; 3] = ["claude-code", "codex", "antigravity"];
+const EDIT: &str = "echo ok > notes.txt";
 
-fn cases(kind: &str) -> Vec<Value> {
-    let fixture: Value = serde_json::from_str(FIXTURE).unwrap();
-    let cases = fixture[kind].as_array().unwrap().clone();
-    assert!(cases.len() > 5, "{kind}");
-    cases
-}
+struct Home(PathBuf);
 
-fn texts(value: &Value) -> Vec<String> {
-    let items = value.as_array().unwrap().iter();
-    items
-        .map(|item| item.as_str().unwrap().to_owned())
-        .collect()
-}
-
-#[test]
-fn given_the_shared_commands_when_read_then_lines_and_written_files_match() {
-    for case in cases("reads") {
-        let name = &case["name"];
-        let read = read_shell(case["command"].as_str().unwrap(), "/home/u")
-            .unwrap_or_else(|doubt| panic!("{name}: {doubt}"));
-        let mut lines = read.lines.clone();
-        let mut wanted: Vec<Vec<String>> = case["lines"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(texts)
-            .collect();
-        lines.sort();
-        wanted.sort();
-        assert_eq!(lines, wanted, "{name}");
-        let mut writes: Vec<String> = read
-            .writes
-            .iter()
-            .filter(|write| !write.confined_only)
-            .map(
-                |write| match joined(&write.dir, write.file.as_deref().unwrap()) {
-                    DirState::Known(file) => file,
-                    other => panic!("{name}: {other:?}"),
-                },
-            )
-            .collect();
-        let mut expected = texts(&case["writes"]);
-        writes.sort();
-        expected.sort();
-        assert_eq!(writes, expected, "{name}");
+impl Drop for Home {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
     }
 }
 
-#[test]
-fn given_a_command_that_is_not_plain_when_read_then_it_is_doubted() {
-    for case in cases("doubts") {
-        let read = read_shell(case["command"].as_str().unwrap(), "/home/u")
-            .and_then(|read| judge_reading(&read, &[]));
-        assert!(read.is_err(), "{}: {read:?}", case["name"]);
-    }
+fn key(text: &str) -> String {
+    sha256::hex(text.as_bytes())[..32].to_owned()
 }
 
-#[test]
-fn given_the_shared_commands_when_judged_then_heavy_work_and_servers_are_found() {
-    for case in cases("heavy") {
-        let command = case["command"].as_str().unwrap();
-        let read = read_shell(command, "/home/u").unwrap();
-        let found = judge_reading(&read, &[]);
-        assert_eq!(
-            found.is_err(),
-            case["expected"].as_bool().unwrap(),
-            "{command}: {found:?}"
-        );
-    }
-    let read = read_shell("./ci/integration.sh --all", "/home/u").unwrap();
-    assert!(judge_reading(&read, &["./ci/*"]).is_err());
-    assert!(judge_reading(&read, &["./ci/* --some"]).is_ok());
+fn write(file: &Path, text: &str) {
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(file, text).unwrap();
 }
 
-/// The binary on whole calls: the lead's, and those of agents held to their
-/// worktree or scratch dir, in a home laid out as the TypeScript test's.
-#[cfg(unix)]
-mod calls {
-    use super::cases;
-    use std::fs;
-    use std::io::Write;
-    use std::os::unix::fs::symlink;
-    use std::path::{Path, PathBuf};
-    use std::process::{Command, Stdio};
+fn now() -> String {
+    let done = Command::new("date")
+        .args(["-u", "+%Y-%m-%dT%H:%M:%S.000Z"])
+        .output();
+    let text = String::from_utf8(done.unwrap().stdout).unwrap();
+    text.trim().to_owned()
+}
 
-    use serde_json::{Value, json};
-    use wk_core::sha256;
-
-    const SESSION: &str = "replay-lead";
-    const AGENT: &str = "replay-lead-agent";
-
-    struct Home(PathBuf);
-
-    impl Drop for Home {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-
-    fn key(text: &str) -> String {
-        sha256::hex(text.as_bytes())[..32].to_owned()
-    }
-
-    fn write(file: &Path, text: &str) {
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(file, text).unwrap();
-    }
-
-    fn now() -> String {
-        let done = Command::new("date")
-            .args(["-u", "+%Y-%m-%dT%H:%M:%S.000Z"])
-            .output();
-        String::from_utf8(done.unwrap().stdout)
-            .unwrap()
-            .trim()
-            .to_owned()
-    }
-
-    fn lay(name: &str) -> (Home, PathBuf) {
-        let root =
-            std::env::temp_dir().join(format!("wk-shell-judge-{name}-{}", std::process::id()));
+impl Home {
+    /// Its name has capitals, which macOS ignores in a path but not in a marker's name.
+    fn lay(name: &str) -> Self {
+        let root = std::env::temp_dir().join(format!("Wk-Judge-{name}-{}", std::process::id()));
         fs::create_dir_all(&root).unwrap();
-        let home = fs::canonicalize(&root).unwrap();
-        let state = home.join(".local/state/workit");
-        for name in ["repo", "other", "fresh"] {
-            fs::create_dir_all(home.join(name).join(".git/workit/tasks")).unwrap();
+        let home = Self(fs::canonicalize(&root).unwrap());
+        for name in ["repo", "other", "fresh", "plain/nested"] {
+            for kind in ["tasks", "ledger", "notes"] {
+                fs::create_dir_all(home.at(name).join(".git/workit").join(kind)).unwrap();
+            }
         }
-        fs::create_dir_all(home.join("plain")).unwrap();
-        fs::create_dir_all(home.join("repo/.workit-scratch")).unwrap();
-        symlink(home.join("plain"), home.join("repo/.workit-scratch/out")).unwrap();
+        for dir in ["repo/src", "repo/.workit-scratch", "other/src", "plain/sub"] {
+            fs::create_dir_all(home.at(dir)).unwrap();
+        }
         // The agent's worktree, as `git worktree add` and `workit fanout` leave it.
-        let bound = state.join("worktrees/app/fix");
-        let admin = home.join("repo/.git/worktrees/fix");
+        let bound = home.at("bound");
+        let admin = home.at("repo/.git/worktrees/fix");
         write(
             &bound.join(".git"),
             &format!("gitdir: {}\n", admin.display()),
         );
         write(&admin.join("commondir"), "../..\n");
         write(&admin.join("workit-fanout-token"), "x");
-        write(
-            &state.join(format!(
-                "worktree-bind/{}.json",
-                key(&format!("{SESSION}\0{AGENT}"))
-            )),
-            &json!({ "worktree": bound }).to_string(),
-        );
-        write(
-            &state.join(format!("procs/idle/sessions/{SESSION}/a-{AGENT}+place")),
-            "ok",
-        );
-        mark(&home, &home.join("repo"), SESSION, &now());
-        mark(&home, &bound, SESSION, &now());
-        mark(&home, &home.join("other"), "another-session", &now());
-        (Home(root), home)
+        write(&home.binding(), &json!({ "worktree": bound }).to_string());
+        write(&home.stamp(""), "busy - - 1\n");
+        write(&home.stamp("+place"), "ok");
+        for (to, link) in [
+            (home.at("plain"), home.at("repo/.workit-scratch/out")),
+            (home.at("repo/.git/workit/notes"), home.at("repo/link")),
+            (home.at("other/src"), bound.join("link")),
+            (home.at("other/src"), home.at("linked")),
+            (home.at("plain"), home.at("other/to-plain")),
+            (home.at("other/a.txt"), home.at("plain/sub/a.txt")),
+        ] {
+            symlink(to, link).unwrap();
+        }
+        home.mark("repo", SESSION, &now());
+        home.mark("bound", SESSION, &now());
+        home.mark("other", "another-session", &now());
+        home
     }
 
-    fn mark(home: &Path, checkout: &Path, session: &str, at: &str) {
-        let file = format!(
-            ".local/state/workit/live-sessions/{}.json",
-            key(checkout.to_str().unwrap())
-        );
+    fn at(&self, place: &str) -> PathBuf {
+        match place {
+            "bound" => self.state("worktrees/app/fix"),
+            name => self.0.join(name),
+        }
+    }
+
+    fn state(&self, name: &str) -> PathBuf {
+        self.0.join(".local/state/workit").join(name)
+    }
+
+    fn stamp(&self, beside: &str) -> PathBuf {
+        self.state(&format!("procs/idle/sessions/{SESSION}/a-{AGENT}{beside}"))
+    }
+
+    fn binding(&self) -> PathBuf {
+        let name = key(&format!("{SESSION}\0{AGENT}"));
+        self.state(&format!("worktree-bind/{name}.json"))
+    }
+
+    fn mark(&self, place: &str, session: &str, at: &str) {
+        let checkout = self.at(place);
+        let name = key(checkout.to_str().unwrap());
         let marker = json!({
             "version": 1, "session": session, "leads": [], "host": "claude_code",
             "pid": null, "checkout": checkout, "heartbeatAt": at,
         });
-        write(&home.join(file), &marker.to_string());
+        write(
+            &self.state(&format!("live-sessions/{name}.json")),
+            &marker.to_string(),
+        );
     }
 
-    /// The reason the binary leaves the call to the judge, or null when it answers it.
-    fn ask(home: &Path, host: &str, role: &str, cwd: &Path, command: &str) -> Value {
-        let mut payload = json!({
-            "hook_event_name": "PreToolUse", "session_id": SESSION, "cwd": cwd,
-            "tool_name": "Bash", "tool_input": { "command": command },
-        });
-        if role != "lead" {
-            let colon = if host == "codex" { "-" } else { ":" };
-            payload["agent_id"] = json!(AGENT);
-            payload["agent_type"] = json!(format!("workit{colon}{role}"));
-        }
+    /// Why the binary leaves the call to the judge, or null when it answers with silence.
+    fn send(&self, host: &str, payload: &Value, env: &[(&str, &OsStr)]) -> Value {
         let mut child = Command::new(env!("CARGO_BIN_EXE_workit-native"))
             .args(["hook", "run", "--host", host, "--check-only", "--json"])
             .env_clear()
-            .env("PATH", std::env::var_os("PATH").unwrap_or_default())
-            .env("HOME", home)
-            .env("WORKIT_STATE_DIR", home.join(".local/state/workit"))
-            .env("WORKIT_CONFIG_DIR", home.join(".config/workit"))
+            .env("HOME", &self.0)
+            .env("WORKIT_STATE_DIR", self.state(""))
+            .env("WORKIT_CONFIG_DIR", self.at(".config/workit"))
+            .envs(env.iter().copied())
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -203,54 +139,230 @@ mod calls {
         stdin.write_all(payload.to_string().as_bytes()).unwrap();
         drop(stdin);
         let done = child.wait_with_output().unwrap();
+        let said: Value = serde_json::from_slice(&done.stdout).unwrap();
         match done.status.code() {
-            Some(0) => Value::Null,
-            Some(4) => serde_json::from_slice::<Value>(&done.stdout).unwrap()["reason"].clone(),
-            other => panic!("{command}: exit {other:?}"),
+            Some(0) => {
+                let silent = json!({ "hookSpecificOutput": { "hookEventName": "PreToolUse" } });
+                let output = &said["output"];
+                assert!(*output == json!({}) || *output == silent, "{payload}");
+                Value::Null
+            }
+            Some(4) => said["reason"].clone(),
+            other => panic!("{payload}: exit {other:?}"),
         }
     }
 
-    fn place(home: &Path, at: &Value) -> PathBuf {
-        match at.as_str().unwrap() {
-            "bound" => home.join(".local/state/workit/worktrees/app/fix"),
-            name => home.join(name),
-        }
+    fn ask(&self, host: &str, role: &str, place: &str, command: &str) -> Value {
+        let payload = payload(host, role, &self.at(place), &json!(command));
+        self.send(host, &payload, &[])
     }
+}
 
-    #[test]
-    fn given_the_shared_calls_when_the_hook_runs_then_it_answers_only_the_listed_ones() {
-        let (_keep, home) = lay("calls");
-        for call in cases("calls") {
-            let cwd = place(&home, &call["at"]);
-            let (role, command) = (
-                call["as"].as_str().unwrap(),
-                call["command"].as_str().unwrap(),
-            );
-            for host in ["claude-code", "codex"] {
-                let found = ask(&home, host, role, &cwd, command);
-                assert_eq!(found, call["native"], "{host}: {}", call["name"]);
+fn payload(host: &str, role: &str, cwd: &Path, command: &Value) -> Value {
+    if host == "antigravity" {
+        return json!({
+            "hookEventName": "PreToolUse", "conversationId": SESSION, "cwd": cwd,
+            "toolCall": { "name": "run_command", "args": { "CommandLine": command } },
+        });
+    }
+    let mut payload = json!({
+        "hook_event_name": "PreToolUse", "session_id": SESSION, "cwd": cwd,
+        "tool_name": "Bash", "tool_input": { "command": command },
+    });
+    if role != "lead" {
+        let colon = if host == "codex" { "-" } else { ":" };
+        payload["agent_id"] = json!(AGENT);
+        payload["agent_type"] = json!(format!("workit{colon}{role}"));
+    }
+    payload
+}
+
+#[test]
+fn given_the_shared_calls_when_the_hook_runs_then_it_answers_only_the_ones_it_knows() {
+    let home = Home::lay("Calls");
+    let fixture: Value = serde_json::from_str(FIXTURE).unwrap();
+    let mut wrong = Vec::new();
+    for call in fixture["calls"].as_array().unwrap() {
+        let text = |field: &str| call[field].as_str().unwrap();
+        for host in HOSTS {
+            if host == "antigravity" && text("as") != "lead" {
+                continue;
+            }
+            let found = home.ask(host, text("as"), text("at"), text("command"));
+            if found != call["native"] {
+                wrong.push(format!("{host}: {}: {found}", text("name")));
             }
         }
     }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
 
-    #[test]
-    fn given_an_old_or_odd_marker_or_binding_when_the_hook_runs_then_the_judge_answers() {
-        let (_keep, home) = lay("odd");
-        let repo = home.join("repo");
-        let edit = "echo ok > notes.txt";
-        assert_eq!(ask(&home, "codex", "lead", &repo, edit), Value::Null);
-        mark(&home, &repo, SESSION, "2024-01-01T00:00:00.000Z");
-        assert_eq!(ask(&home, "codex", "lead", &repo, edit), "live_claim");
-        mark(&home, &repo, SESSION, "not a date");
-        assert_eq!(ask(&home, "codex", "lead", &repo, edit), "live_claim");
-
-        let bound = place(&home, &json!("bound"));
-        assert_eq!(
-            ask(&home, "codex", "implementer", &bound, edit),
-            Value::Null
-        );
-        // The worktree is no longer one that Workit made.
-        fs::remove_file(home.join("repo/.git/worktrees/fix/workit-fanout-token")).unwrap();
-        assert_eq!(ask(&home, "codex", "implementer", &bound, edit), "confined");
+/// Places the reader does not clear, whoever asks.
+#[test]
+fn given_a_write_near_what_workit_keeps_when_the_hook_runs_then_the_judge_answers() {
+    let home = Home::lay("Near");
+    fs::create_dir_all(home.at(".config/workit")).unwrap();
+    for command in [
+        "rm -rf ~/.local/state",
+        "rm -rf ~/.local/state/workit/scratch",
+        "touch ~/.local/state/workit/new.txt",
+        "rm -rf ~/.config",
+        "cd ~/.config && touch workit/a.txt",
+        "touch .git/a",
+        "rm -rf .git/workit/notes",
+        "rm -rf ~/plain/nested",
+    ] {
+        let found = home.ask("codex", "lead", "repo", command);
+        assert_eq!(found, "write_reach", "{command}");
     }
+    // A link in another checkout: the link itself, and the file behind it.
+    for command in ["rm ~/other/to-plain", "cp ../a.txt ~/plain/sub"] {
+        let found = home.ask("codex", "implementer", "bound", command);
+        assert_eq!(found, "confined", "{command}");
+    }
+}
+
+#[test]
+fn given_a_long_script_when_the_hook_runs_then_the_judge_answers() {
+    let home = Home::lay("Long");
+    let doubled: String = (0..40)
+        .map(|at| format!("A{}=$A{at}$A{at}\n", at % 9 + 1))
+        .collect();
+    let values = format!("D0=xxxxxxxx\n{}", doubled.replace('A', "D"));
+    for (script, reason) in [
+        ("ls\n".repeat(1100), "doubt_long"),
+        ("echo $(ls)\n".repeat(600), "doubt_long"),
+        ("ls > a.txt\n".repeat(300), "doubt_long"),
+        (format!("{values}ls > $D1"), "doubt_target"),
+    ] {
+        assert_eq!(home.ask("codex", "lead", "repo", &script), reason);
+    }
+}
+
+#[test]
+fn given_a_caller_the_payload_does_not_settle_when_the_hook_runs_then_the_judge_answers() {
+    let home = Home::lay("Caller");
+    let repo = home.at("repo");
+    let read = json!("ls");
+    let on = |host: &str| payload(host, "lead", &repo, &read);
+    let with = |host: &str, field: &str, value: Value| {
+        let mut payload = on(host);
+        payload[field] = value;
+        payload
+    };
+    // Words of a list are not a command line.
+    for host in ["codex", "antigravity"] {
+        let listed = payload(host, "lead", &repo, &json!(["bash", "-lc", "ls"]));
+        assert_eq!(home.send(host, &listed, &[]), "caller_unsure", "{host}");
+    }
+    for host in ["claude-code", "codex"] {
+        let mut unnamed = with(host, "agent_type", json!("workit:reviewer"));
+        assert_eq!(home.send(host, &unnamed, &[]), "caller_unsure", "{host}");
+        unnamed["agent_id"] = json!("");
+        assert_eq!(home.send(host, &unnamed, &[]), "caller_unsure", "{host}");
+        let no_session = with(host, "session_id", json!(""));
+        assert_eq!(home.send(host, &no_session, &[]), "caller_unsure", "{host}");
+        for cwd in [json!("."), json!(home.at("missing")), Value::Null] {
+            let astray = with(host, "cwd", cwd);
+            assert_ne!(home.send(host, &astray, &[]), Value::Null, "{astray}");
+        }
+    }
+    let host = "antigravity";
+    let agent = with(host, "agent_id", json!("a"));
+    assert_ne!(home.send(host, &agent, &[]), Value::Null);
+    let empty = with(host, "agentId", json!(""));
+    assert_eq!(home.send(host, &empty, &[]), "caller_unsure");
+    let unnamed = with(host, "conversationId", json!(""));
+    assert_eq!(home.send(host, &unnamed, &[]), "caller_unsure");
+    let other = OsStr::new("another");
+    let child = [("ANTIGRAVITY_ROOT_CONVERSATION_ID", other)];
+    assert_eq!(home.send(host, &on(host), &child), "subagent");
+    let thread = [("T3CODE_THREAD_ID", other)];
+    assert_eq!(home.send(host, &on(host), &thread), "caller_unsure");
+    let astray = with(host, "cwd", Value::Null);
+    assert_eq!(home.send(host, &astray, &[]), "no_cwd");
+}
+
+#[test]
+fn given_an_agent_without_a_stamp_when_the_hook_runs_then_the_judge_writes_one() {
+    let home = Home::lay("Stamp");
+    fs::remove_file(home.stamp("")).unwrap();
+    for host in ["claude-code", "codex"] {
+        let found = home.ask(host, "implementer", "bound", "ls");
+        assert_eq!(found, "agent_unstamped", "{host}");
+    }
+}
+
+#[test]
+fn given_an_environment_that_moves_a_command_when_the_hook_runs_then_the_judge_answers() {
+    let home = Home::lay("Env");
+    let ask = |command: &str, name: &str| {
+        let payload = payload("codex", "lead", &home.at("repo"), &json!(command));
+        home.send("codex", &payload, &[(name, home.at("other").as_os_str())])
+    };
+    let moved = "cd src; echo x > a.txt";
+    assert_eq!(home.ask("codex", "lead", "repo", moved), Value::Null);
+    assert_eq!(ask(moved, "CDPATH"), "doubt_directory");
+    assert_eq!(ask(EDIT, "GIT_DIR"), "doubt_git_env");
+}
+
+#[test]
+fn given_an_old_or_odd_marker_when_the_hook_runs_then_the_judge_answers() {
+    let home = Home::lay("Marker");
+    let ask = || home.ask("codex", "lead", "repo", EDIT);
+    assert_eq!(ask(), Value::Null);
+    for (session, at) in [
+        (SESSION, "2024-01-01T00:00:00.000Z"),
+        (SESSION, "2999-01-01T00:00:00.000Z"),
+        (SESSION, "not a date"),
+        ("another-session", now().as_str()),
+    ] {
+        home.mark("repo", session, at);
+        assert_eq!(ask(), "live_claim", "{session} {at}");
+    }
+}
+
+#[test]
+fn given_an_agent_not_held_to_a_worktree_when_the_hook_runs_then_the_judge_answers() {
+    let home = Home::lay("Bound");
+    let ask = |place: &str| home.ask("codex", "implementer", place, EDIT);
+    assert_eq!(ask("bound"), Value::Null);
+    // The host's own isolation has a rule of its own, wherever the file is.
+    let isolated = "plain/.claude/worktrees/a";
+    fs::create_dir_all(home.at(isolated)).unwrap();
+    assert_eq!(ask(isolated), "confined_host");
+    // The worktree is no longer one that Workit made.
+    let token = home.at("repo/.git/worktrees/fix/workit-fanout-token");
+    fs::remove_file(&token).unwrap();
+    assert_eq!(ask("bound"), "confined");
+    write(&token, "x");
+    fs::remove_file(home.binding()).unwrap();
+    assert_eq!(ask("bound"), "confined");
+}
+
+#[test]
+fn given_a_heavy_pattern_of_the_user_when_the_hook_runs_then_the_judge_answers() {
+    let home = Home::lay("Heavy");
+    let checks = home.at("repo/.workit/checks.json");
+    write(
+        &checks,
+        r#"{ "resources": { "heavyCommands": ["cat big.txt"] } }"#,
+    );
+    assert_eq!(home.ask("codex", "lead", "repo", "ls"), Value::Null);
+    assert_eq!(home.ask("codex", "lead", "repo", "cat a.txt"), "heavy");
+    write(
+        &checks,
+        r#"{ "resources": { "heavyCommands": ["c* big.txt"] } }"#,
+    );
+    assert_eq!(home.ask("codex", "lead", "repo", "ls"), "heavy");
+}
+
+/// macOS opens a file by its name in any case.
+#[cfg(target_os = "macos")]
+#[test]
+fn given_a_guarded_name_in_another_case_when_the_hook_runs_then_the_judge_answers() {
+    let home = Home::lay("Case");
+    fs::create_dir_all(home.at(".config/workit")).unwrap();
+    let write = "echo x > ~/.CONFIG/WORKIT/a.txt";
+    assert_ne!(home.ask("codex", "lead", "repo", write), Value::Null);
 }

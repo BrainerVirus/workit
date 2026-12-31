@@ -1,4 +1,4 @@
-//! What a shell command that was read whole meets on this disk (#1254).
+//! What a shell command that is known in full meets on this disk (#1254).
 //!
 //! The guarded paths (`hooks/write-gate.ts` `registryTarget`), the confinement of
 //! an implementer to its worktree and of a judge to its scratch dir
@@ -13,13 +13,11 @@ use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
-use wk_core::hook::raw_git::DirState;
-use wk_core::hook::shell_judge::{GitChanges, judge_reading};
-use wk_core::hook::shell_read::{Doubt, Reading, climbs, read_shell};
+use wk_core::hook::shell_read::{Doubt, Setting, read_shell};
 use wk_core::sha256;
 
 use crate::hook_state::{
-    HookDirs, canon, file_reaches, read_json, real_path, resolve_lexical, session_safe, within,
+    HookDirs, canon, file_reaches, fold_case, read_json, real_path, session_safe, within,
 };
 
 /// A marker of one's own is written again after this long.
@@ -41,12 +39,10 @@ pub enum Role {
     Implementer,
     /// A verifier or a reviewer.
     Judge,
-    /// The host does not say which: held to what every role may do.
-    Untold,
 }
 
 pub struct Caller<'a> {
-    pub session: Option<&'a str>,
+    pub session: &'a str,
     pub agent: Option<&'a str>,
     pub role: Role,
 }
@@ -60,134 +56,114 @@ pub fn answer_shell(
     cwd: &Path,
     dirs: &HookDirs,
     caller: &Caller<'_>,
-    patterns: &[&str],
+    heavy: &[&str],
 ) -> Result<(), Doubt> {
     // A skill read by its file is recorded.
     if command.contains("SKILL.md") {
         return Err("skill_read");
     }
-    let home = dirs.home.to_str().ok_or("doubt_home")?;
-    let reading = read_shell(command, home)?;
-    let changes = judge_reading(&reading, patterns)?;
-    let targets = targets_of(&reading, &changes, cwd)?;
-    guarded(&reading, cwd, dirs)?;
-    if caller.role != Role::Free && caller.agent.is_some() {
-        confined(command, &reading, &changes, &targets, cwd, dirs, caller)?;
-    }
-    if caller.role != Role::Judge {
-        for target in targets.iter().filter(|target| !target.confined_only) {
-            live(&target.path, dirs, caller)?;
-        }
-    }
-    Ok(())
-}
-
-struct Target {
-    path: PathBuf,
-    /// It stands for the directory a git call or an unnamed edit changes.
-    whole_dir: bool,
-    confined_only: bool,
-}
-
-/// Every place the command changes, or a doubt when one is not known.
-fn targets_of(reading: &Reading, changes: &GitChanges, cwd: &Path) -> Result<Vec<Target>, Doubt> {
-    let place = |dir: &DirState| match dir {
-        DirState::Unknown => Err("doubt_directory"),
-        DirState::Current => Ok(cwd.to_path_buf()),
-        DirState::Known(dir) if climbs(dir) => Err("doubt_directory"),
-        DirState::Known(dir) => Ok(resolve_lexical(&cwd.join(dir))),
+    let enter = |from: &str, to: &str| {
+        let elsewhere = env::var_os("CDPATH").is_some() && !to.starts_with(['/', '.']);
+        let dir = placed(Path::new(from), to).filter(|dir| dir.is_dir() && !elsewhere)?;
+        dir.to_str().map(str::to_owned)
     };
-    let mut targets = Vec::new();
-    for write in &reading.writes {
-        let (path, whole_dir) = match &write.file {
-            Some(file) if file.starts_with('/') => (PathBuf::from(file), false),
-            Some(file) => (place(&write.dir)?.join(file), false),
-            None => (place(&write.dir)?, true),
-        };
-        targets.push(Target {
-            path,
-            whole_dir,
-            confined_only: write.confined_only,
-        });
+    let setting = Setting {
+        cwd: cwd.to_str().ok_or("doubt_directory")?,
+        home: dirs.home.to_str().ok_or("doubt_directory")?,
+        heavy,
+        enter: &enter,
+    };
+    let mut files = Vec::new();
+    for write in read_shell(command, &setting)? {
+        let dir = write.dir.as_deref().unwrap_or("/");
+        let file = placed(Path::new(dir), &write.file).ok_or("doubt_climbs")?;
+        // A link is written through, and removed itself.
+        let real = real_path(&file);
+        if let (Some(parent), Some(name)) = (file.parent(), file.file_name()) {
+            let link = real_path(parent).join(name);
+            if link != real {
+                files.push(link);
+            }
+        }
+        files.push(real);
     }
-    for dir in &changes.dirs {
-        targets.push(Target {
-            path: place(dir)?,
-            whole_dir: true,
-            confined_only: false,
-        });
-    }
-    Ok(targets)
-}
-
-/// No file is one that only Workit or the user writes, wherever the command may stand.
-fn guarded(reading: &Reading, cwd: &Path, dirs: &HookDirs) -> Result<(), Doubt> {
-    let mut stands = vec![cwd.to_path_buf()];
-    for dir in &reading.dirs {
-        if dir.is_empty() {
-            continue;
+    for file in &files {
+        guarded(file, dirs)?;
+        match caller.role {
+            Role::Implementer => implementer(file, cwd, dirs, caller)?,
+            Role::Judge => judged(file, cwd, caller)?,
+            Role::Free => {}
         }
-        let more: Vec<PathBuf> = stands.iter().map(|from| from.join(dir)).collect();
-        for place in more {
-            if !stands.contains(&place) {
-                stands.push(place);
-            }
-        }
-        if stands.len() > 64 {
-            return Err("doubt_moves");
-        }
-    }
-    let files = reading
-        .writes
-        .iter()
-        .filter_map(|write| write.file.as_deref());
-    for file in files {
-        if climbs(file) {
-            return Err("doubt_climbs");
-        }
-        // A pattern may match a guarded name: only its directory is read, and it must be far from one.
-        let (file, pattern) = match file.find(['*', '?', '[']) {
-            None => (file, false),
-            Some(at) => {
-                let fixed = file.get(..at).unwrap_or("");
-                let (dir, name) = match fixed.rfind('/') {
-                    None => (".", fixed),
-                    Some(end) => fixed.split_at(end + 1),
-                };
-                if name.starts_with('.') {
-                    return Err("doubt_pattern");
-                }
-                (dir, true)
-            }
-        };
-        let from: &[PathBuf] = if file.starts_with('/') {
-            stands.get(..1).unwrap_or(&[])
-        } else {
-            &stands
-        };
-        for place in from {
-            if pattern && near_guarded(&place.join(file), dirs) {
-                return Err("doubt_pattern");
-            }
-            if file_reaches(file, place, dirs) {
-                return Err("write_reach");
-            }
+        if caller.role != Role::Judge {
+            live(file, dirs, caller)?;
         }
     }
     Ok(())
 }
 
-/// Whether `dir` holds, or is in, a guarded dir or a git dir.
-fn near_guarded(dir: &Path, dirs: &HookDirs) -> bool {
-    let real = canon(dir);
-    dirs.configs_canon
+/// `to` as the system opens it from `from`; `None` after a `..` whose step before may be a
+/// link: the shell and the system climb from it to different places.
+fn placed(from: &Path, to: &str) -> Option<PathBuf> {
+    let mut at = from.to_path_buf();
+    for step in Path::new(to).components() {
+        match step {
+            Component::Normal(name) => at.push(name),
+            Component::RootDir => at = PathBuf::from("/"),
+            Component::CurDir => {}
+            Component::ParentDir if fs::canonicalize(&at).ok()? == at => {
+                at.pop();
+            }
+            Component::ParentDir | Component::Prefix(_) => return None,
+        }
+    }
+    Some(at)
+}
+
+/// Nothing that only Workit or the user writes is at, in or above `file`. In the state
+/// dir only what is in a worktree or a scratch folder is known to be neither.
+fn guarded(file: &Path, dirs: &HookDirs) -> Result<(), Doubt> {
+    let real = fold_case(file.to_path_buf());
+    if in_work_folder(&real) {
+        return Ok(());
+    }
+    let own = |below: &Path| {
+        let mut steps = below.components().map(Component::as_os_str);
+        steps
+            .next()
+            .is_some_and(|kind| kind == "worktrees" || kind == "scratch")
+            && steps.next().is_some()
+    };
+    let in_state = match real.strip_prefix(&dirs.state_canon) {
+        Ok(below) => !own(below),
+        Err(_) => within(&real, &dirs.state_canon),
+    };
+    let in_config = dirs
+        .configs_canon
         .iter()
-        .chain([&dirs.state_canon])
-        .any(|guarded| within(&real, guarded) || real == *guarded)
-        || real.components().any(|part| part.as_os_str() == ".git")
-        || ["folders", "issued"]
-            .iter()
-            .any(|name| within(&dirs.state_canon.join(name), &real))
+        .any(|config| within(config, &real) || within(&real, config));
+    let in_git = real.components().any(|part| part.as_os_str() == ".git");
+    if in_state || in_config || in_git || real.join(".git").exists() {
+        return Err("write_reach");
+    }
+    if file_reaches(&real.to_string_lossy(), Path::new("/"), dirs) {
+        return Err("write_reach");
+    }
+    Ok(())
+}
+
+/// `<checkout>/.git/workit/{notes,handoffs,plans,retros}/…`: files the sessions write by hand.
+fn in_work_folder(real: &Path) -> bool {
+    let steps: Vec<_> = real.components().map(Component::as_os_str).collect();
+    let at = steps.iter().position(|step| *step == ".git");
+    at.and_then(|at| steps.get(at + 1..)).is_some_and(|below| {
+        below.len() > 2
+            && below.first().is_some_and(|step| *step == "workit")
+            && below.get(1).is_some_and(|step| {
+                ["notes", "handoffs", "plans", "retros"]
+                    .iter()
+                    .any(|kind| step == kind)
+            })
+    })
 }
 
 // --- confinement --------------------------------------------------------------
@@ -196,86 +172,41 @@ fn near_guarded(dir: &Path, dirs: &HookDirs) -> bool {
 const FANOUT_TOKEN_FILE: &str = "workit-fanout-token";
 const SCRATCH: &str = ".workit-scratch";
 
-fn confined(
-    command: &str,
-    reading: &Reading,
-    changes: &GitChanges,
-    targets: &[Target],
-    cwd: &Path,
-    dirs: &HookDirs,
-    caller: &Caller<'_>,
-) -> Result<(), Doubt> {
-    if changes.lead_owned {
-        return Err("confined_lead_owned");
-    }
-    if let Some(doubt) = reading.confined_doubt {
-        return Err(doubt);
-    }
-    let judge = caller.role != Role::Implementer;
-    // An unquoted heredoc runs the commands in its body.
-    if judge && command.contains("<<") && (command.contains("$(") || command.contains('`')) {
-        return Err("confined_heredoc");
-    }
-    if targets.is_empty() {
-        return Ok(());
-    }
-    match caller.role {
-        Role::Implementer => implementer(targets, cwd, dirs, caller),
-        Role::Judge => judged(targets, cwd, caller),
-        Role::Free | Role::Untold => Err("confined"),
-    }
-}
-
-/// Every change in a checkout is in the worktree the agent is bound to already.
-fn implementer(
-    targets: &[Target],
-    cwd: &Path,
-    dirs: &HookDirs,
-    caller: &Caller<'_>,
-) -> Result<(), Doubt> {
+/// A change in a checkout is in the worktree the agent is bound to already.
+fn implementer(file: &Path, cwd: &Path, dirs: &HookDirs, caller: &Caller<'_>) -> Result<(), Doubt> {
     // The host's own isolation has its own rule.
     if canon(cwd).to_string_lossy().contains("/.claude/worktrees/") {
         return Err("confined_host");
     }
-    let bindings = canon(&dirs.state.join("worktree-bind"));
-    let session = caller.session.unwrap_or("");
+    if checkout_root(file).is_none() {
+        return Ok(());
+    }
     let agent = caller.agent.unwrap_or("");
-    let digest = sha256::hex(format!("{session}\0{agent}").as_bytes());
-    let file = bindings.join(format!("{}.json", digest.get(..32).unwrap_or(&digest)));
-    let bound = read_json(&file)
+    let digest = sha256::hex(format!("{}\0{agent}", caller.session).as_bytes());
+    let binding = dirs
+        .state
+        .join("worktree-bind")
+        .join(format!("{}.json", digest.get(..32).unwrap_or(&digest)));
+    let bound = read_json(&binding)
         .and_then(|value| value.get("worktree")?.as_str().map(PathBuf::from))
         .filter(|root| {
-            checkout_root(root).as_deref() == Some(root.as_path()) && made_by_fanout(root)
+            checkout_root(&real_path(root)).as_deref() == Some(root) && made_by_fanout(root)
         });
-    for target in targets {
-        let real = real_path(&target.path);
-        if within(&bindings, &canon(&target.path)) {
-            return Err("confined");
-        }
-        if checkout_root(&real).is_some() && !bound.as_ref().is_some_and(|root| within(root, &real))
-        {
-            return Err("confined");
-        }
+    if bound.is_some_and(|root| within(&root, file)) {
+        Ok(())
+    } else {
+        Err("confined")
     }
-    Ok(())
 }
 
-/// Every file is in the scratch dir of the judged repository, or in the session's own temp dir.
-fn judged(targets: &[Target], cwd: &Path, caller: &Caller<'_>) -> Result<(), Doubt> {
-    let repository = checkout_root(cwd).and_then(|root| common_dir(&root));
-    for target in targets {
-        let real = real_path(&target.path);
-        let in_git = canon(&target.path)
-            .components()
-            .any(|part| part.as_os_str() == ".git");
-        if target.whole_dir
-            || in_git
-            || !(in_scratch(&real, repository.as_deref()) || in_session_temp(&real, caller))
-        {
-            return Err("confined");
-        }
+/// A file is in the scratch dir of the judged repository, or in the session's own temp dir.
+fn judged(file: &Path, cwd: &Path, caller: &Caller<'_>) -> Result<(), Doubt> {
+    let repository = checkout_root(&real_path(cwd)).and_then(|root| common_dir(&root));
+    if in_scratch(file, repository.as_deref()) || in_session_temp(file, caller) {
+        Ok(())
+    } else {
+        Err("confined")
     }
-    Ok(())
 }
 
 fn in_scratch(real: &Path, repository: Option<&Path>) -> bool {
@@ -301,14 +232,12 @@ fn in_session_temp(real: &Path, caller: &Caller<'_>) -> bool {
     });
     let host = steps.next().and_then(|name| name.strip_prefix("claude-"));
     host.is_some_and(|uid| !uid.is_empty() && uid.bytes().all(|b| b.is_ascii_digit()))
-        && caller.session.is_some()
-        && steps.nth(1) == caller.session
+        && steps.nth(1) == Some(caller.session)
 }
 
-/// The nearest directory at or above `file` with a `.git`.
-fn checkout_root(file: &Path) -> Option<PathBuf> {
-    real_path(file)
-        .ancestors()
+/// The nearest directory at or above `real` with a `.git`; a link at its end stays one.
+fn checkout_root(real: &Path) -> Option<PathBuf> {
+    real.ancestors()
         .find(|dir| dir.join(".git").exists())
         .map(Path::to_path_buf)
 }
@@ -340,49 +269,30 @@ fn made_by_fanout(root: &Path) -> bool {
 
 // --- the live-session marker ----------------------------------------------------
 
-/// A change outside every checkout, in Workit's own work folders, or in a checkout this
-/// session marked as its own a moment ago needs no note and no new marker.
-fn live(target: &Path, dirs: &HookDirs, caller: &Caller<'_>) -> Result<(), Doubt> {
-    let Some(session) = [caller.agent, caller.session]
-        .into_iter()
-        .flatten()
-        .map(str::trim)
-        .find(|id| !id.is_empty())
-    else {
-        return Ok(());
-    };
+/// A change outside every checkout, or in one this session marked as its own a moment
+/// ago, needs no note and no new marker.
+fn live(file: &Path, dirs: &HookDirs, caller: &Caller<'_>) -> Result<(), Doubt> {
+    let session = caller.agent.unwrap_or(caller.session);
     if DISCOVERY_ENV
         .iter()
         .any(|name| env::var_os(name).is_some_and(|value| !value.is_empty()))
     {
         return Err("doubt_git_env");
     }
-    let real = real_path(target);
-    if in_work_folder(&real) {
-        return Ok(());
-    }
-    // Inside a `.git` dir: the checkout it belongs to.
-    let outer = real
-        .ancestors()
-        .filter(|dir| dir.file_name().is_some_and(|name| name == ".git"))
-        .last()
-        .and_then(Path::parent)
-        .unwrap_or(&real);
-    let Some(top) = checkout_root(outer) else {
+    let Some(top) = checkout_root(file).filter(|_| !in_work_folder(file)) else {
         return Ok(());
     };
-    if within(&top.join(SCRATCH), &real) {
+    if within(&top.join(SCRATCH), file) {
         return Ok(());
     }
     let digest = sha256::hex(top.to_str().ok_or("doubt_directory")?.as_bytes());
-    let file = dirs
+    let marker = dirs
         .state
         .join("live-sessions")
         .join(format!("{}.json", digest.get(..32).unwrap_or(&digest)));
-    let marker = read_json(&file).ok_or("live_claim")?;
-    let leads: Vec<String> = [Some(session), caller.session]
+    let marker = read_json(&marker).ok_or("live_claim")?;
+    let leads: Vec<String> = [session, caller.session]
         .into_iter()
-        .flatten()
         .map(|id| lead_of(&session_safe(id.trim())))
         .collect();
     if is_fresh(&marker, &session_safe(session), &leads) {
@@ -390,23 +300,6 @@ fn live(target: &Path, dirs: &HookDirs, caller: &Caller<'_>) -> Result<(), Doubt
     } else {
         Err("live_claim")
     }
-}
-
-/// `<git common dir>/workit/{notes,handoffs,plans,retros}`: never another session's working tree.
-fn in_work_folder(real: &Path) -> bool {
-    real.ancestors().any(|dir| {
-        dir.file_name().is_some_and(|name| {
-            ["notes", "handoffs", "plans", "retros"]
-                .iter()
-                .any(|kind| name == *kind)
-        }) && dir.parent().is_some_and(|store| {
-            store.file_name().is_some_and(|name| name == "workit")
-                && store
-                    .parent()
-                    .and_then(Path::file_name)
-                    .is_some_and(|name| name == ".git")
-        })
-    })
 }
 
 /// A session's lead: the part before `:`, minus a fanout `-w-<slice>` tail.

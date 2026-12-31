@@ -14,7 +14,6 @@ use std::time::{Duration, SystemTime};
 
 use serde_json::{Value, json};
 use wk_core::hook::prefilter::{STATE_STORES, is_js_whitespace, is_store_name};
-use wk_core::hook::shell_read::climbs;
 use wk_core::sha256;
 use wk_core::store_dir::{self, Platform};
 use wk_store::account_home::account_home;
@@ -439,6 +438,15 @@ fn mentions_dirs<'a>(text: &str, dirs: impl IntoIterator<Item = &'a PathBuf>) ->
         .any(|hay| needles.iter().any(|needle| hay.contains(needle.as_str())))
 }
 
+/// A `..` after a named step: from a symlink it climbs to another place than the text says.
+fn climbs(file: &str) -> bool {
+    let mut rest = file;
+    while let Some(after) = rest.strip_prefix("../").or_else(|| rest.strip_prefix("./")) {
+        rest = after.trim_start_matches('/');
+    }
+    rest.contains("/../") || rest.ends_with("/..")
+}
+
 /// Whether editing `file` relative to `cwd` reaches a guarded path (`write-reach.ts` `fileReaches`).
 pub fn file_reaches(file: &str, cwd: &Path, dirs: &HookDirs) -> bool {
     if climbs(file) {
@@ -512,7 +520,11 @@ fn is_windows_path(dir: &str) -> bool {
 /// `real_path`, in one case where the system ignores case: to compare with, not to
 /// open (`write-reach.ts` `canon`).
 pub fn canon(file: &Path) -> PathBuf {
-    let real = real_path(file);
+    fold_case(real_path(file))
+}
+
+/// A path to compare with, in one case where the system ignores case.
+pub fn fold_case(real: PathBuf) -> PathBuf {
     if cfg!(any(target_os = "macos", windows)) {
         PathBuf::from(real.to_string_lossy().to_lowercase())
     } else {
@@ -653,7 +665,7 @@ pub fn has_youtrack_config(dirs: &HookDirs) -> bool {
     false
 }
 
-pub(crate) fn resolve_lexical(path: &Path) -> PathBuf {
+fn resolve_lexical(path: &Path) -> PathBuf {
     let abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
     let mut out = PathBuf::new();
     for comp in abs.components() {

@@ -611,12 +611,6 @@ fn is_ascii_word_byte(byte: Option<&u8>) -> bool {
     byte.is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
 }
 
-/// Whether `text` holds `word` between word boundaries, as `\b` finds them.
-#[must_use]
-pub fn names_word(text: &str, word: &str) -> bool {
-    has_ascii_word(text, word, false)
-}
-
 pub(crate) fn has_ascii_word(text: &str, word: &str, ignore_case: bool) -> bool {
     find_ascii_word_from(text, word, 0, ignore_case).is_some()
 }

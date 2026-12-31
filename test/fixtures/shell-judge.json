@@ -1,170 +1,74 @@
 {
-  "reads": [
-    {
-      "name": "one command",
-      "command": "ls -la src",
-      "lines": [["ls", "-la", "src"]],
-      "writes": []
-    },
-    {
-      "name": "a pipe and a list",
-      "command": "git status --short | head -5 && git diff --stat",
-      "lines": [
-        ["git", "status", "--short"],
-        ["head", "-5"],
-        ["git", "diff", "--stat"]
-      ],
-      "writes": []
-    },
-    {
-      "name": "a wrapper with its options",
-      "command": "nice -n 19 timeout 60 git log -3",
-      "lines": [["git", "log", "-3"]],
-      "writes": []
-    },
-    {
-      "name": "a redirect",
-      "command": "printf 'a\\n' > notes/a.txt",
-      "lines": [["printf", "a\\n"]],
-      "writes": ["notes/a.txt"]
-    },
-    {
-      "name": "an append after a cd",
-      "command": "cd src && echo x >> b.txt",
-      "lines": [["echo", "x"]],
-      "writes": ["src/b.txt"]
-    },
-    {
-      "name": "a group gives the directory back",
-      "command": "(cd src && rm a.txt); touch b.txt",
-      "lines": [
-        ["rm", "a.txt"],
-        ["touch", "b.txt"]
-      ],
-      "writes": ["src/a.txt", "b.txt"]
-    },
-    {
-      "name": "a name set once",
-      "command": "OUT=dist/report.txt; ls > $OUT",
-      "lines": [["ls"]],
-      "writes": ["dist/report.txt"]
-    },
-    {
-      "name": "a copy's destination",
-      "command": "cp -r a b out/",
-      "lines": [["cp", "-r", "a", "b", "out/"]],
-      "writes": ["out/"]
-    },
-    {
-      "name": "a copy with -t",
-      "command": "cp -t out a b",
-      "lines": [["cp", "-t", "out", "a", "b"]],
-      "writes": ["out"]
-    },
-    {
-      "name": "tee writes, its input does not",
-      "command": "cat a.txt | tee -a log.txt",
-      "lines": [
-        ["cat", "a.txt"],
-        ["tee", "-a", "log.txt"]
-      ],
-      "writes": ["log.txt"]
-    },
-    {
-      "name": "sed in place",
-      "command": "sed -i 's/a/b/' x.ts y.ts",
-      "lines": [["sed", "-i", "s/a/b/", "x.ts", "y.ts"]],
-      "writes": ["x.ts", "y.ts"]
-    },
-    {
-      "name": "sed that prints",
-      "command": "sed -n 1,5p x.ts",
-      "lines": [["sed", "-n", "1,5p", "x.ts"]],
-      "writes": []
-    },
-    {
-      "name": "dd names its output",
-      "command": "dd if=a of=b.img",
-      "lines": [["dd", "if=a", "of=b.img"]],
-      "writes": ["b.img"]
-    },
-    {
-      "name": "a nested shell",
-      "command": "bash -c 'git status; ls'",
-      "lines": [["bash", "-c", "git status; ls"], ["git", "status"], ["ls"]],
-      "writes": []
-    },
-    {
-      "name": "nothing is written to a device",
-      "command": "ls missing 2>/dev/null",
-      "lines": [["ls", "missing"]],
-      "writes": []
-    },
-    {
-      "name": "a quoted word is one word",
-      "command": "echo 'git push > a'",
-      "lines": [["echo", "git push > a"]],
-      "writes": []
-    }
-  ],
-  "doubts": [
-    { "name": "a command held in a variable", "command": "$TOOL status" },
-    { "name": "eval runs a text", "command": "eval \"git status\"" },
-    { "name": "env splits a line of its own", "command": "env -S 'git status'" },
-    { "name": "a target only the shell knows", "command": "ls > \"$(date +%s).txt\"" },
-    { "name": "a target from a name a read sets", "command": "read -r OUT < list; ls > $OUT" },
-    {
-      "name": "a target from a name set in a branch",
-      "command": "if test -d a; then OUT=a; fi; ls > $OUT"
-    },
-    { "name": "an unclosed quote", "command": "echo 'a" },
-    { "name": "the lead's own runner", "command": "workit run --help" }
-  ],
-  "heavy": [
-    { "command": "cargo test --locked", "expected": true },
-    { "command": "cargo fmt --check", "expected": false },
-    { "command": "cargo --version", "expected": false },
-    { "command": "npm run test:unit", "expected": true },
-    { "command": "npm run format", "expected": false },
-    { "command": "npm run", "expected": false },
-    { "command": "npm install", "expected": true },
-    { "command": "bun test a.test.ts", "expected": true },
-    { "command": "bun scripts/a.ts", "expected": false },
-    { "command": "bun run build", "expected": true },
-    { "command": "bunx tsc --noEmit", "expected": true },
-    { "command": "npx -y eslint src", "expected": true },
-    { "command": "pnpm exec vitest", "expected": true },
-    { "command": "yarn", "expected": true },
-    { "command": "yarn workspace a build", "expected": false },
-    { "command": "yarn workspace a jest", "expected": true },
-    { "command": "python3 -m pytest tests", "expected": true },
-    { "command": "python3 tool.py", "expected": false },
-    { "command": "uv run pytest", "expected": true },
-    { "command": "uv pip install a", "expected": true },
-    { "command": "make", "expected": true },
-    { "command": "make lint", "expected": true },
-    { "command": "make clean", "expected": false },
-    { "command": "go test ./...", "expected": true },
-    { "command": "go fmt ./...", "expected": false },
-    { "command": "docker build .", "expected": true },
-    { "command": "docker ps", "expected": false },
-    { "command": "docker logs -f web", "expected": false },
-    { "command": "docker compose up -d", "expected": true },
-    { "command": "nice -n 19 cargo build", "expected": true },
-    { "command": "cat a.txt | jest", "expected": true },
-    { "command": "git status", "expected": false },
-    { "command": "npm run dev", "expected": true },
-    { "command": "bun run start", "expected": true },
-    { "command": "npx vite", "expected": true },
-    { "command": "next dev", "expected": true },
-    { "command": "python3 -m http.server", "expected": true }
-  ],
   "calls": [
     {
-      "name": "a read",
+      "name": "reads of git",
       "as": "lead",
       "at": "repo",
-      "command": "git status --short && git log -3",
+      "command": "git status --short && git log --oneline -3 && git -C ~/repo diff --stat",
+      "native": null,
+      "judge": "quiet"
+    },
+    {
+      "name": "a wrapper, a pipe and a sum",
+      "as": "lead",
+      "at": "repo",
+      "command": "nice -n 19 timeout -k 5 60 grep -rn x src | head -3; echo $((1+2))",
+      "native": null,
+      "judge": "quiet"
+    },
+    {
+      "name": "a loop over known words",
+      "as": "lead",
+      "at": "repo",
+      "command": "for f in a.txt b.txt; do wc -l $f; done",
+      "native": null,
+      "judge": "quiet"
+    },
+    {
+      "name": "a loop over lines",
+      "as": "lead",
+      "at": "repo",
+      "command": "while read -r line; do echo \"$line\"; done < a.txt",
+      "native": null,
+      "judge": "quiet"
+    },
+    {
+      "name": "a test and a branch",
+      "as": "lead",
+      "at": "repo",
+      "command": "if [ -f a.txt ]; then cat a.txt; else ls; fi",
+      "native": null,
+      "judge": "quiet"
+    },
+    {
+      "name": "a script of sed and one of awk",
+      "as": "lead",
+      "at": "repo",
+      "command": "sed -n '1,5p;/a/,$p' a.txt; sed 's/a/b/g' a.txt; awk -F: '{ print $2 }' a.txt",
+      "native": null,
+      "judge": "quiet"
+    },
+    {
+      "name": "sed around a sum",
+      "as": "lead",
+      "at": "repo",
+      "command": "n=3; sed -n \"$((n-1)),$((n+1))p\" a.txt",
+      "native": null,
+      "judge": "quiet"
+    },
+    {
+      "name": "the programs of the table",
+      "as": "lead",
+      "at": "repo",
+      "command": "sort -nrk2,2 a.txt; uniq -c a.txt; date -u +%s; find . -name '*.ts' -type f; tree -L 2; command -v ls; printf '%s' a; set -eu; mkdir -p src; docker ps -a; gh pr view 3 --json title; gh api repos/o/r/pulls --jq '.[0]'",
+      "native": null,
+      "judge": "quiet"
+    },
+    {
+      "name": "listings of git",
+      "as": "lead",
+      "at": "repo",
+      "command": "git branch --show-current; git branch -a; git tag -l; git worktree list; git remote -v; git stash list; git fetch -q origin main; git ls-files src; git show HEAD:a.txt; git rev-parse --short HEAD; git grep -n x",
       "native": null,
       "judge": "quiet"
     },
@@ -177,10 +81,10 @@
       "judge": "quiet"
     },
     {
-      "name": "a git change in the lead's own marked checkout",
+      "name": "a write behind a cd and a known name",
       "as": "lead",
       "at": "repo",
-      "command": "git add notes.txt",
+      "command": "D=src; cd $D && echo x >> a.txt; cp ../a.txt b.txt",
       "native": null,
       "judge": "quiet"
     },
@@ -188,12 +92,12 @@
       "name": "a write outside every checkout",
       "as": "lead",
       "at": "repo",
-      "command": "mkdir -p ~/plain/out && ls > ~/plain/out/a.txt",
+      "command": "mkdir -p ~/plain/out; ls > ~/plain/out/a.txt; rm -f ~/plain/out/a.txt",
       "native": null,
       "judge": "quiet"
     },
     {
-      "name": "a write in an agent's worktree folder",
+      "name": "a write in a scratch folder of the state dir",
       "as": "lead",
       "at": "repo",
       "command": "echo x > ~/.local/state/workit/scratch/app/a.txt",
@@ -201,28 +105,732 @@
       "judge": "quiet"
     },
     {
-      "name": "a delivery",
+      "name": "a note",
       "as": "lead",
       "at": "repo",
-      "command": "git commit -m wip",
-      "native": "git_delivers",
-      "judge": "refuse"
-    },
-    {
-      "name": "a branch off the policy",
-      "as": "lead",
-      "at": "repo",
-      "command": "git switch -c Bad_Name",
-      "native": "git_branch",
+      "command": "echo x >> .git/workit/notes/a.md",
+      "native": null,
       "judge": "quiet"
     },
     {
-      "name": "a heavy command",
+      "name": "a quoted heredoc",
       "as": "lead",
       "at": "repo",
-      "command": "cargo test --locked",
-      "native": "heavy",
-      "judge": null
+      "command": "cat > a.txt <<'E'\n$(id) `id`\nE",
+      "native": null,
+      "judge": "quiet"
+    },
+    {
+      "name": "nothing is written to a device",
+      "as": "lead",
+      "at": "repo",
+      "command": "ls missing 2>/dev/null",
+      "native": null,
+      "judge": "quiet"
+    },
+    {
+      "name": "a quoted text is no command",
+      "as": "lead",
+      "at": "repo",
+      "command": "echo 'git push > a'; grep '$(git push)' a.txt",
+      "native": null,
+      "judge": "quiet"
+    },
+    {
+      "name": "its own worktree",
+      "as": "implementer",
+      "at": "bound",
+      "command": "echo x > src.txt",
+      "native": null,
+      "judge": "quiet"
+    },
+    {
+      "name": "a file in no checkout",
+      "as": "implementer",
+      "at": "bound",
+      "command": "echo x > ~/plain/a.txt",
+      "native": null,
+      "judge": "quiet"
+    },
+    {
+      "name": "a read of the lead's checkout",
+      "as": "implementer",
+      "at": "bound",
+      "command": "git -C ~/repo log -3",
+      "native": null,
+      "judge": "quiet"
+    },
+    {
+      "name": "a read",
+      "as": "verifier",
+      "at": "repo",
+      "command": "git diff --stat && ls",
+      "native": null,
+      "judge": "quiet"
+    },
+    {
+      "name": "its scratch dir",
+      "as": "verifier",
+      "at": "repo",
+      "command": "mkdir -p .workit-scratch/a; ls > .workit-scratch/out.txt",
+      "native": null,
+      "judge": "quiet"
+    },
+    {
+      "name": "a `..` behind a linked folder",
+      "as": "lead",
+      "at": "repo",
+      "command": "cd link && rm -rf ../ledger",
+      "native": "doubt_climbs",
+      "judge": "refuse"
+    },
+    {
+      "name": "a `..` behind a link in the path",
+      "as": "lead",
+      "at": "repo",
+      "command": "rm -rf link/../ledger",
+      "native": "doubt_climbs",
+      "judge": "refuse"
+    },
+    {
+      "name": "a `..` from a linked cwd",
+      "as": "implementer",
+      "at": "linked",
+      "command": "echo x > ../a.txt",
+      "native": "doubt_climbs",
+      "judge": "refuse"
+    },
+    {
+      "name": "a `..` behind a linked folder of its worktree",
+      "as": "implementer",
+      "at": "bound",
+      "command": "cd link && echo x > ../a.txt",
+      "native": "doubt_climbs",
+      "judge": "refuse"
+    },
+    {
+      "name": "a loop without words",
+      "as": "lead",
+      "at": "repo",
+      "command": "for x in ; do :; done; git push origin main $x",
+      "native": "doubt_loop",
+      "judge": "refuse"
+    },
+    {
+      "name": "a script with git settings before it",
+      "as": "lead",
+      "at": "repo",
+      "command": "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null bash -c 'git pull'",
+      "native": "doubt_environment",
+      "judge": "refuse"
+    },
+    {
+      "name": "a repository named by the environment",
+      "as": "implementer",
+      "at": "bound",
+      "command": "export GIT_DIR=~/other/.git; git add a.txt",
+      "native": "doubt_environment",
+      "judge": "refuse"
+    },
+    {
+      "name": "a script in another repository by its environment",
+      "as": "implementer",
+      "at": "bound",
+      "command": "GIT_DIR=~/other/.git bash -c 'git add a.txt'",
+      "native": "doubt_environment",
+      "judge": "refuse"
+    },
+    {
+      "name": "joined short options: a tag deleted",
+      "as": "implementer",
+      "at": "bound",
+      "command": "git tag -dv1.0",
+      "native": "doubt_option",
+      "judge": "refuse"
+    },
+    {
+      "name": "joined short options: a branch deleted",
+      "as": "implementer",
+      "at": "bound",
+      "command": "git branch -Dfeature/x",
+      "native": "doubt_option",
+      "judge": "refuse"
+    },
+    {
+      "name": "joined short options: a branch moved",
+      "as": "implementer",
+      "at": "bound",
+      "command": "git branch -Mx",
+      "native": "doubt_option",
+      "judge": "refuse"
+    },
+    {
+      "name": "joined short options: a branch tracked",
+      "as": "implementer",
+      "at": "bound",
+      "command": "git branch -ux",
+      "native": "doubt_option",
+      "judge": "quiet"
+    },
+    {
+      "name": "joined short options: a tag made",
+      "as": "implementer",
+      "at": "bound",
+      "command": "git tag -m'fix: d' v1",
+      "native": "doubt_option",
+      "judge": "refuse"
+    },
+    {
+      "name": "a shell inside another program",
+      "as": "implementer",
+      "at": "bound",
+      "command": "busybox sh -c 'echo x > ~/other/a.txt'",
+      "native": "doubt_program",
+      "judge": "refuse"
+    },
+    {
+      "name": "a temp file, wherever TMPDIR is",
+      "as": "implementer",
+      "at": "bound",
+      "command": "T=$(mktemp); echo x > $T",
+      "native": "doubt_program",
+      "judge": "quiet"
+    },
+    {
+      "name": "an unquoted heredoc whose body joins a command",
+      "as": "verifier",
+      "at": "repo",
+      "command": "cat > .workit-scratch/a <<E\n$\\\n(id)\nE",
+      "native": "doubt_heredoc",
+      "judge": "refuse"
+    },
+    {
+      "name": "an unquoted heredoc with a command",
+      "as": "reviewer",
+      "at": "repo",
+      "command": "cat > .workit-scratch/a <<E\n`id`\nE",
+      "native": "doubt_heredoc",
+      "judge": "refuse"
+    },
+    {
+      "name": "a loop over more words than are read",
+      "as": "lead",
+      "at": "repo",
+      "command": "for s in w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 dev; do npm run $s; done",
+      "native": "doubt_loop",
+      "judge": "quiet"
+    },
+    {
+      "name": "a loop over more words than are read, all harmless",
+      "as": "lead",
+      "at": "repo",
+      "command": "for s in w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 w16; do echo $s; done",
+      "native": "doubt_loop",
+      "judge": "quiet"
+    },
+    {
+      "name": "a file without a name",
+      "as": "lead",
+      "at": "repo",
+      "command": "touch ''",
+      "native": "doubt_target",
+      "judge": "quiet"
+    },
+    {
+      "name": "an unknown program",
+      "as": "lead",
+      "at": "repo",
+      "command": "frobnicate a.txt",
+      "native": "doubt_program",
+      "judge": "quiet"
+    },
+    {
+      "name": "an unknown git subcommand",
+      "as": "lead",
+      "at": "repo",
+      "command": "git frobnicate",
+      "native": "doubt_program",
+      "judge": "quiet"
+    },
+    {
+      "name": "an unknown gh subcommand",
+      "as": "lead",
+      "at": "repo",
+      "command": "gh pr frobnicate 3",
+      "native": "doubt_program",
+      "judge": "quiet"
+    },
+    {
+      "name": "a git setting",
+      "as": "lead",
+      "at": "repo",
+      "command": "git -c core.pager=cat log -3",
+      "native": "doubt_program",
+      "judge": "quiet"
+    },
+    {
+      "name": "a call that writes on GitHub",
+      "as": "lead",
+      "at": "repo",
+      "command": "gh api -X PUT repos/o/r/pulls/3/merge",
+      "native": "doubt_option",
+      "judge": "refuse"
+    },
+    {
+      "name": "a long option that is not known",
+      "as": "lead",
+      "at": "repo",
+      "command": "sort --debug a.txt",
+      "native": "doubt_option",
+      "judge": "quiet"
+    },
+    {
+      "name": "a short option that is not known",
+      "as": "lead",
+      "at": "repo",
+      "command": "ls | sort -nZ",
+      "native": "doubt_option",
+      "judge": "quiet"
+    },
+    {
+      "name": "an option where a value should be",
+      "as": "lead",
+      "at": "repo",
+      "command": "sort -k --debug a.txt",
+      "native": "doubt_option",
+      "judge": "quiet"
+    },
+    {
+      "name": "an option that a name may hold",
+      "as": "lead",
+      "at": "repo",
+      "command": "sort $X a.txt",
+      "native": "doubt_expansion",
+      "judge": "quiet"
+    },
+    {
+      "name": "an operand after -- that a name may hold",
+      "as": "lead",
+      "at": "repo",
+      "command": "rm -f -- $X",
+      "native": "doubt_expansion",
+      "judge": "quiet"
+    },
+    {
+      "name": "a wrapper's option that is not known",
+      "as": "lead",
+      "at": "repo",
+      "command": "timeout --foreground 5 ls",
+      "native": "doubt_option",
+      "judge": "quiet"
+    },
+    {
+      "name": "a wrapper's operand that a name holds",
+      "as": "lead",
+      "at": "repo",
+      "command": "timeout $X ls",
+      "native": "doubt_expansion",
+      "judge": "quiet"
+    },
+    {
+      "name": "a program held in a name",
+      "as": "lead",
+      "at": "repo",
+      "command": "$X status",
+      "native": "doubt_program",
+      "judge": "quiet"
+    },
+    {
+      "name": "a program inside its path",
+      "as": "lead",
+      "at": "repo",
+      "command": "/usr/bin/git status",
+      "native": "doubt_program",
+      "judge": "quiet"
+    },
+    {
+      "name": "a branch made",
+      "as": "lead",
+      "at": "repo",
+      "command": "git branch feature/y",
+      "native": "doubt_operand",
+      "judge": "quiet"
+    },
+    {
+      "name": "a branch made past its options",
+      "as": "lead",
+      "at": "repo",
+      "command": "git branch -q feature/y",
+      "native": "doubt_operand",
+      "judge": "quiet"
+    },
+    {
+      "name": "a remote changed",
+      "as": "implementer",
+      "at": "bound",
+      "command": "git remote rm origin",
+      "native": "doubt_operand",
+      "judge": "refuse"
+    },
+    {
+      "name": "a branch written by a fetch",
+      "as": "lead",
+      "at": "repo",
+      "command": "git fetch origin a:feature/y",
+      "native": "doubt_operand",
+      "judge": "quiet"
+    },
+    {
+      "name": "the clock set",
+      "as": "lead",
+      "at": "repo",
+      "command": "date 010203",
+      "native": "doubt_operand",
+      "judge": "quiet"
+    },
+    {
+      "name": "a set name of printf",
+      "as": "lead",
+      "at": "repo",
+      "command": "printf -v X a",
+      "native": "doubt_option",
+      "judge": "quiet"
+    },
+    {
+      "name": "a format that a name holds",
+      "as": "lead",
+      "at": "repo",
+      "command": "printf $X a",
+      "native": "doubt_option",
+      "judge": "quiet"
+    },
+    {
+      "name": "a name read that programs know",
+      "as": "lead",
+      "at": "repo",
+      "command": "read -r PATH < a.txt",
+      "native": "doubt_environment",
+      "judge": "quiet"
+    },
+    {
+      "name": "a setting of the shell",
+      "as": "lead",
+      "at": "repo",
+      "command": "set -a",
+      "native": "doubt_option",
+      "judge": "quiet"
+    },
+    {
+      "name": "a program run by command",
+      "as": "lead",
+      "at": "repo",
+      "command": "command git push origin main",
+      "native": "doubt_program",
+      "judge": "refuse"
+    },
+    {
+      "name": "a pattern of find that a name holds",
+      "as": "lead",
+      "at": "repo",
+      "command": "find $X",
+      "native": "doubt_expansion",
+      "judge": "quiet"
+    },
+    {
+      "name": "a test of find that is not known",
+      "as": "lead",
+      "at": "repo",
+      "command": "find . -daystart",
+      "native": "doubt_option",
+      "judge": "quiet"
+    },
+    {
+      "name": "a command of sed that is not known",
+      "as": "lead",
+      "at": "repo",
+      "command": "sed N a.txt",
+      "native": "doubt_script",
+      "judge": "quiet"
+    },
+    {
+      "name": "a flag of sed that is not known",
+      "as": "lead",
+      "at": "repo",
+      "command": "sed 's/a/b/M' a.txt",
+      "native": "doubt_script",
+      "judge": "quiet"
+    },
+    {
+      "name": "a script of sed held in a name",
+      "as": "lead",
+      "at": "repo",
+      "command": "sed \"$X\" a.txt",
+      "native": "doubt_script",
+      "judge": "quiet"
+    },
+    {
+      "name": "a script of sed with a name in it",
+      "as": "lead",
+      "at": "repo",
+      "command": "sed -n \"${X}p\" a.txt",
+      "native": "doubt_script",
+      "judge": "quiet"
+    },
+    {
+      "name": "a delimiter of sed in brackets",
+      "as": "lead",
+      "at": "repo",
+      "command": "sed 's/[/]/x/' a.txt",
+      "native": "doubt_script",
+      "judge": "quiet"
+    },
+    {
+      "name": "an option of sed that is not known",
+      "as": "lead",
+      "at": "repo",
+      "command": "sed --posix p a.txt",
+      "native": "doubt_option",
+      "judge": "quiet"
+    },
+    {
+      "name": "a word of awk that reads on",
+      "as": "lead",
+      "at": "repo",
+      "command": "awk '{ getline; print }' a.txt",
+      "native": "doubt_script",
+      "judge": "quiet"
+    },
+    {
+      "name": "a subshell",
+      "as": "lead",
+      "at": "repo",
+      "command": "(ls)",
+      "native": "doubt_group",
+      "judge": "quiet"
+    },
+    {
+      "name": "a sum that sets a name",
+      "as": "lead",
+      "at": "repo",
+      "command": "D=src; echo $((D=1)); echo x > $D/a.txt",
+      "native": "doubt_group",
+      "judge": "quiet"
+    },
+    {
+      "name": "an unclosed quote",
+      "as": "lead",
+      "at": "repo",
+      "command": "echo 'a",
+      "native": "doubt_unreadable",
+      "judge": "quiet"
+    },
+    {
+      "name": "a command in a word",
+      "as": "lead",
+      "at": "repo",
+      "command": "echo \"$(frobnicate)\"",
+      "native": "doubt_program",
+      "judge": "quiet"
+    },
+    {
+      "name": "a command in a redirect's word",
+      "as": "lead",
+      "at": "repo",
+      "command": "ls > \"$(frobnicate).txt\"",
+      "native": "doubt_program",
+      "judge": "quiet"
+    },
+    {
+      "name": "a name of the environment",
+      "as": "lead",
+      "at": "repo",
+      "command": "PATH=/x ls",
+      "native": "doubt_environment",
+      "judge": "quiet"
+    },
+    {
+      "name": "a name of the environment, set for good",
+      "as": "lead",
+      "at": "repo",
+      "command": "export HOME=/x",
+      "native": "doubt_environment",
+      "judge": "quiet"
+    },
+    {
+      "name": "a loop over a name of the environment",
+      "as": "lead",
+      "at": "repo",
+      "command": "for PATH in a; do ls; done",
+      "native": "doubt_environment",
+      "judge": "quiet"
+    },
+    {
+      "name": "a loop without `in`",
+      "as": "lead",
+      "at": "repo",
+      "command": "for x; do echo $x; done",
+      "native": "doubt_loop",
+      "judge": "quiet"
+    },
+    {
+      "name": "a target that a name holds",
+      "as": "lead",
+      "at": "repo",
+      "command": "ls > $X",
+      "native": "doubt_target",
+      "judge": "quiet"
+    },
+    {
+      "name": "a target set twice",
+      "as": "lead",
+      "at": "repo",
+      "command": "F=~/plain/a; F=~/other/a.txt; echo x > $F",
+      "native": "doubt_target",
+      "judge": "other"
+    },
+    {
+      "name": "a target added to",
+      "as": "lead",
+      "at": "repo",
+      "command": "F=~/plain/a; F+=.txt; echo x > $F",
+      "native": "doubt_target",
+      "judge": "quiet"
+    },
+    {
+      "name": "a target set in a branch",
+      "as": "lead",
+      "at": "repo",
+      "command": "if [ -d a ]; then F=~/plain/a; fi; ls > $F",
+      "native": "doubt_target",
+      "judge": "quiet"
+    },
+    {
+      "name": "a target set if the command before went well",
+      "as": "lead",
+      "at": "repo",
+      "command": "[ -d a ] && F=~/plain/a; ls > $F",
+      "native": "doubt_target",
+      "judge": "quiet"
+    },
+    {
+      "name": "a target set by a read",
+      "as": "lead",
+      "at": "repo",
+      "command": "F=~/plain/a; read -r F < list; ls > $F",
+      "native": "doubt_target",
+      "judge": "quiet"
+    },
+    {
+      "name": "a target after its loop",
+      "as": "lead",
+      "at": "repo",
+      "command": "for F in ~/plain/a; do ls; done; ls > $F",
+      "native": "doubt_target",
+      "judge": "quiet"
+    },
+    {
+      "name": "a target set in a loop of its own name",
+      "as": "lead",
+      "at": "repo",
+      "command": "for F in ~/plain/a; do F=~/other/a.txt; echo x > $F; done",
+      "native": "doubt_target",
+      "judge": "quiet"
+    },
+    {
+      "name": "a target set again in a command's own script",
+      "as": "lead",
+      "at": "repo",
+      "command": "F=~/plain/a; ls \"$(F=~/other/a.txt; F=$F; echo x > $F)\"",
+      "native": "doubt_target",
+      "judge": "quiet"
+    },
+    {
+      "name": "a target with a sign of the shell",
+      "as": "lead",
+      "at": "repo",
+      "command": "echo x > 'a;b'",
+      "native": "doubt_target",
+      "judge": "quiet"
+    },
+    {
+      "name": "a target of a pattern",
+      "as": "lead",
+      "at": "repo",
+      "command": "rm -f *.txt",
+      "native": "doubt_expansion",
+      "judge": "quiet"
+    },
+    {
+      "name": "a name beside a quoted dollar",
+      "as": "lead",
+      "at": "repo",
+      "command": "F=a; echo x > '$F'\"$F\"",
+      "native": "doubt_target",
+      "judge": "quiet"
+    },
+    {
+      "name": "a folder that is not there",
+      "as": "lead",
+      "at": "repo",
+      "command": "cd missing; echo x > a.txt",
+      "native": "doubt_directory",
+      "judge": "quiet"
+    },
+    {
+      "name": "a folder that a name holds",
+      "as": "lead",
+      "at": "repo",
+      "command": "cd $X; echo x > a.txt",
+      "native": "doubt_directory",
+      "judge": "quiet"
+    },
+    {
+      "name": "the folder before",
+      "as": "lead",
+      "at": "repo",
+      "command": "cd src; cd -; echo x > a.txt",
+      "native": "doubt_directory",
+      "judge": "quiet"
+    },
+    {
+      "name": "a folder moved to if the command before went well",
+      "as": "lead",
+      "at": "repo",
+      "command": "[ -d a ] && cd ~/plain; echo x > a.txt",
+      "native": "doubt_directory",
+      "judge": "quiet"
+    },
+    {
+      "name": "a folder moved to in a loop",
+      "as": "lead",
+      "at": "repo",
+      "command": "for x in a b; do echo x > a.txt; cd ..; done",
+      "native": "doubt_directory",
+      "judge": "quiet"
+    },
+    {
+      "name": "another account's home",
+      "as": "lead",
+      "at": "repo",
+      "command": "echo x > ~nobody/a.txt",
+      "native": "doubt_target",
+      "judge": "quiet"
+    },
+    {
+      "name": "a skill's file",
+      "as": "lead",
+      "at": "repo",
+      "command": "cat ~/plain/SKILL.md",
+      "native": "skill_read",
+      "judge": "quiet"
+    },
+    {
+      "name": "too many texts for one line",
+      "as": "lead",
+      "at": "repo",
+      "command": "for a in 1 2 3 4 5; do for b in 1 2 3 4 5; do echo $a $b; done; done",
+      "native": "doubt_loop",
+      "judge": "quiet"
     },
     {
       "name": "a store",
@@ -241,6 +849,30 @@
       "judge": "refuse"
     },
     {
+      "name": "a file of git",
+      "as": "lead",
+      "at": "repo",
+      "command": "echo x > .git/config",
+      "native": "write_reach",
+      "judge": "quiet"
+    },
+    {
+      "name": "a ledger",
+      "as": "lead",
+      "at": "repo",
+      "command": "rm -rf .git/workit/ledger",
+      "native": "guarded_mention",
+      "judge": "refuse"
+    },
+    {
+      "name": "a copy into its scratch dir",
+      "as": "verifier",
+      "at": "repo",
+      "command": "cp a.txt .workit-scratch",
+      "native": null,
+      "judge": "quiet"
+    },
+    {
       "name": "another live session's checkout",
       "as": "lead",
       "at": "repo",
@@ -257,22 +889,6 @@
       "judge": "quiet"
     },
     {
-      "name": "its own worktree",
-      "as": "implementer",
-      "at": "bound",
-      "command": "echo x > src.txt && git add src.txt",
-      "native": null,
-      "judge": "quiet"
-    },
-    {
-      "name": "a file outside every checkout",
-      "as": "implementer",
-      "at": "bound",
-      "command": "echo x > ~/plain/a.txt",
-      "native": null,
-      "judge": "quiet"
-    },
-    {
       "name": "the lead's checkout",
       "as": "implementer",
       "at": "bound",
@@ -281,43 +897,11 @@
       "judge": "refuse"
     },
     {
-      "name": "a git change in the lead's checkout",
-      "as": "implementer",
-      "at": "bound",
-      "command": "git -C ~/repo add notes.txt",
-      "native": "confined",
-      "judge": "refuse"
-    },
-    {
-      "name": "what only the lead changes",
-      "as": "implementer",
-      "at": "bound",
-      "command": "git stash drop",
-      "native": "confined_lead_owned",
-      "judge": "refuse"
-    },
-    {
-      "name": "a worktree list",
-      "as": "implementer",
-      "at": "bound",
-      "command": "git worktree list",
-      "native": null,
-      "judge": "quiet"
-    },
-    {
-      "name": "a read",
-      "as": "verifier",
+      "name": "a heavy command of the user's",
+      "as": "lead",
       "at": "repo",
-      "command": "git diff --stat && ls",
-      "native": null,
-      "judge": "quiet"
-    },
-    {
-      "name": "its scratch dir",
-      "as": "verifier",
-      "at": "repo",
-      "command": "mkdir -p .workit-scratch && ls > .workit-scratch/out.txt",
-      "native": null,
+      "command": "./ci/all.sh a.txt",
+      "native": "doubt_program",
       "judge": "quiet"
     },
     {
@@ -337,14 +921,6 @@
       "judge": "refuse"
     },
     {
-      "name": "a stash",
-      "as": "verifier",
-      "at": "repo",
-      "command": "git stash",
-      "native": "confined",
-      "judge": "refuse"
-    },
-    {
       "name": "a link out of its scratch dir",
       "as": "reviewer",
       "at": "repo",
@@ -353,12 +929,36 @@
       "judge": "refuse"
     },
     {
-      "name": "a heredoc that runs a command",
-      "as": "reviewer",
+      "name": "a stash",
+      "as": "verifier",
       "at": "repo",
-      "command": "cat > .workit-scratch/a <<EOF\n$(date)\nEOF",
-      "native": "confined_heredoc",
+      "command": "git stash",
+      "native": "doubt_program",
       "judge": "refuse"
+    },
+    {
+      "name": "a quoted word of a loop",
+      "as": "lead",
+      "at": "repo",
+      "command": "for x in a b; do echo x > a.txt; 'done'; cd ..; done",
+      "native": "doubt_program",
+      "judge": "quiet"
+    },
+    {
+      "name": "a quoted name with a value",
+      "as": "lead",
+      "at": "repo",
+      "command": "'F=a.txt'; ls > $F",
+      "native": "doubt_program",
+      "judge": "quiet"
+    },
+    {
+      "name": "a folder that is gone by then",
+      "as": "lead",
+      "at": "repo",
+      "command": "rm -rf src; cd src; ls > a.txt",
+      "native": "doubt_directory",
+      "judge": "quiet"
     }
   ]
 }
