@@ -11,7 +11,7 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { main } from "@/packages/workit-cli/src/main";
 import type { Io } from "@/packages/workit-cli/src/output";
 import { unstagedBackupsCheck } from "@/packages/workit-cli/src/admin/doctor";
@@ -40,7 +40,7 @@ const git = (cwd: string, ...args: string[]) => {
 };
 
 /** A repo with f.txt staged in part, then hidden by a commit that was killed (a dead pid). */
-const killedCommit = (options: { pid?: number; linked?: boolean } = {}) => {
+const killedCommit = (options: { pid?: number; ageMs?: number; linked?: boolean } = {}) => {
   const root = mkdtempSync(path.join(os.tmpdir(), "wk-gc-unstaged-"));
   roots.push(root);
   let cwd = path.join(root, "repo");
@@ -67,7 +67,8 @@ const killedCommit = (options: { pid?: number; linked?: boolean } = {}) => {
     : path.join(checkout, ".git", "workit");
   const [name] = readdirSync(store);
   const pid = options.pid ?? spawnSync("true").pid;
-  const dir = path.join(store, name.replace(/^unstaged-\d+-/u, `unstaged-${pid}-`));
+  const at = Number(name.split("-")[2]) - (options.ageMs ?? 0);
+  const dir = path.join(store, `unstaged-${pid}-${at}`);
   renameSync(path.join(store, name), dir);
   return { cwd, checkout, dir, file: path.join(cwd, "f.txt") };
 };
@@ -195,4 +196,16 @@ test("Given a repository with no folder, When doctor runs, Then unstaged_backups
   const outside = mkdtempSync(path.join(os.tmpdir(), "wk-gc-unstaged-out-"));
   roots.push(outside);
   expect(unstagedBackupsCheck(outside)).toBeNull();
+});
+
+test("Given another process got the pid of the killed commit, When workit gc --unstaged --apply runs, Then the original is put back", async () => {
+  const other = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"]);
+  try {
+    const killed = killedCommit({ pid: other.pid, ageMs: 10 * 60_000 });
+    const applied = await gc(killed.cwd, "--apply");
+    expect(applied.stdout).toContain(`removed ${killed.dir}`);
+    expect(readFileSync(killed.file, "utf8")).toBe(ORIGINAL);
+  } finally {
+    other.kill();
+  }
 });
