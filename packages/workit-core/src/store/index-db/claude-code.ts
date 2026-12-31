@@ -20,7 +20,7 @@ import type { ThreadsStore } from "../threads/store";
 import { hash48 } from "./hash";
 import { hostId, REFUSAL_CODES, sessionRow, type RefusalCode } from "./schema";
 import type { HostSync, Run } from "./sync";
-import { typedText } from "../../hooks/prompt-text";
+import { keptText } from "../../hooks/prompt-text";
 import type { Word } from "./words";
 
 /** `WORKIT_CLAUDE_PROJECTS_DIR`, else `<CLAUDE_CONFIG_DIR or ~/.claude>/projects`. */
@@ -197,7 +197,7 @@ const typedIn = (line: Block): string => {
   if (line.type === "attachment") {
     const queued = isBlock(line.attachment) ? line.attachment : {};
     return queued.type === "queued_command" && isPerson(queued.origin)
-      ? typedText(resultText(queued.prompt))
+      ? resultText(queued.prompt)
       : "";
   }
   // Older versions name no origin.
@@ -205,7 +205,7 @@ const typedIn = (line: Block): string => {
     line.origin === undefined
       ? line.isMeta !== true && line.isCompactSummary !== true && line.promptSource === undefined
       : isPerson(line.origin);
-  return isOwn && isBlock(line.message) ? typedText(resultText(line.message.content)) : "";
+  return isOwn && isBlock(line.message) ? resultText(line.message.content) : "";
 };
 
 const readAssistant = (
@@ -298,8 +298,8 @@ const readLine = (
     delta.folders.add(line.cwd);
   }
   if (typeof line.gitBranch === "string" && line.gitBranch) delta.branch = line.gitBranch;
-  const typed = result || assistant ? "" : typedIn(line);
-  if (typed) delta.words.push({ at: Date.parse(text(line.timestamp)), kind: "typed", text: typed });
+  const typed = result || assistant ? null : keptText(typedIn(line));
+  if (typed?.text) delta.words.push({ at: Date.parse(text(line.timestamp)), ...typed });
   if (line.type === "assistant") readAssistant(delta, line, seen, commands);
   else if (line.type === "user") {
     const message = isBlock(line.message) ? line.message : {};

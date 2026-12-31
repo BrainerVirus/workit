@@ -6,7 +6,7 @@ import os from "node:os";
 import path from "node:path";
 import { useConfigHome, type ConfigHome } from "@/test/shared/grant-home";
 import { readAway, setAway } from "@/packages/workit-core/src/catch-up-away";
-import { relayedMessage, typedText } from "@/packages/workit-core/src/hooks/prompt-text";
+import { keptText, relayedMessage, typedText } from "@/packages/workit-core/src/hooks/prompt-text";
 import fixture from "../../fixtures/t3-code/not-the-person.json";
 import { HOSTS, MINUTE, ask, clockAt, merged, repo, roots, seen, types } from "./catch-up-fixture";
 
@@ -79,6 +79,20 @@ test("Given one prompt that joins the person's words behind another's, Then thos
     expect(types(cwd, "s-a", { prompt }).screen, label).toContain("Pick a color");
     expect(readAway(), label).toBeNull();
   }
+});
+
+test("Given a message that begins as T3 Code begins another's, When the index keeps it, Then it is whole as a report, and only what is surely the person's is typed", () => {
+  for (const label of Object.values(fixture.labels)) {
+    const pasted = `${label}\n\nmy words`;
+    expect(relayedMessage(pasted), label).toBe(true);
+    expect(keptText(pasted), label).toEqual({ kind: "report", text: pasted });
+    const theirs = { kind: "typed", text: "Use blue." } as const;
+    expect(keptText(`${label}\n\nUser message:\nUse blue.`), label).toEqual(theirs);
+    const quoted = `Use blue.\n\n${label}`;
+    expect(keptText(quoted), label).toEqual({ kind: "typed", text: quoted });
+  }
+  for (const notice of Object.values(fixture.notices))
+    expect(keptText(notice), notice).toEqual({ kind: "typed", text: "" });
 });
 
 test("Given a text of T3 Code's server with a word more, or one that has no fixed form, Then it counts as the person's", () => {

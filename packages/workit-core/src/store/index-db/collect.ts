@@ -7,7 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { pipeline } from "node:stream";
 import { createZstdDecompress } from "node:zlib";
-import { typedText } from "../../hooks/prompt-text";
+import { keptText } from "../../hooks/prompt-text";
 import { cloneResolver, eachLine, topOf, type Clone } from "../../stats/ledgers";
 import type { SqlRow } from "../threads/sqlite";
 import type { ThreadsStore } from "../threads/store";
@@ -79,10 +79,10 @@ type OpencodeMessage = {
 };
 
 /** What the person typed: without the text of the quotes and files they added, and not what a program sent. */
-const typedInOpencode = ({ text, metadata = {} }: OpencodeMessage): string =>
-  metadata.automation || metadata.sessionOrigin
-    ? ""
-    : typedText(textOf(metadata.displayText ?? text));
+const typedInOpencode = ({ text, metadata = {} }: OpencodeMessage) =>
+  keptText(
+    metadata.automation || metadata.sessionOrigin ? "" : textOf(metadata.displayText ?? text),
+  );
 
 type Place = { location?: { directory?: unknown } };
 type OpencodeMove = Place & { previous?: Place };
@@ -132,8 +132,7 @@ const takeOpencode: Take = async (store, env, words, isLate) => {
         if (row.type === "user" && parent === null)
           found.push({
             at,
-            kind: "typed",
-            text: typedInOpencode(JSON.parse(String(row.data)) as OpencodeMessage),
+            ...typedInOpencode(JSON.parse(String(row.data)) as OpencodeMessage),
           });
         if (row.type === "location-switched")
           folders.push(...foldersOfMove(JSON.parse(String(row.data)) as OpencodeMove));
@@ -221,10 +220,9 @@ const codexWord = (
   if (payload.type === "message" && payload.role === "assistant")
     return { at, kind: isHelper ? "report" : "answer", text: join(payload.content) };
   if (isHelper || isProgram) return null;
-  if (payload.type === "user_message")
-    return { at, kind: "typed", text: typedText(textOf(payload.message)) };
+  if (payload.type === "user_message") return { at, ...keptText(textOf(payload.message)) };
   return payload.item?.type === "UserMessage"
-    ? { at, kind: "typed", text: typedText(join(payload.item.content)) }
+    ? { at, ...keptText(join(payload.item.content)) }
     : null;
 };
 

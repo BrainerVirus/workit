@@ -112,6 +112,17 @@ export const typedText = (prompt: string): string => {
   return SKILL.test(message) ? "" : ownWords(message).replace(HOST_BLOCKS, "").trim();
 };
 
+/**
+ * A message as the index keeps it. One that begins as T3 Code begins another's is kept whole as a
+ * `report`: the person may have pasted that line and written below it, and nothing tells the two apart.
+ */
+export const keptText = (prompt: string): { kind: "typed" | "report"; text: string } => {
+  const text = typedText(prompt);
+  return text || !T3_LABEL.test(prompt)
+    ? { kind: "typed", text }
+    : { kind: "report", text: ownWords(prompt).replace(HOST_BLOCKS, "").trim() };
+};
+
 /** `decision` with `line` added: a context grows by a line, `none` becomes one. */
 export const withContextLine = (decision: HookDecision, line: string | null): HookDecision => {
   if (!line) return decision;
