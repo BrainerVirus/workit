@@ -72,11 +72,6 @@ jobs:
         if: ${{ !cancelled() && contains(fromJSON('["linux-x64", "darwin-arm64", "win32-x64"]'), matrix.name) }}
         run: bun scripts/test-program.ts "$EXE"
 
-      # A trial that ships nothing: it leaves with its script once its numbers are in #1539.
-      - name: Hooks that start without Node
-        if: ${{ !cancelled() }}
-        run: bun scripts/try-hooks-without-node.ts "$EXE"
-
       - name: Without Node, on other distributions
         if: ${{ !cancelled() && runner.os == 'Linux' }}
         run: |

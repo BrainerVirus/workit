@@ -40,6 +40,15 @@ that cannot run exits 70 and leaves the call to Node; a YouTrack guard that cann
 `BUN_OPTIONS` with `--preload` in the user's environment stops the program at its start (Bun
 refuses it there), so Node runs Workit for them.
 
+### Hooks that start without Node
+
+Tried on 2026-12-30 on six systems with a static hook entry, and not built. Linux and macOS: yes for
+all three hosts, through a small `sh` file that starts the program, else Node; a missing or damaged
+program still ended in a refusal of a guarded command. Windows: the program starts, but nothing stands
+behind it, so when it is missing or damaged the host gets no answer and the call goes on. Claude Code
+can refuse there with `"onFailure": "block"` on the hook (2.1.295 or later, read, not tried), which
+stops every matching call; for Codex and Antigravity no such setting was looked for.
+
 ## What it cannot do
 
 - It loads only what was compiled in. `import()` or `require()` of a computed path throws there, so

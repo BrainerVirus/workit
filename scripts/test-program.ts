@@ -4,8 +4,8 @@
 //
 //   bun scripts/test-program.ts <workit-program>
 //
-// Build the packages first. What fails runs once more on Node, and counts only where Node
-// passes: not every test here runs on macOS or Windows in ci.yml. It also fails when the program answered too few of the starts:
+// Build the packages first. A file with a failure runs once more on Node, and a failure counts only where
+// Node passes: not every test here runs on macOS or Windows in ci.yml. It also fails when the program answered too few of the starts:
 // then Node ran them, and the tests said nothing about the program.
 import { spawnSync } from "node:child_process";
 import { readFileSync, rmSync } from "node:fs";
@@ -41,9 +41,9 @@ if (process.platform === "win32")
   // Windows' own tar: the one of Git for Windows takes `C:` for a host.
   process.env.PATH = `${process.env.SystemRoot}\\System32${path.delimiter}${process.env.PATH}`;
 
-/** The names of the tests that fail; null when the run itself did not end. */
-const failures = (env: Record<string, string>): Set<string> | null => {
-  const run = spawnSync(process.execPath, ["test", ...FILES], {
+/** The tests that fail, each with its file; null when the run itself did not end. */
+const failures = (files: string[], env: Record<string, string>): Map<string, string> | null => {
+  const run = spawnSync(process.execPath, ["test", ...files], {
     cwd: root,
     encoding: "utf8",
     timeout: 15 * 60_000,
@@ -52,21 +52,24 @@ const failures = (env: Record<string, string>): Set<string> | null => {
   });
   const said = run.stdout + run.stderr;
   console.log(said);
-  const names = [...said.matchAll(/^\(fail\) (.*?)(?: \[[\d.]+m?s\])?$/gm)].map(
-    (match) => match[1],
-  );
-  return /^Ran \d+ tests/m.test(said) && (run.status === 0) === (names.length === 0)
-    ? new Set(names)
-    : null;
+  const found = new Map<string, string>();
+  let file = "";
+  for (const line of said.split(/\r?\n/)) {
+    file = /(test[\\/][\w\\/.-]+\.test\.ts):$/.exec(line)?.[1].replaceAll("\\", "/") ?? file;
+    const name = /^\(fail\) (.*?)(?: \[[\d.]+m?s\])?$/.exec(line)?.[1];
+    // The list at the end repeats each one, after the last file.
+    if (name && !found.has(name)) found.set(name, file);
+  }
+  return /^Ran \d+ tests/m.test(said) && (run.status === 0) === (found.size === 0) ? found : null;
 };
 
 const starts = path.join(root, ".cache/program-as-node/starts");
 rmSync(starts, { force: true });
-const failed = failures({ WORKIT_TEST_PROGRAM: path.resolve(program) });
+const failed = failures(FILES, { WORKIT_TEST_PROGRAM: path.resolve(program) });
 const answered = readFileSync(starts, "utf8").trim().split("\n").length;
-const onNode = failed?.size ? failures({}) : new Set<string>();
-const own = [...(failed ?? [])].filter((name) => !onNode?.has(name));
-for (const name of failed ?? [])
+const onNode = failed?.size ? failures([...new Set(failed.values())], {}) : new Map();
+const own = [...(failed?.keys() ?? [])].filter((name) => !onNode?.has(name));
+for (const name of failed?.keys() ?? [])
   console.log(`${own.includes(name) ? "ONLY THE PROGRAM FAILS" : "fails on Node too"}: ${name}`);
 console.log(`the compiled program answered ${answered} starts; ${own.length} failures of its own`);
 process.exitCode = failed && onNode && own.length === 0 && answered >= FEWEST_STARTS ? 0 : 1;
