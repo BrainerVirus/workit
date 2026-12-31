@@ -19,6 +19,7 @@ import { wayOn } from "@/packages/workit-core/src/hooks/away";
 import { leaveToPerson } from "@/packages/workit-core/src/hooks/needs-you";
 import { waitingForPerson } from "@/packages/workit-core/src/needs-you";
 import { useConfigHome, type ConfigHome } from "@/test/shared/grant-home";
+import { clockAt } from "./catch-up-fixture";
 import { fixture, tempRoot } from "./hook-fixtures";
 
 const roots: string[] = [];
@@ -40,7 +41,7 @@ beforeEach(() => {
   home = useConfigHome("workit-away-home-");
   process.env.WORKIT_STATE_DIR = mkdtempSync(path.join(os.tmpdir(), "workit-away-state-"));
   roots.push(process.env.WORKIT_STATE_DIR);
-  setSystemTime(new Date());
+  clockAt(12);
   uptime = spyOn(os, "uptime").mockReturnValue(30 * 86_400);
 });
 afterEach(() => {

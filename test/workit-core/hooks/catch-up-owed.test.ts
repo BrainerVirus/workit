@@ -5,6 +5,7 @@ import fs, { appendFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } fro
 import os from "node:os";
 import path from "node:path";
 import { useConfigHome, type ConfigHome } from "@/test/shared/grant-home";
+import { holdReturn } from "@/packages/workit-core/src/hooks/person-seen";
 import { tempRoot } from "./hook-fixtures";
 import {
   HOSTS,
@@ -107,12 +108,12 @@ test("Given a ledger that takes 0.9 s to read, Then the first message still show
   expect(slowly(0, () => types(cwd))).toMatchObject({ value: { screen: undefined }, reads: 0 });
 });
 
-for (const [time, ...clock] of [
+for (const [time, hours, minutes] of [
   ["noon", 12, 0],
   ["23:40, so over midnight", 23, 40],
 ] as const)
   test(`Given a first message at ${time} that was too slow, When the next one comes 45 minutes later in another session, Then it tells of the same absence, and the first session tells nothing twice`, () => {
-    clockAt(...clock);
+    clockAt(hours, minutes);
     const cwd = repo(NEWS);
     slowly(1_100, () => types(cwd));
     later(45);
@@ -203,6 +204,70 @@ test("Given an announced absence whose end was too slow to tell, Then the next m
   slowly(1_100, () => types(cwd));
   expect(types(cwd).screen).toBe("You were away 3 h 20 min.");
   expect(types(cwd).screen).toBeUndefined();
+});
+
+test("Given a return that is still owed, When a second long absence ends, Then one text covers both from the first beginning, once, also after a message where Workit keeps nothing", () => {
+  for (const isElsewhere of [false, true]) {
+    const cwd = repo([seen(300), merged(50), ask(-200, "Pick a color")]);
+    slowly(1_100, () => types(cwd));
+    later(300);
+    if (isElsewhere) {
+      const other = tempRoot("workit-owed-other-");
+      roots.push(other);
+      types(other);
+    }
+    const { screen } = types(cwd);
+    expect(screen).toStartWith(OWN);
+    expect(screen).toContain("the last day counts");
+    expect(screen).toContain("10 h");
+    for (const session of ["s-a", "s-b"]) expect(types(cwd, session).screen).toBeUndefined();
+  }
+});
+
+test("Given a return that is still owed, When an announced absence ends, or the owed one was announced, Then it tells from the first beginning", () => {
+  const cwd = repo([seen(300), merged(50)]);
+  slowly(1_100, () => types(cwd));
+  later(60);
+  announced(50);
+  expect(types(cwd).screen).toBe("You were away 6 h. 1 thing is new.\nDone  the last day counts");
+
+  clockAt(23, 40);
+  const first = repo([seen(300), seen(100)]);
+  announced(200);
+  slowly(1_100, () => types(first));
+  later(45);
+  expect(types(first).screen).toBe("You were away 3 h 20 min.");
+  expect(types(first).screen).toBeUndefined();
+});
+
+test("Given a ledger that is always too slow, When a new absence ends between the tries, Then the third try is still the last, and a later absence is owed anew", () => {
+  for (const minutes of [45, 300]) {
+    clockAt(23, 40);
+    const cwd = repo([seen(300), merged(50)]);
+    const tries = Array.from({ length: 4 }, (_, at) => {
+      if (at === 1) later(minutes);
+      return slowly(1_100, () => types(cwd)).value.screen;
+    });
+    expect(tries, `${minutes}`).toEqual([undefined, undefined, FAILED, undefined]);
+    later(300);
+    expect(slowly(1_100, () => types(cwd)).value.screen).toBeUndefined();
+    later(1);
+    expect(slowly(1_100, () => types(cwd)).value.screen).toBeUndefined();
+    expect(slowly(1_100, () => types(cwd)).value.screen).toBe(FAILED);
+  }
+});
+
+test("Given a command for the catch-up that waits, When a short break over midnight or a long absence ends, Then no short one comes beside it, and it is owed again when the command fails", () => {
+  for (const minutes of [45, 300]) {
+    clockAt(23, 40);
+    const cwd = repo(NEWS);
+    slowly(1_100, () => types(cwd));
+    const release = holdReturn();
+    later(minutes);
+    expect(types(cwd, "s-b").screen, `${minutes}`).toBeUndefined();
+    release();
+    expect(types(cwd, "s-b").screen).toContain("the last day counts");
+  }
 });
 
 test("Given only work and commits during the absence, Then nothing shows; after an announced one the length alone does", () => {
