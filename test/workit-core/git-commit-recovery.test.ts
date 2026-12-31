@@ -351,7 +351,10 @@ test.skipIf(process.platform === "win32")(
   () => {
     const repo = partly();
     // Not a child of this process, so its number is free once it is gone.
-    const pid = spawnSync("sh", ["-c", "sleep 60 >/dev/null 2>&1 & echo $!"]).stdout;
+    const pid = spawnSync("sh", ["-c", "sleep 60 >/dev/null 2>&1 & echo $!"], {
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 30_000,
+    }).stdout;
     const dir = path.join(repo.store, `unstaged-${String(pid).trim()}-${Date.now()}`);
     mkdirSync(dir, { recursive: true });
     const bin = path.join(repo.root, "bin");
