@@ -100,7 +100,7 @@ reason, and your Allow voids that one verdict in that call (it is used once
 and lasts two minutes); Reject voids nothing. A changed reason or another
 checkout needs a new yes (`approval_not_bound`). An OpenCode shell no prompt
 asked still refuses (`void_refused`) and names the plain call to run instead.
-Claude Code and Codex keep the terminal-only rule: you run the void in your
+The other hosts keep the terminal-only rule: you run the void in your
 own terminal.
 
 ## One merge the workspace does not grant, on OpenCode
@@ -115,11 +115,11 @@ grant only: CI, review threads and the verdict still gate the merge,
 the next merge asks again. The use is a ledger row (`approval.consumed`,
 kind `merge-grant`). To let every merge through, you still run `workit
 grant set <ws> merge=verified` in your own terminal ([grants](grants.md)).
-Claude Code and Codex keep the grant's refusal.
+The other hosts keep the grant's refusal.
 
 ## Hosts with no prompt on the action
 
-On Codex, and an OpenCode build without the shell plugin hook, the call
+On Codex, Antigravity, and an OpenCode build without the shell plugin hook, the call
 records one request for that text and refuses:
 
 ```text

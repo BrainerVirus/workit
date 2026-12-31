@@ -69,8 +69,8 @@ Each lane runs its own passes and every pass of the lanes below it.
 | `full` | `workit test-audit --mutate --diff` and one architect sketch of a simpler shape, reported, not applied |
 
 The fresh-eyes pass goes to a reviewer that did not write the change, through
-each host's own mechanism: the `reviewer` agent on Claude Code and Codex, and a
-child session on OpenCode. It gets the diff and the keep list, not the
+each host's own mechanism: the `reviewer` agent on Claude Code and Codex, a
+child session on OpenCode, and a helper with the reviewer's role on Antigravity. It gets the diff and the keep list, not the
 author's opinion of them.
 
 A workaround comment for our own code is not kept: the root gets fixed in a

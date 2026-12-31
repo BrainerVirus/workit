@@ -19,14 +19,13 @@ discovered T3 Code Antigravity provider directory under
 Windows). Check status with `workit doctor`; uninstall with
 `workit uninstall --hosts=antigravity --yes`.
 
-Reads run over MCP (`workit-antigravity-mcp`); mutations run through the
-`workit` CLI because MCP is read-only for unattested callers. Every shell call
-acts under its own derived `ANTIGRAVITY_CONVERSATION_ID` session. Inside T3
-Code, the hooks read T3's local `statev2.sqlite` read-only so `Stop` waits while
-delegated children are active and `PreToolUse` gates implementer spawns and
-recognizes T3 `isolation: "worktree"` checkouts.
+Reads run over MCP (`workit-antigravity-mcp`); changes run through the
+`workit` CLI, because MCP is read-only for unattested callers. The hooks refuse a
+short list of real mistakes, such as a push to a protected branch. In T3 Code,
+Workit works in the threads that run on Antigravity, also when such a thread hands
+work to an agent of another provider.
 
-Hooks, installation details and doctor checks are in
+What works here and what does not, the hooks and the installation are in
 [the hosts guide](https://github.com/BrainerVirus/workit/blob/main/docs/guides/hosts.md#antigravity--t3-code).
 Delivery limits come from the workspace
 [grants](https://github.com/BrainerVirus/workit/blob/main/docs/guides/grants.md).

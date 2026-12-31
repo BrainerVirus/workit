@@ -2,10 +2,11 @@
   "name": "@workit-dev/cli",
   "version": "5.0.1",
   "private": false,
-  "description": "Let a coding agent work for hours and know what it really did: the workit command for Claude Code, OpenCode and Codex",
+  "description": "Let a coding agent work for hours and know what it really did: the workit command for Claude Code, OpenCode, Codex and Antigravity",
   "keywords": [
     "agentic-coding",
     "ai-agents",
+    "antigravity",
     "claude-code",
     "cli",
     "code-review",

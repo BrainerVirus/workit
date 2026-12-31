@@ -15,6 +15,6 @@ tools (`workit_task`, `workit_finding`, `workit_decision`,
 workit-mcp
 ```
 
-Codex registers it; Claude Code does not by default (add it to your
+The Codex and Antigravity plugins register it; Claude Code does not by default (add it to your
 own settings to opt in). Mutations are unavailable to unattested callers; they
 run through the `workit` CLI.

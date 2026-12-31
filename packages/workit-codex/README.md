@@ -24,7 +24,7 @@ authoritative.
 The plugin ships the `workit-implementer`, `workit-verifier`,
 `workit-reviewer`, `workit-decider` and `workit-babysitter` custom agents,
 which the MCP server copies into `~/.codex/agents/`; trust the plugin hooks
-with `/hooks`. Agents, hooks, the before-write gate on `apply_patch` and the
+with `/hooks`. Agents, hooks and the
 doctor rows are in
 [the hosts guide](https://github.com/BrainerVirus/workit/blob/main/docs/guides/hosts.md#codex-cli--desktop). Delivery limits come from the workspace
 [grants](https://github.com/BrainerVirus/workit/blob/main/docs/guides/grants.md).

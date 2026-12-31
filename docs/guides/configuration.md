@@ -49,7 +49,7 @@ when `COLORTERM` is `truecolor` or `24bit`, else the 256-color palette when
 One run covers the CLI ([in Workit's own directory](install.md)), the Claude Code plugin (`claude plugin marketplace update` and
 `claude plugin update`), Codex (and its agent files), OpenCode
 (`opencode plugin update @workit-dev/opencode`, on an OpenCode that
-has it; V2 loads it live), and the permission blocks `workit setup` already
+has it; V2 loads it live), Antigravity (its plugin folder and the links in T3 Code), and the permission blocks `workit setup` already
 wrote. It also removes an existing Cursor or Pi install (support ended in
 Workit 3; see [migration](migration.md#300-cursor-and-pi-are-removed)): the Cursor
 plugin, its entries in `~/.cursor/settings.json` and `~/.cursor/mcp.json` and
@@ -262,8 +262,8 @@ command for you to run in your own terminal. Reading the file,
 files are unaffected. `workit setup` and `workit upgrade` also write the
 host's own deny rules for `workspaces.json`, its seal and Workit's approval
 and issued-session stores on Claude Code and OpenCode, so they hold
-even when a hook cannot load; Codex has no path deny, so the hook is the only
-guard there. `workit uninstall` removes them
+even when a hook cannot load; Codex has no path deny and setup writes none for
+Antigravity, so the hook is the only guard there. `workit uninstall` removes them
 and `workit doctor` checks them (`native_deny`;
 [hosts guide](hosts.md#host-permissions-workit-setup)).
 
@@ -743,9 +743,9 @@ Roles: `decider`, `implementer` (one entry per fanout tier: `mundane`,
 `babysit` (PR and CI watching) and `default` (a general spawn: Claude Code's
 `general-purpose`, OpenCode's `general`; a `ROLE: <role>` line in the spawn
 prompt picks another role). A role is an object keyed by host
-(`claude_code`, `opencode`, `codex`, `codex_cli`, `codex_desktop`,
-plus an optional `default`; `codex_cli` and `codex_desktop` win over
-`codex` for that app) whose values are a model name or `{ "model": "...", "effort": "..." }`.
+(`claude_code`, `opencode`, `codex`, `antigravity`, plus an optional `default`;
+`codex_cli`, `codex_desktop`, `antigravity_cli` and `antigravity_t3` name one app
+and count only when their host has no entry of its own) whose values are a model name or `{ "model": "...", "effort": "..." }`.
 A bare model name or `{ model, effort }` applies to every host. Effort values
 are the host's own (Claude Code: `low`, `medium`, `high`, `xhigh`, `max`;
 Codex `model_reasoning_effort`; OpenCode: a variant of the model).
@@ -787,8 +787,8 @@ host key, or a value that is not a model or effort name; those entries are
 skipped.
 
 **The lead's model and a named model.** `models.lead` (same shape as a role)
-names the model the lead session should run on per host. No host lets Workit
-set a session's own model, so it is advisory: `workit models show` lists it for
+names the model the lead session should run on per host. It is advisory: Workit
+starts no session on it, and `workit models show` lists it for
 you to pick with the host's model switch. A model the lead (or the user) names
 on a spawn always wins, and no spawn is denied over its model or effort.
 
@@ -831,6 +831,8 @@ on a spawn always wins, and no spawn is denied over its model or effort.
   role's file gets `model` and `model_reasoning_effort`. A value in the file
   overrides what a spawn passes, so the implementer file gets one only when
   all three tiers resolve to the same model. Restart Codex after a change.
+- Antigravity: at the start of a session the lead is told the configured roles, and
+  passes them on the spawn itself. In T3 Code that may be a model of another provider.
 
 **What ran.** `workit ledger verdict` writes the role, tier, model and effort
 of the judge on its row, and the row of a helper's start in a worktree holds its
@@ -965,6 +967,7 @@ Per host:
   on Codex; `workit models show` still names the fallback for a limit another
   host recorded. Its hooks do not say when a turn began either, so an answer on
   Codex ends no mark: use `workit models clear openai`.
+- Antigravity: nothing marks a limit there either, and no answer ends a mark.
 
 ### Feedback
 
@@ -1032,8 +1035,9 @@ worktree of its own. Writes under `.git` count too.
 { "name": "scratch", "glob": "/home/you/scratch/**", "liveSessionGuard": false }
 ```
 
-The guard runs on every host through the hooks it already has: Claude Code
-and Codex use `PreToolUse`, and OpenCode uses its `permission` hook. Host limits:
+The guard runs on every host through the hooks it already has: Claude Code, Codex
+and Antigravity use `PreToolUse`, and OpenCode uses its `permission` hook. On
+Antigravity the note comes with the next model call. Host limits:
 
 - **Windows** has no process ancestry to read, so a marker records no owner
   process. It lasts until its heartbeat expires, and any session of the same

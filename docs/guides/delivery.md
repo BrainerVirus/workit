@@ -285,7 +285,7 @@ again rebuilds the rest from the changelog and keeps the Highlights unless
     new text. A `--package <name>` call is not asked on: use the package's
     tag (`workit release notes approve pkg-a@0.1.0`).
   - Where nobody sees a prompt (`bypassPermissions`, `dontAsk`,
-    `claude -p`) or on OpenCode and Codex, nothing is
+    `claude -p`) or on the other hosts, nothing is
     approved: the call refuses with one command for the user's own terminal.
     There `approve` prints the notes and asks the user to type the version;
     it refuses an agent shell or a session without a terminal, as raising a
@@ -514,7 +514,7 @@ and how to fix it.
   with `--no-verify`, and before `commit-msg`, so a commitlint there sees the
   trailer. Your own `commit-msg` checks keep running unchanged.
 - The id comes from the same variables `workit` reads: the host's own
-  (`OPENCODE_SESSION_ID` or `CODEX_THREAD_ID`), with
+  (`OPENCODE_SESSION_ID`, `CODEX_THREAD_ID` or `ANTIGRAVITY_CONVERSATION_ID`), with
   `WORKIT_SESSION_ID` winning unless `WORKIT_HOST` names another host; set it
   empty to opt out (see [hosts](hosts.md)). Under workspace
   `trailers: false` the hook adds nothing: it follows `WORKIT_TRAILERS=on|off`
@@ -1572,7 +1572,8 @@ workit fanout check [<slice>…] [--name <n>] [--base <ref>] [--offline]  # fan-
   (their brief's orders are not repeated). A worker is a subagent or child
   session of the lead, a session acting as `<lead>:<x>` or `<lead>-w-<slice>`,
   or any session on a slice's branch; the lead itself gets nothing. Claude
-  Code and Codex carry it as the pre-tool hook's `additionalContext`, and OpenCode in the child's
+  Code and Codex carry it as the pre-tool hook's `additionalContext`, Antigravity with the worker's
+  next model call, and OpenCode in the child's
   system context on every model call while the change stands. A call with nothing new costs two small file
   reads (`<git common dir>/workit/standing/`) and never loads the runtime.
 - `standing add --stop ["<note>"]` is the stop line: an order every running
@@ -1762,7 +1763,7 @@ resume`). It also makes the worker's scratch dir for its temp files,
   such as `bun install --frozen-lockfile --cwd <worktree>`, and the brief's
   `INSTALL:` line repeats it until the worktree has `node_modules`.
 - An implementer subagent is confined to such a worktree by Workit's
-  pre-tool hooks (Claude Code; Codex when it names the agent on the tool
+  pre-tool hooks (Claude Code, Antigravity; Codex when it names the agent on the tool
   call): its first edit or mutating git command inside one binds it
   (`worktree.bound` ledger row), and afterwards a change outside it is denied
   naming the worktree. Before it is bound, a change outside every Workit

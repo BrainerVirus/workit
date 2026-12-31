@@ -5,8 +5,8 @@
 [![license: MIT](https://img.shields.io/badge/license-MIT-green.svg)](https://github.com/BrainerVirus/workit/blob/main/LICENSE)
 
 Let a coding agent work for hours, and know what it really did. `workit` runs
-the checks, the push, the PR and the merge for Claude Code, OpenCode and Codex,
-and writes down what it saw. It also sets Workit up in each of them. Requires
+the checks, the push, the PR and the merge for Claude Code, OpenCode, Codex
+and Antigravity, and writes down what it saw. It also sets Workit up in each of them. Requires
 Node.js 24+.
 
 ```bash

@@ -62,7 +62,7 @@ The hosts ask you before the verb runs. Claude Code asks on every spelling
 feedback`, `env X=1 workit feedback`, `npx @workit-dev/cli feedback`,
 `bunx @workit-dev/cli feedback`, `bash -c "workit feedback …"` (behind `env`,
 `sudo`, `timeout`, `nohup` or `command` too) and `eval 'workit feedback …'`); Codex asks on `workit feedback …` and refuses any other spelling
-with the plain one; OpenCode gets shell ask rules from `workit setup`.
+with the plain one; Antigravity asks on each spelling too; OpenCode gets shell ask rules from `workit setup`.
 
 The token lookup runs without `GH_TOKEN`, `GITHUB_TOKEN`,
 `GH_ENTERPRISE_TOKEN` and `GITHUB_ENTERPRISE_TOKEN`, so a work token in the

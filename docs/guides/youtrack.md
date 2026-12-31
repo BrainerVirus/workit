@@ -161,7 +161,8 @@ workspace sets `youtrack.writes: "auto"` for that YouTrack host
 | Host | How you approve |
 | --- | --- |
 | Claude Code (also in auto mode) | The permission prompt on the `workit youtrack …` call itself shows the full text; Yes posts it in that call, once. No id, no second command. In `bypassPermissions`, `dontAsk` or `claude -p` nobody sees a prompt, so nothing is approved and the call names the mode. |
-| OpenCode, Codex | The call records one request for that text and refuses with `approval_needed`; you run `workit approve` in a terminal. |
+| OpenCode (TUI and desktop app) | OpenCode's own permission prompt on the call shows the full text; Allow posts it in that call, once. |
+| Codex, Antigravity | The call records one request for that text and refuses with `approval_needed`; you run `workit approve` in a terminal. |
 
 A changed text needs a new yes, the call must run as its own plain command,
 and the agent pastes you the draft in full (with a line diff after each

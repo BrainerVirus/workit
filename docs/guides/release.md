@@ -330,7 +330,7 @@ missing or the forge has no release for the tag.
 
 ## Hosts
 
-Both verbs are `workit release` calls, so `workit setup` covers them on
-every host. On Claude Code, the `Bash(workit release *)` allow rule covers
+Both verbs are `workit release` calls, so `workit setup` covers them. On Claude Code, the `Bash(workit release *)` allow rule covers
 them and the auto-mode line names `workit release`. Codex has the
-`workit release` prefix rule, and OpenCode's plugin allows Workit verbs.
+`workit release` prefix rule, and OpenCode's plugin allows Workit verbs. On
+Antigravity setup writes no rule: its own prompt decides.

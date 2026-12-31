@@ -75,7 +75,7 @@ workit check test --wait 45m         # waits its turn (default 30 min, then once
 ```
 
 The shell hook catches the raw form, after every other Workit gate (branch
-policy, raw git, the before-write gate) passed on it. Those
+policy, raw git, the guard of Workit's files) passed on it. Those
 gates also judge what `workit check … -- <cmd>` runs, so wrapping a command
 never gets it past them.
 
@@ -87,7 +87,7 @@ next poll.
 
 - **One heavy command** (`npx jest`, `npm run test:ci`, `cargo test`, `docker
   build`, also behind `flock`, `nice`, `env`, `timeout` or `bash -c '<one
-  command>'`) runs as `workit check --heavy -- <cmd>` on Claude Code and OpenCode.
+  command>'`) runs as `workit check --heavy -- <cmd>` on Claude Code, OpenCode and Antigravity.
   Redirects and one trailing `| grep …` stay outside the wrapped
   command; a trailing `[2>&1] | tail|head …` is dropped, since piped the
   check's exit code would be the filter's, and a stdout file it wrote stays
@@ -528,18 +528,9 @@ cited is voided, is one the gate no longer trusts (an issued id recorded
 without its token, a row outside the chain), or its set cover expires, and
 asks for a verdict again.
 
-An open task of 3.x that was judged to have an open product choice keeps that
-gate until the choice is recorded (`workit ledger decision`): it denies working-tree edits on hosts with a pre-write hook (Claude
-Code, OpenCode; advisory on Codex); Markdown, top-level `docs/`,
-any `plans/` directory, the cited plan and files outside the checkout stay
-writable, and history moves (commit, merge, rebase, stash pop) are never gated.
-Shell writes are recognized for redirects, `tee`, `sed -i`/`perl -i`,
-`cp`/`mv`/`rm`/`touch`/`mkdir`, `dd` and working-tree git (`apply`, `restore`,
-`checkout --`); interpreters and formatters are not detected.
-
 **Author ≠ verifier.** The acting session is `WORKIT_SESSION_ID`, else the
 host's own shell session id (Codex `CODEX_THREAD_ID`, OpenCode
-`OPENCODE_SESSION_ID`; see [hosts](hosts.md)). Commits made
+`OPENCODE_SESSION_ID`, Antigravity `ANTIGRAVITY_CONVERSATION_ID`; see [hosts](hosts.md)). Commits made
 with `workit git commit` carry a `Workit-Session:` trailer, and the host hooks
 record raw `git commit`s for the session that ran them, so the authoring
 session's verdict is never accepted.
@@ -551,19 +542,20 @@ A verifier never names its own session. Each host gives it one:
 | Claude Code | `<lead>:<agent id>` and a token from the SubagentStart hook (`workit:verifier`, `workit:reviewer`), passed exactly as `--session` and `--token` |
 | Codex | a subagent's shell carries its own thread id in `CODEX_THREAD_ID` (measured, codex-cli 0.171), so it acts as that session: its verdict line has no `--session` or `--token`, nothing is issued, and `<lead>:<agent id>` is refused (`forged_session`) |
 | OpenCode | a child session's shell already has `WORKIT_SESSION_ID=<lead>:<child>` (plugin `shell.hook("create.before")`); its `OPENCODE_SESSION_ID` is the child's own id |
+| Antigravity | as on Codex: a helper's shell carries its own id in `ANTIGRAVITY_CONVERSATION_ID` and acts as that session |
 | CI, a plain terminal | declared: `WORKIT_SESSION_ID=<lead>:verifier-<random hex>` |
 
 An independent verdict is refused (`forged_session`) unless its session is
 one of these:
 
 - the shell's own session: the host's variable when it sets one
-  (`OPENCODE_SESSION_ID`, `CODEX_THREAD_ID`), else the
+  (`OPENCODE_SESSION_ID`, `CODEX_THREAD_ID`, `ANTIGRAVITY_CONVERSATION_ID`), else the
   `WORKIT_SESSION_ID` Claude Code's SessionStart exported with
   `WORKIT_HOST=claude_code`;
 - `<lead>:<this session>`, a child naming its own host session (only where the
   host sets the variable);
 - `<lead>:<agent id>` that this lead's SubagentStart hook issued (Claude Code;
-  a Codex subagent acts as its own thread and is issued nothing). The hook records each id it issues per lead in the user's Workit
+  a Codex or Antigravity subagent acts as its own session and is issued nothing). The hook records each id it issues per lead in the user's Workit
   state dir (`issued/`, the newest 64 per lead), so a verifier can record its
   verdict from any repository the lead delegated to, and a `<lead>:v1` the lead made up
   is refused. The same holds for a declared `WORKIT_SESSION_ID=<lead>:<x>`
@@ -617,9 +609,9 @@ when it gave none, check `workit doctor` (`hook_runs`, `hook_issued_sessions`,
 `claude_session_plugin`: a session started before a plugin update runs the old
 hooks) and spawn a fresh `workit:verifier`.
 
-A made-up `<lead>-v1` is refused as `--session` on Claude Code, Codex
-and OpenCode, and as `WORKIT_SESSION_ID` where the host sets its own
-variable (Codex, OpenCode). A `--self` verdict is never accepted, so it
+A made-up `<lead>-v1` is refused as `--session` on every host, and as
+`WORKIT_SESSION_ID` where the host sets its own
+variable (Codex, OpenCode, Antigravity). A `--self` verdict is never accepted, so it
 is not checked.
 
 With no host session at all (CI, a plain terminal: no host variable and no `WORKIT_HOST`), the session is only
@@ -637,7 +629,7 @@ derives from and never makes the author independent. `--session <id>` equal
 to an author session is refused. An accepted `--session` is recorded as
 `sessionSource: flag`, and `ledger check` prints "named by --session".
 
-A host that always sets its own variable (OpenCode, Codex) but is named
+A host that always sets its own variable (OpenCode, Codex, Antigravity) but is named
 by `WORKIT_HOST` without it (`env -u OPENCODE_SESSION_ID`) cannot vouch for
 any id: the verdict is refused.
 
@@ -655,7 +647,7 @@ Limits (the check stops casual forgery, not a determined one; see
   A caller can still export a colon-less id inline, including the old
   documented `<lead>-v<n>` form. `CLAUDE_CODE_SESSION_ID` could close this
   gap; it is not used yet.
-- OpenCode, Codex: the host variable is checked, but a caller that removes
+- OpenCode, Codex, Antigravity: the host variable is checked, but a caller that removes
   both it and `WORKIT_HOST` from its environment looks like a plain terminal,
   and one that sets a host's variable itself (`OPENCODE_SESSION_ID=x`) is
   believed.
@@ -730,7 +722,7 @@ another repo's PR, or on the wrong branch) is voided by the user, never an
 agent: `workit ledger void <id|#n> --reason "<why>"` from their own terminal.
 It is a user-only call, like `grant set` and `release notes approve`: the CLI
 refuses a non-interactive shell or one with an agent marker set
-(`void_refused`), Claude Code asks, and Codex denies it. On OpenCode the
+(`void_refused`), Claude Code and Antigravity ask, and Codex denies it. On OpenCode the
 agent runs it as its own plain call and OpenCode's permission prompt asks you
 (TUI and desktop app); your Allow voids that one verdict
 ([approvals](approvals.md#voiding-a-verdict-on-opencode)). The gates
@@ -768,7 +760,7 @@ These verdicts are never accepted as independent:
 
 - a verdict row outside the chain, legacy rows included: reason `unsigned`,
   `hash_mismatch`, `broken_link` or `duplicate_id`;
-- a `--session` verdict recorded on a host (Claude Code, Codex, OpenCode)
+- a `--session` verdict recorded on a host
   whose id no SubagentStart hook issued, or a `<lead>:<x>` environment id on
   a declared host (Claude Code or any `WORKIT_HOST` but `cli`) that
   none issued: reason `unissued_session`;
@@ -784,8 +776,8 @@ shows the token, rerun the same command with `--token=<that token>`;
 otherwise the lead spawns a fresh verifier, whose SubagentStart context prints
 the whole command with a new `--session` and `--token`.
 
-`--session` from CI or a plain terminal, `--as`, and an OpenCode or Codex
-shell's own session stay accepted. A row the gate cannot trust also cannot
+`--session` from CI or a plain terminal, `--as`, and an OpenCode, Codex or
+Antigravity shell's own session stay accepted. A row the gate cannot trust also cannot
 retire another: its `--supersedes` is ignored. A failure counts as the
 author's own only when chained rows written before it made its session an
 author, so authorship gained afterwards (a forged row, a commit or empty amend
@@ -870,7 +862,7 @@ changes. Some of that state reaches beyond the branch:
   `--view full` for the whole record (it can reach megabytes). An OpenCode
   child session without a worker can call `workit_task` `inspect` and always
   gets this brief; every other task action from it is still refused. On the
-  MCP host (Codex) an unattested caller gets the
+  MCP hosts (Codex, Antigravity) an unattested caller gets the
   same brief from `workit_task` `inspect` with `view: "summary"` or no view;
   attested leads keep the full engine summary.
 
