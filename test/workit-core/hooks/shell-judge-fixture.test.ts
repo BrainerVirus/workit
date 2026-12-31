@@ -9,6 +9,16 @@ import { layHome, type Places, settle } from "@/scripts/fuzz-hooks";
 import { HOSTS, payloadOf, runJudge, verdictOf } from "@/scripts/replay-hooks";
 import FIXTURE from "../../fixtures/shell-judge.json" with { type: "json" };
 
+/** One command: the lead's in `repo`, answered by the binary and silent here, unless it says so. */
+type Call = {
+  name: string;
+  as?: string;
+  at?: string;
+  command: string;
+  native?: string;
+  judge?: string;
+};
+
 // The binary reads no command on Windows: every such call is left to the judge there.
 const posixTest = test.skipIf(process.platform === "win32");
 const home = realpathSync(mkdtempSync(path.join(tmpdir(), "wk-shell-judge-")));
@@ -35,13 +45,14 @@ posixTest.each(HOSTS)(
   "Given the shared calls on %s, When the judge answers, Then it is as listed, and silent on each one the binary answers itself",
   async (host) => {
     const wrong: string[] = [];
-    for (const [at, call] of FIXTURE.calls.entries()) {
-      if (host === "antigravity" && call.as !== "lead") continue;
+    for (const [at, call] of (FIXTURE.calls as Call[]).entries()) {
+      const { as = "lead", at: place = "repo", judge = "quiet" } = call;
+      if (host === "antigravity" && as !== "lead") continue;
       const session = `s${at}`;
-      const agent = `workit:${call.as}`;
+      const agent = `workit:${as}`;
       const stored = {
         command: call.command,
-        cwd: places[call.at as keyof Places],
+        cwd: places[place as keyof Places],
         session,
         agent,
       };
@@ -49,8 +60,8 @@ posixTest.each(HOSTS)(
       const answer = await runJudge(host, JSON.stringify(payloadOf(host, stored, at)));
       const verdict = answer && verdictOf(answer);
       // A note beside a call that runs shows at once on two hosts only.
-      const listed = host === "antigravity" && call.judge === "other" ? "quiet" : call.judge;
-      if (verdict !== listed || (call.native === null && verdict !== "quiet"))
+      const listed = host === "antigravity" && judge === "other" ? "quiet" : judge;
+      if (verdict !== listed || (!call.native && verdict !== "quiet"))
         wrong.push(`${call.name}: ${verdict}`);
     }
     expect(wrong).toEqual([]);

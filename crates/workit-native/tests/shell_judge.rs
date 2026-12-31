@@ -1,6 +1,7 @@
 //! What the hook answers to a shell command, asked of the binary itself (#1254).
 //!
-//! `test/fixtures/shell-judge.json` has the commands, and the TypeScript judge
+//! `test/fixtures/shell-judge.json` has the commands: the lead's in `repo` unless
+//! it says otherwise, answered by the binary without `native`. The TypeScript judge
 //! is held to the same list (`test/workit-core/hooks/shell-judge-fixture.test.ts`).
 //! Every doubt of the reader has a command there that only it leaves to the judge.
 #![cfg(unix)]
@@ -183,14 +184,15 @@ fn given_the_shared_calls_when_the_hook_runs_then_it_answers_only_the_ones_it_kn
     let fixture: Value = serde_json::from_str(FIXTURE).unwrap();
     let mut wrong = Vec::new();
     for call in fixture["calls"].as_array().unwrap() {
-        let text = |field: &str| call[field].as_str().unwrap();
+        let or = |field: &str, usual| call[field].as_str().unwrap_or(usual);
+        let (role, place) = (or("as", "lead"), or("at", "repo"));
         for host in HOSTS {
-            if host == "antigravity" && text("as") != "lead" {
+            if host == "antigravity" && role != "lead" {
                 continue;
             }
-            let found = home.ask(host, text("as"), text("at"), text("command"));
+            let found = home.ask(host, role, place, or("command", ""));
             if found != call["native"] {
-                wrong.push(format!("{host}: {}: {found}", text("name")));
+                wrong.push(format!("{host}: {}: {found}", or("name", "")));
             }
         }
     }
