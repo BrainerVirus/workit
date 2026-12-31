@@ -633,16 +633,22 @@ export const VERBS: readonly VerbEntry[] = [
       },
       {
         name: "show",
-        usage: "workit sessions show <id|prefix>",
+        usage: "workit sessions show <id|prefix> [--words]",
         summary:
-          "One session in full: host, id, cwd, branch, model, start and update times, token totals, and its title read from the host's store at display time",
+          "One session in full: host, id, cwd, branch, model, start and update times, token totals, and its title read from the host's store at display time; --words prints what was typed, answered, reported and decided in it, also after the host deleted it",
       },
       {
         name: "search",
         usage:
           "workit sessions search <query> [--limit <n>] [--host <host>] [--repo <dir>] [--since YYYY-MM-DD]",
         summary:
-          "List the sessions whose id, cwd, branch or model contains the query (case-insensitive), newest first",
+          "What was typed, answered, reported or decided with all these words, newest first with date and session, also in sessions their host deleted; before it the sessions whose id, cwd, branch or model contains the query",
+      },
+      {
+        name: "forget",
+        usage: "workit sessions forget <id|prefix> | --repo <dir> | --all [--apply]",
+        summary:
+          "Count (--apply: delete for good) the kept words of one session and its helpers, of a repository, or of all; nothing said before comes back",
       },
       {
         name: "continue-in",
@@ -655,10 +661,12 @@ export const VERBS: readonly VerbEntry[] = [
       "workit sessions list --json",
       "workit sessions show 3f2a --json",
       "workit sessions search feature/login --host claude-code --since 2026-12-01",
+      "workit sessions show 3f2a --words",
+      "workit sessions forget 3f2a --apply",
       "workit sessions continue-in 3f2a --host codex",
     ],
     notes: [
-      "index.db keeps numbers plus the native id, cwd, branch and model; never a title, prompt or tool input.",
+      "index.db keeps numbers, the native id, cwd, branch and model, and for 400 days what was typed and answered, secrets masked; never a title, a tool input or a tool's output. `sessionWords` in config.json turns the words off.",
       "continue-in refuses a subagent (name its lead) and a session whose cwd no longer exists. It never writes a host's session format: the brief points at the source transcript instead.",
       "--host is claude-code, codex or opencode (continue-in: the host to start); --repo keeps sessions whose cwd is that directory or under it; --since keeps sessions updated from that UTC day on. A host whose store cannot be read is a warning; the others still list.",
     ],
@@ -866,7 +874,7 @@ export const VERBS: readonly VerbEntry[] = [
         usage:
           "workit ci rerun [--pr <n> | --branch <b> | --ref <branch> | --run <id>] [--check <name>… | --failed] --reason flake|infra [--force]",
         summary:
-          "Rerun failed jobs once per head, with a recorded reason: the PR's (--pr, --branch, default this branch's), a branch's latest run (--ref, e.g. a red main) or one workflow run (--run, e.g. a tag's release run)",
+          "Rerun failed jobs once per head, with a recorded reason: the PR's (--pr, --branch, default this branch's), a branch's latest run (--ref, e.g. a red main) or one workflow run (--run, e.g. a tag's release run); while other jobs of the run still go, it waits up to 20 minutes for them (not with --check)",
       },
       {
         name: "logs",

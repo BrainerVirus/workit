@@ -9,6 +9,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { ON_WINDOWS, pathOnWindows } from "../shared/helpers/launcher-windows";
 import { PLUGIN_DIR, runHook } from "./plugin-helpers";
 
 const base = realpathSync(mkdtempSync(path.join(tmpdir(), "wk-claude-reach-")));
@@ -72,6 +73,8 @@ const WRITES = (repo: string) => [
   "ls 2>&1 > a.txt",
   "ls >&2x",
 ];
+/** Reads that the launcher takes for writes: `sed -n` and a quoted `=>`. */
+const readsAsWrite = (command: string) => /^sed|=>/.test(command);
 const READS = [
   "ls",
   "sed -n 1,5p a.ts",
@@ -83,18 +86,22 @@ const READS = [
   "ls >&2",
 ];
 
-test("G a repo with no task store, W a plain write or edit inside it or a read, T the launcher answers on its fast path", () => {
-  for (const command of [...WRITES(plain), ...READS])
-    expect(shell(plain, command), command).toBe(false);
-  for (const [tool, input] of edits(plain)) expect(reached(plain, tool, input), tool).toBe(false);
+test("G a repo with no task store, W a plain write or edit inside it or a read, T the launcher answers on its fast path; on Windows writes, edits and paths go to the runtime", () => {
+  for (const command of WRITES(plain)) expect(shell(plain, command), command).toBe(ON_WINDOWS);
+  for (const command of READS)
+    expect(shell(plain, command), command).toBe(
+      pathOnWindows(command) || (ON_WINDOWS && readsAsWrite(command)),
+    );
+  for (const [tool, input] of edits(plain))
+    expect(reached(plain, tool, input), tool).toBe(ON_WINDOWS);
 }, 180_000);
 
 test("G a repo with a task store, W any write or edit, T the launcher sends it to the runtime; reads stay fast", () => {
   for (const command of WRITES(stored)) expect(shell(stored, command), command).toBe(true);
   for (const [tool, input] of edits(stored)) expect(reached(stored, tool, input), tool).toBe(true);
-  // `sed -n` and a quoted `=>` read as writes here (an accepted runtime load).
-  for (const command of READS.filter((read) => !/^sed|=>/.test(read)))
-    expect(shell(stored, command), command).toBe(false);
+  // Those that read as writes are an accepted runtime load.
+  for (const command of READS.filter((read) => !readsAsWrite(read)))
+    expect(shell(stored, command), command).toBe(pathOnWindows(command));
 }, 180_000);
 
 test("G any text with `workit` and a user-only first word, W the launcher reads it, T it goes to the runtime; other workit calls stay fast", () => {

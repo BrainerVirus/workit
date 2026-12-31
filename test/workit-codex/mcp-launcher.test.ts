@@ -30,10 +30,19 @@ test("the codex MCP launcher copy of node-resolve.mjs equals core's", () => {
   );
 });
 
+/** A Node 24 for WORKIT_NODE. Windows cannot start the fake one, a shell script: the real Node there. */
+const node24 = () => (process.platform === "win32" ? (Bun.which("node") ?? "") : fakeNode());
+
 test("Given Node 20 on PATH and a Node 24 resolved, When Codex starts the MCP server, Then it re-runs dist/launch-mcp.js there with stdio passed through", () => {
   const root = plugin();
-  const child = run(root, { WORKIT_HOOK_NODE_VERSION: "20.1.0", WORKIT_NODE: fakeNode() });
-  expect(child.status).toBe(3);
+  mkdirSync(path.join(root, "dist"));
+  // What the fake Node does, for the real one.
+  writeFileSync(
+    path.join(root, "dist", "launch-mcp.js"),
+    "process.stdout.write(`ARGV ${process.argv[1]}\\n`);\nprocess.stdin.pipe(process.stdout);\nprocess.exitCode = 3;\n",
+  );
+  const child = run(root, { WORKIT_HOOK_NODE_VERSION: "20.1.0", WORKIT_NODE: node24() });
+  expect(child.status, child.stderr).toBe(3);
   expect(child.stdout).toBe(`ARGV ${path.join(root, "dist", "launch-mcp.js")}\n{"jsonrpc":"2.0"}`);
 });
 

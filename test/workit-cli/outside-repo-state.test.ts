@@ -468,6 +468,11 @@ if (release) {
   const skipped = lines.filter((line) => line.startsWith("skip ")).length;
   expect(entered, trace).toBeGreaterThanOrEqual(1);
   expect(entered + skipped, trace).toBe(2);
+  // The loser puts a fresh lock that it moved aside back, also when its holder let go meanwhile
+  // (removeStaleLock). That one is of a dead process, so it stops no later mover.
+  const next = takeMoveLock(target);
+  expect(next, trace).not.toBeNull();
+  next?.();
   expect(existsSync(lock)).toBe(false);
   expect(asides(lock)).toEqual([]);
 });

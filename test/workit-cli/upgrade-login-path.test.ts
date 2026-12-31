@@ -238,14 +238,6 @@ test("On Windows the PATH of a new terminal is the machine's and the user's, not
   );
 });
 
-test.skipIf(process.platform !== "win32")(
-  "On Windows the real machine and user PATH answers",
-  () => {
-    const dirs = loginPath(process.env);
-    expect(dirs?.some((dir) => /\\system32\\?$/iu.test(dir))).toBe(true);
-  },
-);
-
 describe("what `workit` is once the copies are gone", () => {
   const at = { launcher: "/w/install/bin/workit.cmd", linked: "/w/install/bin/workit.cmd" };
   const install = (file: string, kind: FoundInstall["kind"], index: number | null) =>

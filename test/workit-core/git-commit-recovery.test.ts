@@ -15,8 +15,9 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
+import os from "node:os";
 import path from "node:path";
-import { hideUnstaged } from "@/packages/workit-core/src/git/hide-unstaged";
+import { hideUnstaged, stillRuns } from "@/packages/workit-core/src/git/hide-unstaged";
 import { sweepUnstagedBackups } from "@/packages/workit-core/src/git/unstaged-backups";
 import { useConfigHome, type ConfigHome } from "../shared/grant-home";
 import { makeRemoteRepo, type RemoteRepo } from "@/test/shared/helpers/git-remote";
@@ -308,3 +309,47 @@ test("Given a commit killed while it swaps the file, When every change is commit
   // Both calls of the swap that hides the file and of the one that puts it back.
   expect(refused).toBe(4);
 });
+
+/** A process that started ten minutes after the time the folder has. */
+const later = async (run: (pid: number, at: number) => Promise<void> | void) => {
+  const other = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"]);
+  try {
+    await run(other.pid!, Date.now() - 10 * 60_000);
+  } finally {
+    other.kill();
+  }
+};
+const STEADY = ["win32", "darwin"].includes(process.platform);
+
+test.if(STEADY)(
+  "Given another process got the pid of the killed commit, When the sweep runs, Then the original is put back",
+  () =>
+    later((pid, at) => {
+      const repo = partly();
+      const dir = path.join(repo.store, `unstaged-${pid}-${at}`);
+      renameSync(killed(repo), dir);
+      expect(repo.text()).toBe(STAGED);
+      const swept = sweepUnstagedBackups(repo.cwd, { apply: true });
+      expect(swept.backups.map(({ action, reason }) => `${action}: ${reason}`)).toEqual([
+        "removed: put back f.txt",
+      ]);
+      expect(repo.text()).toBe(ORIGINAL);
+    }),
+);
+
+test.if(!STEADY)(
+  "Given the clock was put ahead while a commit runs, so its process seems to have started after its folder, Then it still counts as running",
+  () => later((pid, at) => expect(stillRuns(pid, at)).toBe(true)),
+);
+
+test("Given the start of a process cannot be read, Then it counts as running", () =>
+  later((pid, at) => {
+    const PATH = process.env.PATH;
+    // An empty one means the usual folders.
+    process.env.PATH = path.join(os.tmpdir(), "nothing-here");
+    try {
+      expect(stillRuns(pid, at)).toBe(true);
+    } finally {
+      process.env.PATH = PATH;
+    }
+  }));

@@ -16,7 +16,8 @@
 // PR head (`--pr`, `--branch`'s PR, or this branch's PR) or on the latest CI
 // run of a branch (`--ref`, e.g. a base gone red on a flake), or one named
 // workflow run (`--run <id>`, e.g. a tag's release run); a second rerun on
-// the same head is `blocked` unless `--force`.
+// the same head is `blocked` unless `--force`. The forge reruns the failed
+// jobs only of a run that is over, so it waits for that (RERUN_WAIT_MS).
 //
 // logs --failed: the failing checks of the PR head, each with only the tail
 // of its job log (LOG_LINES lines, at most the status document's few tails),
@@ -38,7 +39,7 @@ import {
   type WaitVerdict,
 } from "@workit-dev/core/src/forge/report";
 import { actorFromEnv } from "@workit-dev/core/src/ledger";
-import type { ForgePrStatus } from "@workit-dev/core/src/forge/types";
+import { failure, type ForgePrStatus, type ForgeResult } from "@workit-dev/core/src/forge/types";
 import {
   actionsRuns,
   type ActionsRun,
@@ -81,6 +82,9 @@ const ONE_POLL_MS = 20_000;
 
 /** Consecutive failed polls tolerated before ci wait gives up. */
 const MAX_POLL_ERRORS = 3;
+
+/** How long `ci rerun` waits for the jobs that still run: the forge reruns only a run that is over. */
+const RERUN_WAIT_MS = 20 * 60_000;
 
 const seconds = (ms: number): string => `${Math.round(ms / 1000)}s`;
 
@@ -515,6 +519,35 @@ async function pollChecks(
 const settling = (doc: PrStatusDoc): string =>
   doc.inMergeQueue ? "the PR is in the merge queue" : "mergeability is still computing";
 
+/** `attempt`, again and again while it is `busy`, for up to RERUN_WAIT_MS. */
+async function onceOver(
+  io: Io,
+  options: { failed: boolean },
+  attempt: () => ForgeResult<RerunOutcome>,
+): Promise<ForgeResult<RerunOutcome>> {
+  let done = progressFor(io).runSync("Rerunning the checks", attempt, (r) =>
+    r.ok ? "done" : "failed",
+  );
+  // A check named with --check may pass in the end, and would then run again for nothing.
+  if (done.ok || done.code !== "busy" || !options.failed) return done;
+  announce(
+    io,
+    `ci rerun: ${done.error}; waiting for it for up to ${RERUN_WAIT_MS / 60_000}m;${BACKGROUND_HINT}`,
+  );
+  const waiting = progressFor(io).start("Waiting for the run to end");
+  for (let polls = 0, waited = 0; waited < RERUN_WAIT_MS; polls += 1) {
+    const delay = pollDelay(30_000, polls);
+    await forgeDeps.sleep(delay);
+    waited += delay;
+    done = attempt();
+    if (done.ok || done.code !== "busy") break;
+  }
+  waiting.end(done.ok ? "done" : "failed");
+  return !done.ok && done.code === "busy"
+    ? { ...done, unblock: "the same workit ci rerun again: it waits for the run to end" }
+    : done;
+}
+
 async function rerun(argv: string[], io: Io): Promise<number> {
   const flags = parseFlags(argv, {
     pr: "value",
@@ -588,27 +621,31 @@ async function rerun(argv: string[], io: Io): Promise<number> {
     );
   const options = { failed: names.length === 0, names, reason, force: flags.booleans.has("force") };
   if (runId) {
-    const done = progressFor(io).runSync(
-      `Rerunning the failed jobs of run ${runId}`,
-      () => executeRunRerun(io.cwd, resolved, runId, options),
-      (r) => (r.ok ? "done" : "failed"),
+    const done = await onceOver(io, options, () =>
+      executeRunRerun(io.cwd, resolved, runId, options),
     );
     if (!done.ok) return forgeFail(io, done);
     return rerunReport(io, done.data, `run ${runId}`);
   }
+  // The reason is about the commit that was there first, not one pushed during the wait.
+  let first: string | null = null;
+  const moved = (now: string | null) => {
+    first ??= now;
+    return first === now
+      ? null
+      : failure(
+          "blocked",
+          `the head is now ${now?.slice(0, 12)}, not ${first?.slice(0, 12)}, whose run this waited for`,
+          "look at the CI of the new head",
+        );
+  };
   const branch = flags.values.ref;
   if (branch) {
-    const ref = progressFor(io).runSync(
-      `Reading the checks on ${branch}`,
-      () => resolved.forge.branchChecks(branch),
-      (r) => (r.ok ? "done" : "failed"),
-    );
-    if (!ref.ok) return forgeFail(io, ref);
-    const done = progressFor(io).runSync(
-      "Rerunning the checks",
-      () => executeBranchRerun(io.cwd, resolved, branch, ref.data, options),
-      (r) => (r.ok ? "done" : "failed"),
-    );
+    const done = await onceOver(io, options, () => {
+      const ref = resolved.forge.branchChecks(branch);
+      if (!ref.ok) return ref;
+      return moved(ref.data.sha) ?? executeBranchRerun(io.cwd, resolved, branch, ref.data, options);
+    });
     if (!done.ok) return forgeFail(io, done);
     return rerunReport(io, done.data, `branch ${branch}`);
   }
@@ -622,17 +659,11 @@ async function rerun(argv: string[], io: Io): Promise<number> {
           }),
         )
       : forgeFail(io, number);
-  const status = progressFor(io).runSync(
-    `Reading PR #${number.data} checks`,
-    () => resolved.forge.prStatus(number.data),
-    (r) => (r.ok ? "done" : "failed"),
-  );
-  if (!status.ok) return forgeFail(io, status);
-  const done = progressFor(io).runSync(
-    "Rerunning the checks",
-    () => executeRerun(io.cwd, resolved, status.data, options),
-    (r) => (r.ok ? "done" : "failed"),
-  );
+  const done = await onceOver(io, options, () => {
+    const status = resolved.forge.prStatus(number.data);
+    if (!status.ok) return status;
+    return moved(status.data.head.sha) ?? executeRerun(io.cwd, resolved, status.data, options);
+  });
   if (!done.ok) return forgeFail(io, done);
   return rerunReport(io, done.data, `#${done.data.pr}`);
 }

@@ -158,7 +158,10 @@ test("given the run passed or is still running, when ci rerun --run, then nothin
     ["ci", "rerun", "--run", "9", "--reason", "flake", "--json"],
     busy.repo.cwd,
   );
-  expect(running.json().code).toBe("busy");
+  expect(running.json()).toMatchObject({
+    code: "busy",
+    unblock: expect.stringContaining("the same workit ci rerun again"),
+  });
   expect(posts(busy.runner.calls)).toEqual([]);
 });
 
@@ -204,4 +207,18 @@ test("given a 64-bit GitHub Actions run ID exceeding 2^31-1, when ci rerun --run
   );
   expect(tooLarge.code).toBe(2);
   expect(tooLarge.json().error).toContain("--run must be a positive integer");
+});
+
+test("given the run still has jobs going, when ci rerun --run, then it says that it waits and reruns once the run is over", async () => {
+  let reads = 0;
+  const { repo, runner } = setup({
+    "GET repos/o/r/actions/runs/9": () => {
+      reads += 1;
+      return reads < 3 ? workflowRun("in_progress", null) : workflowRun("completed", "failure");
+    },
+  });
+  const result = await run(["ci", "rerun", "--run", "9", "--reason", "flake", "--json"], repo.cwd);
+  expect(result.code, result.stdout).toBe(0);
+  expect(result.stderr).toContain("still in progress; waiting for it for up to 20m");
+  expect(posts(runner.calls)).toEqual(["repos/o/r/actions/runs/9/rerun-failed-jobs"]);
 });

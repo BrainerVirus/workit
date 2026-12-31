@@ -170,6 +170,8 @@ Versioning asks a project to say what its public API is. Workit's is:
 | Minor | A new feature, and also the end of a part that is named experimental or that only agents call |
 | Patch | A fix, or any other change to a package |
 
+- A pull request that removes a part is titled `feat`, without `!`: that makes the
+  minor version of the table, which `chore` or `refactor` would not.
 - A removed name answers for the rest of that major version with one line that
   says what to use, and exits 2. Add its row to
   `packages/workit-cli/src/removed-names.ts`.

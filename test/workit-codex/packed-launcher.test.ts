@@ -51,11 +51,6 @@ const startPackedMcp = (workspaceRoot: string) => {
   // The launcher copies agents into $CODEX_HOME/agents: a scratch home keeps
   // it away from the developer's real ~/.codex.
   const home = mkdtempSync(path.join(tmpdir(), "workit-codex-home-"));
-  const cleanupPack = packed.cleanup;
-  packed.cleanup = () => {
-    cleanupPack();
-    rmSync(home, { recursive: true, force: true });
-  };
   const child = spawn(server.command, server.args, {
     cwd: path.resolve(packed.root, server.cwd),
     env: {
@@ -69,6 +64,14 @@ const startPackedMcp = (workspaceRoot: string) => {
     },
     stdio: ["pipe", "pipe", "pipe"],
   });
+  const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
+  /** Ends the server, then removes its files: Windows keeps the folder of a running one. */
+  const stop = async () => {
+    child.kill();
+    await exited;
+    packed.cleanup();
+    rmSync(home, { recursive: true, force: true });
+  };
   let stdout = "";
   let stderr = "";
   const responses: Record<number, any> = {};
@@ -102,7 +105,7 @@ const startPackedMcp = (workspaceRoot: string) => {
       child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
       check();
     });
-  return { child, packed, responses, request, getStderr: () => stderr };
+  return { child, stop, responses, request, getStderr: () => stderr };
 };
 
 test("packed Codex launcher uses the shipped node command and lists read-only families once", async () => {
@@ -124,8 +127,7 @@ test("packed Codex launcher uses the shipped node command and lists read-only fa
     expect(Object.keys(launcher.responses)).toEqual(["1", "2"]);
     expect(launcher.getStderr()).toBe("");
   } finally {
-    launcher.child.kill();
-    launcher.packed.cleanup();
+    await launcher.stop();
   }
 }, 30_000);
 
@@ -153,8 +155,7 @@ test("packed Codex launcher lists empty on fresh checkouts without leaking paths
     expect(JSON.stringify(launcher.responses[2])).not.toContain(freshRoot);
     expect(launcher.getStderr()).not.toContain(freshRoot);
   } finally {
-    launcher.child.kill();
-    launcher.packed.cleanup();
+    await launcher.stop();
     rmSync(freshRoot, { recursive: true, force: true });
   }
 });

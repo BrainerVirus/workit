@@ -10,7 +10,7 @@ import type { RecheckFinding } from "@workit-dev/core/src/core/policy/carry";
 import { JUDGE_TIERS, type JudgeTier } from "@workit-dev/core/src/core/policy/lane";
 import { planReview, type ReviewPlan } from "@workit-dev/core/src/core/policy/review-plan";
 import { emit, fail, ok, type Io } from "../output";
-import { connect, parseFlags, positiveInt, usage } from "./forge-common";
+import { connect, parseFlags, positiveInt, rulingUnblock, usage } from "./forge-common";
 
 const PLAN_USAGE =
   "workit review plan [--branch <b|HEAD> | --pr <n>] [--base <ref>] [--host <h>] [--tier <light|standard|hard>] [--json]";
@@ -92,7 +92,8 @@ function renderPlan(ticket: ReviewPlan & { spawn: string | null }): string[] {
     }
   }
   if (ticket.refuse) lines.push(`refuse: ${ticket.refuse} — ${ticket.refuseReason ?? ""}`);
-  else if (ticket.spawn) lines.push(`spawn: ${ticket.spawn}`);
+  if (ticket.refuse === "rounds_exhausted") lines.push(rulingUnblock(ticket.branch));
+  if (!ticket.refuse && ticket.spawn) lines.push(`spawn: ${ticket.spawn}`);
   return lines;
 }
 

@@ -2,14 +2,15 @@
 // plugin. Each rule names the fix in its message. `check.mts` runs them against
 // a ratchet baseline; see CODING_STANDARDS.md "Enforced by checks".
 import path from "node:path";
+import { runsOn } from "../system-tests.ts";
+import { type Node, type Visitor, child, children, name } from "./ast.mts";
+import { onlyOn, systemsOfTests } from "./test-systems.mts";
 
-type Node = { type: string; [key: string]: unknown };
 type Context = {
   cwd: string;
   filename: string;
   report: (problem: { node: Node; message: string }) => void;
 };
-type Visitor = Record<string, (node: Node) => void>;
 
 type RepoRule = {
   /** The past mistake the rule was written from. */
@@ -26,26 +27,6 @@ type RepoRule = {
 const PACKAGES = ["packages/"];
 const BUILD_SCRIPTS = /^packages\/[^/]+\/scripts\//u;
 const TESTS = ["test/"];
-
-const isNode = (value: unknown): value is Node =>
-  typeof value === "object" && value !== null && typeof (value as Node).type === "string";
-
-const child = (node: Node, key: string): Node | null => {
-  const value = node[key];
-  return isNode(value) ? value : null;
-};
-
-const children = (node: Node, key: string): Node[] => {
-  const value = node[key];
-  return Array.isArray(value) ? value.filter(isNode) : [];
-};
-
-const name = (node: Node | null): string | null => {
-  if (node === null) return null;
-  if (node.type === "Identifier") return String(node.name);
-  if (node.type === "Literal" && typeof node.value === "string") return node.value;
-  return null;
-};
 
 /** `callee` as `a.b` or `b`, the last two segments of a member chain. */
 const calleeName = (call: Node): string | null => {
@@ -143,6 +124,12 @@ const TEXT_COLUMNS: Record<string, readonly string[]> = {
     "sessions.cwd",
     "sessions.git_branch",
     "sessions.model",
+    // Which workspace a session was in, also once the folder is gone (docs/specs/session-words.md).
+    "places.path",
+    "places.real",
+    "places.top",
+    "places.remote",
+    "forgotten.place",
   ],
   // threads.db v2: a native session id, a YouTrack issue id and the work item id ytrack returned.
   "packages/workit-core/src/store/threads/store.ts": [
@@ -403,6 +390,23 @@ export const RULES: Record<string, RepoRule> = {
         },
       };
     },
+  },
+  "test-on-its-system": {
+    cited:
+      "#1555: the macOS and Windows jobs run part of test/, so a test for one of them elsewhere never ran and the green job hid it, three times in a week",
+    fix: "move it to test/workit-core/ or test/artifacts/, which the jobs of both systems run (scripts/system-tests.ts)",
+    only: TESTS,
+    visit: (report, file) =>
+      file.endsWith(".test.ts") || file.endsWith(".test.tsx")
+        ? systemsOfTests((node, systems) => {
+            const missing = onlyOn(systems).filter((leg) => !runsOn(leg, file));
+            if (missing.length > 0)
+              report(
+                node,
+                `a test only for ${missing.join(" and ")} is in no ${missing.join(" or ")} job`,
+              );
+          })
+        : {},
   },
   "sqlite-text-column": {
     cited:

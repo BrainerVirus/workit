@@ -412,6 +412,12 @@ const configFileSchema = z
       .describe(
         "Whether an agent in OpenCode may ask you to type a password, token or login code for one command into a hidden field: on (default) or off, where it gives you the command to run yourself.",
       ),
+    sessionWords: z
+      .union([z.enum(["on", "off"]), z.object({ except: z.array(z.string()) }).strict()])
+      .optional()
+      .describe(
+        'Whether Workit keeps what you typed and what the agents answered in your sessions for 400 days on this machine, secrets masked: on (default), off, or {"except": ["<workspace>"]} to leave workspaces out. `workit sessions forget --all --apply` deletes what is there.',
+      ),
     idleServers: z
       .enum(IDLE_MODES)
       .optional()

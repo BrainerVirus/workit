@@ -275,3 +275,23 @@ test("given --pr, --branch and --ref together, then it is a usage error naming t
   expect(result.json().error).toContain("--branch and --ref");
   expect(posts(runner.calls)).toEqual([]);
 });
+
+test("given main moves on while ci rerun --ref main --failed waits for its run, then the new commit is not rerun", async () => {
+  const going = { ...checkRun("slow", "", 777, 3), status: "IN_PROGRESS", conclusion: null };
+  let reads = 0;
+  const { repo, runner } = setup({
+    "graphql branch-checks": () => {
+      reads += 1;
+      return reads === 1
+        ? branchChecks([...RED_MAIN, going])
+        : branchChecks(RED_MAIN).replace(BASE_HEAD, "e".repeat(40));
+    },
+  });
+  const result = await run(
+    ["ci", "rerun", "--ref", "main", "--failed", "--reason", "flake", "--json"],
+    repo.cwd,
+  );
+  expect(result.code, result.stdout).toBe(3);
+  expect(result.json().error).toContain("eeeeeeeeeeee");
+  expect(posts(runner.calls)).toEqual([]);
+});

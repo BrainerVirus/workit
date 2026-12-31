@@ -30,13 +30,13 @@ import {
   isMoved,
   MANIFEST,
   onlyCopies,
-  processAlive,
   putBackMoved,
   readManifest,
   restoreSaved,
   restoreTurn,
   runGit,
   type SavedFile,
+  stillRuns,
 } from "./hide-unstaged";
 
 export type BackupFileState = "restored" | "hidden" | "moved" | "gone" | "changed" | "unhashable";
@@ -120,7 +120,7 @@ const inspect = (dir: string, pid: number, startedAt: number, now: number): Unst
     dir,
     pid,
     ageMs: Math.max(0, now - startedAt),
-    live: processAlive(pid),
+    live: stillRuns(pid, startedAt),
     top: null,
     files: [],
   };

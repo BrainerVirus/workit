@@ -43,6 +43,7 @@
 //
 // Every form refuses an argument it does not know (exit 2), so a caller built
 // for an older or newer CLI never falls through to the task-store gc.
+import os from "node:os";
 import { progressFor } from "../progress";
 import { LOG_RETENTION, pruneCaptures, pruneCheckLogs } from "@workit-dev/core/src/checks";
 import { TaskStore } from "@workit-dev/core/src/core/task-store";
@@ -104,7 +105,8 @@ import { stateDir } from "@workit-dev/core/src/core/workit-paths.mjs";
 import { sweepScratch, type ScratchSweep } from "@workit-dev/core/src/core/cleanup-scratch";
 import { runAutoGc, type AutoGcReport } from "@workit-dev/core/src/core/cleanup-auto";
 import { samePath } from "@workit-dev/core/src/fanout-worktree";
-import { gcStateDir } from "@workit-dev/core/src/hooks/auto-gc";
+import { gcStateDir, writeAutoGcNotice } from "@workit-dev/core/src/hooks/auto-gc";
+import { collectWords } from "@workit-dev/core/src/store/index-db/collect";
 import {
   sweepUnstagedBackups,
   type UnstagedSweep,
@@ -554,6 +556,18 @@ const storeDbLines = (data: StoreDbGc): string[] => {
   ];
 };
 
+/** The words of sessions (docs/specs/session-words.md): what is new, slowly. Never the reason that the cleanup fails. */
+const keepWords = async (io: Io, cleaned: string | null): Promise<void> => {
+  try {
+    // Only the process that a hook started for this: it does nothing else after it.
+    if (io.env.WORKIT_AUTO_GC_CWD) os.setPriority(os.constants.priority.PRIORITY_LOW);
+    const notice = await collectWords(io.env);
+    if (notice) writeAutoGcNotice([cleaned, notice].filter(Boolean).join(" "), io.env);
+  } catch {
+    // index.db cannot be opened: `workit sessions` says why.
+  }
+};
+
 /** `gc --store`: a ledger it cannot read drops nothing, since a blob may be named there. */
 const storeDbGc = (io: Io, apply: boolean): number => {
   if (isNativeOpsEnabled(io.env)) {
@@ -679,6 +693,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
       env: io.env,
       force: argv.includes("--force"),
     });
+    if (report.ran) await keepWords(io, report.summary);
     return emit(io, ok(report), autoGcLines);
   }
   if (form === "unstaged")

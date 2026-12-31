@@ -200,6 +200,10 @@ test("Given two failed verdicts across different commits on a branch and no newe
   ]);
   expect(thirdPass.code).toBe(3);
   expect(thirdPass.json().error).toContain("rounds_exhausted");
+  // Who records it, with whose words, and how.
+  const ruling =
+    'the lead records the decider\'s words: workit ledger decision "<what>" --by decider --why "<why>" --branch feature/x';
+  expect(thirdPass.json().unblock).toContain(ruling);
 
   const thirdTests = await runCli(root, [
     "ledger",
@@ -244,6 +248,7 @@ test("Given two failed verdicts across different commits on a branch and no newe
     refuse: "rounds_exhausted",
     spawn: null,
   });
+  expect((await runCli(root, ["review", "plan"])).stdout).toContain(ruling);
   const spawn = agentModelDecision(root, { subagent_type: "workit:verifier", prompt: "verify" });
   expect(spawn.kind).toBe("deny");
   if (spawn.kind === "deny") expect(spawn.reason).toContain("rounds_exhausted");

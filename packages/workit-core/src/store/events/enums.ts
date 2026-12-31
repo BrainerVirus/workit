@@ -156,6 +156,7 @@ export const SUBCOMMAND_IDS = [
   "risk",
   "clear",
   "loop",
+  "forget",
 ] as const;
 
 /** The envelope codes (packages/workit-cli/src/output.ts EnvelopeCode); 1: other. */

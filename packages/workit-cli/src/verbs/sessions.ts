@@ -1,4 +1,4 @@
-// `workit sessions <list|show|search|continue-in>` (#1047, #1057, docs/specs/index-db.md):
+// `workit sessions <list|show|search|forget|continue-in>` (#1047, #1057, docs/specs/index-db.md):
 // each subcommand syncs the per-user session index (`<state>/index.db`) from
 // the hosts' own stores (Claude Code transcripts, Codex and OpenCode SQLite,
 // read-only) first. One parser reads every subcommand's flags; the router has
@@ -9,6 +9,7 @@ import { isSessionHost, SESSION_HOSTS } from "@workit-dev/core/src/store/index-d
 import { emit, fail, type Io } from "../output";
 import { list, USAGE as LIST_USAGE } from "./sessions/list";
 import { continueIn, USAGE as CONTINUE_USAGE } from "./sessions/continue-in";
+import { forget, USAGE as FORGET_USAGE } from "./sessions/forget";
 import { search, USAGE as SEARCH_USAGE } from "./sessions/search";
 import type { SessionsArgs } from "./sessions/shared";
 import { show, USAGE as SHOW_USAGE } from "./sessions/show";
@@ -20,6 +21,7 @@ const SUBCOMMANDS: Record<
   list: { run: list, usage: LIST_USAGE },
   show: { run: show, usage: SHOW_USAGE },
   search: { run: search, usage: SEARCH_USAGE },
+  forget: { run: forget, usage: FORGET_USAGE },
   "continue-in": { run: continueIn, usage: CONTINUE_USAGE },
 };
 const USAGE = Object.values(SUBCOMMANDS)
@@ -41,12 +43,21 @@ const parseArgs = (argv: string[], cwd: string): SessionsArgs | { bad: string } 
     limit: DEFAULT_LIMIT,
     filter: {},
     print: false,
+    isWords: false,
+    isAll: false,
+    isApplied: false,
   };
+  const switches = {
+    "--print": "print",
+    "--words": "isWords",
+    "--all": "isAll",
+    "--apply": "isApplied",
+  } as const;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i];
     if (arg === "--json") continue;
-    if (arg === "--print") {
-      args.print = true;
+    if (Object.hasOwn(switches, arg)) {
+      args[switches[arg as keyof typeof switches]] = true;
       continue;
     }
     if (arg === "--") {

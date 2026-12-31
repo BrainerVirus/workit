@@ -160,7 +160,7 @@ import {
 } from "@workit-dev/core/src/forge/pr-branch";
 import { defaultBase } from "@workit-dev/core/src/git/default-base";
 import { closest } from "../help";
-import { connect, forgeDeps } from "./forge-common";
+import { connect, forgeDeps, rulingUnblock } from "./forge-common";
 import { agentMarker } from "./grant";
 import { inlineAskSession } from "@workit-dev/core/src/approvals/ask-session";
 import { consumeInlineAsk, INLINE_TICKET_ENV } from "@workit-dev/core/src/approvals/store";
@@ -1338,7 +1338,9 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
             : {}),
         },
       }
-    : verdict;
+    : verdictBranch !== null && verdict.error.startsWith("rounds_exhausted")
+      ? { ...verdict, unblock: `${rulingUnblock(verdictBranch)}; or record failed/blocked` }
+      : verdict;
   return fromResult(io, withGate, (row) =>
     [
       `recorded verdict ${row.id}: ${row.result} [${row.kind}] for ${row.branch} @ ${(row.head ?? "").slice(0, 12)} as ${actor.session ?? "no session"}${row.self ? ` (self${row.selfReason === "no_session" ? ": WORKIT_SESSION_ID unset" : ""}; never accepted)` : ""}`,
