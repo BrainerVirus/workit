@@ -41,7 +41,7 @@ export const failedHelpers = (rows: readonly StoredRow[], now: number): StoredRo
 };
 
 /** `lead:helper`, as a helper's own rows name it; null for a row of the lead. */
-const helperIn = ({ actor: { session, agentId }, helper }: StoredRow): string | null => {
+export const helperIn = ({ actor: { session, agentId }, helper }: StoredRow): string | null => {
   if (!session) return null;
   if (session.includes(":")) return session;
   const agent = str(helper) ?? agentId;
@@ -133,7 +133,7 @@ const TAIL_MS = 5_000;
  * So long after its last sign of life, a night's run, a busy helper is believed:
  * no hook may have told that it was stopped, or its pid is another process by now.
  */
-const BUSY_MS = 12 * 60 * 60_000;
+export const BUSY_MS = 12 * 60 * 60_000;
 type Step = {
   branch: string;
   at: number;

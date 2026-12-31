@@ -105,9 +105,10 @@ const worktree = (main: string, dir: string, branch: string, extra?: string) => 
 
 /** Make the worktree look last used two days ago. */
 const age = (dir: string) => {
-  const head = path.join(git(dir, "rev-parse", "--absolute-git-dir"), "HEAD");
+  const admin = git(dir, "rev-parse", "--absolute-git-dir");
   const then = new Date(Date.now() - 2 * 24 * 60 * 60 * 1000);
-  utimesSync(head, then, then);
+  for (const file of ["HEAD", path.join("logs", "HEAD")])
+    utimesSync(path.join(admin, file), then, then);
 };
 
 const branchExists = (main: string, branch: string) => git(main, "branch", "--list", branch) !== "";

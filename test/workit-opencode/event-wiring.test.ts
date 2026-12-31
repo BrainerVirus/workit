@@ -747,6 +747,14 @@ test("Given a helper that starts in a worktree, When the host names its agent, m
   });
   expect(made.status, made.stderr).toBe(0);
   writeFileSync(path.join(root, ".git", "worktrees", "tree", FANOUT_TOKEN_FILE), "t");
+  const loose = path.join(root, "loose");
+  const cut = spawnSync("git", ["worktree", "add", "-q", "--detach", loose], {
+    cwd: root,
+    encoding: "utf8",
+    timeout: 30_000,
+  });
+  expect(cut.status, cut.stderr).toBe(0);
+  writeFileSync(path.join(root, ".git", "worktrees", "loose", FANOUT_TOKEN_FILE), "t");
   const inTree = (tier: string) => `${tier}WORKTREE: ${tree}\nGo.`;
   const time = { created: 1, busy: Date.now() };
   const plugin = await boot(root, {
@@ -762,6 +770,12 @@ test("Given a helper that starts in a worktree, When the host names its agent, m
       agent: "workit-implementer",
       model: { providerID: "local", id: "plain", variant: "default" },
       prompt: inTree(""),
+      time,
+    },
+    ses_c: {
+      parentID: LEAD,
+      agent: "workit-reviewer",
+      prompt: `WORKTREE: ${loose}\nGo.`,
       time,
     },
   });
@@ -781,6 +795,10 @@ test("Given a helper that starts in a worktree, When the host names its agent, m
     effort: "medium",
   });
   expect(row("ses_b")).toMatchObject({ role: "implementer", model: "local/plain" });
+  // A reviewer's worktree is on no branch: the row says where it is.
+  await plugin.emit("session.execution.started", { sessionID: "ses_c" });
+  await until("its start is recorded", () => row("ses_c") !== undefined);
+  expect(row("ses_c")).toMatchObject({ branch: null, worktree: loose });
   expect(row("ses_b")).not.toHaveProperty("tier");
   expect(row("ses_b")).not.toHaveProperty("effort");
 });

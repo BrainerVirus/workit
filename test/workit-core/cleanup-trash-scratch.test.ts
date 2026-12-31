@@ -112,7 +112,8 @@ test("Given a scratch that is most of an entry's size, Then the size limit count
 /** Make a restored worktree look unused for two days, so that a sweep takes it again. */
 const rested = (dir: string) => {
   const past = new Date(Date.now() - 2 * DAY);
-  for (const file of ["HEAD", "workit-restored"].map((name) => path.join(gitDir(dir), name)))
+  const files = ["HEAD", path.join("logs", "HEAD"), "workit-restored"];
+  for (const file of files.map((name) => path.join(gitDir(dir), name)))
     if (existsSync(file)) utimesSync(file, past, past);
 };
 
