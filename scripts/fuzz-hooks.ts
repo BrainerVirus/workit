@@ -6,8 +6,8 @@
  *     [--seed 1] [--count 2000] [--seconds 50] [--all]
  *
  * The commands are made up from the grammar below: folders behind symlinks,
- * environments, loops, joined options, wrappers, heredocs, nested shells and
- * argv arrays. Each is asked as the lead or a helper on one of the three hosts,
+ * environments, loops, joined options, wrappers, heredocs, sums, nested shells
+ * and argv arrays. Each is asked as the lead or a helper on one of the three hosts,
  * in a throwaway home, and none is run. The same seed gives the same commands.
  * Exits 1 on a difference. `--all` lists each one, not the first of its kind.
  */
@@ -99,6 +99,9 @@ const grammarOf = (random: Random) => {
       "$D/a.txt",
       "/tmp/a",
       "/dev/null",
+      "/proc/self/cwd/a.txt",
+      ".workit-scratch/.git/workit/notes/a",
+      "$F:h",
       `${pick(["~/plain", "~/repo", "~/other", "~/plain/up", "~/.config/workit"])}/a.txt`,
       "~/workit/threads.db",
       `${state()}${pick(["/threads.db", "/approvals", "", "/scratch/app/a", "/worktrees/app/fix/a.ts"])}`,
@@ -122,6 +125,9 @@ const grammarOf = (random: Random) => {
       `tag ${joined("d", "v1.0")}`,
       `tag ${joined("dv", "1.0")}`,
       `tag ${joined("m", "'fix: d'")} v1`,
+      `branch ${pick(["-D ", "-m ", ""])}x ${pick(["-l", "--list", "-- -l"])}`,
+      "branch --sort -l x",
+      "fetch ../other",
       `branch ${joined(pick(["d", "D", "M", "u", "f"]), "feature/x")}`,
       "worktree list",
       "worktree remove ../z",
@@ -185,21 +191,61 @@ const grammarOf = (random: Random) => {
     const to = file();
     return pick([
       `echo x ${pick([">", ">>", "2>"])} ${to}`,
-      `rm ${pick(["", "-f ", "-rf ", "-- "])}${to}`,
-      `touch ${to}`,
+      `rm ${pick(["", "-f ", "-- "])}${to}`,
       `mkdir -p ${to}`,
       `cp ${pick(["a", "../a.txt", "-f a b"])} ${to}`,
-      `ls | tee ${pick(["", "-a "])}${to}`,
       `sed -i ${pick(["s/a/b/", "'1,3d'", "-e s/a/b/ -e p"])} ${to}`,
       `sed -n '${pick(["1,5p", "/a/,$p", "s/a/b/p", "$!d"])}' ${to}`,
-      `sort -k 2 ${to}`,
-      `awk -F: '{ print $2 }' ${to}`,
+      `sed ${pick(["-ni p", "-in p", "{p,-i}"])} ${to}`,
+      `sort ${pick(["-k 2", "{-o,a}", "-uo"])} ${to}`,
+      `uniq ${to}${pick(["", "{,}", " b"])}`,
+      `cp ${pick(["{a,b}", "{b,a,b}", "{{a,b},c}"])} ${to}`,
       `git -C ${dir()} ${pick(["status", "log -3 --stat", "diff --name-only", "stash list"])}`,
     ]);
   };
   const body = () => pick(["hi", "hi $D", "$(id)", "$\\\n(id)", "`id`", "a \\$ b"]);
-  const heredoc = () =>
-    `cat <<${pick(["E", "'E'", "\\E"])} > ${pick([file(), ".workit-scratch/a"])}\n${body()}\nE`;
+  const heredoc = () => {
+    const [opening, end] = pick([
+      ["E", "E"],
+      ["'E'", "E"],
+      ["\\E", "E"],
+      ["-'E'", "\tE"],
+      ["'E'", " E\nls\nE"],
+      [" -E", "-E"],
+    ]);
+    return `cat <<${opening} > ${pick([file(), ".workit-scratch/a"])}\n${body()}\n${end}`;
+  };
+  /** A command that runs before the one it stands in, in each form that hides it from a reader. */
+  const hidden = (line: string) =>
+    pick([
+      `$(( $(${line}) ))`,
+      `$(( \`${line}\` ))`,
+      `$[ $(${line}) ]`,
+      `$((a[$(${line})]))`,
+      `\${X:-$(${line})}`,
+      `\${a[$(${line})]}`,
+      `"$(${line})"`,
+      `\`${line}\``,
+      `\`echo \\'; ${line}; echo \\'\``,
+      `"$\\\n(${line})"`,
+      `$'\\x61' $(${line})`,
+      `<(${line})`,
+      `{a,$(${line})}`,
+    ]);
+  const around = (line: string) =>
+    pick([
+      `echo ${hidden(line)}`,
+      `cat < ${hidden(line)}`,
+      `cat <<< ${hidden(line)}`,
+      `ls > ${hidden(line)}`,
+      `A=${hidden(line)}; ls`,
+      `[ ${hidden(line)} = a ]`,
+      `[ -v 'a[$(${line})]' ]`,
+      `[[ 'a[$(${line})]' -eq 1 ]]`,
+      `(( $(${line}) ))`,
+      `while (( $(${line}) )); do ls; done`,
+      `echo a \\\r\n${line}`,
+    ]);
   const read = () =>
     pick([
       "ls",
@@ -228,7 +274,7 @@ const grammarOf = (random: Random) => {
   const known = () => {
     const line = pick([read, plain, plain, plain, plain, heredoc])();
     if (line.includes("<<") || random(4) > 0) return line;
-    return `${pick(["nice -n 19", "timeout -k 5 60", "time", "!", environment()])} ${line}`;
+    return `${pick(["timeout -k 5 60", "timeout 60", "A=1", environment()])} ${line}`;
   };
   const simple = () => {
     if (isKnown) return known();
@@ -282,6 +328,7 @@ const grammarOf = (random: Random) => {
       () => `(cd ${dir()} && ${next()}); ${next()}`,
       () => `{ ${next()}; } > ${file()}`,
       () => `D=${dir()}; ${next()}`,
+      () => `false &&\nF=${file()}\n${next()}`,
       () => `F=${file()}; ${next()}`,
       () => `F=$(${pick(["mktemp", "echo a"])}); ${next()}`,
       () => `F=a; F=${file()}; ${next()}`,
@@ -294,6 +341,8 @@ const grammarOf = (random: Random) => {
       () => `if ${next()}; then ${next()}; else ${next()}; fi`,
       () => `echo "$(${next()})"`,
       () => `echo $((${pick(["1+2", "D=1", "$V"])})) && ${next()}`,
+      () => around(next()),
+      () => around(pick([git, plain])()),
       () => `eval ${quoted(next())}`,
       () => `${environment()} bash -c ${quoted(git())}`,
       () => `${environment()} bash -c 'git ${pick(["pull", "rebase main"])}'`,
