@@ -272,6 +272,16 @@ const ownOwed = (input: HookInput, at: PersonSession): number | null => {
   }
 };
 
+/** When this session last told its own questions, or had none (epoch ms); 0 while it owes them. */
+export const toldAt = (input: HookInput, at: PersonSession): number => {
+  try {
+    const stamp = typedStamp(input, at);
+    return fs.readFileSync(stamp, "utf8") === "" ? Math.round(writtenAt(stamp) ?? 0) : 0;
+  } catch {
+    return 0;
+  }
+};
+
 /** One more try begins: what was read may still be too late, or never arrive. Whether it is the last. */
 export const tryToTell = (input: HookInput, at: PersonHere): boolean => {
   const { came, isLater } = at;
