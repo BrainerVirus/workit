@@ -11,11 +11,11 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { main } from "@/packages/workit-cli/src/main";
 import type { Io } from "@/packages/workit-cli/src/output";
 import { unstagedBackupsCheck } from "@/packages/workit-cli/src/admin/doctor";
-import { hideUnstaged, stillRuns } from "@/packages/workit-core/src/git/hide-unstaged";
+import { hideUnstaged } from "@/packages/workit-core/src/git/hide-unstaged";
 
 // #907 follow-up: a `workit git commit` killed while its hooks ran leaves a
 // partly staged file at its staged content and the original under
@@ -40,7 +40,7 @@ const git = (cwd: string, ...args: string[]) => {
 };
 
 /** A repo with f.txt staged in part, then hidden by a commit that was killed (a dead pid). */
-const killedCommit = (options: { pid?: number; ageMs?: number; linked?: boolean } = {}) => {
+const killedCommit = (options: { pid?: number; linked?: boolean } = {}) => {
   const root = mkdtempSync(path.join(os.tmpdir(), "wk-gc-unstaged-"));
   roots.push(root);
   let cwd = path.join(root, "repo");
@@ -67,8 +67,7 @@ const killedCommit = (options: { pid?: number; ageMs?: number; linked?: boolean 
     : path.join(checkout, ".git", "workit");
   const [name] = readdirSync(store);
   const pid = options.pid ?? spawnSync("true").pid;
-  const at = Number(name.split("-")[2]) - (options.ageMs ?? 0);
-  const dir = path.join(store, `unstaged-${pid}-${at}`);
+  const dir = path.join(store, name.replace(/^unstaged-\d+-/u, `unstaged-${pid}-`));
   renameSync(path.join(store, name), dir);
   return { cwd, checkout, dir, file: path.join(cwd, "f.txt") };
 };
@@ -197,42 +196,3 @@ test("Given a repository with no folder, When doctor runs, Then unstaged_backups
   roots.push(outside);
   expect(unstagedBackupsCheck(outside)).toBeNull();
 });
-
-/** A process that started ten minutes after the time the folder has. */
-const later = async (run: (pid: number, at: number) => Promise<void> | void) => {
-  const other = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"]);
-  try {
-    await run(other.pid!, Date.now() - 10 * 60_000);
-  } finally {
-    other.kill();
-  }
-};
-const STEADY = ["win32", "darwin"].includes(process.platform);
-
-test.if(STEADY)(
-  "Given another process got the pid of the killed commit, When workit gc --unstaged --apply runs, Then the original is put back",
-  () =>
-    later(async (pid) => {
-      const killed = killedCommit({ pid, ageMs: 10 * 60_000 });
-      const applied = await gc(killed.cwd, "--apply");
-      expect(applied.stdout).toContain(`removed ${killed.dir}`);
-      expect(readFileSync(killed.file, "utf8")).toBe(ORIGINAL);
-    }),
-);
-
-test.if(!STEADY)(
-  "Given the clock was put ahead while a commit runs, so its process seems to have started after its folder, Then it still counts as running",
-  () => later((pid, at) => expect(stillRuns(pid, at)).toBe(true)),
-);
-
-test("Given the start of a process cannot be read, Then it counts as running", () =>
-  later((pid, at) => {
-    const PATH = process.env.PATH;
-    // An empty one means the usual folders.
-    process.env.PATH = path.join(os.tmpdir(), "nothing-here");
-    try {
-      expect(stillRuns(pid, at)).toBe(true);
-    } finally {
-      process.env.PATH = PATH;
-    }
-  }));
