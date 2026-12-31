@@ -10,6 +10,7 @@ import {
 } from "../admin/host-permissions";
 import { emit, fail, ok, type Io } from "../output";
 import { askInWindow } from "../person-window";
+import { fileWords, hostWords } from "../person-window-words";
 import { askLine, askOrCancel, cancelled } from "../prompt";
 import { colorDiff, createStyle } from "../style";
 import { offerFirstSeal } from "../upgrade/seal-offer";
@@ -88,21 +89,28 @@ async function runSetup(argv: string[], io: Io): Promise<number> {
     plan.byAgent && args.yes
       ? askInWindow(io, {
           title: "change what agents may run without asking you?",
-          change: plan.changes.map((change) => {
-            const lines = permissionDiff(change).split("\n").slice(1);
-            const count = (mark: string) => lines.filter((line) => line.startsWith(mark)).length;
-            return `${change.host}: ${change.file}: ${count("+")} lines added, ${count("-")} removed`;
-          }),
+          change: [
+            "Most Workit commands then run without a prompt. What you allow in Workit still decides.",
+            ...plan.changes.map((change) => {
+              const lines = permissionDiff(change).split("\n").slice(1);
+              const count = (mark: string) => lines.filter((line) => line.startsWith(mark)).length;
+              return `${hostWords([change.host])}: ${count("+")} lines added to ${fileWords(change.file, io.env.HOME)}, ${count("-")} removed`;
+            }),
+          ],
           command: `workit setup --hosts=${plan.changes.map((c) => c.host).join(",")}${args.shell ? "" : " --no-shell"} --yes`,
           holds: "This stays until you run workit uninstall.",
         })
       : null;
   if (said?.yes) delete plan.refused;
-  const why = said && !said.yes ? said.why : null;
+  if (said && !said.yes && said.why !== null)
+    return emit(
+      io,
+      fail("blocked", `nothing was written: ${said.why}`, { data: summary, unblock: said.unblock }),
+    );
   if (plan.refused)
     return emit(
       io,
-      fail("blocked", why ? `${plan.refused}; ${why}` : plan.refused, {
+      fail("blocked", plan.refused, {
         data: summary,
         unblock:
           plan.unblock ?? `workit setup --hosts=${plan.changes.map((c) => c.host).join(",")}`,

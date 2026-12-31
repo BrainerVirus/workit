@@ -15,6 +15,7 @@ import {
 } from "../admin/uninstall";
 import { emit, fail, ok, type Io } from "../output";
 import { askInWindow } from "../person-window";
+import { hostWords, uninstallWords } from "../person-window-words";
 import { askLine, askOrCancel, cancelled } from "../prompt";
 import { createStyle } from "../style";
 
@@ -117,14 +118,19 @@ async function uninstallHosts(args: Args, io: Io): Promise<number> {
     const said =
       args.yes && actions.length > 0
         ? askInWindow(io, {
-            title: `remove Workit from ${args.hosts.join(", ")}?`,
-            change: actions.map(({ host, kind, path }) => `${host}: ${kind} ${path}`),
+            title: `remove Workit from ${hostWords(args.hosts)}?`,
+            change: uninstallWords(plan, io.env.HOME),
             command,
             holds: "Workit stays removed there until you install it again.",
           })
         : null;
     // An agent never gets an uninstall to run by itself, even one with nothing to remove.
-    if (!said?.yes) return refuseAgent(io, agent, command, said?.why ? `; ${said.why}` : "");
+    if (said && !said.yes && said.why !== null)
+      return emit(
+        io,
+        fail("blocked", `nothing was removed: ${said.why}`, { unblock: said.unblock }),
+      );
+    if (!said?.yes) return refuseAgent(io, agent, command);
   }
   const say = io.json ? io.stderr : io.stdout;
   const style = createStyle({

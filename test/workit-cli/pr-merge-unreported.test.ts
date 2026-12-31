@@ -356,10 +356,10 @@ test.skipIf(!posix)(
     const board = pasteBoard();
     try {
       const merge = printedAfter(
-        unblock.split("; or the user pre-authorizes")[0] ?? "",
+        unblock.split("; or, if the user wants")[0] ?? "",
         "own terminal: ",
       );
-      const setting = printedAfter(unblock, "own terminal: ");
+      const setting = printedAfter(unblock, "own terminal): ");
       for (const shell of SHELLS) {
         const [argv = []] = board.workitCalls(shell, merge);
         const parsed = parseGlobals(argv);

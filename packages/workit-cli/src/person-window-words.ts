@@ -1,8 +1,10 @@
 // What the window (person-window.ts) says of a change, in plain words. A value
 // with no words here is shown as it is written, never left out: a yes is to all of it.
+import path from "node:path";
 import type { ApprovalRequest } from "@workit-dev/core/src/approvals/store";
 import type { GrantKind } from "@workit-dev/core/src/autonomy";
 import type { SealChange } from "@workit-dev/core/src/core/grant-seal";
+import type { UninstallPlan } from "./admin/uninstall";
 import type { WindowAsk } from "./person-window";
 
 type Said = Pick<WindowAsk, "title" | "change">;
@@ -117,6 +119,42 @@ export const sealWords = (changes: readonly SealChange[]): string[] =>
       .filter((part) => JSON.stringify(before.get(part)) !== JSON.stringify(after.get(part)))
       .map((part) => `${change.name}: ${settingChange(part, before.get(part), after.get(part))}`);
   });
+
+const HOSTS: Record<string, string> = {
+  "claude-code": "Claude Code",
+  codex: "Codex",
+  opencode: "OpenCode",
+  antigravity: "Antigravity",
+  cursor: "Cursor",
+  pi: "Pi",
+};
+export const hostWords = (hosts: readonly string[]): string =>
+  hosts.map((host) => HOSTS[host] ?? host).join(", ");
+
+/** `file` as the person writes it: `~` for their home. */
+export const fileWords = (file: string, home: string | undefined): string =>
+  home && file.startsWith(`${home}${path.sep}`) ? `~${file.slice(home.length)}` : file;
+
+/** What an uninstall does to each host; a part it leaves alone is not listed. */
+export const uninstallWords = (plan: UninstallPlan, home: string | undefined): string[] =>
+  plan.hosts.flatMap(({ host, actions }) =>
+    actions.flatMap((action) => {
+      const file = fileWords(action.path, home);
+      switch (action.kind) {
+        case "keep-foreign":
+        case "unreadable":
+        case "missing-executable":
+        case "forget-ownership":
+          return [];
+        case "edit-json-remove":
+          return [`${hostWords([host])}: take Workit's entries out of ${file}`];
+        case "host-command":
+          return [`${hostWords([host])}: run ${[action.command, ...action.args].join(" ")}`];
+        default:
+          return [`${hostWords([host])}: delete ${file}`];
+      }
+    }),
+  );
 
 const VERBS: Record<string, string> = {
   posts: "post",

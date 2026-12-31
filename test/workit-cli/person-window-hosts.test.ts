@@ -57,7 +57,9 @@ test("Given an agent runs setup --yes, Then only the person's Allow writes the h
   const no = await call(setup, argv, "1");
   expect([no.code, fs.existsSync(rules())]).toEqual([3, false]);
   expect(no.error).toEndWith('the user chose "Don\'t allow"');
-  expect(window()).toContain(`codex: ${rules()}: `);
+  expect(window()).toMatch(
+    /Codex: \d+ lines added to ~\/\.codex\/rules\/workit\.rules, 0 removed/u,
+  );
   fs.rmSync(path.join(home, "state"), { recursive: true });
   expect((await call(setup, argv, "0")).code).toBe(0);
   expect(fs.existsSync(rules())).toBe(true);
@@ -67,7 +69,7 @@ test("Given an agent runs uninstall --yes, Then only the person's Allow removes 
   const argv = ["--hosts=cursor", "--yes"];
   const no = await call(uninstall, argv, "1");
   expect([no.code, fs.existsSync(cursor())]).toEqual([3, true]);
-  expect(window()).toContain(cursor());
+  expect(window()).toContain("Cursor: delete ~/.cursor/plugins/local/workit\n");
   fs.rmSync(path.join(home, "state"), { recursive: true });
   expect((await call(uninstall, argv, "0")).code).toBe(0);
   expect(fs.existsSync(cursor())).toBe(false);
