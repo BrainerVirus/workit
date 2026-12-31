@@ -134,7 +134,7 @@ upgraded since the last lookup) is dropped and refreshed on the next launch,
 whatever its age, and never reads as an update. The check runs only on an interactive human
 launch: stdin, stdout and stderr are terminals (any redirection skips it), `CI` is unset, there is no `--json`,
 and the shell is not an agent host's (`CLAUDECODE`, `CLAUDE_CODE_ENTRYPOINT`,
-or any `CODEX_*`, `OPENCODE*`, `CURSOR_*` or `PI_*` variable except
+`ANTIGRAVITY_CONVERSATION_ID`, `T3CODE_THREAD_ID`, or any `CODEX_*`, `OPENCODE*`, `CURSOR_*` or `PI_*` variable except
 `CODEX_HOME` and `PI_CODING_AGENT_DIR`). Hooks and the MCP server never have a
 terminal, so they never check. Every other launch, and `workit upgrade`, `help` and `--version`
 themselves, behaves exactly as before.

@@ -20,6 +20,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { locateWorkitCli } from "../core/cli-locate";
+import { HOST_SESSION_ID_VARS } from "../core/host-shell-vars";
 import { leadOf } from "../core/live-session";
 import { stateDir } from "../core/workit-paths.mjs";
 
@@ -41,7 +42,6 @@ export const isHostEnd = (host: string, reason: string | null): boolean =>
   ENDS[host]?.has(reason ?? "") ?? false;
 /** A session id safe as one argv word (never an option), even through cmd.exe on Windows. */
 const SAFE_SESSION = /^[\w.@+][\w.:@/+-]{0,127}$/u;
-const HOST_SESSION_VARS = ["OPENCODE_SESSION_ID", "CODEX_THREAD_ID", "ANTIGRAVITY_CONVERSATION_ID"];
 
 const teardownDir = (env: NodeJS.ProcessEnv): string => path.join(stateDir(env), "procs");
 export const teardownLog = (env: NodeJS.ProcessEnv): string =>
@@ -160,7 +160,7 @@ export function endSession(end: SessionEnd, env: NodeJS.ProcessEnv = process.env
     return false;
   // The CLI acts as the ended session, whatever host session its env names.
   const child: NodeJS.ProcessEnv = { ...env, WORKIT_SESSION_ID: session, WORKIT_HOST: end.host };
-  for (const key of HOST_SESSION_VARS) delete child[key];
+  for (const key of Object.values(HOST_SESSION_ID_VARS)) delete child[key];
   return runCli(["stop", "--session", session, "--reason", "session-end"], child);
 }
 

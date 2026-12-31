@@ -13,7 +13,7 @@ export function detectAntigravitySurface(env: NodeJS.ProcessEnv): AntigravityHos
 export const ANTIGRAVITY_DESCRIPTOR: HostDescriptor = {
   host: "antigravity_cli",
   label: "Antigravity",
-  verifiedAgainst: "agy 1.6.4 (agy-customizations hooks.md & plugins.md); T3 Code Antigravity ACP",
+  verifiedAgainst: "agy 1.6.7 (tried, and antigravity.google/docs/hooks); T3 Code Antigravity ACP",
   docs: ["https://antigravity.google/docs/hooks", "https://antigravity.google/docs/plugins"],
   transport: "hook-process",
   events: {
@@ -25,9 +25,10 @@ export const ANTIGRAVITY_DESCRIPTOR: HostDescriptor = {
     "tool.pre": { support: "native", native: "PreToolUse" },
     "write.pre": { support: "native", native: "PreToolUse" },
     "shell.post": { support: "native", native: "PostToolUse" },
-    // Antigravity PostToolUse payloads do not include user answers to ask_question.
+    // agy 1.6.7 has the answer as text in PostToolUse `result`; hooks.json does not ask for it.
     "question.post": { support: "none", native: null },
-    // Native subagents carry ANTIGRAVITY_ROOT_CONVERSATION_ID != ANTIGRAVITY_CONVERSATION_ID;
+    // Native subagents carry ANTIGRAVITY_ROOT_CONVERSATION_ID != ANTIGRAVITY_CONVERSATION_ID in
+    // their shell; in agy 1.6.7 their hooks have it only as the payload's `rootConversationId`.
     // T3 delegated children carry lineage.relationshipToParent === "subagent" in statev2.sqlite.
     "subagent.start": { support: "native", native: "SessionStart" },
     "subagent.stop": { support: "none", native: null },

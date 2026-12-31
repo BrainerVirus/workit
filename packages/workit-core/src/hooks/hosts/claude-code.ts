@@ -27,15 +27,8 @@ import type {
   RenderedHook,
   SessionSource,
 } from "../protocol";
-import {
-  commandText,
-  existingDirectory,
-  isRecord,
-  isWriteTool,
-  nonEmpty,
-  optionalText,
-  writeTargets,
-} from "./fields";
+import { commandText, isRecord, isWriteTool, nonEmpty, optionalText, writeTargets } from "./fields";
+import { hookFolder } from "../cwd-normalize";
 import { RECORD_HEAD } from "../record-lines";
 
 type ClaudeHookEvent =
@@ -697,8 +690,8 @@ export const claudeCodeAdapter: HostAdapter = {
     });
     if (!isRecord(raw) || !native) return fail("hook_event_name is required");
     if (!nonEmpty(raw.session_id)) return fail("session_id is required");
-    const cwd = existingDirectory(raw.cwd);
-    if (!cwd) return fail("cwd must be an existing absolute directory");
+    const folder = hookFolder(raw.cwd);
+    if (!folder) return fail("cwd must be an existing absolute directory");
     const event = eventOf(native, raw);
     if (!event.ok) return fail(event.error);
     // A yes is used in the turn it was given (#864): the user's next message
@@ -715,7 +708,7 @@ export const claudeCodeAdapter: HostAdapter = {
       native,
       input: {
         host: "claude_code",
-        cwd,
+        ...folder,
         session: {
           id: raw.session_id,
           agentId: optionalText(raw.agent_id),

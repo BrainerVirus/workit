@@ -5,7 +5,7 @@
 // notes approve) read the same hosts' list, without WORKIT_SESSION_ID: there it
 // names the acting session, which a user's own terminal may carry.
 import { afterAll, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { AGENT_SESSION_VARS } from "@/packages/workit-cli/src/admin/host-permissions";
@@ -14,7 +14,10 @@ import { agentMarker } from "@/packages/workit-cli/src/verbs/grant";
 import { run as setup } from "@/packages/workit-cli/src/verbs/setup";
 import { run as uninstall } from "@/packages/workit-cli/src/verbs/uninstall";
 import { agentIdFromHostOnly } from "@/packages/workit-core/src/agent-stamp";
-import { HOST_SHELL_VARS } from "@/packages/workit-core/src/core/host-shell-vars";
+import {
+  HOST_SESSION_ID_VARS,
+  HOST_SHELL_VARS,
+} from "@/packages/workit-core/src/core/host-shell-vars";
 import { HOST_DESCRIPTORS } from "@/packages/workit-core/src/hooks/standing";
 import { HOST_SESSION_VARS } from "@/packages/workit-core/src/host-session";
 
@@ -106,6 +109,21 @@ test("one list of agent shell markers: every described host has its variable the
   const names: readonly string[] = Object.values(HOST_SHELL_VARS);
   expect(HOST_SESSION_VARS.map(([name]) => name).filter((name) => !names.includes(name))).toEqual(
     [],
+  );
+});
+
+test("the session variables are one list, and the native binary's own holds the same names", () => {
+  const names: string[] = Object.values(HOST_SESSION_ID_VARS);
+  expect(HOST_SESSION_VARS.map(([name]) => name)).toEqual(names);
+  const source = readFileSync(
+    path.join(import.meta.dir, "../../crates/workit-native/src/procs_cli.rs"),
+    "utf8",
+  );
+  const list = /fn caller_session_from_env\(\)[^[]*\[([^\]]*)\]/u.exec(source)?.[1] ?? "";
+  // It also reads CLAUDE_SESSION_ID, which is no variable of the shared list.
+  const native = [...list.matchAll(/"(\w+)"/gu)].map(([, name]) => name);
+  expect(native.filter((name) => name !== "CLAUDE_SESSION_ID").toSorted()).toEqual(
+    names.toSorted(),
   );
 });
 
