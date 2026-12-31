@@ -19,7 +19,12 @@ beforeAll(() => {
   configHome = useConfigHome("wk-agy-helpers-");
   cwd = path.join(realpathSync(mkdtempSync(path.join(os.tmpdir(), "wk-agy-helpers-"))), "repo");
   mkdirSync(cwd);
-  const made = spawnSync("git", ["init", "-q", "-b", "main"], { cwd, encoding: "utf8" });
+  const made = spawnSync("git", ["init", "-q", "-b", "main"], {
+    cwd,
+    encoding: "utf8",
+    timeout: 30_000,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
   if (made.status !== 0) throw new Error(made.stderr);
 });
 afterAll(() => {
