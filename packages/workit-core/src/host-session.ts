@@ -10,6 +10,7 @@ import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { isProtectedTarget } from "./core/branch";
+import { HOST_SESSION_ID_VARS } from "./core/host-shell-vars";
 import { resolveStateDir } from "./core/logger";
 import { personSteps, shellQuote } from "./core/person-command";
 import { currentBranch } from "./git/rev";
@@ -21,9 +22,9 @@ export type HostSession = { host: string | null; session: string | null };
 export const HOST_SESSION_VARS: ReadonlyArray<
   readonly [string, (env: NodeJS.ProcessEnv) => string]
 > = [
-  ["OPENCODE_SESSION_ID", () => "opencode"],
+  [HOST_SESSION_ID_VARS.opencode, () => "opencode"],
   [
-    "CODEX_THREAD_ID",
+    HOST_SESSION_ID_VARS.codex,
     (env) =>
       env.CODEX_INTERNAL_ORIGINATOR_OVERRIDE === "Codex Desktop" ||
       env.CODEX_ELECTRON_RESOURCES_PATH
@@ -31,7 +32,7 @@ export const HOST_SESSION_VARS: ReadonlyArray<
         : "codex_cli",
   ],
   [
-    "ANTIGRAVITY_CONVERSATION_ID",
+    HOST_SESSION_ID_VARS.antigravity,
     (env) => (env.T3CODE_THREAD_ID?.trim() ? "antigravity_t3" : "antigravity_cli"),
   ],
 ];
@@ -637,8 +638,4 @@ export function foreignHostSessionRefusal(
 }
 
 /** Hosts that always put their own session variable in the agent's shell. */
-const HOST_SET_VARIABLE: Readonly<Record<string, string>> = {
-  opencode: "OPENCODE_SESSION_ID",
-  codex: "CODEX_THREAD_ID",
-  antigravity: "ANTIGRAVITY_CONVERSATION_ID",
-};
+const HOST_SET_VARIABLE: Readonly<Record<string, string>> = HOST_SESSION_ID_VARS;

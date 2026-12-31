@@ -18,6 +18,7 @@ import { systemRunner, type ForgeRunner } from "@workit-dev/core/src/forge/exec"
 import type { ForgeResult } from "@workit-dev/core/src/forge/types";
 import { githubIssues } from "@workit-dev/core/src/forge/issue-forge";
 import { redactText } from "@workit-dev/core/src/forge/redact";
+import { HOST_SHELL_VARS } from "@workit-dev/core/src/core/host-shell-vars";
 import { accountHome } from "@workit-dev/core/src/core/account-home";
 import { repoDir } from "@workit-dev/core/src/core/repo-paths";
 import { workspaceFeedback } from "@workit-dev/core/src/core/workspaces";
@@ -44,16 +45,31 @@ export const trackerRepo = (bugs: string = pkg.bugs.url): string => {
   return match[1];
 };
 
+/**
+ * Per host of the shared list, its name in a report and what else shows it. T3 Code
+ * is last: it starts the others, and they keep their own variable there.
+ */
+const HOST_NAMES: Readonly<
+  Record<keyof typeof HOST_SHELL_VARS, readonly [name: string, also?: RegExp]>
+> = {
+  claude_code: ["claude-code", /^CLAUDE_CODE_ENTRYPOINT$/u],
+  codex_cli: ["codex", /^CODEX_(?!HOME$)/u],
+  codex_desktop: ["codex"],
+  opencode: ["opencode", /^OPENCODE/u],
+  cursor: ["cursor", /^CURSOR_/u],
+  pi: ["pi", /^PI_(?!CODING_AGENT_DIR$)/u],
+  antigravity_cli: ["antigravity"],
+  antigravity_t3: ["t3-code"],
+};
+
 /** The agent host this shell runs under, from its environment markers. */
 export const hostOf = (env: NodeJS.ProcessEnv): string => {
   const keys = Object.keys(env).filter((key) => env[key] !== undefined);
-  const has = (test: (key: string) => boolean) => keys.some(test);
-  if (has((key) => key === "CLAUDECODE" || key === "CLAUDE_CODE_ENTRYPOINT")) return "claude-code";
-  if (has((key) => key.startsWith("CODEX_") && key !== "CODEX_HOME")) return "codex";
-  if (has((key) => key.startsWith("OPENCODE"))) return "opencode";
-  if (has((key) => key.startsWith("CURSOR_"))) return "cursor";
-  if (has((key) => key.startsWith("PI_") && key !== "PI_CODING_AGENT_DIR")) return "pi";
-  return "terminal";
+  const vars: Readonly<Record<string, string>> = HOST_SHELL_VARS;
+  const found = Object.entries(HOST_NAMES).find(([host, [, also]]) =>
+    keys.some((key) => key === vars[host] || also?.test(key)),
+  );
+  return found?.[1][0] ?? "terminal";
 };
 
 /** What the workspace would leak into a draft: names, branch, remote URLs, its home. */
