@@ -9,6 +9,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSy
 import { createRequire } from "node:module";
 import path from "node:path";
 import { installRoot } from "./cli-locate";
+import { isHookAnswer } from "./hook-answer.mjs";
 import { stateDir } from "./workit-paths.mjs";
 
 export const NATIVE_ENV = "WORKIT_NATIVE";
@@ -140,22 +141,6 @@ export const nativePlatformPackage = (
 ): string | null => {
   const target = nativePlatformTarget(platform, arch);
   return target ? `@workit-dev/native-${target}` : null;
-};
-
-const isObject = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null && !Array.isArray(value);
-
-/** Whether the binary printed what it answers a hook with; any other text means it is broken. */
-const isHookAnswer = (text: string): boolean => {
-  try {
-    const answer: unknown = JSON.parse(text);
-    if (!isObject(answer)) return false;
-    const { hookSpecificOutput: said, decision, reason, ...rest } = answer;
-    const texts = [decision, reason].every((it) => it === undefined || typeof it === "string");
-    return texts && (said === undefined || isObject(said)) && Object.keys(rest).length === 0;
-  } catch {
-    return false;
-  }
 };
 
 const isRegularFile = (file: string): boolean => {
@@ -441,17 +426,8 @@ export const runNativeHookFastPath = (
   }
   if (run.status === 0) {
     const out = (run.stdout ?? "").trim();
-    if (out === "" && host === "claude-code") {
-      try {
-        const parsed = JSON.parse(payload) as { hook_event_name?: unknown };
-        if (parsed.hook_event_name === "PreCompact" || parsed.hook_event_name === "PostCompact") {
-          return { handled: true, stdout: "", exitCode: 0 };
-        }
-      } catch {
-        //
-      }
-    }
-    if (isHookAnswer(out)) return { handled: true, stdout: `${out}\n`, exitCode: 0 };
+    if (isHookAnswer(out, payload))
+      return { handled: true, stdout: out && `${out}\n`, exitCode: 0 };
     const cause = `no hook answer on exit 0: ${out.slice(0, 80)}`;
     recordNativeFallback(hostLabel, cause, env);
     return { handled: false, reason: "broken", cause };
