@@ -116,8 +116,8 @@ export const stillRuns = (pid: number, at: number): boolean => {
     env: { ...process.env, PATH: process.env.PATH, LC_ALL: "C", TZ: "UTC0" },
   });
   const said = String(run.stdout).trim();
-  // Nothing said is NaN, which is not later.
-  return !(Date.parse(windows ? said : `${said} UTC`) > at);
+  // Nothing said is NaN, which is not later: it runs, unless it ended while the system was asked.
+  return !(Date.parse(windows ? said : `${said} UTC`) > at) && processAlive(pid);
 };
 
 type Content =
