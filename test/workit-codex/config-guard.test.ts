@@ -7,6 +7,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { configDir } from "@/packages/workit-core/src/core/workit-paths.mjs";
 
 const LAUNCHER = path.resolve(import.meta.dir, "../../packages/workit-codex/hooks/launcher.ts");
 const base = mkdtempSync(path.join(tmpdir(), "wk-codex-config-guard-"));
@@ -15,14 +16,24 @@ const home = path.join(base, "home");
 const bin = path.join(base, "bin");
 const root = path.join(base, "repo");
 mkdirSync(bin, { recursive: true });
-mkdirSync(path.join(home, ".config", "workit"), { recursive: true });
+// Where Workit keeps it on this system, under the throwaway home.
+const FOLDERS = {
+  HOME: home,
+  USERPROFILE: home,
+  APPDATA: path.join(home, "AppData", "Roaming"),
+  LOCALAPPDATA: path.join(home, "AppData", "Local"),
+};
+const config = configDir(FOLDERS);
+mkdirSync(config, { recursive: true });
+/** A path as a POSIX shell is given it: forward slashes. */
+const sh = (file: string) => file.replaceAll("\\", "/");
 spawnSync("git", ["init", "-q", "-b", "feature/x", root]);
 writeFileSync(path.join(bin, "workit"), "#!/bin/sh\nexit 0\n");
 chmodSync(path.join(bin, "workit"), 0o755);
 const env: NodeJS.ProcessEnv = {
   ...process.env,
   PATH: `${bin}${path.delimiter}${process.env.PATH ?? ""}`,
-  HOME: home,
+  ...FOLDERS,
   CODEX_HOME: path.join(home, ".codex"),
   WORKIT_STATE_DIR: path.join(home, "state"),
 };
@@ -54,12 +65,13 @@ const run = (command: string, extra: NodeJS.ProcessEnv = {}) => {
 };
 
 test("Given a shell write to the config file, When the Codex hook runs, Then it is denied rather than answered quietly", () => {
-  const dir = path.join(home, ".config", "workit");
+  const dir = sh(config);
+  const below = sh(path.relative(home, config));
   for (const command of [
     `echo '{}' > ${dir}/workspaces.json`,
-    "sed -i s/false/true/ ~/.config/workit/workspaces.json",
+    `sed -i s/false/true/ ~/${below}/workspaces.json`,
     `echo '{}' > ${dir}/workspaces.json.seal`,
-    "mv /tmp/forged ~/.config/workit/workspaces.json.seal",
+    `mv /tmp/forged ~/${below}/workspaces.json.seal`,
     `cp /tmp/x.json ${dir}/`,
   ]) {
     const out = run(command);
@@ -67,7 +79,7 @@ test("Given a shell write to the config file, When the Codex hook runs, Then it 
     expect(out.permissionDecisionReason).toContain("workit grant set <ws>");
   }
   const wc = path.join(base, "wc");
-  expect(run(`cp /tmp/x.json ${wc}/`, { WORKIT_CONFIG: wc }).permissionDecision).toBe("deny");
+  expect(run(`cp /tmp/x.json ${sh(wc)}/`, { WORKIT_CONFIG: wc }).permissionDecision).toBe("deny");
   expect(run(`cat ${dir}/workspaces.json`).permissionDecision).toBeUndefined();
-  expect(run(`echo ok > ${root}/a.txt`).permissionDecision).toBeUndefined();
+  expect(run(`echo ok > ${sh(root)}/a.txt`).permissionDecision).toBeUndefined();
 }, 60_000);

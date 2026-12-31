@@ -22,9 +22,12 @@ const repo = path.join(tmp, "repo");
 const state = path.join(tmp, "state");
 const ledger = path.join(repo, ".git", "workit", "ledger");
 const saved = process.env.WORKIT_STATE_DIR;
+const savedTmp = process.env.TMP;
 let home: ConfigHome;
 beforeAll(() => {
   process.env.WORKIT_STATE_DIR = state;
+  // The system's own TMP holds this test's state dir: `$TMP` below is some other folder.
+  delete process.env.TMP;
   home = useConfigHome("workit-ledger-guard-home-");
   spawnSync("git", ["init", "-q", "-b", "feature/x", repo], { timeout: 30_000 });
   mkdirSync(ledger, { recursive: true });
@@ -32,6 +35,7 @@ beforeAll(() => {
 });
 afterAll(() => {
   home.restore();
+  if (savedTmp !== undefined) process.env.TMP = savedTmp;
   if (saved === undefined) delete process.env.WORKIT_STATE_DIR;
   else process.env.WORKIT_STATE_DIR = saved;
   rmSync(tmp, { recursive: true, force: true });

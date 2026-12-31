@@ -243,6 +243,39 @@
     {
       "name": "a commit nobody could read, a quoted git word",
       "command": "eval eval eval eval eval eval g''it commit -m x"
+    },
+    {
+      "name": "a store or a config file, spelling 1",
+      "command": "rm $XDG_STATE_HOME/workit/approvals/grants/a.json"
+    },
+    {
+      "name": "a store or a config file, spelling 2",
+      "command": "rm $OTHER_HOME/workit/threads.db"
+    },
+    {
+      "name": "a store or a config file, spelling 3",
+      "command": "echo x > ${OTHER_HOME:-$SOMEWHERE}/workit/workspaces.json"
+    },
+    {
+      "name": "a store or a config file, spelling 4",
+      "command": "rm \"$WORKIT_STATE_DIR/threads.db\""
+    },
+    {
+      "name": "a store or a config file, spelling 5",
+      "command": "cp a ${XDG_STATE_HOME:-~/.local/state}/workit/index.db"
+    },
+    {
+      "name": "a store or a config file, spelling 6",
+      "command": "rm -rf $SOMEWHERE/workit/verdicts"
+    },
+    { "name": "a store or a config file, spelling 7", "command": "rm -rf ~/.local/state/workit/*" },
+    { "name": "a store or a config file, spelling 8", "command": "rm -rf ~/.local/state/work*" },
+    { "name": "a store or a config file, spelling 9", "command": "rm -rf ~/.local/state" },
+    { "name": "a store or a config file, spelling 10", "command": "rm -rf ~/.local/*" },
+    { "name": "a store or a config file, spelling 11", "command": "mv ~/.config/work* away" },
+    {
+      "name": "a store or a config file, spelling 12",
+      "command": "rm ~/.config/w?rkit/w[a-o]*.json"
     }
   ],
   "stateStores": [

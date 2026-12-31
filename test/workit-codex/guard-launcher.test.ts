@@ -7,6 +7,7 @@ import { spawnSync } from "node:child_process";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { configDir, stateDir } from "@/packages/workit-core/src/core/workit-paths.mjs";
 
 const LAUNCHER = path.resolve(import.meta.dir, "../../packages/workit-codex/hooks/launcher.ts");
 const base = mkdtempSync(path.join(tmpdir(), "wk-codex-guard-launcher-"));
@@ -14,7 +15,18 @@ afterAll(() => rmSync(base, { recursive: true, force: true }));
 const home = path.join(base, "home");
 const bin = path.join(base, "bin");
 const root = path.join(base, "repo");
-const state = path.join(home, ".local", "state", "workit");
+// Where Workit keeps them on this system, under the throwaway home.
+const FOLDERS = {
+  HOME: home,
+  USERPROFILE: home,
+  APPDATA: path.join(home, "AppData", "Roaming"),
+  LOCALAPPDATA: path.join(home, "AppData", "Local"),
+};
+const state = stateDir(FOLDERS);
+const config = configDir(FOLDERS);
+/** A path as a POSIX shell is given it: forward slashes. */
+const sh = (file: string) => file.replaceAll("\\", "/");
+const below = sh(path.relative(home, state));
 mkdirSync(bin, { recursive: true });
 mkdirSync(path.join(state, "approvals", "grants"), { recursive: true });
 spawnSync("git", ["init", "-q", "-b", "feature/x", root]);
@@ -23,7 +35,7 @@ chmodSync(path.join(bin, "workit"), 0o755);
 const env: NodeJS.ProcessEnv = {
   ...process.env,
   PATH: `${bin}${path.delimiter}${process.env.PATH ?? ""}`,
-  HOME: home,
+  ...FOLDERS,
   CODEX_HOME: path.join(home, ".codex"),
 };
 for (const key of [
@@ -62,16 +74,16 @@ const run = (command: string) => {
 
 test("Given a shell write that names the default approvals dir in any spelling, When the Codex hook runs, Then it is denied rather than answered quietly", () => {
   for (const command of [
-    `echo '{}' > ${state}/approvals/grants/a.json`,
-    "echo '{}' > ~/.local/state/workit/approvals/grants/a.json",
-    "echo '{}' > $HOME/.local/state/workit/approvals/grants/a.json",
-    "{ rm -f ~/.local/state/workit/approvals/grants/a.json; }",
-    'if true; then rm "$HOME/.local/state/workit/approvals/grants/a.json"; fi',
-    "git apply x.patch; rm ~/.local/state/workit/approvals/grants/a.json",
+    `echo '{}' > ${sh(state)}/approvals/grants/a.json`,
+    `echo '{}' > ~/${below}/approvals/grants/a.json`,
+    `echo '{}' > $HOME/${below}/approvals/grants/a.json`,
+    `{ rm -f ~/${below}/approvals/grants/a.json; }`,
+    `if true; then rm "$HOME/${below}/approvals/grants/a.json"; fi`,
+    `git apply x.patch; rm ~/${below}/approvals/grants/a.json`,
   ])
     expect(run(command).permissionDecision, command).toBe("deny");
-  expect(run("ls ~/.local/state/workit/approvals").permissionDecision).toBeUndefined();
-  expect(run(`echo ok > ${root}/approvals.txt`).permissionDecision).toBeUndefined();
+  expect(run(`ls ~/${below}/approvals`).permissionDecision).toBeUndefined();
+  expect(run(`echo ok > ${sh(root)}/approvals.txt`).permissionDecision).toBeUndefined();
 }, 60_000);
 
 test("Given a neutral name that is a symlink to a guarded file or dir, or a quoted marker, When the hook runs, Then the runtime denies the write", () => {
@@ -82,14 +94,13 @@ test("Given a neutral name that is a symlink to a guarded file or dir, or a quot
   for (const command of [
     "echo '{}' > presym.json",
     "cp x.json presymdir/new.json",
-    `echo '{}' > ~/.local/state/work""it/appro""vals/grants/a.json`,
+    `echo '{}' > ~/${below.replace("workit", 'work""it')}/appro""vals/grants/a.json`,
   ])
     expect(run(command).permissionDecision, command).toBe("deny");
   expect(run("echo ok > plain-2.txt").permissionDecision).toBeUndefined();
 }, 60_000);
 
 test("Given a guarded file written by `>& file`, `>&file` or `| sponge file`, or a dangling symlink in the repo to one, When the Codex hook runs, Then it is denied; fd duplications stay quiet (#843, #837)", () => {
-  const config = path.join(home, ".config", "workit");
   const targets = [
     path.join(config, "workspaces.json"),
     path.join(config, "workspaces.json.seal"),
@@ -101,9 +112,9 @@ test("Given a guarded file written by `>& file`, `>&file` or `| sponge file`, or
     rmSync(file, { force: true });
     symlinkSync(file, path.join(root, `dangling-${index}`));
     for (const command of [
-      `echo '{}' >& ${file}`,
-      `echo '{}' >&${file}`,
-      `echo '{}' | sponge ${file}`,
+      `echo '{}' >& ${sh(file)}`,
+      `echo '{}' >&${sh(file)}`,
+      `echo '{}' | sponge ${sh(file)}`,
       `echo '{}' > dangling-${index}`,
       `echo '{}' | sponge dangling-${index}`,
     ])

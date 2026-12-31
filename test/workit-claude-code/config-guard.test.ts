@@ -7,14 +7,25 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { configDir } from "@/packages/workit-core/src/core/workit-paths.mjs";
 import { PLUGIN_DIR, runHook } from "./plugin-helpers";
 
 const base = realpathSync(mkdtempSync(path.join(tmpdir(), "wk-claude-config-guard-")));
 afterAll(() => rmSync(base, { recursive: true, force: true }));
 const repo = path.join(base, "repo");
 spawnSync("git", ["init", "-q", "-b", "feature/x", repo]);
-const env = {
+// Where Workit keeps it on this system, under the throwaway home.
+const FOLDERS = {
   HOME: base,
+  USERPROFILE: base,
+  APPDATA: path.join(base, "AppData", "Roaming"),
+  LOCALAPPDATA: path.join(base, "AppData", "Local"),
+};
+const config = configDir(FOLDERS);
+/** A path as a POSIX shell is given it: forward slashes. */
+const sh = (file: string) => file.replaceAll("\\", "/");
+const env = {
+  ...FOLDERS,
   CLAUDE_CONFIG_DIR: path.join(base, ".claude"),
   CLAUDE_CODE_ENTRYPOINT: "cli",
   WORKIT_STATE_DIR: path.join(base, "state"),
@@ -47,7 +58,7 @@ const decide = (toolName: string, toolInput: Record<string, unknown>, extra = {}
 
 test("Given a repo with no task store, When an Edit, Write or shell write targets the config file, Then the launcher sends it to the runtime, which denies it", () => {
   const forms = [
-    { extra: {}, dir: path.join(base, ".config", "workit") },
+    { extra: {}, dir: config },
     { extra: { XDG_CONFIG_HOME: path.join(base, "xdg") }, dir: path.join(base, "xdg", "workit") },
     { extra: { WORKIT_CONFIG: path.join(base, "wc") }, dir: path.join(base, "wc") },
   ];
@@ -60,14 +71,15 @@ test("Given a repo with no task store, When an Edit, Write or shell write target
         expect(out?.permissionDecision, `${tool} ${file}`).toBe("deny");
         expect(out?.permissionDecisionReason).toContain("workit grant set <ws>");
       }
-    expect(decide("Bash", { command: `cp /tmp/x.json ${dir}/` }, extra)?.permissionDecision).toBe(
-      "deny",
-    );
+    expect(
+      decide("Bash", { command: `cp /tmp/x.json ${sh(dir)}/` }, extra)?.permissionDecision,
+    ).toBe("deny");
   }
   for (const name of FILES)
     expect(
-      decide("Bash", { command: `echo '{}' > ~/.config/workit/${name}` })?.permissionDecision,
+      decide("Bash", { command: `echo '{}' > ~/${sh(path.relative(base, config))}/${name}` })
+        ?.permissionDecision,
     ).toBe("deny");
   expect(decide("Write", { file_path: path.join(repo, "a.ts"), content: "x" })).toBeUndefined();
-  expect(decide("Bash", { command: `cat ${base}/.config/workit/workspaces.json` })).toBeUndefined();
+  expect(decide("Bash", { command: `cat ${sh(config)}/workspaces.json` })).toBeUndefined();
 }, 60_000);
