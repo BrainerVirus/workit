@@ -582,7 +582,7 @@ Installs the native `@workit-dev/antigravity` plugin bundle into
 `mcp_config.json`, `rules/AGENTS.md`, and the bundled `workit-*` skills) and
 symlinks it into every discovered T3 Code Antigravity provider directory under
 `~/.t3/userdata/providers/antigravity/*/config/plugins/workit` (copy fallback
-on Windows). `workit doctor` checks both the canonical install and any missing
+on Windows; `T3CODE_HOME` moves `~/.t3`). `workit doctor` checks both the canonical install and any missing
 T3 Code provider links; `workit uninstall --hosts=antigravity --yes` removes
 both.
 
@@ -625,6 +625,10 @@ What works in its threads:
 - Workit refuses what it refuses in the host itself, such as a push onto a protected
   branch, and records the right host and session.
 - The [catch-up](concepts.md#catch-up) shows as a notice in Claude Code and Codex threads.
+  In OpenCode threads the agent begins its answer with it, and `/wk-catch-up` brings all of it.
+- [Away](concepts.md#i-am-away) stays on when another agent, a scheduled task or a tool
+  writes into a thread. A few automatic messages carry no label and still end it, such as
+  an update of a watched pull request.
 - An agent started with `delegate_task` is a thread and a session of its own.
 
 What does not:
@@ -632,11 +636,8 @@ What does not:
 - **Codex** runs the hooks only after you trusted them in Codex itself
   ([Codex](#codex-cli--desktop)). Until then they are skipped and T3 Code shows
   nothing; `workit doctor` warns with `codex_hooks`.
-- **OpenCode** threads do not show the catch-up: run `workit catch-up` in a terminal.
-  The [password field](#a-password-for-one-command) does not come up either, and the
-  command is not run.
-- **Away** ends when another agent or a scheduled task sends a message into a
-  thread, as if you had written it. Say again that you [leave](concepts.md#i-am-away).
+- **OpenCode** threads have no [password field](#a-password-for-one-command), so the
+  command is not run: run it yourself in a terminal.
 - **A terminal inside T3 Code** counts as an agent's shell, so what only you may run,
   such as `workit grant set`, is refused. Use a terminal outside T3 Code.
 
