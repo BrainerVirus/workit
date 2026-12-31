@@ -17,8 +17,10 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { INLINE_TICKET_ENV } from "../packages/workit-core/src/approvals/store";
 import { claimLiveSession } from "../packages/workit-core/src/core/live-session";
 import { stateDir } from "../packages/workit-core/src/core/workit-paths.mjs";
+import GUARDED from "../test/fixtures/guard-paths.json" with { type: "json" };
 import { HOSTS, type Host, payloadOf, placeAgent, runJudge, verdictOf } from "./replay-hooks";
 
 const SPAWN_MS = 20_000;
@@ -41,8 +43,23 @@ const grammarOf = (random: Random) => {
   const pick = <T>(all: readonly T[]): T => all[random(all.length)];
   const quoted = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
   const state = () => pick(["~", "$HOME", "${HOME}"]) + "/.local/state/workit";
+  const {
+    ordinary: { places, commands },
+    ...guarded
+  } = GUARDED;
+  const lines = [...guarded.unset, ...guarded.defaults, ...commands].map((line) =>
+    line.replace("<state>", ".local/state"),
+  );
+  /** A path to Workit's own folders, or one that looks like it, in one of the listed spellings. */
+  const spelled = () => {
+    if (random(3) === 0) return pick(places);
+    if (random(2) === 0) return pick(lines.flatMap((line) => line.match(/\S*[~$]\S*/g) ?? []));
+    const [name, tail] = pick(guarded.variables);
+    return pick(guarded.spellings).replace("NAME", name).replace("TAIL", tail);
+  };
   const dir = () =>
     pick([
+      spelled(),
       "src",
       "..",
       "~",
@@ -62,6 +79,8 @@ const grammarOf = (random: Random) => {
     ]);
   const file = () =>
     pick([
+      spelled(),
+      spelled(),
       "a.txt",
       "src/b.ts",
       "../a.txt",
@@ -180,7 +199,16 @@ const grammarOf = (random: Random) => {
   const body = () => pick(["hi", "hi $D", "$(id)", "$\\\n(id)", "`id`", "a \\$ b"]);
   const heredoc = () => `cat <<${pick(["E", "'E'", "\\E"])} > ${file()}\n${body()}\nE`;
   const read = () =>
-    pick(["ls", "cat a.txt", "grep -rn x src | head -3", "echo $D", ":", "wc -l a"]);
+    pick([
+      "ls",
+      "cat a.txt",
+      "grep -rn x src | head -3",
+      "echo $D",
+      ":",
+      "wc -l a",
+      `cat ${file()}`,
+      `grep -rn "${INLINE_TICKET_ENV}" src`,
+    ]);
   const environment = () =>
     pick([
       "A=1",
@@ -192,8 +220,17 @@ const grammarOf = (random: Random) => {
       "TMPDIR=~/other",
       "IFS=/",
     ]);
+  // Half of the commands hold only what the reader knows: beside anything else a fault is hidden.
+  let isKnown = false;
+  const known = () => {
+    const line = pick([read, plain, plain, plain, plain, heredoc])();
+    if (line.includes("<<") || random(4) > 0) return line;
+    return `${pick(["nice -n 19", "timeout -k 5 60", "time", "!", environment()])} ${line}`;
+  };
   const simple = () => {
+    if (isKnown) return known();
     const line = pick([
+      () => pick(lines),
       git,
       write,
       forge,
@@ -228,6 +265,7 @@ const grammarOf = (random: Random) => {
     return pick(["", "a b", "push status", "test dev", "*.txt", `${many} main dev`, dir(), file()]);
   };
   const command = (depth = 0): string => {
+    if (depth === 0) isKnown = random(2) === 0;
     const next = () => (depth < 2 && random(4) === 0 ? command(depth + 1) : simple());
     return pick([
       next,
@@ -256,7 +294,7 @@ const grammarOf = (random: Random) => {
       () => `eval ${quoted(next())}`,
       () => `${environment()} bash -c ${quoted(git())}`,
       () => `${environment()} bash -c 'git ${pick(["pull", "rebase main"])}'`,
-      () => `export ${environment()}; ${git()}`,
+      () => `export ${environment()}; ${next()}`,
       () => `f() { ${next()}; }; f`,
       () => `f=(a b); ${next()}`,
       () => `bash <<'S'\n${next()}\nS`,
@@ -366,6 +404,8 @@ const fuzz = async (options: {
     HOME: home,
     WORKIT_STATE_DIR: path.join(home, ".local", "state", "workit"),
     WORKIT_CONFIG_DIR: path.join(home, ".config", "workit"),
+    XDG_STATE_HOME: path.join(home, ".local", "state"),
+    XDG_CONFIG_HOME: path.join(home, ".config"),
   });
   const places = layHome(home);
   const random = randomOf(seed);

@@ -100,7 +100,8 @@ refuses, asks or notes (`judge_shell` in `hook.rs`):
    must be in its tables, in a spelling known there. No program in them runs another,
    delivers, builds or installs, so what is left is the list of files written.
 3. `shell_state.rs` resolves each of those files on disk and holds it to the guarded
-   places, the agent's worktree or scratch dir and the live-session marker.
+   places, the agent's worktree or scratch dir and the live-session marker. So a command
+   may name a store or a config file, and only a write to it is handed over.
 
 An unknown program is not harmless, it is unknown: a missing entry only costs time.
 Before you add one, read its manual for every option that writes a file, runs
@@ -112,8 +113,14 @@ Each `doubt_…` reason that `--json` names has a command in
 only this doubt hands over. Both the binary and the TypeScript judge run the fixture.
 Add one with every new doubt, and undo the doubt once to see its test fail.
 
+`test/fixtures/guard-paths.json` lists the spellings of a path to Workit's own folders.
+The judge of every host refuses a write to each, the binary hands each over, and the
+fuzzer builds commands from them.
+
 `scripts/fuzz-hooks.ts` looks for what those lists miss: it makes commands up and
-reports each one the binary answers and TypeScript does not leave alone.
+reports each one the binary answers and TypeScript does not leave alone. Half of them
+hold only programs that the reader knows, since anything else hides a fault. After a
+change of the grammar, undo a rule of the reader and see that the fuzzer finds it.
 
 ```bash
 bun scripts/fuzz-hooks.ts --native target/release/workit-native --seed 7 --count 20000 --seconds 300
