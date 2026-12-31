@@ -235,8 +235,8 @@ Now a window part (`gui-workit/catch-up.js`) draws a card in the slot `composer.
 - **Closed or open.** The one that comes by itself is one line: the count, the first question, the absence. That of `/wk-catch-up` is open. A click on the line opens and folds it.
 - **It goes** with the person's next message in that session, by the cross, or by Escape, which folds an open one first. Only one stands in a session, and a new one takes its place. The message box gets the keyboard back only after the cross or Escape; the card never takes it by itself.
 - **Shown is what a window took.** The server cannot ask whether a window has the session and the part enabled. So it offers the card by an event, a window fetches it (`take`), and only that counts as shown. After 400 ms without one the line goes into the conversation, and a late window gets nothing: never both, never none. A second window on the session shows the card too.
-  With a terminal on the same session its line comes beside the card (`line`): two screens, and neither may stay empty.
-- **During a run** the card comes at once, since it is no message. The line still waits for the next tool or the end of the run.
+  With a terminal on the same session its line comes beside the card (`line`), the short one when the card came by itself: two screens, and neither may stay empty.
+- **During a run** the card comes at once, since it is no message. The line still waits for the next tool or the end of the run, also when the run began while a window was asked.
 - **The model** gets one line that says where the person has it, with their next message.
 - **Answers.** The quote button uses the app's own quote (`Composer.AttachQuote`), with the whole question and its recommendation in it. What an answer on it settles: [say-once.md](say-once.md), rule 4.
 - **At rest nothing runs.** Without a card there is no slot, no timer, no listener of its own and no request, and its code is not even loaded: only one connection to the event is there. The app tells a plugin nothing of the height of its window except in the slot `window.bottom`, so an empty one stands there while a list is open; it takes no room.
@@ -244,6 +244,7 @@ Now a window part (`gui-workit/catch-up.js`) draws a card in the slot `composer.
 
 L: made for the window plugins of Desktop 2.6.7 (`./gui-experimental`) alone. An app without them shows the line.
 L: the title of the quote's card is the start of its text, and its tooltip is the app's: a plugin chooses neither.
+L: taken is not yet drawn. A window that takes the card and then fails to draw it has it told and not seen; `/wk-catch-up` brings it again. To wait for the drawing would hold the message for it, and a slow or hidden window draws late or not at all, so it would often get the line as well.
 L: selected text of the card can be copied, but the app's own quote bar comes only for text of the conversation.
 L: after a restart of the server a card that stands stays until the cross, or until the next one.
 

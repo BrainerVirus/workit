@@ -27,7 +27,11 @@ const CARD = {
 const SECRET = { key: "k", words: { title: "An agent asks for a secret", name: "npm login code" } };
 
 /** A window that shows `routed`; `cards`: what the server part has, by id. */
-const open = (cards: Record<string, object>, routed: object = { id: "ses_a" }) => {
+const open = (
+  cards: Record<string, object>,
+  routed: object = { id: "ses_a" },
+  { isQuotable = true } = {},
+) => {
   const calls: unknown[] = [];
   const loaded: string[] = [];
   const quoted: string[] = [];
@@ -71,7 +75,7 @@ const open = (cards: Record<string, object>, routed: object = { id: "ses_a" }) =
       TextChanged: signal(),
       FocusChanged: signal(),
       Submitted: signal(),
-      Quotable: () => true,
+      Quotable: () => isQuotable,
       AttachQuote: ({ text }: { text: string }) => void quoted.push(text),
       Focus: () => void (live.focus += 1),
     },
@@ -94,13 +98,27 @@ const open = (cards: Record<string, object>, routed: object = { id: "ses_a" }) =
       text: props.source,
     }),
   };
-  const task = { wait: async () => void (live.waits += 1), defer: (fn: () => void) => fn() };
+  const task = new Proxy<Record<string, unknown>>(
+    {},
+    {
+      get: (_all, name) =>
+        name === "defer" ? (fn: () => void) => fn() : async () => void (live.waits += 1),
+    },
+  );
+  /** Whatever could wake the part later. */
+  const timer = () => void (live.waits += 1);
   const load = (name: string): any => {
     if (name === "@opencode/ui") return ui;
     if (name === "@opencode/plugin") return { defineWindow: (setup: unknown) => setup };
     loaded.push(name);
     const module = { exports: {} };
-    compileFunction(read(name), ["require", "module", "task"])(load, module, task);
+    compileFunction(read(name), ["require", "module", "task", "setTimeout", "setInterval"])(
+      load,
+      module,
+      task,
+      timer,
+      timer,
+    );
     return module.exports;
   };
   load("init.js")({
@@ -269,4 +287,13 @@ test("Given a command that needs a password while the card is open, Then both st
   expect(places()).toEqual([]);
   expect(live.dialogs).toBe(1);
   expect(dialog()).toContain("npm login code");
+});
+
+test("Given a message box that takes no quote, Then the button adds none", async () => {
+  const { quoted, press, offer } = open({ 1: { ...CARD, id: "1", isOpen: true } }, undefined, {
+    isQuotable: false,
+  });
+  await offer({ session: "ses_a", id: "1" });
+  press("quote-0");
+  expect(quoted).toEqual([]);
 });

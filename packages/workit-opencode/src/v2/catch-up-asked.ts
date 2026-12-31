@@ -1,7 +1,7 @@
 // `/wk-catch-up` in OpenCode: the person's text on the screen, without a model turn.
 import { catchUpNow, noteAsked, settleAsked } from "@workit-dev/core/src/hooks/catch-up-show";
 import { runningNow } from "@workit-dev/core/src/catch-up-running";
-import type { Part } from "./catch-up-part";
+import type { Line, Part } from "./catch-up-part";
 import { hookInput } from "./skills";
 
 /** The text of `workit catch-up` could not be read: the ledger is busy, or there is none. */
@@ -23,6 +23,8 @@ export const createAsked = (
   const asked = new Map<string, "waits" | "shows">();
   /** What the model has to hear of a card, with the person's next message. */
   const notes = new Map<string, string>();
+  /** What waits is the short one, beside a card that came by itself. */
+  const shorts = new Map<string, Line>();
   let release = (): void => {};
   const releaseIfDone = (): void => {
     if (asked.size === 0) release();
@@ -43,6 +45,11 @@ export const createAsked = (
         notes.set(sessionID, drawn.note);
         return true;
       }
+      // While a window was asked a run may have begun: at its end the line would start another turn.
+      if (drawn && line && !(await factsOf(sessionID))?.isIdle) {
+        undo();
+        return false;
+      }
       if (line) await put(sessionID, found?.text ?? NONE, found?.note);
       else undo();
       return line;
@@ -56,18 +63,25 @@ export const createAsked = (
     if (asked.get(sessionID) !== "waits") return;
     asked.set(sessionID, "shows");
     try {
-      const facts = await factsOf(sessionID);
+      const short = shorts.get(sessionID);
+      const facts = short ? null : await factsOf(sessionID);
+      if (short) await put(sessionID, short.text, short.note);
       if (facts) await show(sessionID, facts.lead, { card: false, line: true });
     } catch {
       // They ask again, or the short one comes with their next message.
     }
     // Asked once more meanwhile it waits again.
-    if (asked.get(sessionID) === "shows") asked.delete(sessionID);
+    if (asked.get(sessionID) === "shows") {
+      asked.delete(sessionID);
+      shorts.delete(sessionID);
+    }
     releaseIfDone();
   };
   /** Shown now, or after the next tool when a run goes on. */
-  const showWhenIdle = async (sessionID: string): Promise<void> => {
+  const showWhenIdle = async (sessionID: string, short?: Line): Promise<void> => {
     asked.set(sessionID, "waits");
+    if (short) shorts.set(sessionID, short);
+    else shorts.delete(sessionID);
     // The run may have ended while a window was asked: no event of it comes any more.
     if ((await factsOf(sessionID))?.isIdle) await showWaiting(sessionID);
   };
@@ -98,6 +112,7 @@ export const createAsked = (
     /** The plugin stops, so nothing that waits is shown any more. */
     stop: (): void => {
       asked.clear();
+      shorts.clear();
       releaseIfDone();
     },
   };

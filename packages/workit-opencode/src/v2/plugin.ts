@@ -17,6 +17,7 @@ import {
   endLiveSession,
   OPENCODE_DESCRIPTOR,
   type OwedOverview,
+  withoutQuotes,
 } from "@workit-dev/core/hooks";
 import { sameWorkspace } from "../shared/session";
 import { WORKIT_TOOL_CATALOG, workitFamilyOf } from "../shared/tools";
@@ -281,8 +282,8 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
   };
   // An older host has no RPC, so no window could answer: no tool either.
   const secret = await createSecret(ctx).catch(() => null);
-  const part = await createPart(ctx, (sessionID) => {
-    void asked.line(sessionID).catch(() => undefined);
+  const part = await createPart(ctx, (sessionID, line) => {
+    void asked.line(sessionID, line).catch(() => undefined);
   }).catch(() => null);
   await ctx.tool.transform((editor) => {
     if (secret && secretFieldOn())
@@ -481,10 +482,12 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
     const overview = takeOverview(sessionID);
     const heard = asked.note(sessionID);
     const drawn = part && overview?.card?.();
-    if (!drawn || !(await part.show(sessionID, drawn.card, false)))
+    if (!drawn || !(await part.show(sessionID, drawn.card, false, overview)))
       return { ...overview, notes: [heard, overview?.note], isDrawn: Boolean(heard) };
     return { notes: [heard, drawn.note], isDrawn: true };
   };
+  /** What the agent has to hear of answers on quotes, until a message can carry it. */
+  const quoteNotes = new Map<string, string>();
   /** What the person takes back closed nothing, and the agent lost what it was told there. */
   const undo = createUndoWatch(
     async (sessionID) => await ctx.session.context({ sessionID }),
@@ -509,9 +512,13 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
       // Before this message gets its row: what is taken back came earlier.
       if (session && prompt) await undo.onPrompt(sessionID, session.undoStaged);
       if (session && prompt) noteBack(session, prompt.text);
-      if (session && prompt) away.typed(session, prompt.text);
-      if (session && prompt && sameWorkspace(root, session.directory))
-        observeQuotes(root, session, prompt.metadata);
+      if (session && prompt) away.typed(session, withoutQuotes(prompt.text, prompt.metadata));
+      const answered =
+        session && prompt && sameWorkspace(root, session.directory)
+          ? observeQuotes(root, session, prompt.metadata)
+          : null;
+      if (answered)
+        quoteNotes.set(sessionID, [quoteNotes.get(sessionID), answered].filter(Boolean).join("\n"));
       const asks =
         session && prompt && sameWorkspace(root, session.directory)
           ? openForPerson(
@@ -528,28 +535,34 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
       const point = session && updatePoint(session, prompt?.delivery);
       if (!session || !point) return;
       const overview = point === "hold" ? undefined : await showOverview(sessionID);
+      const quotes = point === "hold" ? undefined : quoteNotes.get(sessionID);
+      // Taken before it is sent: two tools may end at once.
+      if (quotes) quoteNotes.delete(sessionID);
       const absent =
         point === "hold" || !sameWorkspace(root, session.directory) ? null : away.take(session);
       if (!claude.serves(sessionID, session.model?.providerID)) {
         // A message of its own: a changed system prompt would cost the provider's prompt cache.
         const told = point === "prompt" ? asks : null;
-        const text = [told, ...(overview?.notes ?? []), absent?.text].filter(Boolean).join("\n");
+        const text = [told, quotes, ...(overview?.notes ?? []), absent?.text]
+          .filter(Boolean)
+          .join("\n");
         const isTold =
           text !== "" &&
           (await tell(
             sessionID,
             text,
-            // A card needs no line beside it.
+            // A card needs no line beside it, nor does what the person just did themselves.
             overview?.text ??
               absent?.description ??
-              (overview?.isDrawn ? undefined : "Workit: what is open"),
+              (overview?.isDrawn || !told ? undefined : "Workit: what is open"),
             overview?.lost,
           ));
+        if (quotes && !isTold) quoteNotes.set(sessionID, quotes);
         if (absent && !isTold) away.lost(sessionID, absent.line);
         if (asks && !(isTold && point === "prompt")) notTold(root, session);
         return;
       }
-      const notes: SystemPart[] = [asks, ...(overview?.notes ?? []), absent?.text].flatMap(
+      const notes: SystemPart[] = [asks, quotes, ...(overview?.notes ?? []), absent?.text].flatMap(
         (text) => (text ? [{ type: "text", text }] : []),
       );
       injectNotes(session, modelKey(session.model), notes);
@@ -558,7 +571,9 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
         (await injectionSessionOf(session)) ?? session,
         notes,
         point,
-        overview?.text ?? absent?.description ?? (overview?.isDrawn ? null : undefined),
+        overview?.text ??
+          absent?.description ??
+          (overview?.isDrawn || (quotes && !asks) ? null : undefined),
         overview?.note && overview.lost ? { note: overview.note, lost: overview.lost } : undefined,
       );
     } catch {
@@ -810,9 +825,14 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
     await observeAfter(event);
     await asked.show(String(event.sessionID));
     // A model call follows every tool: what changed reaches a claude-agent session
-    // there, and an overview that had to wait any session.
+    // there, and an overview or an answer on a quote that had to wait any session.
     const sessionID = String(event.sessionID);
-    if (claude.has(sessionID) || overviews.has(sessionID) || away.waits(sessionID))
+    if (
+      claude.has(sessionID) ||
+      overviews.has(sessionID) ||
+      quoteNotes.has(sessionID) ||
+      away.waits(sessionID)
+    )
       await updateClaude(sessionID);
   });
   await ctx.permission.hook("evaluate", (event) => {

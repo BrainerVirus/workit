@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { createPart } from "@/packages/workit-opencode/src/v2/catch-up-part";
 import { waitingForPerson } from "@/packages/workit-core/src/needs-you";
 import { spawnHeavyTimeout } from "@/test/shared/timeouts";
 import { LEAD, cleanup } from "../workit-core/hooks/standing-fixture";
@@ -92,7 +93,7 @@ test("Given a window that takes it, When the person runs the command, Then the c
 
 test("Given a person who is back, When they write, Then the closed card is there before the run, and their next message takes it away", async () => {
   for (const model of [MODEL, CLAUDE]) {
-    const { host, cards, events, lines, notes } = await setup("takes", undefined, model);
+    const { host, cards, events, lines, seen, notes } = await setup("takes", undefined, model);
     await host.prompt("hello", "msg_1");
     expect(cards, model.id).toEqual([
       expect.objectContaining({ title: "Needs you (1)", isOpen: false }),
@@ -100,6 +101,8 @@ test("Given a person who is back, When they write, Then the closed card is there
     expect(lines(), model.id).toEqual([]);
     expect(notes().match(/the user was away/gu), model.id).toHaveLength(1);
     expect(events, model.id).toHaveLength(1);
+    // The card says it all: no line of any kind stands beside it.
+    expect(seen(), model.id).toEqual([]);
     await host.prompt("go on", "msg_2");
     expect(events.at(-1), model.id).toEqual({ session: LEAD });
     await host.prompt("go on", "msg_3");
@@ -174,19 +177,101 @@ test("Given the command again, Then the card is replaced and two windows on the 
   expect(cards.map(({ title }) => title)).toEqual(Array(4).fill("Needs you (1)"));
 });
 
-test("Given the answer that the person wrote on the card's quote, Then the question is settled before the agent is told what is open", async () => {
-  const { root, host, cards, notes } = await setup("takes");
-  await host.command(COMMAND);
-  const [{ quote }] = cards[0].asks;
-  const says = (comment?: string) => ({
-    displayText: "",
-    comments: [{ type: "quote", text: quote, ...(comment ? { comment } : {}) }],
-    attachments: [],
+/** The metadata of a message with this quote alone. */
+const onQuote = (text: string, comment?: string) => ({
+  displayText: "",
+  comments: [{ type: "quote", text, ...(comment ? { comment } : {}) }],
+  attachments: [],
+});
+
+test("Given the answer that the person wrote on the card's quote, Then the question is settled before the agent is told what is open, and the agent hears of it, unseen", async () => {
+  for (const model of [MODEL, CLAUDE]) {
+    const { root, host, cards, seen, notes } = await setup("takes", undefined, model);
+    await host.command(COMMAND);
+    const [{ quote }] = cards[0].asks;
+    await host.prompt("> Pick a color\n> I recommend: blue", "msg_1", "steer", onQuote(quote));
+    expect(open(root)).toBe(1);
+    const before = seen().length;
+    await host.prompt("> Pick a color\n\nok", "msg_2", "steer", onQuote(quote, "ok"));
+    expect(open(root)).toBe(0);
+    expect(notes(), model.id).toMatch(/answered on a quote.*\[a1b2c3\] "Pick a color".*--reopen/u);
+    expect(seen(), model.id).toHaveLength(before);
+    await host.request([user("x", "msg_2")]);
+    expect(notes().match(/still open for the user/gu), model.id).toHaveLength(1);
+  }
+});
+
+test("Given an answer on a quote during a run, Then the agent hears of it after the next tool, once", async () => {
+  for (const model of [MODEL, CLAUDE]) {
+    const { root, host, cards, notes } = await setup("takes", RUNNING, model);
+    await host.command(COMMAND);
+    const [{ quote }] = cards[0].asks;
+    await host.prompt("> Pick a color\n\nok", "msg_1", "steer", onQuote(quote, "ok"));
+    expect(open(root)).toBe(0);
+    expect(notes()).not.toContain("answered on a quote");
+    await host.after();
+    await host.after();
+    expect(notes().match(/answered on a quote/gu), model.id).toHaveLength(1);
+  }
+});
+
+test("Given a terminal beside the window when the card comes by itself, Then its line is the short one, and the agent hears of no command", async () => {
+  const { host, lines, notes } = await setup(async ({ id }, rpc) => {
+    await rpc.line({ id });
+    await rpc.take({ id });
   });
-  await host.prompt("> Pick a color\n> I recommend: blue", "msg_1", "steer", says());
-  expect(open(root)).toBe(1);
-  await host.prompt("> Pick a color\n> I recommend: blue\n\nok", "msg_2", "steer", says("ok"));
-  expect(open(root)).toBe(0);
-  await host.request([user("x", "msg_2")]);
-  expect(notes().match(/still open for the user/gu)).toHaveLength(1);
+  await host.prompt("hello", "msg_1");
+  await Bun.sleep(300);
+  expect(lines()).toHaveLength(1);
+  expect(lines()[0]).toMatch(/^Needs you \(1\) {2}1\. Pick a color/u);
+  expect(lines()[0].split("\n").length).toBeLessThanOrEqual(8);
+  expect(notes()).not.toContain("the user ran");
+  expect(notes()).toContain("is on their screen");
+});
+
+test("Given a run that begins while no window answers, Then the line waits for its end, so it starts no turn", async () => {
+  const { host, lines } = await setup(() => {});
+  setTimeout(() => {
+    host.state.time = { created: 1, updated: 40, busy: 30, idle: 20 };
+  }, 100);
+  await host.command(COMMAND);
+  expect(lines()).toEqual([]);
+  host.state.time = { created: 1, updated: 50, busy: 30, idle: 50 };
+  await host.emit("session.execution.succeeded", { sessionID: LEAD });
+  await Bun.sleep(300);
+  expect(lines()).toHaveLength(1);
+});
+
+test("Given words of leaving, Then only the person's own count, not those of a question they quote", async () => {
+  const says = (comment: string) => ({
+    displayText: "yes",
+    comments: [
+      { type: "quote", text: "I'm going to sleep, go on without me: right?", comment: "" },
+      { type: "quote", text: "x", comment },
+    ],
+  });
+  const text = "> I'm going to sleep, go on without me: right?\n\nyes";
+  const { host, notes } = await setup("takes");
+  await host.prompt(text, "msg_1", "steer", says("ok"));
+  expect(notes()).not.toContain("`workit away`");
+  await host.prompt(text, "msg_2", "steer", says("I'm going to sleep"));
+  expect(notes()).toContain("`workit away`");
+});
+
+/** The part alone, with a server whose events do as `emit` says. */
+const alone = (emit: () => Promise<void>) =>
+  createPart({ rpc: { register: async () => ({ events: { emit } }) } } as never, () => {});
+
+test("Given an event that the server cannot send, or a plugin that stops, Then nobody waits for a window any longer", async () => {
+  const card = {} as never;
+  const fails = await alone(async () => {
+    throw new Error("no stream");
+  });
+  const quiet = await alone(async () => {});
+  const soon = (shows: Promise<boolean>) =>
+    Promise.race([shows, Bun.sleep(150).then(() => "still waits")]);
+  expect(await soon(fails.show("a", card, true))).toBe(false);
+  const shows = quiet.show("a", card, true);
+  quiet.stop();
+  expect(await soon(shows)).toBe(false);
 });

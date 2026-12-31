@@ -9,12 +9,14 @@ import { CATCH_UP_RPC } from "../catch-up-rpc";
 /** So long a window may take to ask for it, its code loaded for the first time; then the line comes. */
 const WAIT_MS = 400;
 
-type Offer = { session: string; card: object; hasTerminal: boolean };
+/** What a terminal gets of a card that came by itself. */
+export type Line = { text: string; note: string };
+type Offer = { session: string; card: object; line?: Line; hasTerminal: boolean };
 
 export const createPart = async (
   ctx: Context,
   /** A window has the card of this session, and a terminal shows the session too. */
-  onTerminal: (sessionID: string) => void,
+  onTerminal: (sessionID: string, line?: Line) => void,
 ) => {
   /** Offered, and nobody took it yet. */
   const offers = new Map<string, Offer & { taken: (is: boolean) => void }>();
@@ -26,10 +28,10 @@ export const createPart = async (
       const { id } = input as { id: string };
       const offer = offers.get(id);
       if (offer) {
-        const { session, card, hasTerminal, taken } = offer;
-        shown.set(session, { id, session, card, hasTerminal });
+        const { session, card, line, hasTerminal, taken } = offer;
+        shown.set(session, { id, session, card, line, hasTerminal });
         taken(true);
-        if (hasTerminal) onTerminal(session);
+        if (hasTerminal) onTerminal(session, line);
       }
       // A second window on the session shows it too.
       return { ...standing(id)?.card };
@@ -41,14 +43,14 @@ export const createPart = async (
       if (offer) offer.hasTerminal = true;
       else if (at && !at.hasTerminal) {
         at.hasTerminal = true;
-        onTerminal(at.session);
+        onTerminal(at.session, at.line);
       }
       return {};
     },
   });
   return {
-    /** Whether a window shows it now. */
-    show: (session: string, card: CatchUpCard, isOpen: boolean): Promise<boolean> =>
+    /** Whether a window shows it now. Without `line` a terminal gets all of it, as after the command. */
+    show: (session: string, card: CatchUpCard, isOpen: boolean, line?: Line): Promise<boolean> =>
       new Promise((resolve) => {
         const id = randomUUID();
         const taken = (is: boolean): void => {
@@ -57,7 +59,7 @@ export const createPart = async (
           resolve(is);
         };
         const timer = setTimeout(() => taken(false), WAIT_MS);
-        offers.set(id, { session, card: { ...card, id, isOpen }, hasTerminal: false, taken });
+        offers.set(id, { session, card: { ...card, id, isOpen }, line, hasTerminal: false, taken });
         events.emit("changed", { session, id }).catch(() => taken(false));
       }),
     /** The person wrote in this session: it is read, or they go on without it. */
