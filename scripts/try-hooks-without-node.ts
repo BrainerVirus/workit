@@ -71,7 +71,12 @@ const exec =
   (input: string): Ran => {
     const began = performance.now();
     try {
-      const run = Bun.spawnSync([file, ...args], { env, cwd: repo, stdin: Buffer.from(input) });
+      const run = Bun.spawnSync([file, ...args], {
+        env,
+        cwd: repo,
+        stdin: Buffer.from(input),
+        timeout: 60_000,
+      });
       return { code: run.exitCode, out: run.stdout.toString(), ms: performance.now() - began };
     } catch (error) {
       return {
