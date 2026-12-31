@@ -26,6 +26,7 @@ import {
   MINUTE,
   ask,
   askedIn,
+  clockAt,
   input,
   leaves,
   merged,
@@ -53,7 +54,7 @@ beforeEach(() => {
   process.env.WORKIT_STATE_DIR = mkdtempSync(path.join(os.tmpdir(), "workit-show-state-"));
   roots.push(process.env.WORKIT_STATE_DIR);
   // The clock stands: a slow runner must not reach the time limit.
-  setSystemTime(new Date());
+  clockAt(12);
   // A machine that is up for a month: a runner has often just booted.
   uptime = spyOn(os, "uptime").mockReturnValue(30 * 86_400);
 });
@@ -84,11 +85,7 @@ for (const host of HOSTS)
     expect(types(cwd, "s-a", {}, host).screen).toBeUndefined();
   });
 
-/** The clock at noon of today, so that four hours ago is the same day. */
-const atNoon = () => setSystemTime(new Date(new Date().setHours(12, 0, 0, 0)));
-
 test("Given 3 h 59 min away, Then nothing shows; given 4 h, or a message in another folder of the machine meanwhile, Then it shows, or not", () => {
-  atNoon();
   const rows = (ago: number) => [seen(ago), ...work(ago, 0), ask(50, "Pick a color")];
   expect(types(repo(rows(239))).screen).toBeUndefined();
   expect(types(repo(rows(240))).screen).toEndWith("\nAway           4 h");
@@ -106,7 +103,6 @@ test("Given a message in a folder where Workit keeps nothing, Then the person is
 });
 
 test("Given a host that never stamped the machine, Then the stamp of the repository counts, and without both the ledger", () => {
-  atNoon();
   for (const [ago, shown] of [
     [300, true],
     [100, false],

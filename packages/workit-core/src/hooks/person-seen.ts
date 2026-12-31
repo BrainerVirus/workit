@@ -121,7 +121,7 @@ export type PersonHere = PersonSession & {
   came?: number;
   /** They came back to another session: this one only has its own to tell. */
   isLater?: true;
-  /** When the absence began that the person had announced. */
+  /** When the absence began that the person had announced, or that a second one made longer before they were told. */
   left?: string;
 };
 
@@ -185,6 +185,8 @@ const cameAt = (): number | null => {
 type Owed = {
   came: number;
   tries: number;
+  /** When they were last here before it. */
+  from?: string;
   left?: string;
   /** `<pid>:<start>` of the process in which a command for the catch-up waits: nobody else tells it meanwhile. */
   held?: string;
@@ -211,6 +213,28 @@ const isHeld = ({ held }: Owed): boolean => {
   return pid !== process.pid && pidAlive(pid);
 };
 const isOpen = (owed: Owed): boolean => !owed.isGivenUp && !isHeld(owed);
+
+/**
+ * They are back, last here at `last` (epoch ms). A return that is still owed goes on, with its tries: a
+ * short break over midnight changes nothing in it, a long or an announced absence makes it last until now.
+ * Whether one was still owed.
+ */
+const noteReturn = (now: number, last: number, left: string | undefined, hasStore: boolean) => {
+  const owed = owedReturn();
+  if (!owed || owed.tries >= TRIES) {
+    // Where Workit keeps nothing there is nothing to tell, but the sessions that ask something have to know.
+    // A clock that went back puts `last` after now.
+    if (hasStore)
+      owe({ came: now, tries: 0, from: new Date(Math.min(last, now)).toISOString(), left });
+    else put(backStamp(), "", now);
+    return false;
+  }
+  const from = owed.left ?? owed.from;
+  // Another window that read the old stamps may have noted this very absence: then `last` is before it.
+  const isSecond = now - last >= RETURN_MS && Math.round(last) >= owed.came;
+  if (from && (left || isSecond)) owe({ ...owed, came: now, left: from });
+  return true;
+};
 
 /** While a command for the catch-up waits here: no short one comes in its place. What ends that. */
 export const holdReturn = (): (() => void) => {
@@ -356,14 +380,11 @@ export function recordPersonSeen(
     // All are read before one is written: of two windows at once, one finds them old.
     const last = Math.max(...stamps.map(seenAt));
     stamps.forEach(sign);
-    if (!at) {
-      // They came back all the same, and the sessions that ask something have to know.
-      if (ended || (last > 0 && isReturn(last, now))) put(backStamp(), "", now);
-      return null;
-    }
     const isBack = ended !== null || isReturn(last, now);
     // Without any stamp nobody knows that they were away.
-    if (isBack && (ended || last > 0)) owe({ came: now, tries: 0, left: ended?.since });
+    const goesOn =
+      isBack && (ended || last > 0) && noteReturn(now, last, ended?.since, at !== null);
+    if (!at) return null;
     const untold = owedReturn();
     const isOwed =
       untold !== null &&
@@ -372,7 +393,7 @@ export function recordPersonSeen(
     const owed = isOwed ? untold : null;
     const own = owed ? null : ownOwed(input, at);
     if (owed) back = { ...at, came: owed.came, ...(owed.left ? { left: owed.left } : {}) };
-    else if (isBack) back = at;
+    else if (isBack && !goesOn) back = at;
     else if (own !== null) back = { ...at, came: own, isLater: true };
     if (ended)
       appendHookObserved(

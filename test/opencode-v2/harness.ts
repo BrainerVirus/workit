@@ -132,9 +132,8 @@ export const boot = async (): Promise<Harness> => {
 /** Boot a matrix lane from caller-prepared directories: the caller packs and
  * installs the artifact, writes the config, and asserts file bytes around the
  * run. Probe plugin is not installed. */
-export const bootLane = async (
-  options: Pick<BootLaneOptions, "image" | "root" | "home" | "work" | "logDir">,
-): Promise<Harness> => startContainer(options);
+export const bootLane = async (options: BootLaneOptions): Promise<Harness> =>
+  startContainer(options);
 
 export type BootLaneOptions = {
   image: string;
@@ -142,12 +141,14 @@ export type BootLaneOptions = {
   home: string;
   work: string;
   logDir: string;
+  /** More variables of the server's container. */
+  env?: Record<string, string>;
 };
 
 const STUB_URL = "http://stub:8000/v1";
 
 const startContainer = async (options: BootLaneOptions): Promise<Harness> => {
-  const { image, root, home, work, logDir } = options;
+  const { image, root, home, work, logDir, env = {} } = options;
   const suffix = Math.random().toString(36).slice(2, 8);
   const net = `v2harness-${process.pid}-${suffix}`;
   const stub = `v2harness-stub-${process.pid}-${suffix}`;
@@ -193,6 +194,7 @@ const startContainer = async (options: BootLaneOptions): Promise<Harness> => {
       "HOME=/home/oc",
       "-e",
       "V2PROBE_LOG=/logs/probe-events.log",
+      ...Object.entries(env).flatMap(([key, value]) => ["-e", `${key}=${value}`]),
       "-v",
       `${home}:/home/oc`,
       "-v",

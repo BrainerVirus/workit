@@ -481,6 +481,11 @@ pub fn may_reach_shell(command: &str, cwd: &Path, dirs: &HookDirs) -> bool {
     {
         return true;
     }
+    // A write to a variable's or a pattern's path: the launcher and the judge resolve it.
+    let writes = wk_core::hook::prefilter::maybe_gated(&bare);
+    if writes && (names_variable(&bare) || bare.contains(['*', '?', '['])) {
+        return true;
+    }
     let mut words = HashSet::new();
     for word in bare.split(is_reach_break).filter(|w| !w.is_empty()) {
         words.insert(word);
@@ -491,7 +496,7 @@ pub fn may_reach_shell(command: &str, cwd: &Path, dirs: &HookDirs) -> bool {
     let home_str = dirs.home.to_string_lossy();
     let reaches = |word: &str| {
         let expanded = expand_leading_home(word, &home_str);
-        file_reaches(&expanded, cwd, dirs)
+        file_reaches(&expanded, cwd, dirs) || (writes && holds_guarded(&expanded, cwd, dirs))
     };
     words.into_iter().any(|word| {
         if reaches(word) {
@@ -507,6 +512,24 @@ pub fn may_reach_shell(command: &str, cwd: &Path, dirs: &HookDirs) -> bool {
         }
         false
     })
+}
+
+/// Whether `text` names a shell variable (`$X`, `${X}`), a leading `$HOME` aside.
+fn names_variable(text: &str) -> bool {
+    text.match_indices('$').any(|(at, _)| {
+        let rest = text.get(at + 1..).unwrap_or("");
+        let name = rest.strip_prefix('{').unwrap_or(rest);
+        let home = ["HOME/", "HOME}/"].iter().any(|h| name.starts_with(h));
+        !home && name.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+    })
+}
+
+/// Whether `file` is a folder that holds the state dir or a config dir: a delete or a move takes them along.
+fn holds_guarded(file: &str, cwd: &Path, dirs: &HookDirs) -> bool {
+    let target = canon(&cwd.join(file));
+    std::iter::once(&dirs.state_canon)
+        .chain(&dirs.configs_canon)
+        .any(|dir| within(&target, dir))
 }
 
 fn is_windows_path(dir: &str) -> bool {

@@ -15,6 +15,15 @@ const CORE = "@workit-dev/core";
 const OPENCODE = "@workit-dev/opencode";
 const CLI = "@workit-dev/cli";
 
+/**
+ * What a host puts in the place of an import, by the one file that has it. OpenCode's terminal app
+ * hands its own drawing library to a plugin that names it; a copy of ours would draw into nothing,
+ * so it is no dependency, and without it no field opens (src/tui/secret.ts).
+ */
+const HOST_GIVEN: Record<string, string> = {
+  [`${OPENCODE}/dist/tui.js`]: "@opentui/core",
+};
+
 const byName = (packs: ReturnType<typeof packWorkspacePackages>, name: string) =>
   packs.find((p) => p.packageName === name)!;
 
@@ -275,7 +284,9 @@ test(
           if (spec === "some-module") continue;
           found.add(spec);
         }
-        const undeclared = [...found].filter((s) => !declared.has(s));
+        const undeclared = [...found].filter(
+          (s) => !declared.has(s) && HOST_GIVEN[`${pack.packageName}/${entry}`] !== s,
+        );
         expect(undeclared, `${pack.packageName}/${entry}`).toEqual([]);
       }
     }

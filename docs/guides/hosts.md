@@ -439,7 +439,39 @@ tool call or at the end of its run. When you are back after four hours or on a n
 lines comes by itself.
 
 The terminal shows all lines. Desktop 2.6.7 shows the first one, which is the first question, and the others when you click it and then point at it.
-There is nothing to enable: up to 5.0.1 the Desktop app asked for a panel of Workit's, which is gone.
+There is nothing to enable for it: up to 5.0.1 the Desktop app asked for a panel of Workit's, which is gone.
+
+### A password for one command
+
+When an agent needs a password, a token or a login code for a command, it asks for it with a hidden field in OpenCode, in place of
+asking in the chat. In the terminal one line above the message box tells you. You can go on writing: every key still goes into your message,
+until you press **Ctrl+Y**, which opens the field.
+
+![The line in the terminal: "An agent asks for a secret. Ctrl+Y opens the field.", above a message box with a half-written message](password-line.png)
+
+You read who asks, what for and why in the agent's words, and the whole command. Type the value and press **Enter** (Run it), or **Escape**
+(Decline). In Desktop the field comes up when you have not written for 2 seconds; click it to type.
+
+![The field in Desktop: "An agent asks for a secret · one more question came", who asks, what to type and why in the agent's words, the command npm publish --access public, nine dots for the typed code, and the buttons Decline and Run it](password-desktop.png)
+
+The command gets the value once; the agent gets the output with the value masked, and none with a value under 6 characters.
+Workit writes the value nowhere, and the ledger keeps what was asked and how it ended.
+It is one plain command, and your permission rules hold for it as in the shell tool; what needs more goes into a script. After a no the agent
+cannot ask for that command again until you write to it, and it can ask three times at most until then.
+
+![The field in the terminal: "An agent asks for a secret", who asks, "npm login code" and why under "in the agent's words", the command npm publish --access public, nine dots for the typed code, and "Enter: Run it, Esc: Decline"](password-field.png)
+
+- **Terminal:** nothing to enable. The arrow and page keys scroll a long command.
+- **Desktop:** the app asks once whether Workit may bring a part for its window: enable it under **Settings > Extensions > Plugins**. That part is
+  this one field; nothing else of it shows.
+- It opens only when OpenCode's server is on your machine. After 5 minutes without an answer the command does not run; an open field says so and stays until you close it, so what you type late goes nowhere.
+  A click beside it does not close it either.
+- When a second question comes, the first one says so, and the second one follows when you close it. While you are
+  [away](concepts.md#i-am-away) nothing is asked.
+- `"secretField": "off"` in `config.json` turns it off.
+
+Read the command before you type: a program that you approve can keep or send what it gets. The limits are in
+[secret-field.md](../specs/secret-field.md#threats).
 
 ## Codex CLI / desktop
 

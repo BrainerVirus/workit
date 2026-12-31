@@ -1211,7 +1211,9 @@ fn moves_and_writes(command: &str) -> bool {
     moves.iter().any(|word| has_ascii_word(&bare, word, false)) && maybe_gated(&bare)
 }
 
-fn maybe_gated(command: &str) -> bool {
+/// Whether `command` holds a writer verb or a redirect to a file.
+#[must_use]
+pub fn maybe_gated(command: &str) -> bool {
     maybe_gated_raw(&strip_fd_only_redirects(command))
 }
 

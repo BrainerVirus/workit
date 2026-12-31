@@ -9,6 +9,7 @@ import { SUPPORT_MATRIX } from "@/packages/workit-core/src/core/support-matrix";
 export const V2_IMAGE_DIGESTS: Readonly<Record<string, string>> = {
   "2.3.2": "sha256:be07cc4afd6d668d91b77accf1bc4338c87b39fbacc0a61666eb003781015f5a",
   "2.5.0": "sha256:4d08817c271938d26ddfdc7cf8fd59e5b8b4bc02819e9107caf23215e25cf5a8",
+  "2.7.0": "sha256:eec89022e4457f0d8039f279ac30a12724c705a78f5d24ed57cbca2db0d7739c",
 };
 
 /** The OpenCode version the pinned V2 image runs. */

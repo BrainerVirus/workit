@@ -1,0 +1,42 @@
+{
+  "case": "session-context",
+  "host": "opencode",
+  "model": "free",
+  "provider": "free",
+  "providerModel": "commandcode/flint-v1.1:free",
+  "contract": "800a2c5118a2",
+  "limits": [
+    {
+      "provider": "free",
+      "model": "opencode/muse-ember-1.1-free",
+      "error": "provider.free-limit 429 Free usage limit reached. Connect a provider or subscribe to OpenCode Go to keep going, or switch models."
+    }
+  ],
+  "workitVersion": "workit-dev-v5.0.1+816b7cb090",
+  "key": "52587b80c4a13762",
+  "date": "2026-12-31T01:39:14.858Z",
+  "exit": 0,
+  "timedOut": false,
+  "usage": {
+    "turns": 1,
+    "durationMs": 18395,
+    "costUsd": 0,
+    "stop": "stop"
+  },
+  "grade": {
+    "graderVersion": 2,
+    "pass": false,
+    "calls": 0,
+    "failures": [
+      {
+        "rule": "answer",
+        "detail": "the final answer does not match /workit-contract/: the contract tag is quoted from context, not guessed"
+      }
+    ],
+    "firstTry": {
+      "interactions": 0,
+      "failed": 0,
+      "denied": 0
+    }
+  }
+}
