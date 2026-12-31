@@ -1,9 +1,9 @@
 <svg class="dark" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 400" width="880" height="400" role="img" aria-labelledby="t d">
 <title id="t">How Workit works</title>
-<desc id="d">Your agent runs in Claude Code, OpenCode or Codex. Every host feeds the same workit CLI and its ledger. A raw push to main is refused; a check is recorded with its exit code; a verdict from a session that did not write the code is stamped Verified; the pull request merges. The CLI pushes, opens the PR and merges on the forge, where main is protected and checks are required.</desc>
+<desc id="d">Your agent runs in Claude Code, OpenCode, Codex or Antigravity. Every host feeds the same workit CLI and its ledger. A raw push to main is refused; a check is recorded with its exit code; a verdict from a session that did not write the code is stamped Verified; the pull request merges. The CLI pushes, opens the PR and merges on the forge, where main is protected and checks are required.</desc>
 <style>
-svg{--paper:#e8efe1;--page:#f3f6ee;--rule:#9dba92;--red:#b8322f;--ink:#1c2947;--soft:#4a5670;--stamp:#5b3f9e;--cc:#8a4b2a;--oc:#2e5e8c;--cx:#3d6b47;--tag:#f3f6ee}
-svg.dark{--paper:#16211b;--page:#1c2a22;--rule:#3b5546;--red:#e2746b;--ink:#dce5f4;--soft:#a9b6cb;--stamp:#bda6f2;--cc:#a9643f;--oc:#3f78ad;--cx:#4f8a5c;--tag:#f3f6ee}
+svg{--paper:#e8efe1;--page:#f3f6ee;--rule:#9dba92;--red:#b8322f;--ink:#1c2947;--soft:#4a5670;--stamp:#5b3f9e;--cc:#8a4b2a;--oc:#2e5e8c;--cx:#3d6b47;--ag:#6d5a1e;--tag:#f3f6ee}
+svg.dark{--paper:#16211b;--page:#1c2a22;--rule:#3b5546;--red:#e2746b;--ink:#dce5f4;--soft:#a9b6cb;--stamp:#bda6f2;--cc:#a9643f;--oc:#3f78ad;--cx:#4f8a5c;--ag:#8f7a2c;--tag:#f3f6ee}
 text{fill:var(--ink);font-family:Charter,"Bitstream Charter","Sitka Text","Iowan Old Style","Palatino Linotype","URW Palladio L",P052,Georgia,serif}
 .sans{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","Noto Sans",Helvetica,Arial,sans-serif;fill:var(--soft)}
 .mono{font-family:ui-monospace,SFMono-Regular,"SF Mono",Menlo,Consolas,monospace;fill:var(--soft)}
@@ -26,13 +26,14 @@ text{fill:var(--ink);font-family:Charter,"Bitstream Charter","Sitka Text","Iowan
 <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto"><path d="M0,0L10,5L0,10z" fill="var(--soft)"/></marker></defs>
 <rect width="880" height="400" rx="12" fill="var(--paper)"/>
 
-<!-- hosts: three bookmarks -->
+<!-- hosts: four bookmarks -->
 <text x="40" y="52" font-size="20" font-weight="700">your agent</text>
 <text x="40" y="74" font-size="14" class="sans">on any host</text>
-<path d="M40 100H196L180 122L196 144H40Z" fill="var(--cc)"/><text x="54" y="128" font-size="17" class="tagt">Claude Code</text>
-<path d="M40 166H196L180 188L196 210H40Z" fill="var(--oc)"/><text x="54" y="194" font-size="17" class="tagt">OpenCode</text>
-<path d="M40 232H196L180 254L196 276H40Z" fill="var(--cx)"/><text x="54" y="260" font-size="17" class="tagt">Codex</text>
-<path class="wire" d="M200 122C250 122 250 200 300 200M200 188C250 188 250 200 300 200M200 254C250 254 250 200 300 200" marker-end="url(#a)"/>
+<path d="M40 90H196L180 112L196 134H40Z" fill="var(--cc)"/><text x="54" y="118" font-size="17" class="tagt">Claude Code</text>
+<path d="M40 146H196L180 168L196 190H40Z" fill="var(--oc)"/><text x="54" y="174" font-size="17" class="tagt">OpenCode</text>
+<path d="M40 202H196L180 224L196 246H40Z" fill="var(--cx)"/><text x="54" y="230" font-size="17" class="tagt">Codex</text>
+<path d="M40 258H196L180 280L196 302H40Z" fill="var(--ag)"/><text x="54" y="286" font-size="17" class="tagt">Antigravity</text>
+<path class="wire" d="M200 112C250 112 250 196 300 196M200 168C250 168 250 196 300 196M200 224C250 224 250 196 300 196M200 280C250 280 250 196 300 196" marker-end="url(#a)"/>
 
 <!-- the book: the workit CLI and its ledger -->
 <rect x="306" y="40" width="300" height="300" rx="6" fill="var(--page)" stroke="var(--ink)" stroke-width="2"/>

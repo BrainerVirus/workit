@@ -101,7 +101,7 @@ notes Workit would write to install OpenCode, and changes nothing; `workit insta
 --hosts=opencode --yes` applies them. It touches the named hosts only: never another host, the
 Workit config or a workspace. A host that is already healthy plans nothing, so the command
 is safe to run again; a registered host with missing plugin files (a Claude Code record whose files are gone) is repaired. A
-host whose CLI (`claude`, `codex`, `opencode`) is not on PATH shows a `blocked` row in the preview,
+host whose own command is needed (`claude`, `codex`, `opencode`) and not on PATH shows a `blocked` row in the preview,
 and the same row when applied, with nothing of that host run. Without `--yes` it asks at a
 terminal; from an agent session `--yes` is refused with the command to run yourself.
 

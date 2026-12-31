@@ -1,4 +1,4 @@
-# Hosts: OpenCode and Codex
+# Hosts: OpenCode, Codex and Antigravity
 
 All hosts share one core and the same skills. Each adapter maps the
 contract onto what the host can actually observe; where a host cannot attest
@@ -12,12 +12,9 @@ Every `workit_<family>` tool (MCP, OpenCode) takes one flat object:
 `{action:"start", objective:"…", paths:["src"]}`). Omit `taskId` and
 revisions; nested payloads from older versions still work.
 
-**Before-write gate.** When the branch task has an open product choice or
-needs a plan ([verification](verification.md)), working-tree edits are denied
-with the exact unblock on OpenCode (permission evaluate: edits and recognizable
-shell writes), Codex (`PreToolUse` on `apply_patch`, with the files read from the
-patch, and on recognizable shell writes such as `echo x > src/a.ts`) and
-Claude Code. A patch whose files cannot be read is treated as writing code.
+**Guarded files.** On every host the hook denies an agent's write to your grants
+(`workspaces.json` and its seal), your approvals, the sessions Workit issued and
+the ledger, by an edit or by a shell command it can read.
 
 **Raw git and forge commands.** Workit's delivery rules (merge grant and
 verdict gate, protected branches, the session trailer) live in its own verbs,
@@ -29,7 +26,8 @@ workspace (a repository with a Workit store, or one `workspaces.json` matches):
   `git push` while on `main`, `--delete main`) are denied with the command to
   run instead: `workit pr merge`, `workit git push [--force-with-lease]`.
 - `git commit`, a feature-branch `git push`, `gh pr create|edit|ready` and
-  `glab mr create|update` run, with a one-line nudge naming the workit verb.
+  `glab mr create|update` run, with a one-line nudge naming the workit verb
+  (none on Antigravity, which shows the model nothing beside a call).
   Each kind of nudge (commit, amend, push, force push, PR create, PR edit)
   shows once per session; a command that also runs a workit verb (`gh pr view
   4 && workit pr merge --pr 4`) gets none. Denies are not throttled.
@@ -86,8 +84,8 @@ It allows only the delivery and state verbs `git`, `pr`, `ci`, `stack`,
 and `workit lock status|wait`. Never any other `check` or `lock run` (they
 run any command), `grant` (authority), `fanout`,
 `test-audit`, `gc`, `init`, `upgrade`, `install` or `uninstall`. It refuses inside an
-agent session (`CLAUDECODE`, `WORKIT_SESSION_ID`, `CODEX_THREAD_ID`
-or `OPENCODE_SESSION_ID` set) and prints the
+agent session (`CLAUDECODE`, `WORKIT_SESSION_ID`, `CODEX_THREAD_ID`,
+`OPENCODE_SESSION_ID` or `ANTIGRAVITY_CONVERSATION_ID` set) and prints the
 command to run yourself. `workit uninstall` removes the entries it added
 (recorded in Workit's state dir, and only entries shaped like Workit's own:
 `Bash(workit …)`, `Shell(workit …)`, its two `autoMode` lines, the
@@ -171,7 +169,7 @@ denies an agent's call. With no flags it opens the interactive picker.
 
 `workit install --hosts=<h,…>` is its counterpart: it installs or repairs the
 named hosts only, with each host's native mechanism (Claude Code's and Codex's
-marketplace commands, OpenCode's `plugins` entry). `--preview`
+marketplace commands, OpenCode's `plugins` entry, Antigravity's plugin folder). `--preview`
 prints each file, config key, host command and note and changes nothing;
 `--yes` applies it. A healthy host plans nothing, a host whose CLI is not on
 PATH shows a `blocked` row, and the Workit config is never written. Like
@@ -181,6 +179,7 @@ PATH shows a `blocked` row, and the Workit config is never written. Like
 | --- | --- |
 | Claude Code | In `$CLAUDE_CONFIG_DIR/settings.json` (else `~/.claude/settings.json`; managed settings are never written): `permissions.allow` `Bash(workit <verb> *)` per verb, `Bash(workit check <test|lint|typecheck|build|format|docs> *)`, `Bash(workit lock status *)`, `Bash(workit lock wait *)` and `Bash(workit --version)`; `permissions.ask` `Bash(workit pr merge *--unverified*)`, `Bash(workit stack land *--unverified*)`, `Bash(workit git push *--overwrite-unintegrated*)` and `Bash(workit <user-only call>*)` (`release notes approve`, `grant set|raise`, `ledger void`, `approve`, `setup`, `uninstall`, `install`, `workspace seal`) and `Bash(workit feedback*)` as a second layer: each is anchored at its verb, so a call that only mentions one in its text (a verdict's `--how`, a changelog entry) is not asked, and a refresh removes the older `Bash(workit * …)` rules Workit wrote, never yours (a text pattern: quoting can slip past it). The first layer is the Workit hook: it reads the words of each `workit` call and answers `ask`, never `allow`, when one carries a bypass flag before `--`, so `"--unverified"` or `--unverif''ied` still reaches you (a word with a `$VAR`, glob or `$(…)` is not read, so it never asks: the merge grant and `--reason` stay the gate). With the hooks off (Node below 24) only the anchored rules stand, and they miss a global option placed between the verb and its subcommand: `workit pr --cwd X merge --unverified` matches the `workit pr *` allow, so the merge grant and `--reason` are its only gate; one `autoMode.environment` and one `autoMode.allow` line next to `"$defaults"` and your own; `env.CLAUDE_CODE_SHELL` set to bash when your shell is zsh and nothing is set (`--no-shell` skips it); `permissions.deny` `Edit(//<state dir>/issued*)`, `Edit(//<state dir>/issued*/**)`, `Edit(//<state dir>/approvals)`, `Edit(//<state dir>/approvals/**)`, `Edit(//<config dir>/workspaces.json)` and `Edit(//<config dir>/workspaces.json.seal)` (an `Edit` rule also covers `Write` and `NotebookEdit`) |
 | Codex | `~/.codex/rules/workit.rules` (or under `$CODEX_HOME`), a file Workit owns: one `prefix_rule(pattern=["workit", "<verb>"], decision="allow")` per verb and for `workit check <test|lint|typecheck|build|format|docs>` and `workit lock status|wait`; `["workit", "grant"]`, each user-only call (`release notes approve`, `grant set|raise`, `ledger void`, `approve`, `setup`, `uninstall`, `install`, `workspace seal`) and `["workit", "feedback"]` → `prompt`. `config.toml` and its sandbox settings are untouched (Codex has no path deny rule) |
+| Antigravity | Nothing: its own permission prompts and rules stay as you set them |
 | OpenCode | No allow rule: the Workit plugin's `permission.evaluate` turns an `ask` for a command made only of allowed Workit calls into `allow`. A config `deny` still wins, and `check`, `lock`, `grant`, `--session`, a bypass flag, an expansion (`$VAR`, glob), a redirect or a substitution stay `ask`. In the global `opencode.json` (`$XDG_CONFIG_HOME/opencode`, else `~/.config/opencode`): `permissions` rules `{"action": "edit", "resource": <path>, "effect": "deny"}` for `<state dir>/issued*`, `<state dir>/approvals`, `<state dir>/approvals/*`, `<config dir>/workspaces.json` and `<config dir>/workspaces.json.seal`, after your own rules (OpenCode's last matching rule wins; they stop the edit, write and patch tools, not the shell), and three shell ask rules for `workit feedback` (`ask shell workit feedback*`, with `--cwd *` and `--json` before it), so a report always asks. The deprecated `permission.edit` patterns an older Workit wrote move to `permissions`; your own `permission` entries stay. Setup leaves the file alone and says so when `permissions` is not a list or your config is an `opencode.jsonc` |
 
 Write the verb first: `workit <verb> --cwd <dir> …`. A host rule cannot match
@@ -205,36 +204,19 @@ the repositories you open with an agent.
 | Claude Code | PreToolUse | PreToolUse `additionalContext` | PostToolUse | `WORKIT_SESSION_ID` from SessionStart |
 | Codex | PreToolUse | PreToolUse `additionalContext` | PostToolUse | `CODEX_THREAD_ID` |
 | OpenCode | permission `evaluate` | appended to the shell result | `tool` `execute.after` | `OPENCODE_SESSION_ID` |
+| Antigravity | PreToolUse | none | PostToolUse | `ANTIGRAVITY_CONVERSATION_ID` |
 
-**Skill nudges.** The session contract names a trigger for each skill, but in
-a long or compacted session agents act without loading the skill. Inside a
-Workit workspace, in a main session (never a subagent):
-
-- A prompt that asks for a skill's work in so many words ("the login test is
-  flaky", "let's brainstorm the cache", "babysit it until CI is green") gets
-  one advisory line naming the skill and how this host loads it. Single
-  common words (plan, build, merge, CI) never trigger it. Claude Code and
-  Codex (`UserPromptSubmit`) and OpenCode (session context, on a new user
-  message).
-- A delivery command (`git push`, `gh pr create|merge`, `glab mr
-  create|merge`, `workit pr create|merge`, `workit ci wait`, `workit git
-  push`) gets one line naming workit-ship, on every host's shell hook.
-- A prompt that relays another agent's words (a subagent hand-back, a
-  teammate message, a task notification) is never nudged: only the user's own
-  words route.
-- Each nudge fires at most once per session, and never once the session
-  loaded the skill. A load is recorded as a `skill.loaded` ledger row: Claude
-  Code's Skill tool and `/wk-*` commands, OpenCode's skill tool and `/wk-*`
-  commands, and a read of the skill's `SKILL.md` (Codex shell
-  reads). `workit ledger list --type
-  skill.loaded` shows which skills sessions used; `/wk-retro` reads it.
+**Skills.** The agent loads a skill when the task fits, or when you name it. A
+load by Claude Code's Skill tool, OpenCode's skill tool, a `/wk-*` command or a
+shell read of its `SKILL.md` (Codex) is a `skill.loaded` ledger row: `workit
+ledger list --type skill.loaded` shows them, and the `retro` skill reads them.
 
 **Session teardown.** When a session really ends (Claude Code `SessionEnd`,
 OpenCode session deleted), Workit stops the
 background processes and automation browsers it started, without delaying the
 host; a session start also stops leftovers whose session is gone, at most
-once every 10 minutes. Codex sends no subagent id on its session end, so its
-processes are stopped by that start-time sweep
+once every 10 minutes. Codex sends no subagent id on its session end and
+Antigravity has no such event, so their processes are stopped by that start-time sweep
 ([background processes](processes.md)).
 
 **Stop control.** When the main agent ends its turn with an obligation the
@@ -282,6 +264,7 @@ ledger and local git only, never the forge, and any failure allows the stop.
 | Claude Code | `Stop` | `{"decision":"block","reason"}` | `stop_hook_active` |
 | Codex | `Stop` | `{"decision":"block","reason"}` | `stop_hook_active` |
 | OpenCode | `session.execution.succeeded` event | `session.synthetic({resume: true})` | the plugin skips the continuation's own success |
+| Antigravity | `Stop` | none of the above: the hook does not get the agent's last message, which may be a question. Only while you are [away](concepts.md#i-am-away): `{"decision":"continue","reason"}` | the bounds of away |
 
 **Implementer worktrees.** The `workit:implementer` agent runs without Claude
 Code's worktree isolation, which refuses any command it cannot verify and any
@@ -289,7 +272,7 @@ command that wraps git (`workit git …`, `workit check`) and cannot be turned
 off. The lead makes the worktree first with `workit fanout worktree create
 <slice>` (on every host), which also links the main checkout's
 `node_modules` so the worktree's tests import its own workspace packages.
-On Claude Code a `workit:implementer` spawn whose prompt names no Workit-made
+On Claude Code an implementer spawn whose prompt names no Workit-made
 worktree (its path, a `WORKTREE:` line, or a brief file holding one) is
 denied in two lines whose `Retry as:` is the `workit fanout worktree create`
 call for that slice. The
@@ -298,7 +281,7 @@ per call. Workit's pre-tool hooks bind it to the first Workit worktree it
 changes and deny its edits and mutating git commands outside that worktree,
 naming it; before that, a change outside every Workit worktree is denied, so
 it never edits the lead's checkout. Worktree, ref, config and fan-out plan
-changes stay the lead's and are denied to the implementer. The spawn gate strips `isolation` from
+changes stay the lead's and are denied to the implementer. On Claude Code the spawn gate strips `isolation` from
 every Agent spawn (under auto mode it denies the spawn with the same
 arguments minus `isolation`), because Claude Code's worktree isolation
 refuses any git wrapper. An agent already running in a `.claude/worktrees/`
@@ -328,7 +311,7 @@ for each running `claude` process that started before the install.
 
 ## OpenCode
 
-Requires OpenCode 2.0.18+ and Node.js 24+. OpenCode runs Workit in-process, so a repo-pinned `node` on `PATH` does not affect its hooks; Claude Code and Codex look for a Node 24+ themselves (see the [Claude Code guide](claude-code.md)).
+Requires OpenCode 2.0.18+ and Node.js 24+. OpenCode runs Workit in-process, so a repo-pinned `node` on `PATH` does not affect its hooks; Claude Code, Codex and Antigravity look for a Node 24+ themselves (see the [Claude Code guide](claude-code.md)).
 
 ```json
 {
@@ -361,9 +344,8 @@ and `workit-babysitter` agents, each on its `models.roles` model for the
 project (none: the parent's), with edits denied for the judges and the
 decider; a model a spawn names still wins. Every child session's system
 context opens its `<workit-standing>` part with the worker orders that also
-open `workit fanout brief`. Its shell hook denies direct, unquoted
-literal branch-creation commands that break the workspace naming policy and
-the raw git/forge gate bypasses above.
+open `workit fanout brief`. Its shell hook denies the raw git/forge gate
+bypasses above.
 
 A `workit-implementer` launch whose prompt holds the `WORKTREE:` line that
 `workit fanout worktree create` prints, or names a planned slice, assigns and
@@ -544,9 +526,9 @@ permission and sandbox settings stay authoritative.
 
 The hooks give Codex the session contract (`SessionStart`, also after
 compaction), the task context on each prompt when it changed since the last
-injection plus the skill nudge (`UserPromptSubmit`, which also shows the
-[catch-up](concepts.md#catch-up) when you are back), the before-write gate on
-`apply_patch` and branch/raw-git steering (`PreToolUse`), raw-commit recording
+injection (`UserPromptSubmit`, which also shows the
+[catch-up](concepts.md#catch-up) when you are back), the guard of Workit's files on
+`apply_patch` and raw-git steering (`PreToolUse`), raw-commit recording
 (`PostToolUse`), and subagent guidance (`SubagentStart`, which opens with the
 worker orders that also open `workit fanout brief`). A custom agent named
 `workit-verifier` or `workit-reviewer` is told its own Workit session id for
@@ -604,32 +586,78 @@ on Windows). `workit doctor` checks both the canonical install and any missing
 T3 Code provider links; `workit uninstall --hosts=antigravity --yes` removes
 both.
 
-Every `workit` shell call acts as its own derived session via
-`ANTIGRAVITY_CONVERSATION_ID` (`antigravity_t3` when `T3CODE_THREAD_ID` is set,
-else `antigravity_cli`). Lifecycle hooks run `SessionStart`, `PreInvocation`,
-`PreToolUse` (`run_command`, `edit_file`, `write_file`, `ask_question`,
-`invoke_subagent`, `mcp_t3-code_delegate_task`), `PostToolUse`, and `Stop`,
-while the bundled `workit` MCP server exposes read-only tools and context
-resources (`workit://context/{kind}`). On macOS and Linux the MCP server
-inspects the parent `agy` process `cwd` when Antigravity starts it inside the
-plugin directory; on Windows set `WORKIT_WORKSPACE_ROOT` if the host starts
-MCP outside the repository. Inside T3 Code, the hooks read T3's
-local `statev2.sqlite` read-only (fail-open) so `Stop` waits while delegated
-children are active and `PreToolUse` gates `role: "implementation"` spawns and
-recognizes T3 `isolation: "worktree"` checkouts.
+`workit upgrade` refreshes the bundle and the links; new sessions load it.
+
+| | On Antigravity |
+| --- | --- |
+| Refuses and asks | `PreToolUse` refuses what it refuses on the other hosts, such as a push onto a protected branch, and lets Antigravity ask you before `workit feedback`. What only you may run, such as `workit grant set`, belongs in your own terminal. A hook that cannot run lets the call go |
+| Heavy commands | A raw test suite, build or dev server is rewritten to its Workit command, as on Claude Code |
+| Catch-up | The text comes into the conversation at your first message when you are back; this needs `agy` 1.5.29 or newer and was not tried in the app yet. `workit catch-up` shows it any time |
+| Questions | One from the question tool waits in the catch-up, and is parked while you are [away](concepts.md#i-am-away). No hook sees your answer, nor a **Needs you** list in a reply: `workit catch-up --done <id>` closes a question |
+| Skills | All of them, by name in your message; no slash commands |
+| Agents | No agents of its own. A helper gets a role's orders and limits only when its own prompt names the role, such as `workit-implementer`; starting one without a worktree is not refused. A verdict of its own session (`ANTIGRAVITY_CONVERSATION_ID`) counts as another session's |
+| Role models | The [configured ones](configuration.md#models-per-role) are named to the lead, which passes them on; nothing is filled in |
+| MCP | The `workit` server: read-only tools and context (`workit://context/{kind}`). Changes go through the CLI |
+
+**Not on Antigravity:** a nudge beside a command, a push back at the end of a
+turn for work that is not delivered (stop control, above), notes and a recap at a
+[compaction](concepts.md#what-a-compaction-keeps), the [password field](#a-password-for-one-command),
+the next model at a [usage limit](configuration.md#usage-limit-fallback), the
+[words of your sessions](configuration.md#the-words-of-your-sessions), its sessions in
+`workit sessions list`, and a permission block from `workit setup`.
+
+On macOS and Linux the MCP server reads the folder of the `agy` process that
+started it; on Windows set `WORKIT_WORKSPACE_ROOT` when Antigravity starts it
+outside the repository.
+
+## T3 Code
+
+T3 Code starts your own Claude Code, Codex and OpenCode, and the Workit plugins you
+installed for them load there. Workit installs nothing into T3 Code itself, except
+the links for its [Antigravity](#antigravity--t3-code) providers.
+
+What works in its threads:
+
+- Workit refuses what it refuses in the host itself, such as a push onto a protected
+  branch, and records the right host and session.
+- The [catch-up](concepts.md#catch-up) shows as a notice in Claude Code and Codex threads.
+- An agent started with `delegate_task` is a thread and a session of its own.
+
+What does not:
+
+- **Codex** runs the hooks only after you trusted them in Codex itself
+  ([Codex](#codex-cli--desktop)). Until then they are skipped and T3 Code shows
+  nothing; `workit doctor` warns with `codex_hooks`.
+- **OpenCode** threads do not show the catch-up: run `workit catch-up` in a terminal.
+  The [password field](#a-password-for-one-command) does not come up either, and the
+  command is not run.
+- **Away** ends when another agent or a scheduled task sends a message into a
+  thread, as if you had written it. Say again that you [leave](concepts.md#i-am-away).
+- **A terminal inside T3 Code** counts as an agent's shell, so what only you may run,
+  such as `workit grant set`, is refused. Use a terminal outside T3 Code.
+
+**Antigravity** threads were not tried in T3 Code. By the code, they get what is
+listed under [Antigravity](#antigravity--t3-code). When such a thread hands work to
+an agent of any provider, an implementer needs a worktree: one that Workit made, or
+T3 Code's own (`isolation: "worktree"`). For this the hooks read T3 Code's local
+database and never write to it.
+
+T3 Code has no place for extensions yet. Workit as a host of its own there is
+planned: [#1563](https://github.com/BrainerVirus/workit/issues/1563).
 
 ## Read-only context
 
 Every host can read `git`, `pr`, `youtrack`, `github_issue`, `gitlab_issue`,
 `changelog`, `release` and `affected` context without approval: OpenCode via
-`workit_context`, the CLI via `context.read`, and Codex as MCP
+`workit_context`, the CLI via `context.read`, and Codex and Antigravity as MCP
 resources `workit://context/{kind}`. Tracker reads use your authenticated
 `gh`/`glab`.
 
 ## Sessions
 
 `workit sessions list|show|search|continue-in` work from every
-host's shell. Codex also gets two read-only MCP tools that return
+host's shell. They list the sessions of Claude Code, Codex and OpenCode; `continue-in`
+also starts one in Antigravity. Codex and Antigravity also get two read-only MCP tools that return
 the same rows as the CLI's `--json`: `sessions_list` (`limit`, `host`, `repo`,
 `since`) and `sessions_show` (`id`, a full id or unique prefix).
 `continue-in` starts a host process, so it stays a CLI verb.

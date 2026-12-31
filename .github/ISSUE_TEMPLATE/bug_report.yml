@@ -23,6 +23,7 @@ body:
         - Claude Code
         - OpenCode
         - Codex CLI / desktop
+        - Antigravity
         - CLI only
       multiple: true
     validations:

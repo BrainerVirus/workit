@@ -23,6 +23,7 @@ maps common symptoms to those ids.
 | The CLI and the host plugins are on different versions | `version_mix` | `workit upgrade`; see [Parts on different versions](#parts-on-different-versions) |
 | A hook prints `[workit] <host> hook unavailable` | `hook_node`, `hook_runs` | The hook failed open: see [Workit hooks are off](#workit-hooks-are-off) (a Node 24+ for the hooks, or `workit upgrade` and a host restart) |
 | Claude Code plugin missing or not loaded | `claude_plugin`, `claude_session_plugin` | `workit upgrade` and restart Claude Code; a local pin needs Bun |
+| Antigravity does not load Workit, or a T3 Code link is missing | `antigravity_plugin` | `workit install --hosts=antigravity --yes` in your own terminal, then a new session |
 | Codex hooks do not run | `codex_hooks` | Trust them with `/hooks` in Codex |
 | Codex verifier or reviewer agents missing | `codex_agents` | `workit upgrade`, then a new Codex session |
 | A host row in `workit upgrade` reads `FAILED` | none | The row names the command, its exit code and its last output lines; see [A host step failed during upgrade](#a-host-step-failed-during-upgrade) |
@@ -37,7 +38,7 @@ maps common symptoms to those ids.
 
 ## "Workit hooks are off"
 
-Claude Code and Codex start Workit's hooks with the `node` the repo
+Claude Code, Codex and Antigravity start Workit's hooks with the `node` the repo
 resolves. When a hook cannot run (a Node below 24 with no Node 24+ to re-run
 on, a bundle that throws on import, a missing runtime, a crash), it never
 blocks the host: it answers as if Workit were not installed. It does not stay
@@ -47,6 +48,7 @@ quiet either:
 | ----------- | ------------------------------------------------------------------------------------------------------------- |
 | Claude Code | A `systemMessage` warning and agent context on `SessionStart`, every `UserPromptSubmit` and `SubagentStart`   |
 | Codex       | The same `systemMessage` and `additionalContext` on `SessionStart`, `UserPromptSubmit` and `SubagentStart`    |
+| Antigravity | A line in the conversation, which the agent reads too, on `SessionStart` and `PreInvocation`                  |
 
 Every event also writes one `[workit] <host> hook unavailable: <cause>` line on
 stderr and counts a failure row in `<state dir>/hook-runs/<host>__<event>__failed.json`.
@@ -145,7 +147,8 @@ Ask for it first: `/wk-catch-up` in OpenCode and in Claude Code 2.1.326 or newer
 - **You were not away long enough.** It shows by itself at your first message after four hours, or on a new day,
   and only when something happened ([when](concepts.md#catch-up)).
 - **It is turned off.** `workit catch-up --set auto` turns it on again.
-- **OpenCode Desktop** shows one line; click it for the others.
+- **OpenCode Desktop** shows a [card](hosts.md#the-catch-up-in-opencode) once you enabled Workit's part under
+  **Settings > Extensions > Plugins**. Without it there is one grey line: point at it for the others.
 - **Claude Code** needs 2.1.326 or newer, and a restart after an update of Workit. `[-]` or
   Ctrl+X Ctrl+A is Claude Code's own switch, which hides what every plugin shows there.
   `/clear` takes the band away.

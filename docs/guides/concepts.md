@@ -159,7 +159,7 @@ confirmed, decisions and notes word for word, helpers it can go on with, and wha
 summary was asked for. A recorded step from before the last work is told as an older note with its age, not as the next step. In a folder without git the recap has only the helpers and commands.
 
 On Claude Code and OpenCode; Codex gives a hook neither the request nor the summary, so
-there the agent only gets the recap. A subagent's session and a headless one keep nothing.
+there the agent only gets the recap. On Antigravity no hook sees a compaction: it gets neither. A subagent's session and a headless one keep nothing.
 On OpenCode nothing is asked when fewer than 6,000 tokens are left in the model's window, not
 counting the model's output reserve (at most 8,000 of it).
 
@@ -184,7 +184,8 @@ prints it any time, and in OpenCode `/wk-catch-up` shows the same without a mode
 next tool call or at the end of its run while it works.
 
 By itself it shows once, in at most eight lines, at your first message after four hours in which
-you typed in no session on this machine, or on a new day after half an hour without you. It shows
+you typed in no session on this machine, on a new day after half an hour without you, or when you had said
+that you [leave](#i-am-away). It shows
 only when there is something to tell: the agent worked 20 minutes or more, a PR merged, a release came
 out, it asked you something or a newer list left a question out. Without news, a session that still
 asks you something shows only its questions. What you saw with `/wk-catch-up` does not come by
@@ -251,7 +252,7 @@ last 14 days, the last line says so, with the first words of the question. Every
 something, or left a question out of its list, also in another repository, shows its own once, at your first message there after you are back: so no question gets lost.
 
 It costs no model turn: the agent only gets one line that says what is on your screen. In
-Codex and the OpenCode terminal you see its lines in the conversation. Claude Code 2.1.326 and newer shows one line and
+Codex, Antigravity and the OpenCode terminal you see its lines in the conversation. Claude Code 2.1.326 and newer shows one line and
 the rest [above the prompt](claude-code.md#the-catch-up-above-the-prompt); an older one shows the lines in the conversation. OpenCode Desktop shows it
 [above the message box](hosts.md#the-catch-up-in-opencode), as soon as you are back at its window, once you let Workit bring its part for it. In the conversation, while the agent works, it comes after the agent's next tool call. When it cannot be
 ready in one second it comes at your next message; after three tries one line says that it could not be shown. Its Running part has no background commands; those
@@ -297,7 +298,9 @@ agent's, unless you type it in a terminal of your own, which is always free. An 
 its own environment and opens such a terminal counts as you, without those limits. Workit does not
 know what you typed, so whether you said it is the model's judgment: a wrong one costs you a
 question that waits, never a permission. On Codex, which has no question tool that a hook sees, the
-agent gets the line and the stop goes on; nothing is refused. In a folder without git, or a
+agent gets the line and the stop goes on; nothing is refused. On Antigravity the question tool is refused
+as on Claude Code and OpenCode, but no hook sees your answer to a question that it asked while you were here:
+`workit catch-up --done <id>` closes one that still shows. In a folder without git, or a
 repository where Workit keeps nothing yet, a question cannot be kept for you, so it is asked as
 usual; only a new session there hears that you are away.
 

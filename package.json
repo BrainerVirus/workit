@@ -2,7 +2,7 @@
   "name": "workit",
   "version": "5.0.1",
   "private": true,
-  "description": "Workit — workflow rails for agentic coding: one shared task and policy core with native OpenCode, Codex, Claude Code, and CLI surfaces",
+  "description": "Workit — workflow rails for agentic coding: one shared task and policy core with native OpenCode, Codex, Claude Code, Antigravity, and CLI surfaces",
   "keywords": [
     "agentic-coding",
     "ai-agents",

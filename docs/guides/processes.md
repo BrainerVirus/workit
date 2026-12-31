@@ -55,8 +55,8 @@ stop it: workit stop p1abc2def3
 ## What the shell hook sends here
 
 On an agent's shell call, the hook sends a dev server and a docker start that
-leaves containers running to `workit run --bg`. Claude Code and OpenCode rewrite
-the single command. Codex refuses it and names the exact call, and so does every
+leaves containers running to `workit run --bg`. Claude Code, OpenCode and Antigravity
+rewrite the single command. Codex refuses it and names the exact call, and so does every
 host for a chain such as `docker compose up -d && curl …`.
 
 | Sent to `workit run --bg` | Left as typed |
@@ -224,6 +224,7 @@ logout, exit or `other`. Codex has one, but it can't tell a
 subagent's end from the session's, so Workit doesn't use it: a Codex
 session's processes stop at a session start after Codex exits, its servers once
 they are idle, and its containers stay until you stop them.
+Antigravity has no end event, so the same holds there.
 OpenCode has neither a start nor an exit event. A deleted OpenCode session's processes stop. The reap runs on the first
 event the plugin sees after OpenCode starts. A server that exits leaves its
 processes to the next reap, from any host. An OpenCode server often runs for

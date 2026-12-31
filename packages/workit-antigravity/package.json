@@ -2,7 +2,7 @@
   "name": "@workit-dev/antigravity",
   "version": "5.0.1",
   "private": false,
-  "description": "Workit for Google Antigravity and T3 Code: checks and reviews on record, native lifecycle hooks, cross-provider T3 Code orchestration, and skills",
+  "description": "Workit for Google Antigravity: checks and reviews on record, limits you set, and a summary of what needs you when you are back",
   "keywords": [
     "agentic-coding",
     "ai-agents",
