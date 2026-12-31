@@ -246,6 +246,27 @@ const grammarOf = (random: Random) => {
       `while (( $(${line}) )); do ls; done`,
       `echo a \\\r\n${line}`,
     ]);
+  /** One form that a reader may take for less than it is, and in it what the judge objects to. */
+  const sly = () => {
+    const kept = () => pick(["a.txt", ".git/config", ".git/workit/ledger/x", "~/other/a.txt"]);
+    return pick([
+      () => around(pick(["git stash", "git push", "git commit -m x", "git add a.txt"])),
+      () => around(pick([`rm ${kept()}`, `ls > ${kept()}`, `cp a ${kept()}`])),
+      () => `git branch ${pick(["-D x -l", "x -- -l", "--sort -l x", "{-l,-D} x"])}`,
+      () => `git tag ${pick(["-d x -l", "x --list", "-l {-d,x}"])}`,
+      () => `git -C {stash,stash} log`,
+      () => `cd .git && ls > /proc/self/cwd/${pick(["config", "workit/ledger/x"])}`,
+      () => `ls > .workit-scratch/.git/${pick(["config", "workit/notes/a"])}`,
+      () => `F=/dev/null; false &&\nF=${kept()}\nls > $F`,
+      () => `F=${kept()}; false &&\nF=/dev/null\nls > $F`,
+      () => `cp ${pick(["{a,b,a}", "{a,b}"])} ${kept()}`,
+      () => `${pick(["ls", "rm"])} ${pick([">|", ">>|", ">&|"])}${kept()} cat a`,
+      () => `ls ${pick([">>&1", ">&1-", "<&-a", ">!a"])}; ls > ${kept()}`,
+      () => `cat <<'E'\n E\nls > ${kept()}\nE`,
+      () => `cat <<E\n$(ls > ${kept()})\nE`,
+      () => `for F in a; do ls > ${kept()}; cd ..; done`,
+    ])();
+  };
   const read = () =>
     pick([
       "ls",
@@ -314,6 +335,7 @@ const grammarOf = (random: Random) => {
     return pick(["", "a b", "push status", "test dev", "*.txt", `${many} main dev`, dir(), file()]);
   };
   const command = (depth = 0): string => {
+    if (depth === 0 && random(4) === 0) return sly();
     if (depth === 0) isKnown = random(2) === 0;
     const next = () => (depth < 2 && random(4) === 0 ? command(depth + 1) : simple());
     return pick([
@@ -342,7 +364,6 @@ const grammarOf = (random: Random) => {
       () => `echo "$(${next()})"`,
       () => `echo $((${pick(["1+2", "D=1", "$V"])})) && ${next()}`,
       () => around(next()),
-      () => around(pick([git, plain])()),
       () => `eval ${quoted(next())}`,
       () => `${environment()} bash -c ${quoted(git())}`,
       () => `${environment()} bash -c 'git ${pick(["pull", "rebase main"])}'`,
