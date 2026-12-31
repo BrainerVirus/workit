@@ -14,6 +14,36 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **OpenCode Desktop shows the catch-up in a card** above the message box: one line when you come back, all of it after `/wk-catch-up` or a click. You can quote a question into your message and answer it there in your own words. Desktop asks once to enable Workit's window part (#1548)
+- **A password for one command is typed into a hidden field in OpenCode**, never into the chat: a line above the message box says who asks and Ctrl+Y opens the field; Desktop shows it in a window. The command gets it once, its output is masked, nothing is saved. On by default, `"secretField": "off"` turns it off (#1534)
+- **A pull request shows its proof**: Workit writes the checks and the review into it from its own records, and `workit pr create` asks once for a picture when something visible changed (#1520)
+- `workit stats` shows by role, model and effort how many first reviews passed, and a role's `effort` reaches OpenCode as the model's variant (#1530)
+
+### Changed
+
+- **The catch-up replaces the Desktop panel.** It comes by itself only after four hours away, on a new day or when you said you were leaving, in at most eight lines with the first open question on top (#1524)
+- **Commands have short names:** `/wk-catch-up`, `/wk-next-model` and `/wk-sessions`. In OpenCode the old `/workit-catch-up` and `/workit-next-model` are gone; Claude Code still knows its old names (#1548)
+- **Guards get out of the way:** they refuse only what protects a remote, your yes, Workit's own records or a worktree of another session, and give advice on the rest. In a throwaway repository a commit may skip its hooks; a push may not. `WORKIT_LIVE_SESSION=override` is gone (#1531)
+- **Only a list under "Needs you" asks you something.** The newest list replaces the older one, and what it leaves out stays in the catch-up until it is settled (#1522)
+
+### Removed
+
+- `workit launch` and `workit breaks`, with the settings `breaks` and `breaksSetAt`: start a host as usual; its own setting decides when a long session is compacted (#1538)
+- `workit requests` and `workit sessions ask`, `loop` and `resume`, with the settings `requests` and `requestsModels`. Requests that an older version wrote down are kept, and `workit doctor` says where (#1533)
+- `workit machine` and its note in `workit pr create` (#1528)
+- The settings `models.enforce`, `models.allowLeadOverride` and `fanout.tierModels` are no longer read; `workit doctor` names them (#1530)
+
+### Fixed
+
+- The automatic cleanup no longer removes the worktree of a helper that has not committed yet, nor the notes of a worktree that is gone, and its notice names the command that brings a worktree back (#1542)
+- A catch-up that could not be shown yet is no longer lost when a short break crosses midnight (#1549)
+- `workit ci` shows the log of a failed job with a new `gh` again, and `workit ci wait` no longer answers with the run before a push (#1527)
+- Paths to Workit's own folders are recognised in more spellings, Windows paths with backslashes included (#1523, #1547)
+- `workit pr create` no longer takes the root key `workspaces` in the guides for a removed setting (#1536)
+- Questions that an agent lists with only their id in front, without `-` or a number, are read one by one instead of as one question (#1551)
+
 ## [5.0.1] - 2026-12-30
 
 ### Fixed
