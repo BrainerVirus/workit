@@ -530,10 +530,10 @@ What the table above has no column for. Read in the code on
 | Hooks | N `SessionStart`, `PreInvocation`, `PreToolUse`, `PostToolUse`, `Stop`. L: no event for a session's end, a subagent's end or a compaction |
 | Deny, ask, rewrite | N `PreToolUse` `decision` `deny` or `ask`, and `overwrite` (`render`); a user-only verb and `workit feedback` ask (`handle.ts`), a heavy command is rewritten (`heavy-gate.ts`). L: fails open (`shellPolicy.failClosed: false`) |
 | Notes beside a call | L: `PreToolUse` has no field for the model, so a nudge is lost; standing orders and the live-session note come at `PreInvocation` (`canAttachDelta` in `handle.ts`) |
-| Catch-up | P: `injectSteps` with `user_markdown` at the first `PreInvocation` of a turn (`context.turn`); how the app draws it was not tried live |
+| Catch-up | P: `injectSteps` with `user_markdown` at the first `PreInvocation` of a turn (`context.turn`); `agy` before 1.5.29 loses the whole output of a hook that sends this field; how the app draws it was not tried live |
 | What waits for the person | P: `ask_question` is kept, and parked while they are away (`parkQuestions`). L: no hook has the answer (`question.post`), nor the agent's last message (`lastMessage: null`), so no **Needs you** list and no closing line is read |
 | Stop control | L: `stopDecision` allows a stop whose last message is unknown, so no delivery obligation is raised; only `awayStop` continues |
-| Agents | L: the plugin ships none. `inferWorkitAgentType` reads the role from the spawn; the spawn gate (`spawn-gate.ts`), the worker orders and the confinement follow it |
+| Agents | L: the plugin ships none. `inferWorkitAgentType` reads the role from the helper's own prompt; the worker orders and the confinement follow it, and without a named role there are none. The spawn gate (`spawn-gate.ts`) reads `Role` and `Prompt` at the top level, while the documented `invoke_subagent` carries a `Subagents` list, so such a spawn is not judged (#1563) |
 | Verdict session | N: each conversation has its own `ANTIGRAVITY_CONVERSATION_ID` (`host-session.ts`), as on Codex |
 | Role models | L: advisory (`roleEnforcement`); `SessionStart` names the configured ones (`antigravitySpawnTable`) |
 | Skills, MCP | N: skills copied by `scripts/build.ts`, no slash commands; the shared server, read-only (`scripts/launch-mcp.ts`) |

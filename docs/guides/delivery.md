@@ -1763,8 +1763,8 @@ resume`). It also makes the worker's scratch dir for its temp files,
   such as `bun install --frozen-lockfile --cwd <worktree>`, and the brief's
   `INSTALL:` line repeats it until the worktree has `node_modules`.
 - An implementer subagent is confined to such a worktree by Workit's
-  pre-tool hooks (Claude Code, Antigravity; Codex when it names the agent on the tool
-  call): its first edit or mutating git command inside one binds it
+  pre-tool hooks (Claude Code; Codex when it names the agent on the tool call;
+  Antigravity when the helper's prompt names the role): its first edit or mutating git command inside one binds it
   (`worktree.bound` ledger row), and afterwards a change outside it is denied
   naming the worktree. Before it is bound, a change outside every Workit
   worktree is denied, so it never edits the lead's checkout. Files outside any

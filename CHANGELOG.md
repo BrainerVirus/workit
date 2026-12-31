@@ -28,8 +28,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Commands have short names:** `/wk-catch-up`, `/wk-next-model` and `/wk-sessions`. In OpenCode the old `/workit-catch-up` and `/workit-next-model` are gone; Claude Code still knows its old names (#1548)
 - **Guards get out of the way:** they refuse only what protects a remote, your yes, Workit's own records or a worktree of another session, and give advice on the rest. In a throwaway repository a commit may skip its hooks; a push may not. `WORKIT_LIVE_SESSION=override` is gone (#1531)
 - **Only a list under "Needs you" asks you something.** The newest list replaces the older one, and what it leaves out stays in the catch-up until it is settled (#1522)
-- **Guards start faster:** on Claude Code and Codex the native binary answers about three in ten shell commands itself, those that clearly only read, without starting Node. All others get the full check as before (#1543)
-- **The README, the guides and the website name Antigravity and T3 Code** and say for each what works there and what does not yet
+- **Guards start faster:** on Claude Code and Codex the native binary answers about three in ten shell commands itself, those that clearly only read, without loading Workit's full check; on Linux and macOS. All others get the full check as before (#1543)
+- **The README, the guides and the website name Antigravity and T3 Code** and say for each what works there and what does not yet (#1564)
 
 ### Removed
 

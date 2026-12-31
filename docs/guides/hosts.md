@@ -272,7 +272,7 @@ command that wraps git (`workit git …`, `workit check`) and cannot be turned
 off. The lead makes the worktree first with `workit fanout worktree create
 <slice>` (on every host), which also links the main checkout's
 `node_modules` so the worktree's tests import its own workspace packages.
-On Claude Code and Antigravity an implementer spawn whose prompt names no Workit-made
+On Claude Code an implementer spawn whose prompt names no Workit-made
 worktree (its path, a `WORKTREE:` line, or a brief file holding one) is
 denied in two lines whose `Retry as:` is the `workit fanout worktree create`
 call for that slice. The
@@ -590,12 +590,12 @@ both.
 
 | | On Antigravity |
 | --- | --- |
-| Refuses and asks | `PreToolUse` refuses what it refuses on the other hosts, such as a push onto a protected branch, and lets Antigravity ask you before a call that is yours (`workit grant set`, `workit feedback`). A hook that cannot run lets the call go |
+| Refuses and asks | `PreToolUse` refuses what it refuses on the other hosts, such as a push onto a protected branch, and lets Antigravity ask you before `workit feedback`. What only you may run, such as `workit grant set`, belongs in your own terminal. A hook that cannot run lets the call go |
 | Heavy commands | A raw test suite, build or dev server is rewritten to its Workit command, as on Claude Code |
-| Catch-up | The text comes into the conversation at your first message when you are back. `workit catch-up` shows it any time |
+| Catch-up | The text comes into the conversation at your first message when you are back; this needs `agy` 1.5.29 or newer and was not tried in the app yet. `workit catch-up` shows it any time |
 | Questions | One from the question tool waits in the catch-up, and is parked while you are [away](concepts.md#i-am-away). No hook sees your answer, nor a **Needs you** list in a reply: `workit catch-up --done <id>` closes a question |
 | Skills | All of them, by name in your message; no slash commands |
-| Agents | No agents of its own. A helper that is started as a Workit role gets that role's orders and limits, and a verdict of its own session (`ANTIGRAVITY_CONVERSATION_ID`) counts as another session's |
+| Agents | No agents of its own. A helper gets a role's orders and limits only when its own prompt names the role, such as `workit-implementer`; starting one without a worktree is not refused. A verdict of its own session (`ANTIGRAVITY_CONVERSATION_ID`) counts as another session's |
 | Role models | The [configured ones](configuration.md#models-per-role) are named to the lead, which passes them on; nothing is filled in |
 | MCP | The `workit` server: read-only tools and context (`workit://context/{kind}`). Changes go through the CLI |
 
