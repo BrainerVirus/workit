@@ -1,0 +1,22 @@
+{
+  "source": "github.com/pingdotgg/t3code b091998a7bc0: labels from withMessageSenderNote (packages/contracts/src/orchestrationV2.ts), notices from apps/server/src",
+  "labels": {
+    "agent in another thread": "[T3 Code: the agent in T3 thread \"thread:laptop-parent\" sent this message, not the user.]\n\nThe parser is done.",
+    "agent on another machine": "[T3 Code: the agent in T3 thread \"thread:laptop-parent\" on another environment \"environment-laptop\" sent this message, not the user. You are running on the machine it was sent to, not on that environment.]\n\nDo the work.",
+    "agent on another machine, with the name of this one": "[T3 Code: the agent in T3 thread \"r\" on another environment \"e\" sent this message, not the user. You are running on \"Box\", not on that environment.]\n\nHi",
+    "scheduled task": "[T3 Code: scheduled task \"scheduled-task:nightly\" sent this prompt, not the user typing in this chat.]\n\nCheck the build.",
+    "tool": "[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]\n\nHi",
+    "label alone": "[T3 Code: the agent in T3 thread \"t\" sent this message, not the user.]"
+  },
+  "notices": {
+    "one delegated task": "Delegated task finished. Read the result with task_status {\"taskId\":\"node:task-1\"}",
+    "more delegated tasks": "Delegated tasks finished. Call task_status once per taskId in [\"node:task-1\",\"node:task-2\"]",
+    "delegated task with its result": "Delegated task \"Fix the parser\" [completed] in child thread thread:child (…sk-1):\nThe parser is fixed.",
+    "delegated task without its result": "Delegated task [failed] (…sk-1). Use task_status with taskId node:task-1 to read the result.",
+    "delegated task that is not known": "Delegated task node:task-1 reached a terminal state. Use task_status with taskId node:task-1 to read the result.",
+    "question of a delegated task": "Delegated task node:task-1 is blocked on a question and cannot continue until it is answered. Read it with t3_pending_request action read, threadId thread:child, and requestId request-1. Answer it with action respond when the answer follows from the task or the user's instructions; otherwise ask the user, then answer it. If it is no longer pending, it was answered or dismissed.",
+    "question left open": "Delegated task (…sk-1) left a question open. Use t3_pending_request with {\"environmentId\":\"e\",\"threadId\":\"r\",\"requestId\":\"q\"} for both actions. Read it with action read.\n\nDelegated task finished. Read the result with task_status {\"taskId\":\"node:task-1\"}",
+    "launched thread": "The thread you launched, thread:child, ended: completed. Read it with t3_thread_read threadId thread:child.",
+    "steer that was not read": "Your steer to thread thread:child may not have been delivered: Stop ended its turn before the agent confirmed reading it, though the agent may already have acted on it. Read that thread with t3_thread_read before you send it again with t3_thread_send: \"go on\""
+  }
+}

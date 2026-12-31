@@ -3,14 +3,21 @@
 import type { HookDecision } from "./protocol";
 
 /**
+ * T3 Code's label for a message of another agent, a scheduled task or a tool (`withMessageSenderNote`
+ * in its source). It leaves out the label before a slash command, so such a one counts as the person's.
+ */
+const T3_LABEL = String.raw`\[T3 Code: [^\n]*?\bnot (?:from )?the user\b`;
+/** What its server tells an agent of the threads that the agent began; it has no label. */
+const T3_NOTICE = String.raw`(?:Delegated tasks?|The thread you launched,|Your steer to thread) [^\n]*(?:\b(?:task_status|t3_thread_read|t3_pending_request)\b|\(\u2026.{4}\))`;
+const RELAYED = new RegExp(
+  String.raw`^\s*(?:Another Claude session sent a message\b|<agent-message\s+from=|\[SYSTEM NOTIFICATION\b|<task-notification>|${T3_LABEL}|${T3_NOTICE})`,
+);
+/**
  * A prompt that relays another agent's words, not the user's: Claude Code
  * delivers subagent hand-backs, teammate messages and background-task
- * notifications through UserPromptSubmit.
+ * notifications through UserPromptSubmit, T3 Code all of its messages through the prompt of each host.
  */
-export const relayedMessage = (prompt: string): boolean =>
-  /^\s*(Another Claude session sent a message\b|<agent-message\s+from=|\[SYSTEM NOTIFICATION\b|<task-notification>)/.test(
-    prompt,
-  );
+export const relayedMessage = (prompt: string): boolean => RELAYED.test(prompt);
 
 /**
  * What the person wrote themselves: Claude Code puts pasted text in
