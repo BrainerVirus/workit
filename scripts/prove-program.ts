@@ -169,7 +169,9 @@ const settle = (text: string): string =>
     .replace(/\b\d+(?:\.\d+)? ?(?:ms|s)\b/g, "<took>")
     .replace(/("(?:durationMs|cpuMs|maxRssKb|elapsedMs|pid|at|ms)": ?)[\d.]+/g, "$1<n>")
     .replace(/\b[0-9a-z]{8,9}\b(?=[ ·,)]|$)/gm, (word) => (/\d/.test(word) ? "<short>" : word))
-    .replace(/^.*\bruntime\b.*node v?\d.*$/gm, "<runtime>")
+    // Doctor's runtime row is the one line the two are to differ in.
+    .replace(/^.*\bruntime\b.*(?:node v?\d|its compiled program).*$/gm, "<runtime>")
+    .replace(/workit runs in its compiled program[^"\n]*/g, "<runtime>")
     .replace(/node v?\d+\.\d+\.\d+[^"\n]*/g, "<runtime>");
 
 const env = (): Record<string, string> => ({

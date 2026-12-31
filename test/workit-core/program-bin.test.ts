@@ -2,7 +2,15 @@
 // when the program is damaged, blocked or stuck. A guarded command must be refused each time.
 import { afterAll, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -18,7 +26,7 @@ import { isolatedEnv } from "@/test/shared/helpers/packages";
 import { installedPlugin } from "@/test/workit-claude-code/plugin-helpers";
 
 const ROOT = path.resolve(import.meta.dir, "../..");
-const scratch = mkdtempSync(path.join(tmpdir(), "wk-program-bin-"));
+const scratch = realpathSync(mkdtempSync(path.join(tmpdir(), "wk-program-bin-")));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 test("Given the switch as it is committed, Then no system gets the program unless a person asks for it", () => {
@@ -70,30 +78,29 @@ const launcher = (host: Host): [string, string] =>
     ? ["node", path.join(installedPlugin(), "bin/workit-hook.mjs")]
     : [process.execPath, path.join(ROOT, `packages/workit-${host}/hooks/launcher.ts`)];
 
-const push = (host: Host, name: string, env: Record<string, string>) => {
+const ask = (host: Host, name: string, env: Record<string, string>, command = GUARDED) => {
   const dir = path.join(scratch, `${host} ${name}`);
   const repo = path.join(dir, "repo");
   const state = path.join(dir, "state");
   mkdirSync(repo, { recursive: true });
   mkdirSync(state, { recursive: true });
-  // A repo with a store is Workit's own: there a raw merge is refused.
   spawnSync("git", ["init", "-q", "-b", "feature/x", repo], { timeout: 30_000 });
-  const [command, script] = launcher(host);
-  const run = spawnSync(command, [script], {
+  const [runtime, script] = launcher(host);
+  const run = spawnSync(runtime, [script], {
     input: JSON.stringify(
       host === "antigravity"
         ? {
             hookEventName: "PreToolUse",
             conversationId: "s",
             workspacePaths: [repo],
-            toolCall: { name: "run_command", args: { CommandLine: GUARDED, Cwd: repo } },
+            toolCall: { name: "run_command", args: { CommandLine: command, Cwd: repo } },
           }
         : {
             hook_event_name: "PreToolUse",
             session_id: "s",
             cwd: repo,
             tool_name: "Bash",
-            tool_input: { command: GUARDED },
+            tool_input: { command },
           },
     ),
     encoding: "utf8",
@@ -110,7 +117,9 @@ const push = (host: Host, name: string, env: Record<string, string>) => {
   const rows = readHookRuns(state).filter((row) => row.event === "program_fallback");
   return { ...run, rows };
 };
-const GUARDED = "WORKIT_ALLOW_PROTECTED=1 git push --force origin HEAD:main";
+/** Refused in any repository, whatever a person has granted; the other also when time runs out. */
+const GUARDED = "workit setup --yes";
+const LATE = "git push --force origin HEAD:main";
 const REFUSED = /"(?:permissionDecision|decision)":\s*"(?:deny|ask)"/;
 
 /** The fake programs are shell scripts; scripts/prove-program-install.ts breaks real ones on Windows. */
@@ -120,7 +129,7 @@ for (const host of ["claude-code", "codex", "antigravity"] as const) {
   test.if(posix)(
     `Given ${host} and a program that does not answer, When a guarded command comes, Then Node refuses it and one line and one row say why`,
     () => {
-      const wanted = push(host, "none", { WORKIT_PROGRAM: "0" });
+      const wanted = ask(host, "none", { WORKIT_PROGRAM: "0" });
       expect(wanted.stdout, wanted.stderr).toMatch(REFUSED);
       for (const [name, { body, says, mode = 0o755 }] of Object.entries(BROKEN)) {
         const file = path.join(scratch, `${host} ${name}.program`);
@@ -128,7 +137,7 @@ for (const host of ["claude-code", "codex", "antigravity"] as const) {
           writeFileSync(file, body);
           chmodSync(file, mode);
         }
-        const run = push(host, name, { WORKIT_PROGRAM_BIN: file });
+        const run = ask(host, name, { WORKIT_PROGRAM_BIN: file });
         expect(run.stdout, `${name}: ${run.stderr}`).toMatch(REFUSED);
         expect(run.status, name).toBe(0);
         expect(run.stderr.trim().split("\n"), name).toEqual([
@@ -146,10 +155,8 @@ for (const host of ["claude-code", "codex", "antigravity"] as const) {
     () => {
       const file = path.join(scratch, `${host} hangs.program`);
       writeFileSync(file, "#!/bin/sh\nexec sleep 60\n", { mode: 0o755 });
-      const run = push(host, "hangs", {
-        WORKIT_PROGRAM_BIN: file,
-        WORKIT_HOOK_DEADLINE_MS: "1500",
-      });
+      const late = { WORKIT_PROGRAM_BIN: file, WORKIT_HOOK_DEADLINE_MS: "1500" };
+      const run = ask(host, "hangs", late, LATE);
       expect(run.error).toBeUndefined();
       expect(run.stdout, run.stderr).toMatch(REFUSED);
       expect(run.rows).toHaveLength(1);
@@ -191,8 +198,8 @@ test.if(posix)(
       mode: 0o755,
     });
     for (const host of ["claude-code", "codex", "antigravity"] as const) {
-      const run = push(host, "answers", { WORKIT_PROGRAM_BIN: file });
-      expect(run.stdout, run.stderr).toBe(`{"from":"${launcher(host)[1]}"}\n`);
+      const run = ask(host, "answers", { WORKIT_PROGRAM_BIN: file });
+      expect(run.stdout, run.stderr).toBe(`{"from":"${realpathSync(launcher(host)[1])}"}\n`);
       expect(run.rows).toEqual([]);
     }
   },

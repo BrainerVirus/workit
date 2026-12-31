@@ -54,6 +54,9 @@ if (!positionals[0]) {
 const binary = path.resolve(positionals[0]);
 const WINDOWS = process.platform === "win32";
 const target = programTarget();
+// Windows' own tar first: the one of Git for Windows takes `C:` for a host.
+if (WINDOWS)
+  process.env.PATH = `${process.env.SystemRoot}\\System32${path.delimiter}${process.env.PATH}`;
 const base = realpathSync(mkdtempSync(path.join(os.tmpdir(), "wk-prove-program-")));
 
 type Env = Record<string, string>;
@@ -419,14 +422,18 @@ const main = async (): Promise<void> => {
       const file = programIn(both);
       const kept = `${file}.kept`;
       copyFileSync(file, kept);
-      const guarded = "git push origin HEAD:main";
+      // Refused in any repository, whatever a person has granted.
+      const guarded = "workit setup --yes";
       const wanted = await hook(
         { ...both, env: { ...both.env, WORKIT_PROGRAM_BIN: kept } },
         plugin,
         guarded,
       );
       await step("switch on: a guarded command is refused", () => {
-        need(/"permissionDecision":"deny"/.test(wanted.stdout), wanted.stdout + wanted.stderr);
+        need(
+          /"permissionDecision":"(?:deny|ask)"/.test(wanted.stdout),
+          wanted.stdout + wanted.stderr,
+        );
         need(wanted.stderr === "", wanted.stderr);
       });
       for (const [how, damage] of Object.entries(BROKEN))

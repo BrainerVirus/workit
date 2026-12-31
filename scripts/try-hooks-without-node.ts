@@ -63,7 +63,7 @@ const call = (command: string): string =>
     tool_name: "Bash",
     tool_input: { command },
   });
-const GUARDED = call("git push --force origin HEAD:main");
+const GUARDED = call("workit setup --yes");
 
 type Ran = { code: number | string | null; out: string; ms: number };
 const exec =

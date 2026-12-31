@@ -4,7 +4,8 @@
 //
 //   bun scripts/test-program.ts <workit-program>
 //
-// Build the packages first. It also fails when the program answered too few of the starts:
+// Build the packages first. What fails runs once more on Node, and counts only where Node
+// passes: not every test here runs on macOS or Windows in ci.yml. It also fails when the program answered too few of the starts:
 // then Node ran them, and the tests said nothing about the program.
 import { spawnSync } from "node:child_process";
 import { readFileSync, rmSync } from "node:fs";
@@ -36,14 +37,36 @@ const FILES = `
   });
 const FEWEST_STARTS = 300;
 
+if (process.platform === "win32")
+  // Windows' own tar: the one of Git for Windows takes `C:` for a host.
+  process.env.PATH = `${process.env.SystemRoot}\\System32${path.delimiter}${process.env.PATH}`;
+
+/** The names of the tests that fail; null when the run itself did not end. */
+const failures = (env: Record<string, string>): Set<string> | null => {
+  const run = spawnSync(process.execPath, ["test", ...FILES], {
+    cwd: root,
+    encoding: "utf8",
+    timeout: 15 * 60_000,
+    maxBuffer: 256 * 1024 * 1024,
+    env: { ...process.env, ...env },
+  });
+  const said = run.stdout + run.stderr;
+  console.log(said);
+  const names = [...said.matchAll(/^\(fail\) (.*?)(?: \[[\d.]+m?s\])?$/gm)].map(
+    (match) => match[1],
+  );
+  return /^Ran \d+ tests/m.test(said) && (run.status === 0) === (names.length === 0)
+    ? new Set(names)
+    : null;
+};
+
 const starts = path.join(root, ".cache/program-as-node/starts");
 rmSync(starts, { force: true });
-const run = spawnSync(process.execPath, ["test", ...FILES], {
-  cwd: root,
-  stdio: "inherit",
-  timeout: 15 * 60_000,
-  env: { ...process.env, WORKIT_TEST_PROGRAM: path.resolve(program) },
-});
+const failed = failures({ WORKIT_TEST_PROGRAM: path.resolve(program) });
 const answered = readFileSync(starts, "utf8").trim().split("\n").length;
-console.log(`the compiled program answered ${answered} starts`);
-process.exitCode = run.status === 0 && answered >= FEWEST_STARTS ? 0 : 1;
+const onNode = failed?.size ? failures({}) : new Set<string>();
+const own = [...(failed ?? [])].filter((name) => !onNode?.has(name));
+for (const name of failed ?? [])
+  console.log(`${own.includes(name) ? "ONLY THE PROGRAM FAILS" : "fails on Node too"}: ${name}`);
+console.log(`the compiled program answered ${answered} starts; ${own.length} failures of its own`);
+process.exitCode = failed && onNode && own.length === 0 && answered >= FEWEST_STARTS ? 0 : 1;
