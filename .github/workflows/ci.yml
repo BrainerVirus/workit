@@ -712,7 +712,7 @@ jobs:
           fsutil 8dot3name set D: 1
           if (-not (Test-Path "$env:RUNNER_TEMP\RUNNER~1")) { throw "runneradmin got no short name RUNNER~1" }
 
-      - name: Test workit-core and artifacts (shard ${{ matrix.shard }}/16)
+      - name: Test workit-core, artifacts and launchers (shard ${{ matrix.shard }}/16)
         env:
           SHARD: ${{ matrix.shard }}
           TEMP: ${{ runner.temp }}\RUNNER~1
@@ -783,7 +783,7 @@ jobs:
           fsutil 8dot3name set D: 1
           if (-not (Test-Path "$env:RUNNER_TEMP\RUNNER~1")) { throw "runneradmin got no short name RUNNER~1" }
 
-      - name: Test workit-core and artifacts (affected)
+      - name: Test workit-core, artifacts and launchers (affected)
         env:
           AFFECTED_TESTS: ${{ needs.changes.outputs.ported_tests }}
           TEMP: ${{ runner.temp }}\RUNNER~1

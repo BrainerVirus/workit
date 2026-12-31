@@ -78,7 +78,8 @@ what to fix.
   (`no-wall-clock-assert`); `process.exit` follows a stream flush
   (`exit-after-flush`); a test clock never starts at a fixed date
   (`no-fixed-date-clock`); a test making a Workit worktree imports its own
-  state dir (`test-own-state`); a Workit SQLite migration adds a TEXT column
+  state dir (`test-own-state`); a test only for Windows or macOS lives where
+  that system's jobs run it (`test-on-its-system`); a Workit SQLite migration adds a TEXT column
   only from its file's allow-list (`sqlite-text-column`); no tracked file names the maintainer's work
   organisation, repositories, accounts or home in its path or bytes, UTF-16
   included (`private-names`, a scan in

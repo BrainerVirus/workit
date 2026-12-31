@@ -7,6 +7,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { pathOnWindows } from "../shared/helpers/launcher-windows";
 import { PLUGIN_DIR, runHook } from "./plugin-helpers";
 import {
   FAST,
@@ -83,7 +84,7 @@ test("G Claude Code's launcher, W raw ytrack writes plain, wrapped or respelled,
     expect(decide(command)?.permissionDecision, command).toBeUndefined();
 }, 60_000);
 
-test("G Claude Code's launcher, W a command only mentions ytrack in a path or an argument, T it stays on the fast path; every shape the gate decides reaches the runtime", () => {
+test("G Claude Code's launcher, W a command only mentions ytrack in a path or an argument, T it stays on the fast path (on Windows a path goes to the runtime); every shape the gate decides reaches the runtime", () => {
   // A runtime that cannot start says so on stderr; the fast path never starts it.
   const reached = (command: string) =>
     runHook(
@@ -100,7 +101,7 @@ test("G Claude Code's launcher, W a command only mentions ytrack in a path or an
       },
       { ...env, WORKIT_CLAUDE_RUNTIME: "source", WORKIT_BUN: path.join(base, "no-bun") },
     ).stderr.includes("hook unavailable");
-  for (const command of FAST) expect(reached(command), command).toBe(false);
+  for (const command of FAST) expect(reached(command), command).toBe(pathOnWindows(command));
   // Asked on the call itself (#864): Claude Code's launcher routes it.
   for (const command of WORKIT_YOUTRACK_WRITES) expect(reached(command), command).toBe(true);
   // The shared test routes a bare mention; the gate then decides nothing.

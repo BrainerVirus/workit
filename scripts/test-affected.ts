@@ -12,6 +12,7 @@
 import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, readFileSync, readdirSync } from "node:fs";
 import path from "node:path";
+import { runsOn } from "./system-tests";
 import { DOCS_TESTS, PACKAGING, runArgs, runLocal, tierArgs } from "./test";
 
 type Selection =
@@ -43,7 +44,6 @@ const CHANGELOG = "CHANGELOG.md";
 const RUST_ONLY =
   /^(crates\/.+|\.cargo\/.+|Cargo\.toml|Cargo\.lock|deny\.toml|rust-toolchain\.toml|\.github\/workflows\/rust\.yml)$/;
 const GITATTRIBUTES_PATH = /(^|\/)(testdata|fixtures)\/|\.(golden|snap)$/;
-const PORTED = /^test\/(?:workit-core|artifacts)\//;
 const GITATTRIBUTES_TEST = "test/workit-core/gitattributes.test.ts";
 
 const SOURCE = /\.(ts|tsx|mts|mjs|js)$/;
@@ -426,7 +426,7 @@ export function planCiTests(
   }
   const ubuntuTests = [...new Set([...result.unit, ...result.docs])].toSorted();
   const portedTests = [...new Set([...result.unit, ...result.packaging, ...result.docs])]
-    .filter((file) => PORTED.test(file))
+    .filter((file) => runsOn("macos", file) || runsOn("windows", file))
     .toSorted();
   const packaging = result.packaging.length > 0 || result.touchedEntry;
   if (ubuntuTests.length > MAX_AFFECTED_UBUNTU_FILES) {

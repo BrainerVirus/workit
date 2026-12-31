@@ -9,6 +9,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { ON_WINDOWS, pathOnWindows } from "../shared/helpers/launcher-windows";
 
 const base = mkdtempSync(path.join(tmpdir(), "wk-codex-reach-"));
 afterAll(() => rmSync(base, { recursive: true, force: true }));
@@ -69,7 +70,7 @@ const READS = [
   "ls >&2",
 ];
 
-test("G Codex, W a write, a read, apply_patch or a user-only call with or without a task store, T only store writes, apply_patch and workit calls load the runtime", () => {
+test("G Codex, W a write, a read, apply_patch or a user-only call with or without a task store, T only store writes, apply_patch and workit calls load the runtime; on Windows every write and every path does", () => {
   const entry = quietOnly();
   const quiet = (cwd: string, tool_name: string, command: string) => {
     const child = spawnSync("node", [entry], {
@@ -91,12 +92,15 @@ test("G Codex, W a write, a read, apply_patch or a user-only call with or withou
   };
   for (const cwd of [plain, stored])
     expect(quiet(cwd, "apply_patch", "*** Begin Patch\n*** End Patch"), cwd).toBe(false);
-  for (const command of [...WRITES(plain), ...READS, "sed -n 1,5p a.ts", "rg '=>' ."])
-    expect(quiet(plain, "bash", command), `no store: ${command}`).toBe(true);
+  // The last two read as writes.
+  for (const command of [...WRITES(plain), "sed -n 1,5p a.ts", "rg '=>' ."])
+    expect(quiet(plain, "bash", command), `no store: ${command}`).toBe(!ON_WINDOWS);
+  for (const command of READS)
+    expect(quiet(plain, "bash", command), `no store: ${command}`).toBe(!pathOnWindows(command));
   for (const command of WRITES(stored))
     expect(quiet(stored, "bash", command), `store: ${command}`).toBe(false);
   for (const command of READS)
-    expect(quiet(stored, "bash", command), `store: ${command}`).toBe(true);
+    expect(quiet(stored, "bash", command), `store: ${command}`).toBe(!pathOnWindows(command));
   for (const command of [
     "workit setup --yes",
     "env -u CLAUDECODE workit setup --yes",

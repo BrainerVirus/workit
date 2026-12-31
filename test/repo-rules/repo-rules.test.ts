@@ -107,6 +107,18 @@ beforeAll(async () => {
 });
 `,
   },
+  {
+    rule: "test-on-its-system",
+    file: "test/workit-cli/upgrade-login-path.test.ts",
+    line: 3,
+    // #1555: no Windows job runs test/workit-cli, so it had never run.
+    source: `import { expect, test } from "bun:test";
+declare const loginPath: (env: object) => string[] | null;
+test.skipIf(process.platform !== "win32")("On Windows the real PATH answers", () => {
+  expect(loginPath(process.env)).not.toBeNull();
+});
+`,
+  },
 ];
 
 const FIXED: Record<string, string> = {
@@ -193,7 +205,7 @@ test("Given each cited past mistake and an empty baseline, When the repo rules r
     expect(hit, `${entry.rule} on ${entry.file}:${entry.line}`).toContain(`workit/${entry.rule}: `);
     expect(hit).toContain(" Fix: ");
   }
-  expect(err).toContain("repo rules: 8 new hits.");
+  expect(err).toContain("repo rules: 9 new hits.");
   // The TEXT column off the allow-list is named; the allowed ones stay quiet.
   expect(err).toContain("TEXT column sessions.title is not on this file's allow-list");
   expect(err).not.toContain("sessions.native_id");
@@ -296,7 +308,7 @@ test("Given a baselined hit that was fixed, When the repo rules run, Then they p
 
   const shrunk = run("--write");
   expect(shrunk.code).toBe(0);
-  expect(shrunk.out).toBe("repo rules: baseline 11 -> 8 hits");
+  expect(shrunk.out).toBe("repo rules: baseline 12 -> 9 hits");
   expect(readBaseline()).toEqual({
     "exit-after-flush": { "packages/workit-cli/src/main.ts": 1 },
     "no-fixed-date-clock": { "test/workit-core/lease-wake.test.ts": 1 },
@@ -304,6 +316,7 @@ test("Given a baselined hit that was fixed, When the repo rules run, Then they p
     "spawn-env-path": { "packages/workit-core/src/core/pr-env.ts": 1 },
     "spawn-timeout": { "packages/workit-core/src/core/pr-create.ts": 1 },
     "sqlite-text-column": { "packages/workit-core/src/store/index-db/schema.ts": 1 },
+    "test-on-its-system": { "test/workit-cli/upgrade-login-path.test.ts": 1 },
     "test-own-state": { "test/workit-core/hooks/confine-shapes.test.ts": 1 },
     "test-spawn-timeout": { "test/workit-core/release-versions.test.ts": 1 },
   });

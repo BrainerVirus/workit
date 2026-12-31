@@ -13,6 +13,7 @@
     "workit/exit-after-flush": "error",
     "workit/ledger-queries": "error",
     "workit/sqlite-text-column": "error",
-    "workit/test-own-state": "error"
+    "workit/test-own-state": "error",
+    "workit/test-on-its-system": "error"
   }
 }
