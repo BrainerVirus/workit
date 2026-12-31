@@ -370,7 +370,6 @@ export function recordPersonSeen(
     if (!prompt || !atLead(input) || !typed(input, prompt)) return null;
     const now = Date.now();
     const at = personSession(input);
-    if (isLook && !at) return null;
     // One stamp for all sessions, also where Workit keeps nothing: to type in another one is to be
     // here. A host with an older Workit writes only the one of the repository.
     const stamps = [
@@ -379,6 +378,8 @@ export function recordPersonSeen(
     ];
     // All are read before one is written: of two windows at once, one finds them old.
     const last = Math.max(...stamps.map(seenAt));
+    // Nothing to tell here, or nobody knows how long they were gone: their first message says it.
+    if (isLook && (!at || last === 0)) return null;
     const left = leftAt(isLook ? readAway() : ended, now);
     const isBack = left !== undefined || isReturn(last, now);
     if (isBack || !isLook) stamps.forEach(sign);

@@ -8,6 +8,8 @@ import { CATCH_UP_RPC } from "../catch-up-rpc";
 
 /** So long a window may take to ask for it, its code loaded for the first time; then the line comes. */
 const WAIT_MS = 400;
+/** No message waits for one that comes at a look, so a window that has just started on a busy machine has this long. */
+export const LOOK_MS = 30_000;
 
 /** What a terminal gets of a card that came by itself. */
 export type Line = { text: string; note: string };
@@ -17,8 +19,8 @@ export const createPart = async (
   ctx: Context,
   /** A window has the card of this session, and a terminal shows the session too. */
   onTerminal: (sessionID: string, line?: Line) => void,
-  /** The person is back at a window that shows this session. */
-  onBack: (sessionID: string) => void,
+  /** The person is back at a window that shows this session: offers what they are owed. */
+  onBack: (sessionID: string) => Promise<void>,
 ) => {
   /** Offered, and nobody took it yet. */
   const offers = new Map<string, Offer & { taken: (is: boolean) => void }>();
@@ -50,13 +52,15 @@ export const createPart = async (
       return {};
     },
     back: async (input) => {
-      onBack((input as { session: string }).session);
-      return {};
+      const { session } = input as { session: string };
+      await onBack(session);
+      const offer = [...offers].find(([, each]) => each.session === session);
+      return offer ? { id: offer[0] } : {};
     },
   });
   return {
     /** Whether a window shows it now. Without `line` a terminal gets all of it, as after the command. */
-    show: (session: string, card: CatchUpCard, line?: Line): Promise<boolean> =>
+    show: (session: string, card: CatchUpCard, line?: Line, waitMs = WAIT_MS): Promise<boolean> =>
       new Promise((resolve) => {
         const id = randomUUID();
         const taken = (is: boolean): void => {
@@ -64,12 +68,13 @@ export const createPart = async (
           offers.delete(id);
           resolve(is);
         };
-        const timer = setTimeout(() => taken(false), WAIT_MS);
+        const timer = setTimeout(() => taken(false), waitMs);
         offers.set(id, { session, card: { ...card, id }, line, hasTerminal: false, taken });
         events.emit("changed", { session, id }).catch(() => taken(false));
       }),
-    /** The person wrote in this session: it is read, or they go on without it. */
+    /** The person wrote in this session: it is read, or they go on without it. What no window took yet comes with their message. */
     typed: (session: string): void => {
+      for (const offer of offers.values()) if (offer.session === session) offer.taken(false);
       if (shown.delete(session)) void events.emit("changed", { session }).catch(() => {});
     },
     stop: (): void => {

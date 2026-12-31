@@ -441,3 +441,11 @@ test("Given a look in a folder where Workit keeps nothing, or at a helper's sess
   expect(recordPersonSeen(helper, "!", { isAnswer: false, isLook: true })).toBeNull();
   expect(looks(cwd)?.text).toStartWith(OWN);
 });
+
+test("Given a machine that never saw the person, Then a look leaves it to their first message", () => {
+  const cwd = repo(NEWS);
+  rmSync(path.join(stateDir(), "person.seen"));
+  rmSync(path.join(cwd, ".git/workit/hooks/person.seen"));
+  expect(looks(cwd)).toBeNull();
+  expect(writes(cwd)?.text).toStartWith(OWN);
+});

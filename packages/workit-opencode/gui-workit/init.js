@@ -242,27 +242,33 @@ module.exports = plugin.defineWindow((ctx) => {
 
   // The catch-up above the message box (catch-up.js): its code loads with the first one.
   let catchUp = null;
-  Server.OnEvent("rpc.workit-catch-up.changed").Connect((event) => {
+  const onCatchUp = (event) => {
     catchUp ??= require("./catch-up.js")(ctx);
     return catchUp.onChanged(event);
-  });
+  };
+  Server.OnEvent("rpc.workit-catch-up.changed").Connect(onCatchUp);
   /** When the person last used this window; at its start nobody knows how long they were gone. */
   let usedAt = 0;
+  const askBack = async ({ id: session, directory }) => {
+    if (catchUp?.stands(session)) return;
+    const { status, json } = await Server.RpcAsync(
+      "workit-catch-up",
+      "back",
+      { session },
+      { directory },
+    );
+    // No server: the next sign of them asks again.
+    if (status === 0) usedAt = 0;
+    const { id } = json?.output ?? json ?? {};
+    if (id) await onCatchUp({ data: { session, id, eventLocation: { directory } } });
+  };
   /** They use it now, or (`false`) leave it. After a long gap the server part is asked once whether a catch-up is owed. */
   const onUsed = (isHere) => {
     if (Date.now() - usedAt >= GONE) {
       const session = Sessions.Routed();
       // It waits for a session that can show one.
       if (isHere === false || !session || session.parentId) return;
-      if (!catchUp?.stands(session.id))
-        Server.RpcAsync(
-          "workit-catch-up",
-          "back",
-          { session: session.id },
-          { directory: session.directory },
-        ).catch(() => {
-          usedAt = 0;
-        });
+      void askBack(session);
     }
     usedAt = Date.now();
   };
@@ -270,4 +276,6 @@ module.exports = plugin.defineWindow((ctx) => {
   ctx.GetService("App").VisibilityChanged.Connect(onUsed);
   Sessions.RoutedChanged.Connect(onUsed);
   Composer?.TextChanged?.Connect(onUsed);
+  // No event says that the window is there already.
+  onUsed();
 });

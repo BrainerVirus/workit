@@ -122,20 +122,21 @@ module.exports = (ctx) => {
   };
   ctx.AddPopover({
     id: FIELD,
-    width: WIDE,
     render: () =>
-      ui.field({
-        key: "answer",
-        w: "full",
-        editor: answering.editor,
-        multiline: true,
-        minRows: 1,
-        maxRows: 6,
-        // Enter adds it; with Shift it stays the app's line break.
-        keys: ["Enter", "Escape"],
-        label: answering.words,
-        placeholder: answering.words,
-      }),
+      ui.col({ w: WIDE, radius: 6, fill: "bg-base", shadow: "floating" }, [
+        ui.field({
+          key: "answer",
+          w: "full",
+          editor: answering.editor,
+          multiline: true,
+          minRows: 1,
+          maxRows: 6,
+          // Enter adds it; with Shift it stays the app's line break.
+          keys: ["Enter", "Escape"],
+          label: answering.words,
+          placeholder: answering.words,
+        }),
+      ]),
   });
 
   const header = (view, item) =>
@@ -279,6 +280,8 @@ module.exports = (ctx) => {
     const item = reply?.ok ? (reply.json?.output ?? reply.json) : null;
     // Too late: the line in the conversation has it.
     if (!item?.title) return;
+    // The event and the answer to this window's own question name the same one.
+    if (shown.get(session)?.id === id) return;
     shown.set(session, { ...item, session, isOpen: true });
     place ??= ctx.AddSlot({
       id: "catch-up",

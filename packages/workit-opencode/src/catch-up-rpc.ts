@@ -10,7 +10,7 @@ export const CATCH_UP_RPC = {
     take: { input: object({ id: text }), output: { type: "object" } },
     /** A terminal on that session, which has no card: it gets the line in the conversation. */
     line: { input: object({ id: text }), output: { type: "object" } },
-    /** The person is back at a window on that session: a card that they are owed comes by the event. */
+    /** The person is back at a window on that session. The id of the card that they are owed, if any: right after its start a window misses the event. */
     back: { input: object({ session: text }), output: { type: "object" } },
   },
   events: {

@@ -170,6 +170,13 @@ test("Given a person who is back at the window, Then the card is there without a
   }
 });
 
+test("Given a window that hears no event yet, as right after its start, Then the answer to its question names the card", async () => {
+  const { host } = await setup(() => {});
+  const { id } = (await host.rpc!.back({ session: LEAD })) as { id: string };
+  expect(await host.rpc!.take({ id })).toMatchObject({ title: "Needs you (1)" });
+  expect(await host.rpc!.back({ session: LEAD })).toEqual({});
+});
+
 test("Given a run, When the person is back at the window, Then the card is there at once", async () => {
   const { looks, cards, host } = await setup("takes", RUNNING);
   await looks();
@@ -199,13 +206,27 @@ test("Given an announced absence, When the person looks and then writes, Then th
   expect(notes().match(/the user was away/gu)).toHaveLength(1);
 });
 
-test("Given a look whose card no window takes, Then no line comes for it, and the first message has it", async () => {
+test("Given a card that no window took yet, When the person writes, Then their message brings it at once, and the late window gets nothing", async () => {
   const { host, looks, lines } = await setup(() => {});
+  const { id } = (await host.rpc!.back({ session: LEAD })) as { id: string };
   await looks();
-  await Bun.sleep(500);
   expect(host.state.sent).toEqual([]);
   await host.prompt("hello", "msg_1");
   expect(lines()).toHaveLength(1);
+  expect(await host.rpc!.take({ id })).toEqual({});
+});
+
+test("Given a slow window, When the person is back at it, Then the card waits for it, since no message does", async () => {
+  const cards: unknown[] = [];
+  const { host, looks } = await setup(async ({ id }, rpc) => {
+    await Bun.sleep(900);
+    cards.push(await rpc.take({ id }));
+  });
+  await looks();
+  await Bun.sleep(1_000);
+  expect(cards).toEqual([expect.objectContaining({ title: "Needs you (1)" })]);
+  await host.prompt("hello", "msg_1");
+  expect(host.state.sent.filter(({ description }) => description)).toEqual([]);
 });
 
 test("Given a terminal that shows the session too, Then its line comes beside the card, whichever is first", async () => {

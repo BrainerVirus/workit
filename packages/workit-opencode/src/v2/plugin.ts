@@ -29,7 +29,7 @@ import { createAway } from "./catch-up-away";
 import { createCompactions, roomIn } from "./catch-up-compaction";
 import { CATCH_UP_COMMAND } from "@workit-dev/core/src/hooks/catch-up-show";
 import { createAsked } from "./catch-up-asked";
-import { createPart } from "./catch-up-part";
+import { createPart, LOOK_MS } from "./catch-up-part";
 import { signOf } from "@workit-dev/core/src/catch-up-helpers";
 import { createFailedHelpers } from "./failed-helpers";
 import { createHostWork } from "./host-work";
@@ -287,9 +287,7 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
     (sessionID, line) => {
       void asked.line(sessionID, line).catch(() => undefined);
     },
-    (sessionID) => {
-      void onLook(sessionID).catch(() => undefined);
-    },
+    (sessionID) => onLook(sessionID),
   ).catch(() => null);
   await ctx.tool.transform((editor) => {
     if (secret && secretFieldOn())
@@ -505,8 +503,10 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
     const overview = takeOverview(sessionID);
     const drawn = overview?.card?.();
     if (!drawn) return;
-    if (await part!.show(sessionID, drawn.card, overview)) asked.drawn(sessionID, drawn.note);
-    else overview!.lost();
+    void part!.show(sessionID, drawn.card, overview, LOOK_MS).then((isDrawn) => {
+      if (isDrawn) asked.drawn(sessionID, drawn.note);
+      else overview!.lost();
+    });
   };
   /** What the agent has to hear of the questions that the person quoted, until a message can carry it. */
   const quoteNotes = new Map<string, string>();

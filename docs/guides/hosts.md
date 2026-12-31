@@ -434,17 +434,22 @@ moves an entry from the deprecated `plugin` key, and doctor warns until it does.
 ### The catch-up in OpenCode
 
 `/wk-catch-up` shows the [catch-up](concepts.md#catch-up) any time, with the first question on top and without a model
-turn. When you are back after four hours or on a new day, a short one comes by itself.
+turn. When you are back after four hours or on a new day, or after you said that you leave, it comes by itself.
 
-**In the Desktop app** (tried on 2.6.7) it is a card right above the message box. By itself it comes as one line, with the
-number of questions, the first of them and how long you were away; a click opens it. The command opens it at once.
+**In the Desktop app** (tried on 2.6.7) it is a card right above the message box. It is there, open, as soon as you
+are back at the window: you do not have to write anything. A click on its head folds it to one line.
 
 ![The open card above the message box: "Needs you (3)", three questions with a recommendation and a quote button each, then what is done, what runs and how long you were away](catch-up-card.png)
 
-- The quote button beside a question adds it to your message, where a click on the quote gives you a field for your answer. Quote as
-  many as you like. Write your answer on the quote or below it, in your own words; the agent reads it and closes the question in its reply.
+- The quote button beside a question opens a field for your answer. Enter adds the question with your answer to your message,
+  Shift+Enter makes a new line, Escape closes the field. Enter in an empty field adds the question alone.
 
-![Two questions of the card quoted in the message box, with the answer "yes, everywhere" written on the first](catch-up-quote.png)
+![The field below the second question, with an answer of two lines in it](catch-up-answer.png)
+
+- Answer as many as you like, one after the other, in your own words, then send your message. The agent reads it and closes the
+  questions in its reply.
+
+![Two answers in the message box, each with its question](catch-up-quote.png)
 
 - You can select and copy its text, and follow its links. A long list scrolls.
 - It goes with your next message, or with the cross. Escape folds it, and then sends it away. The command brings it back, as of now.
