@@ -401,7 +401,7 @@ function extractTsSchemaSurface(file: string, source: string): SurfaceItem[] {
         const keyMatch = /^[ \t]*(?:["']([A-Za-z_][\w-]*)["']|([A-Za-z_][\w]*))\s*:/u.exec(rest);
         if (keyMatch) {
           const key = keyMatch[1] ?? keyMatch[2];
-          if (key && key !== "$schema" && key !== "workspaces" && key !== "type") {
+          if (key && key !== "$schema" && key !== "type") {
             keys.add(key);
           }
           i += keyMatch[0].length;

@@ -180,8 +180,11 @@ export const readNext = (input: HookInput): NextState => {
   } catch {
     // Missing or damaged: its time says which.
   }
-  const at = fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs;
-  return at === undefined ? {} : { tidied: { provider: "", reset: 0, at } };
+  try {
+    return { tidied: { provider: "", reset: 0, at: fs.statSync(file).mtimeMs } };
+  } catch {
+    return {};
+  }
 };
 
 /** False when it cannot be kept: then nothing is changed, since nobody could change it back. */

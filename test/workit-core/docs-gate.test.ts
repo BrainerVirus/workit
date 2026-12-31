@@ -225,6 +225,24 @@ test("Given a repo with TS config-schemas.ts (no JSON schema files), When a conf
   expect(report.addedUndocumented.map((item) => item.name)).toEqual(["strictMode"]);
 });
 
+test("Given a repo that deletes its last JSON schema, When its TS schema still has the root `workspaces` key, Then the docs that name it are right", () => {
+  const schema = "packages/workit-core/schemas/workspaces.json";
+  const ts = "packages/workit-core/src/core/workspaces.ts";
+  const zod = "const file = z.object({\n  workspaces: z.optional(z.array(entry)),\n});\n";
+  const { cwd, base } = makeRepo(
+    {
+      [schema]: '{ "properties": { "workspaces": { "type": "array" } } }',
+      [ts]: zod,
+      "README.md": "# Config\n\nList them under `workspaces`.\n",
+    },
+    { "a.txt": "a" },
+  );
+  git(cwd, "rm", "-q", schema);
+  git(cwd, "commit", "-qm", "chore: no schema");
+  const report = checkDocsSurface(cwd, { baseRev: base, headRev: "HEAD" });
+  expect(report.removedDocumented).toEqual([]);
+});
+
 test("Given a generic JS/TS repo with package.json bin and exports, When an export is removed while custom docsPaths still imports it and a new bin is added undocumented, Then both are reported", () => {
   const basePkg = JSON.stringify(
     {

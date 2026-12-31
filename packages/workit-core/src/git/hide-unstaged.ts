@@ -23,6 +23,7 @@
 // looked at), put back when it is not what was expected, and replaced by an
 // exclusive create. What an edit leaves is merged with the unstaged rest, or
 // both are kept and named.
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 // The default import: the tests stop the process at each of these calls.
 import fs from "node:fs";
@@ -85,6 +86,38 @@ export const processAlive = (pid: number): boolean => {
     // EPERM: the process exists under another user.
     return (error as NodeJS.ErrnoException).code === "EPERM";
   }
+};
+
+/**
+ * The process `pid` that was at work at `at` still runs. One that started later only got its number,
+ * which Windows gives out again at once; when the system does not say when it started, it counts as the same.
+ */
+export const stillRuns = (pid: number, at: number): boolean => {
+  if (!processAlive(pid)) return false;
+  const windows = process.platform === "win32";
+  // Only these two keep the time of the start. Elsewhere it is worked out from the clock of now, so a
+  // clock put ahead would make a commit that runs look dead, and a pid is not given out again soon there.
+  if (pid === process.pid || !(windows || process.platform === "darwin")) return true;
+  const [command, args] = windows
+    ? [
+        "powershell.exe",
+        [
+          "-NoProfile",
+          "-NonInteractive",
+          "-Command",
+          `(Get-Process -Id ${pid}).StartTime.ToUniversalTime().ToString('o')`,
+        ],
+      ]
+    : ["ps", ["-o", "lstart=", "-p", String(pid)]];
+  const run = spawnSync(command, args, {
+    encoding: "utf8",
+    timeout: 10_000,
+    windowsHide: true,
+    env: { ...process.env, PATH: process.env.PATH, LC_ALL: "C", TZ: "UTC0" },
+  });
+  const said = String(run.stdout).trim();
+  // Nothing said is NaN, which is not later.
+  return !(Date.parse(windows ? said : `${said} UTC`) > at);
 };
 
 type Content =
@@ -573,7 +606,8 @@ const liveIn = (store: string, kind: RegExp, ttlMs: number, own?: string): numbe
     const match = kind.exec(name);
     if (!match || name === own) continue;
     const pid = Number(match[1]);
-    if (processAlive(pid) && Date.now() - Number(match[2]) < ttlMs) return pid;
+    const at = Number(match[2]);
+    if (Date.now() - at < ttlMs && stillRuns(pid, at)) return pid;
     if (kind !== BACKUP_DIR) fs.rmSync(path.join(store, name), { force: true });
   }
   return null;
@@ -619,7 +653,7 @@ export function commitTurn(cwd: string): (Turn & { killed: string[] }) | { error
   }
   const killed = names(store).filter((name) => {
     const match = BACKUP_DIR.exec(name);
-    if (!match || processAlive(Number(match[1]))) return false;
+    if (!match || stillRuns(Number(match[1]), Number(match[2]))) return false;
     return !readManifest(path.join(store, name))?.settled;
   });
   return { killed: killed.map((name) => path.join(store, name)), leave };

@@ -21,6 +21,8 @@ wait for CI, or put Node 24 on PATH (`.node-version`).
 Bun's version stands in `package.json` (`packageManager`), Node's in `.node-version`;
 workflows read both files, and `test/artifacts/manifests.test.ts` holds them to
 `SUPPORT_MATRIX`. To move Bun, change `packageManager`, `@types/bun` and `SUPPORT_MATRIX.bun`.
+When the new one has other lint rules, `test/repo-rules/lint-rules.test.ts` fails and shows them:
+store them with `bun test test/repo-rules/lint-rules.test.ts -u`.
 
 ## Local pins
 
