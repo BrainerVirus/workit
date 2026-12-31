@@ -1010,6 +1010,13 @@
       "name": "the end of a test with more to it",
       "command": "[ -f a.txt ]$(echo a)",
       "native": "doubt_option"
+    },
+    {
+      "name": "a device that a name holds",
+      "as": "reviewer",
+      "command": "F=/dev/null; ls > $F",
+      "native": "doubt_climbs",
+      "judge": "refuse"
     }
   ]
 }

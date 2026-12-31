@@ -346,10 +346,10 @@ impl Reader<'_> {
             }
             for (file, span) in segment.redirects.iter().zip(&segment.redirect_spans) {
                 let raw = text.get(span.0..span.1).unwrap_or("");
-                for file in self.word(raw, file, &values)? {
-                    // Not files, but only a redirect says that.
-                    if file.open || !listed(DEVICES, &file.text) {
-                        self.write(&dirs, &file)?;
+                for word in self.word(raw, file, &values)? {
+                    // Not files, but only a redirect that names one as it is says that.
+                    if !(word.is(file) && listed(DEVICES, file)) {
+                        self.write(&dirs, &word)?;
                     }
                 }
             }
