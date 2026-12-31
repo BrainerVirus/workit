@@ -12,7 +12,7 @@
 // (`grant`), install or remove host config (`init`, `upgrade`, `setup`,
 // `uninstall`, `launch`), delete data (`gc`) or write
 // outside the forge flow (`youtrack`, `changelog`, `knowledge`, `handoff`).
-// Pure string work: the OpenCode plugin bundles it.
+// String work, and a look at whether a window can ask here: the OpenCode plugin bundles it.
 import fs from "node:fs";
 import path from "node:path";
 import { TEST_RUN_ENV } from "../core/account-home";
