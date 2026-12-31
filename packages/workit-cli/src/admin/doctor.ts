@@ -4120,6 +4120,30 @@ const checkHookRuns = (res: Resolved): DoctorCheck => {
   return { id: "hook_runs", status: "pass", detail: parts.join("; ") };
 };
 
+/**
+ * The oldest `agy` the plugin works in, from its changelog: 1.5.30 stops
+ * refusing a call that a hook answers with `{}`, as Workit answers each one it
+ * lets run; 1.5.29 stops failing on `user_markdown`, which carries the catch-up.
+ */
+const AGY_MINIMUM = "1.5.30";
+
+/** What to say of the installed `agy`; `fix` when it is too old or does not tell its version. */
+const agyVersion = (bin: string | null, env: NodeJS.ProcessEnv): { says: string; fix?: string } => {
+  if (!bin) return { says: `no agy found; it must be ${AGY_MINIMUM} or newer` };
+  const installed = /\d+\.\d+\.\d+/.exec(versionOf(bin, env, 5_000) ?? "")?.[0];
+  const fix = `Run \`agy update\` (Workit needs agy ${AGY_MINIMUM} or newer), then start a new session`;
+  if (!installed)
+    return {
+      says: `the version of ${bin} could not be read; it must be ${AGY_MINIMUM} or newer`,
+      fix,
+    };
+  if (semverAtLeast(installed, AGY_MINIMUM)) return { says: `agy ${installed}` };
+  return {
+    says: `agy ${installed} is older than ${AGY_MINIMUM}: it refuses calls that Workit lets run, and before 1.5.29 it loses the catch-up`,
+    fix,
+  };
+};
+
 const checkAntigravityPlugin = (res: Resolved): DoctorCheck => {
   const canonical = antigravityWorkitPluginDir(res.home, res.env);
   const installed = isWorkitAntigravityPluginDir(canonical);
@@ -4142,18 +4166,20 @@ const checkAntigravityPlugin = (res: Resolved): DoctorCheck => {
   }
   const missingLinks = missingT3AntigravityLinks(res.home, res.env);
   const ver = antigravityWorkitVersion(res.home, res.env);
+  const agy = agyVersion(agyBin, res.env);
   if (missingLinks.length > 0) {
     return {
       id: "antigravity_plugin",
       status: "warn",
-      detail: `Antigravity plugin ${ver ?? "(unknown)"} is installed, but ${missingLinks.length} T3 Code provider plugin link(s) are missing (${missingLinks[0]})`,
-      fix: "workit install --hosts=antigravity --yes",
+      detail: `Antigravity plugin ${ver ?? "(unknown)"} is installed, but ${missingLinks.length} T3 Code provider plugin link(s) are missing (${missingLinks[0]}); ${agy.says}`,
+      fix: ["workit install --hosts=antigravity --yes", agy.fix].filter(Boolean).join("; "),
     };
   }
   return {
     id: "antigravity_plugin",
-    status: "pass",
-    detail: `Antigravity plugin ${ver ?? "(unknown)"} installed${t3Dirs.length > 0 ? ` (+${t3Dirs.length} T3 Code provider link(s))` : ""}`,
+    status: agy.fix ? "warn" : "pass",
+    detail: `Antigravity plugin ${ver ?? "(unknown)"} installed${t3Dirs.length > 0 ? ` (+${t3Dirs.length} T3 Code provider link(s))` : ""}; ${agy.says}`,
+    ...(agy.fix ? { fix: agy.fix } : {}),
   };
 };
 
