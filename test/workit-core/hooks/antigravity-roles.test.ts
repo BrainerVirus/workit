@@ -34,7 +34,7 @@ const git = (...args: string[]) => {
 
 beforeAll(() => {
   configHome = useConfigHome("wk-agy-roles-");
-  root = realpathSync(tempRoot("wk-agy-roles-"));
+  root = realpathSync.native(tempRoot("wk-agy-roles-"));
   lead = path.join(root, "app");
   slice = path.join(root, "slice");
   mkdirSync(lead);
