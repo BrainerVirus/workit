@@ -193,23 +193,32 @@ export const parseAntigravityHookInput = (value: unknown): AntigravityParseResul
   };
 };
 
+/** One helper of an `invoke_subagent` call, in the names the spawn gate reads. */
+const normalizeSubagent = (spec: Record<string, unknown>): Record<string, unknown> => {
+  const prompt = optionalText(spec.Prompt) ?? "";
+  const explicit = optionalText(spec.Role) ?? optionalText(spec.TypeName);
+  const rawModel = optionalText(spec.Model);
+  const model = rawModel && rawModel.toLowerCase() !== "inherit" ? rawModel : undefined;
+  return {
+    ...spec,
+    subagent_type: inferWorkitAgentType(explicit, prompt),
+    prompt,
+    description: optionalText(spec.Role) ?? "",
+    spawn_tool: "invoke_subagent",
+    ...(model ? { model } : {}),
+  };
+};
+
 const normalizeSpawnArgs = (
   toolName: string,
   args: Record<string, unknown>,
 ): Record<string, unknown> => {
   if (toolName === "invoke_subagent") {
-    const prompt = optionalText(args.Prompt) ?? "";
-    const explicit = optionalText(args.Role) ?? optionalText(args.TypeName);
-    const rawModel = optionalText(args.Model);
-    const model = rawModel && rawModel.toLowerCase() !== "inherit" ? rawModel : undefined;
-    return {
-      ...args,
-      subagent_type: inferWorkitAgentType(explicit, prompt),
-      prompt,
-      description: optionalText(args.Role) ?? "",
-      spawn_tool: "invoke_subagent",
-      ...(model ? { model } : {}),
-    };
+    // agy 1.6.7 sends one helper's fields at the top level; the vendor's page has a list of them.
+    const listed = (Array.isArray(args.Subagents) ? args.Subagents : []).flatMap((spec, at) =>
+      isRecord(spec) ? [{ ...normalizeSubagent(spec), entry: `Subagents[${at}]` }] : [],
+    );
+    return { ...normalizeSubagent(args), ...(listed.length ? { subagents: listed } : {}) };
   }
   // mcp_t3-code_delegate_task / delegate_task
   const prompt = optionalText(args.task) ?? "";

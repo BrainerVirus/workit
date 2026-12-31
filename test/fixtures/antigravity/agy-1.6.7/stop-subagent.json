@@ -1,0 +1,16 @@
+{
+  "artifactDirectoryPath": "__HOME__/.gemini/antigravity-cli/brain/00000000-0000-4000-8000-00000000000b",
+  "continuationActive": false,
+  "conversationId": "00000000-0000-4000-8000-00000000000b",
+  "cwd": "__CWD__",
+  "error": "",
+  "executionNum": 0,
+  "fullyIdle": true,
+  "hookEventName": "Stop",
+  "lastUserInput": "",
+  "modelName": "gemini-3.5-flash-lite",
+  "rootConversationId": "00000000-0000-4000-8000-00000000000a",
+  "terminationReason": "NO_TOOL_CALL",
+  "transcriptPath": "__HOME__/.gemini/antigravity-cli/brain/00000000-0000-4000-8000-00000000000b/.system_generated/logs/transcript_full.jsonl",
+  "workspacePaths": ["__CWD__"]
+}

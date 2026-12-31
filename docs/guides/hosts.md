@@ -588,14 +588,18 @@ both.
 
 `workit upgrade` refreshes the bundle and the links; new sessions load it.
 
+It needs `agy` 1.5.30 or newer: an older one refuses the calls that Workit lets run, and
+before 1.5.29 it loses what a hook says with a catch-up. `workit doctor` warns with `antigravity_plugin`; `agy update`
+brings the new one.
+
 | | On Antigravity |
 | --- | --- |
 | Refuses and asks | `PreToolUse` refuses what it refuses on the other hosts, such as a push onto a protected branch, and lets Antigravity ask you before `workit feedback`. What only you may run, such as `workit grant set`, belongs in your own terminal. A hook that cannot run lets the call go |
 | Heavy commands | A raw test suite, build or dev server is rewritten to its Workit command, as on Claude Code |
-| Catch-up | The text comes into the conversation at your first message when you are back; this needs `agy` 1.5.29 or newer and was not tried in the app yet. `workit catch-up` shows it any time |
-| Questions | One from the question tool waits in the catch-up, and is parked while you are [away](concepts.md#i-am-away). No hook sees your answer, nor a **Needs you** list in a reply: `workit catch-up --done <id>` closes a question |
+| Catch-up | Run `workit catch-up` in a terminal. The text also goes into the conversation at your first message when you are back, but the terminal of `agy` 1.6.7 keeps it without showing it; the desktop app was not tried |
+| Questions | One from the question tool is not kept yet: it does not wait in the catch-up and is not parked while you are [away](concepts.md#i-am-away). What the agent parks with `workit away --park` is. A **Needs you** list in a reply is not read: `workit catch-up --done <id>` closes a question |
 | Skills | All of them, by name in your message; no slash commands |
-| Agents | No agents of its own. A helper gets a role's orders and limits only when its own prompt names the role, such as `workit-implementer`; starting one without a worktree is not refused. A verdict of its own session (`ANTIGRAVITY_CONVERSATION_ID`) counts as another session's |
+| Agents | No agents of its own. Starting a helper as `workit-implementer`, by its role or in its prompt, is refused until its prompt names the worktree that `workit fanout worktree create` made; in a call that starts several, each is judged and the refusal names which. A running helper gets no role's orders or limits yet: in `agy` 1.6.7 the hooks take it for a session of its own. A verdict of its own session (`ANTIGRAVITY_CONVERSATION_ID`) counts as another session's |
 | Role models | The [configured ones](configuration.md#models-per-role) are named to the lead, which passes them on; nothing is filled in |
 | MCP | The `workit` server: read-only tools and context (`workit://context/{kind}`). Changes go through the CLI |
 
