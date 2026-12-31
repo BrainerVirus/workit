@@ -5,16 +5,14 @@
 const ui = require("@opencode/ui");
 
 const RPC = "workit-catch-up";
-const FIELD = "catch-up-answer";
+const BOX = "catch-up-comment";
 /** The list scrolls from this height on, or from a lower one in a low window: the message box with
  * a row of quotes and the head of the window need the rest of it. */
 const MOST = 320;
 const LEAST = 60;
 const REST = 290;
-/** The field of a question. */
-const WIDE = 360;
-/** The field opens at this key; the app's own `quote-0` is a quote in a message that was sent. */
-const quoteKey = (at) => `catch-up-quote-${at}`;
+/** The comment box opens under this key, so the app has it for nothing of its own. */
+const askKey = (at) => `catch-up-ask-${at}`;
 /** The app's sizes: a heading, a text of the conversation's box, a description. */
 const HEAD = { size: 13, weight: 530, lineHeight: 20, color: "text-strong" };
 const BODY = { size: 13, lineHeight: 20 };
@@ -77,67 +75,84 @@ module.exports = (ctx) => {
     item.isOpen = !item.isOpen;
     update();
   };
-  /** By question: its field. What the person leaves in one is there when they open it again. */
-  const fields = new Map();
-  /** The field that was opened last: its session, question and editor. */
+  /** What the person writes on a question, and the one they quoted last. */
+  const editor = ctx.CreateEditor();
   let answering = null;
   /** What came for that session meanwhile: the card stays as it is under their hands. */
   let late = null;
-  const isAnswering = () => Popover.IsOpen(FIELD);
-  const settle = () => {
-    if (!late || isAnswering()) return;
-    const event = late;
-    late = null;
-    void onChanged(event);
-  };
-  /** Closed with a key: the message box has the keyboard again. */
+  const isAnswering = () => Popover.IsOpen(BOX);
+  /** Closed by them: the message box has the keyboard again. */
   const close = () => {
-    answering.editor.SetText("");
+    editor.SetText("");
     Popover.Close();
     Composer.Focus();
   };
+  editor.KeyPressed.Connect(close);
+  // The app says nothing of a popover that it closed.
+  editor.FocusChanged.Connect(() =>
+    task.defer(() => {
+      if (!late || isAnswering()) return;
+      const event = late;
+      late = null;
+      void onChanged(event);
+    }),
+  );
   /** The app's own card in the message box: a note has the question and what they wrote on it. */
   const add = () => {
-    const { ask, editor } = answering;
     const text = editor.Text().trim();
-    if (text) Composer.AttachNote({ title: ask.quote, text });
-    else Composer.AttachQuote({ text: ask.quote });
+    const { quote } = answering.ask;
+    if (text) Composer.AttachNote({ title: quote, text });
+    else Composer.AttachQuote({ text: quote });
     close();
   };
-  const fieldOf = (ask) => {
-    const known = fields.get(ask.quote);
-    if (known) return known;
-    const editor = ctx.CreateEditor();
-    editor.KeyPressed.Connect((key) => (key === "Enter" ? add() : close()));
-    // The app says nothing of a popover that it closed.
-    editor.FocusChanged.Connect((isFocused) => isFocused || task.defer(settle));
-    fields.set(ask.quote, editor);
-    return editor;
-  };
-  const answer = ({ session, answer: words }, ask, at) => {
+  const answer = (item, ask, at) => {
     // It takes none while it holds a shell command.
     if (!Composer.Quotable()) return;
-    const editor = fieldOf(ask);
-    answering = { session, ask, editor, words };
-    Popover.Open({ id: FIELD, anchorKey: quoteKey(at), align: "end", gap: 4 });
+    if (answering?.ask !== ask) editor.SetText("");
+    answering = { item, ask };
+    Popover.Open({ id: BOX, anchorKey: askKey(at), align: "end", gap: 4 });
     editor.Focus();
   };
+  // The app's box for the comment on a quote, in its measures: it opens its own for no plugin.
   ctx.AddPopover({
-    id: FIELD,
-    render: () =>
-      ui.col({ w: WIDE, radius: 6, fill: "bg-base", shadow: "floating" }, [
-        ui.field({
-          key: "answer",
-          w: "full",
-          editor: answering.editor,
-          multiline: true,
-          minRows: 1,
-          maxRows: 6,
-          // Enter adds it; with Shift it stays the app's line break.
-          keys: ["Enter", "Escape"],
-          label: answering.words,
-          placeholder: answering.words,
-        }),
+    id: BOX,
+    width: 320,
+    render: (view) =>
+      ui.col({ w: 320, pad: 12, gap: 10, radius: 8, fill: "surface-1", shadow: "floating" }, [
+        ui.row({ w: "full", gap: 12 }, [
+          ui.box({ w: 2, fill: "border-base" }),
+          ui.text(answering.ask.quote, {
+            ...BODY,
+            grow: 1,
+            shrink: true,
+            minW: 0,
+            wrap: true,
+            maxLines: 2,
+            color: "text-base",
+          }),
+        ]),
+        ui.row({ w: "full", gap: 12, align: "center" }, [
+          ui.field({
+            key: "comment",
+            editor,
+            variant: "bare",
+            grow: 1,
+            keys: ["Escape"],
+            label: answering.item.add,
+            placeholder: answering.item.comment,
+            onSubmit: view.Handler(add),
+          }),
+          ui.iconButton({
+            key: "add",
+            icon: "check",
+            size: "small",
+            variant: "ghost-muted",
+            label: answering.item.add,
+            help: answering.item.add,
+            helpSide: "top",
+            onPress: view.Handler(add),
+          }),
+        ]),
       ]),
   });
 
@@ -196,7 +211,7 @@ module.exports = (ctx) => {
     ]);
 
   const question = (view, item, ask, at) =>
-    ui.row({ key: `ask-${at}`, align: "start", w: "full", gap: 8 }, [
+    ui.row({ key: askKey(at), align: "start", w: "full", gap: 8 }, [
       ui.text(`${at + 1}.`, {
         ...BODY,
         w: item.asks.length > 9 ? 20 : 14,
@@ -212,7 +227,7 @@ module.exports = (ctx) => {
       ]),
       // Always there: on a touch screen nothing is ever under the pointer.
       ui.iconButton({
-        key: quoteKey(at),
+        key: `quote-${at}`,
         icon: "outline-quote",
         variant: "ghost-muted",
         size: "small",
@@ -269,7 +284,7 @@ module.exports = (ctx) => {
 
   const onChanged = async (event) => {
     const { id, session, eventLocation } = event.data ?? {};
-    if (answering?.session === session && isAnswering()) {
+    if (answering?.item.session === session && isAnswering()) {
       late = event;
       return;
     }

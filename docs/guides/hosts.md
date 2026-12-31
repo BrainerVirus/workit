@@ -441,10 +441,10 @@ are back at the window: you do not have to write anything. A click on its head f
 
 ![The open card above the message box: "Needs you (3)", three questions with a recommendation and a quote button each, then what is done, what runs and how long you were away](catch-up-card.png)
 
-- The quote button beside a question opens a field for your answer. Enter adds the question with your answer to your message,
-  Shift+Enter makes a new line, Escape closes the field. Enter in an empty field adds the question alone.
+- The quote button beside a question opens a box for your comment. Enter or the tick adds the question with your comment to your
+  message, Escape closes the box. Without a comment, Enter adds the question alone.
 
-![The field below the second question, with an answer of two lines in it](catch-up-answer.png)
+![The box under the first question: the question, below it "yes, everywhere, also in the mail" and a tick](catch-up-answer.png)
 
 - Answer as many as you like, one after the other, in your own words, then send your message. The agent reads it and closes the
   questions in its reply.

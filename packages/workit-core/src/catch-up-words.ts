@@ -46,7 +46,13 @@ const en = {
   awayRow: "Away",
   fresh: (count: number) => (count === 1 ? "1 thing is new" : `${count} things are new`),
   /** The card in OpenCode Desktop, for a screen reader and as tips. */
-  card: { name: "Catch-up", close: "Dismiss", quote: "Quote", answer: "Your answer" },
+  card: {
+    name: "Catch-up",
+    close: "Dismiss",
+    quote: "Quote",
+    comment: "Add an optional comment...",
+    add: "Add comment",
+  },
   failedToShow: (command: string) => `The catch-up could not be shown: ${command} shows it.`,
   awayOn: (time: string) =>
     `Workit: away is on since ${time}, questions wait. Back? Say so, or run: workit away --end`,
@@ -135,7 +141,13 @@ const es: Words = {
   days: "días",
   away: (time) => `Estuviste fuera ${time}.`,
   awayRow: "Fuera",
-  card: { name: "Resumen", close: "Cerrar", quote: "Citar", answer: "Tu respuesta" },
+  card: {
+    name: "Resumen",
+    close: "Cerrar",
+    quote: "Citar",
+    comment: "Añade un comentario opcional...",
+    add: "Añadir comentario",
+  },
   failedToShow: (command) => `No se pudo mostrar el resumen: ${command} lo muestra.`,
   fresh: (count) => `hay ${count} ${count === 1 ? "novedad" : "novedades"}`,
   awayOn: (time) =>
@@ -223,7 +235,13 @@ const pt: Words = {
   days: "dias",
   away: (time) => `Você ficou fora ${time}.`,
   awayRow: "Fora",
-  card: { name: "Resumo", close: "Fechar", quote: "Citar", answer: "Sua resposta" },
+  card: {
+    name: "Resumo",
+    close: "Fechar",
+    quote: "Citar",
+    comment: "Adicione um comentário opcional...",
+    add: "Adicionar comentário",
+  },
   failedToShow: (command) => `Não foi possível mostrar o resumo: ${command} o mostra.`,
   fresh: (count) => `há ${count} ${count === 1 ? "novidade" : "novidades"}`,
   awayOn: (time) =>

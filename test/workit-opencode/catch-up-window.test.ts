@@ -19,7 +19,8 @@ const CARD = {
   name: "Catch-up",
   close: "Dismiss",
   quote: "Quote",
-  answer: "Your answer",
+  comment: "Add an optional comment...",
+  add: "Add comment",
   title: "Needs you (2)",
   line: "Pick a color",
   away: "Away 5 h",
@@ -65,11 +66,10 @@ const open = (
     typed: signal(),
     submitted: signal(),
   };
-  /** The field that is open, and what stands in each. */
+  /** The box that is open, and its field. */
   let popover: { id: string; anchorKey: string } | null = null;
-  let drawField: (() => Node) | undefined;
+  let drawBox: ((view: object) => Node) | undefined;
   type Field = { text: string; keyed: (key: string) => void; focused: (is: boolean) => void };
-  const drawn = () => drawField!().children[0].props.editor.of as Field;
   const heard: Record<string, (event: object) => unknown> = {};
   const services: Record<string, object> = {
     Server: {
@@ -175,7 +175,7 @@ const open = (
         Focus: () => {},
       };
     },
-    AddPopover: (spec: { render: () => Node }) => void (drawField = spec.render),
+    AddPopover: (spec: { render: (view: object) => Node }) => void (drawBox = spec.render),
     AddDialog: (dialog: { render: (view: object) => Node | null }) => void (field = dialog.render),
     AddSlot: (slot: Slot) => {
       slots.add(slot);
@@ -187,6 +187,9 @@ const open = (
     Handler: (fn: unknown) => fn,
   };
   const all = (at: Node | null): Node[] => (at ? [at, ...at.children.flatMap(all)] : []);
+  const box = () => all(drawBox!(view));
+  const comment = () => box().find(({ kind }) => kind === "field")!.props;
+  const drawn = () => comment().editor.of as Field;
   const nodes = (sessionId = "ses_a") =>
     [...slots]
       .filter(({ at }) => at === "composer.before")
@@ -203,12 +206,15 @@ const open = (
     server: (is: boolean) => void (hasServer = is),
     /** At which item the field stands, or null. */
     field: () => popover?.anchorKey ?? null,
-    keys: () => drawField!().children[0].props,
+    comment,
+    boxTexts: () => box().flatMap(({ text }) => text ?? []),
+    tick: () => box().find(({ kind }) => kind === "iconButton")!.props,
     types: (text: string) => void (drawn().text += text),
     fieldText: () => drawn().text,
     key: (name: string) => {
       const at = drawn();
-      at.keyed(name);
+      if (name === "Enter") comment().onSubmit();
+      else at.keyed(name);
       at.focused(false);
     },
     /** A press beside it: the app closes it, and tells the part only that the keyboard is elsewhere. */
@@ -294,28 +300,30 @@ const MINUTE = 60_000;
 const later = (minutes: number) => setSystemTime(new Date(Date.now() + minutes * MINUTE));
 const LEAD = { id: "ses_a", directory: "/made/up" };
 
-test("Given the open card, When the person quotes two questions, Then each has the field at its place, Enter adds the question with their words, and the message box has the keyboard", async () => {
+test("Given the open card, When the person quotes two questions, Then each has the comment box under it, Enter or the tick adds the question with their words, and the message box has the keyboard", async () => {
   const at = open({ 1: { ...CARD, id: "1" } });
   await at.offer({ session: "ses_a", id: "1" });
-  expect(at.find("catch-up-quote-0")!.props).toMatchObject({ help: "Quote", label: "Quote" });
-  expect(at.find("catch-up-quote-0")!.props.revealOnHover).toBeUndefined();
-  at.press("catch-up-quote-0");
-  expect(at.field()).toBe("catch-up-quote-0");
-  // Shift+Enter is not taken from the app's field: there it is a line break.
-  expect(at.keys()).toMatchObject({
-    multiline: true,
-    keys: ["Enter", "Escape"],
-    placeholder: "Your answer",
+  expect(at.find("quote-0")!.props).toMatchObject({ help: "Quote", label: "Quote" });
+  expect(at.find("quote-0")!.props.revealOnHover).toBeUndefined();
+  at.press("quote-0");
+  // Under the whole question, by a key that the app has for nothing of its own.
+  expect(at.field()).toBe("catch-up-ask-0");
+  expect(at.find("catch-up-ask-0")).toBeDefined();
+  expect(at.boxTexts()).toEqual(["Pick a color\nI recommend: blue"]);
+  expect(at.comment()).toMatchObject({
+    keys: ["Escape"],
+    placeholder: "Add an optional comment...",
   });
-  at.types("green\nor red ");
+  at.types(" green ");
   at.key("Enter");
   expect([at.field(), at.live.focus]).toEqual([null, 1]);
-  at.press("catch-up-quote-1");
-  expect([at.field(), at.fieldText()]).toEqual(["catch-up-quote-1", ""]);
+  at.press("quote-1");
+  expect([at.field(), at.fieldText()]).toEqual(["catch-up-ask-1", ""]);
   at.types("no");
-  at.key("Enter");
+  expect(at.tick()).toMatchObject({ icon: "check", label: "Add comment" });
+  at.tick().onPress();
   expect(at.noted).toEqual([
-    { title: "Pick a color\nI recommend: blue", text: "green\nor red" },
+    { title: "Pick a color\nI recommend: blue", text: "green" },
     { title: "Tabs?", text: "no" },
   ]);
   expect(at.quoted).toEqual([]);
@@ -325,15 +333,15 @@ test("Given the open card, When the person quotes two questions, Then each has t
 test("Given an empty field, Then Enter adds the question alone; and Escape adds nothing and drops the words", async () => {
   const at = open({ 1: { ...CARD, id: "1" } });
   await at.offer({ session: "ses_a", id: "1" });
-  at.press("catch-up-quote-0");
+  at.press("quote-0");
   at.types("  ");
   at.key("Enter");
   expect([at.quoted, at.noted]).toEqual([["Pick a color\nI recommend: blue"], []]);
-  at.press("catch-up-quote-1");
+  at.press("quote-1");
   at.types("no");
   at.key("Escape");
   expect([at.field(), at.quoted.length, at.noted]).toEqual([null, 1, []]);
-  at.press("catch-up-quote-1");
+  at.press("quote-1");
   expect(at.fieldText()).toBe("");
 });
 
@@ -343,13 +351,13 @@ test("Given words in an open field, When the card is redrawn, replaced or taken 
     2: { ...CARD, id: "2", title: "Needs you (1)" },
   });
   await at.offer({ session: "ses_a", id: "1" });
-  at.press("catch-up-quote-1");
+  at.press("quote-1");
   at.types("not ");
   at.resizes(440);
   await at.offer({ session: "ses_a", id: "2" });
   await at.offer({ session: "ses_a" });
   expect([at.field(), at.fieldText(), at.texts()[0]]).toEqual([
-    "catch-up-quote-1",
+    "catch-up-ask-1",
     "not ",
     "Needs you (2)",
   ]);
@@ -359,17 +367,17 @@ test("Given words in an open field, When the card is redrawn, replaced or taken 
   expect(at.texts()).toEqual([]);
 });
 
-test("Given a press beside the field, Then its words are there when it opens again", async () => {
+test("Given a press beside the box, Then the words are there when the same question is quoted again, and never on another one", async () => {
   const at = open({ 1: { ...CARD, id: "1" } });
   await at.offer({ session: "ses_a", id: "1" });
-  at.press("catch-up-quote-1");
+  at.press("quote-1");
   at.types("maybe");
   at.pressBeside();
-  at.press("catch-up-quote-0");
-  expect(at.fieldText()).toBe("");
-  at.pressBeside();
-  at.press("catch-up-quote-1");
+  at.press("quote-1");
   expect(at.fieldText()).toBe("maybe");
+  at.pressBeside();
+  at.press("quote-0");
+  expect(at.fieldText()).toBe("");
 });
 
 test("Given a window that comes to the front, Then after a short gap it asks nothing, and after half an hour once", async () => {
@@ -504,6 +512,6 @@ test("Given a message box that takes no quote, Then the button opens no field", 
     isQuotable: false,
   });
   await offer({ session: "ses_a", id: "1" });
-  press("catch-up-quote-0");
+  press("quote-0");
   expect(field()).toBeNull();
 });
