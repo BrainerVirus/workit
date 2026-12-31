@@ -439,9 +439,14 @@ turn. When you are back after four hours or on a new day, a short one comes by i
 **In the Desktop app** (tried on 2.6.7) it is a card right above the message box. By itself it comes as one line, with the
 number of questions, the first of them and how long you were away; a click opens it. The command opens it at once.
 
+![The open card above the message box: "Needs you (3)", three questions with a recommendation and a quote button each, then what is done, what runs and how long you were away](catch-up-card.png)
+
 - The quote button beside a question adds it to your message, where a click on the quote gives you a field for your answer. Quote as
   many as you like. A question you answered so is settled; one you only quoted stays open. With a single quote, the message
   itself is the answer, unless it ends with a question mark.
+
+![Two questions of the card quoted in the message box, with the answer "yes, everywhere" written on the first](catch-up-quote.png)
+
 - You can select and copy its text, and follow its links. A long list scrolls.
 - It goes with your next message, or with the cross. Escape folds it, and then sends it away. The command brings it back, as of now.
 - With the keyboard: Tab goes through it, Enter or Space presses. It never takes the keyboard by itself.
