@@ -19,6 +19,7 @@ import {
   roots,
   seen,
   types,
+  wasHere,
   work,
 } from "./catch-up-fixture";
 
@@ -200,7 +201,8 @@ test("Given two windows that both read the old stamps, When one is too slow befo
     write(...args);
     if (!isFirst || String(args[0]) !== path.join(stateDir(), "person.seen")) return;
     isFirst = false;
-    // Its stamps are from after what the first one read.
+    // It read the old stamps too.
+    wasHere(cwd, 300);
     slowly(1_100, () => types(cwd, "s-b"));
   });
   try {
