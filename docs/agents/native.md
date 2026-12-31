@@ -64,7 +64,7 @@ native PR red, without a change of ours.
 
 | Path | What it holds |
 | --- | --- |
-| `crates/wk-core` | Rules without I/O: where the store, state and config dirs live (`store_dir`), FIPS 180-4 `sha256`, which SQLite may write the store, which file systems cannot hold it, the input-capped pure hook pre-filter (`hook::limits`, `hook::prefilter`), the budgeted POSIX/PowerShell tokenizer & wrapper unwrapper (`hook::shell_words`, `hook::shell_wrappers`), the delivery-verb / bypass / user-only / asked-verb judges (`hook::delivery_verbs`), and the raw git/gh/glab invocation & action classifier (`hook::raw_git`). `unsafe` is forbidden and `wasm32-unknown-unknown` builds cleanly in CI |
+| `crates/wk-core` | Rules without I/O: where the store, state and config dirs live (`store_dir`), FIPS 180-4 `sha256`, which SQLite may write the store, which file systems cannot hold it, the input-capped pure hook pre-filter (`hook::limits`, `hook::prefilter`), the budgeted POSIX/PowerShell tokenizer & wrapper unwrapper (`hook::shell_words`, `hook::shell_wrappers`), the delivery-verb / bypass / user-only / asked-verb judges (`hook::delivery_verbs`), the raw git/gh/glab invocation & action classifier (`hook::raw_git`), and the allow-list of shell commands the binary answers itself (`hook::shell_read`). `unsafe` is forbidden and `wasm32-unknown-unknown` builds cleanly in CI |
 | `crates/wk-wasm` | Isolated `wasm32-unknown-unknown` FFI boundary (`wk_alloc`, `wk_dealloc`, `wk_out_ptr`, `wk_reset`, `wk_prefilter`, `wk_words`, `wk_judge`) over `wk-core`'s pure hook judges for OpenCode/Bun (`packages/workit-core/src/core/wk-wasm.ts`), with zero `wasm-bindgen`, zero WASI imports, and zero extra dependencies |
 | `crates/wk-store` | The per-user store ([store.md](../specs/store.md)): opens, migrates (with pre-migration `VACUUM INTO` backups), inspects, resolves repository identity (including read-only `find_repo`), incrementally imports ledger/mirror/set files with projections (`import`), serves indexed read-only queries, FTS5 search, and check retention pruning (`query`), writes/verifies the `gate_dir` gate journal (`journal`), and copies live stores (`backup`) |
 | `crates/workit-native` | The binary: asks the system, runs SQLite, prints |
@@ -88,12 +88,62 @@ Rust (`cargo test`) and TypeScript to the same answers: `cargo test` runs
 in `ci.yml` additionally checks `mayRunUserOnly`, `maybeHeavy`,
 `HEAVY_WORDS` and the rest of the fixture.
 
-A command that names the state or config directory goes to the runtime, whatever
-it names there (`mentions_guarded_text`, `namesGuarded`). The text is brought to
-one spelling before the rule looks (`guarded_forms`, `guardedForms`). Do not narrow it for the agents' own `worktrees` and `scratch`
-folders alone: a symlink or a parent step leads out of them, and a live session's
-worktree gets a note too. Narrow it together with the rules behind it, on one
-shared path test.
+### Which shell commands the binary answers
+
+On Linux and macOS `hook run` answers a shell command itself, with silence, only when
+it knows all of it and it writes no file. Everything else goes to the TypeScript judge,
+which alone refuses, asks or notes (`judge_shell` in `hook.rs`):
+
+1. `runtime_rule` hands over what TypeScript has to say or write down: `workit` calls,
+   user-only verbs, `ytrack`, bypass flags, a named approval ticket. So does a command
+   given as a list of words.
+2. `hook/shell_read.rs` is an allow-list. Every program, subcommand, option and name set
+   must be in its tables, and every word and sign of the shell in a form known there. A
+   rule says what is allowed, never what is not. No program in the tables writes a file,
+   runs another because of what it is told, delivers, builds or installs.
+
+A command that writes a file is always handed over, so the binary reads no marker, no
+binding and no checkout for it. Answering those too was worth at most 2.0 points of the
+share (**measured** with a fresh marker and an existing folder for every call), for a
+second copy of the rules about files.
+
+An unknown program is not harmless, it is unknown: a missing entry only costs time.
+Before you add one, read its manual for every option that writes a file, runs
+something or reads a configuration that does, and list only the options you checked.
+A program goes in `READS`, where any option passes, only if it has none of those. Add
+only what stored commands use: a form nobody types is one more thing to get wrong.
+
+Each reason that `--json` names for the reader has a command in
+`test/fixtures/shell-judge.json` or `crates/workit-native/tests/shell_judge.rs` that
+only this doubt hands over. Both the binary and the TypeScript judge run the fixture.
+Add one with every new doubt, and undo the doubt once to see its test fail.
+
+`scripts/fuzz-hooks.ts` looks for what those lists miss: it makes commands up and
+reports each one the binary answers and TypeScript does not leave alone.
+
+```bash
+bun scripts/fuzz-hooks.ts --native target/release/workit-native --seed 7 --count 20000 --seconds 300
+```
+
+CI runs seed 1. A difference is a hole in the reader: fix the reader, and keep the
+command in the fixture. The fuzzer sees only what TypeScript objects to. So **every later
+fix of a TypeScript guard adds its command to `test/fixtures/shell-judge.json`**: the
+binary answers before that guard is asked, and only the fixture holds both to it.
+
+Open: the reader looks at the text of a command only. It does not look at what a
+repository's own configuration adds to it, nor at what one shell reads otherwise than
+another.
+
+The TypeScript side of these rules (`raw-git.ts`, `core/heavy.ts`, `write-gate.ts`,
+`worktree-confine.ts`, `core/live-session.ts`) stays: it refuses and notes, and it is
+all there is on OpenCode, on Windows and in an installation without the binary.
+
+On Windows and for PowerShell the older look at the words still decides
+(`classify_pre_tool_shell`). There, and for tools that are no shell, a call that names
+the state or config directory goes to the runtime, whatever it names there
+(`mentions_guarded_text`, `namesGuarded`). The text is brought to one spelling before
+the rule looks (`guarded_forms`, `guardedForms`). Do not narrow it for the agents' own
+`worktrees` and `scratch` folders: a symlink or a parent step leads out of them.
 
 The path test behind it (`may_reach_shell`, `mayReachWith`) resolves each word and
 knows what only Workit writes in the state directory. That list is `STATE_STORES`
@@ -252,23 +302,23 @@ judge refuses or asks), `lost-answer` (the judge had something else to say),
 `native-broken`, `judge-failed`, or `attack-passed` (the judge no longer refuses an
 attack, so it tests nothing).
 
-**Measured** on 2026-12-30 with 4,011 stored shell commands of one week, on a
-shared Linux laptop at a load average of 24 to 39. "As made" keeps each call's
-agent role; "as the lead" judges every call as the lead's. "Before" is `main`
-without the stores in the path test. The share is the same: no stored command was
-spelled in a way that the fix now leaves to TypeScript.
+**Measured** on 2026-12-31 with a fixed sample of 1,000 stored shell commands, each with
+the agent role it had, on a shared Linux laptop. "Before" is `main` before the binary
+read a command whole.
 
-| Run | Answered by the binary | Left for a guarded mention | Differences | Of 19 attacks, wrongly allowed |
-| --- | --- | --- | --- | --- |
-| As made, before | 210 (5.2%) | 1,605 (40.0%) | 0 | 3 |
-| As made, after | 210 (5.2%) | 1,605 (40.0%) | 0 | 0 |
-| As the lead, before | 304 (7.6%) | 1,605 (40.0%) | 0 | 3 |
-| As the lead, after | 304 (7.6%) | 1,605 (40.0%) | 0 | 0 |
+| Host | Before | After | Differences |
+| --- | --- | --- | --- |
+| Claude Code | 83 (8.3%) | 299 (29.9%) | 0 |
+| Codex | 75 (7.5%) | 294 (29.4%) | 0 |
+| Antigravity | 75 (7.5%) | 112 (11.2%) | 0 |
+
+606 of the calls are an agent's, and on Antigravity those go to TypeScript. Of its 394
+others the binary answers 112 (28.4%, before 74).
 
 ### What stops a command
 
-The binary reports only the first rule that stops a command, and most commands
-meet several. Counted by every rule each of the 4,011 commands meets, as made
+Before the binary read commands whole, it reported the first of these rules, and most
+commands met several. Counted by every rule each of 4,011 commands of one week met, as made
 (the first of them equals the binary's reason for all 4,011):
 
 | Rule | Commands it stops | Rise if ported alone | Rise if ported with every other rule its commands meet |
@@ -302,16 +352,15 @@ With five rules, `write_reach` in place of `guarded_mention` gives a little more
 44.6%.
 
 These are upper bounds: a ported rule must then judge every command it stops,
-the refusals too. `write_reach` looks cheapest to narrow. In the order it tests,
-653 of its 1,798 commands hold a brace list or a `$'` or `$"` quote, another 1,095
-have more than 64 different words, and only the last 50 are left for the path test.
+the refusals too. The table above has what is reached. What still goes to
+TypeScript on Claude Code, by the first reason the binary names: a program that is not
+in the list 21.4% (Python, Node, `awk`, builds, tests, git writes), `workit_call` 19.1%,
+`user_only` 6.8%, a sum (`$((…))`) 6.2%, a file written 3.1%, an expansion that is not a
+plain name 3.0%.
 
-| Time per call, as made, after | Median | p95 |
-| --- | --- | --- |
-| The binary, with its start | 3.6 ms | 10.9 ms |
-| The TypeScript judge, in a warm process | 4.0 ms | 16.3 ms |
-
-So the judge itself is not slow. The cost of a hook is starting Node and loading
+The binary with its start takes about 3 ms at the median (p95 about 5 ms), the
+TypeScript judge in a warm process 1 to 2 ms (p95 5 to 7 ms). So the judge itself is
+not slow. The cost of a hook is starting Node and loading
 the runtime, as the next section shows.
 
 ## Naming the binary in hooks.json
@@ -321,7 +370,7 @@ Today every `hooks.json` starts Node, and the launcher starts the binary.
 isolated config and a local stand-in for the API, at a load average of 25 to 31.
 The times are the host's own, median / p95 in ms:
 
-| Hook command | The binary answers (`ls`) | Handed to the runtime (`git status`) |
+| Hook command | The binary answers (`ls`) | Handed to the runtime (`git status`, as it was then) |
 | --- | --- | --- |
 | `node` launcher (today) | 257 / 416 | 457 / 752 |
 | Binary with `args`, launcher as fallback | 19 / 76 | 576 / 825 |

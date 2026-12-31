@@ -477,6 +477,13 @@ fn substitution_end(
     Ok(command.len())
 }
 
+/// Where the `(` that `text` begins with is closed, as the tokenizer sees it.
+#[must_use]
+pub fn substitution_close(text: &str) -> Option<usize> {
+    let end = substitution_end(text, 0, 0, &mut State::new(STEP_BASE)).ok()?;
+    (end < text.len()).then_some(end)
+}
+
 fn powershell_sub_end(
     command: &str,
     start: usize,

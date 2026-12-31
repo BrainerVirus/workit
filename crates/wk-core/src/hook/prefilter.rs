@@ -428,66 +428,96 @@ pub fn classify_post_tool_shell(host: HostKind, command: &str) -> PreFilterDecis
 }
 
 /// A command word counts as written and as the shell reads it, unquoted.
-#[must_use]
-pub fn classify_pre_tool_shell(ctx: &ShellContext<'_>) -> PreFilterDecision {
-    let bare = unquoted(ctx.command);
-    match classify_as_written(ctx) {
-        PreFilterDecision::FastAllow if bare != ctx.command => classify_as_written(&ShellContext {
-            command: &bare,
-            ..*ctx
-        }),
-        decision => decision,
-    }
+fn in_both_forms(
+    ctx: &ShellContext<'_>,
+    rule: fn(&ShellContext<'_>) -> Option<&'static str>,
+) -> Option<&'static str> {
+    rule(ctx).or_else(|| {
+        let bare = unquoted(ctx.command);
+        (bare != ctx.command)
+            .then(|| {
+                rule(&ShellContext {
+                    command: &bare,
+                    ..*ctx
+                })
+            })
+            .flatten()
+    })
 }
 
-fn classify_as_written(ctx: &ShellContext<'_>) -> PreFilterDecision {
+#[must_use]
+pub fn classify_pre_tool_shell(ctx: &ShellContext<'_>) -> PreFilterDecision {
+    in_both_forms(ctx, |ctx| runtime_rule(ctx).or_else(|| read_rule(ctx))).map_or(
+        PreFilterDecision::FastAllow,
+        PreFilterDecision::NeedsRuntime,
+    )
+}
+
+/// Why only the TypeScript judge may answer `ctx`, however well the command is read; the
+/// other reasons of `classify_pre_tool_shell` are settled by reading it (`hook/shell_read.rs`).
+#[must_use]
+pub fn only_runtime(ctx: &ShellContext<'_>) -> Option<&'static str> {
+    in_both_forms(ctx, runtime_rule)
+}
+
+fn runtime_rule(ctx: &ShellContext<'_>) -> Option<&'static str> {
     let cmd = ctx.command;
     if cmd.trim().is_empty() {
-        return PreFilterDecision::NeedsRuntime("empty_command");
+        return Some("empty_command");
     }
-    if mentions_guarded_text(cmd) {
-        return PreFilterDecision::NeedsRuntime("guarded_mention");
+    // Only the host names a ticket: the judge refuses a command that does, a read too.
+    if cmd.contains("WORKIT_APPROVAL_") {
+        return Some("approval_ticket");
     }
     if ctx.host == HostKind::Antigravity && ctx.agent_id_present {
-        return PreFilterDecision::NeedsRuntime("subagent");
+        return Some("subagent");
     }
     if is_workit_delivery(cmd) {
-        return PreFilterDecision::NeedsRuntime("workit_delivery");
+        return Some("workit_delivery");
     }
     if is_workit_call(cmd) && (ctx.host != HostKind::ClaudeCode || ctx.agent_id_present) {
-        return PreFilterDecision::NeedsRuntime("workit_call");
+        return Some("workit_call");
     }
     if ctx.host == HostKind::ClaudeCode {
         if is_workit_reorder(cmd) {
-            return PreFilterDecision::NeedsRuntime("workit_reorder");
+            return Some("workit_reorder");
         }
         if is_workit_approve(cmd) {
-            return PreFilterDecision::NeedsRuntime("workit_approve");
+            return Some("workit_approve");
         }
         if is_workit_inline_ask(cmd) {
-            return PreFilterDecision::NeedsRuntime("workit_inline_ask");
+            return Some("workit_inline_ask");
         }
         if may_ask_unreported(cmd) {
-            return PreFilterDecision::NeedsRuntime("unreported_ok");
+            return Some("unreported_ok");
         }
         if may_bypass(cmd) {
-            return PreFilterDecision::NeedsRuntime("bypass_flag");
+            return Some("bypass_flag");
         }
     }
     if ctx.has_youtrack_config && names_ytrack(cmd) {
-        return PreFilterDecision::NeedsRuntime("ytrack");
+        return Some("ytrack");
     }
     if may_run_user_only(cmd) {
-        return PreFilterDecision::NeedsRuntime("user_only");
+        return Some("user_only");
+    }
+    None
+}
+
+/// What a cheap look finds in a command that a full reading then settles.
+fn read_rule(ctx: &ShellContext<'_>) -> Option<&'static str> {
+    let cmd = ctx.command;
+    if mentions_guarded_text(cmd) {
+        return Some("guarded_mention");
     }
     if maybe_heavy_word(cmd, ctx.extra_heavy_patterns) {
-        return PreFilterDecision::NeedsRuntime("heavy");
+        return Some("heavy");
     }
     if RAW_TOOL_WORDS
         .iter()
         .any(|word| has_ascii_word(cmd, word, false))
     {
-        return PreFilterDecision::NeedsRuntime("raw_tools");
+        return Some("raw_tools");
     }
     let confined = ctx.agent_type.is_some_and(|agent_type| match ctx.host {
         HostKind::ClaudeCode => matches!(
@@ -511,15 +541,15 @@ fn classify_as_written(ctx: &ShellContext<'_>) -> PreFilterDecision {
     if confined
         && (ctx.host != HostKind::ClaudeCode || maybe_gated_raw(cmd) || is_implementer_gated(cmd))
     {
-        return PreFilterDecision::NeedsRuntime("confined");
+        return Some("confined");
     }
     if maybe_gated(cmd) && (ctx.is_windows || ctx.is_powershell || ctx.has_task_store) {
-        return PreFilterDecision::NeedsRuntime("maybe_gated");
+        return Some("maybe_gated");
     }
     if moves_and_writes(cmd) {
-        return PreFilterDecision::NeedsRuntime("moves_and_writes");
+        return Some("moves_and_writes");
     }
-    PreFilterDecision::FastAllow
+    None
 }
 
 fn strip_backslash_newlines(text: &str) -> String {

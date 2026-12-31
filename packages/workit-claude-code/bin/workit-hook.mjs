@@ -42,7 +42,13 @@ import {
   readStdinWithin,
   stdinTimeoutMs,
 } from "./node-resolve.mjs";
-import { askProgram, CANNOT_JUDGE_EXIT, programFailedLine, programOn } from "./program-bin.mjs";
+import {
+  askProgram,
+  CANNOT_JUDGE_EXIT,
+  isHookAnswer,
+  programFailedLine,
+  programOn,
+} from "./program-bin.mjs";
 import {
   configDir as workitConfigDir,
   dataDir as workitDataDir,
@@ -299,25 +305,8 @@ if (nativeAnswer === null && nativeHook.enabled && !compiled) {
         : null;
     if (!spawnErr && !run.signal && run.status === 0) {
       const trimmed = (run.stdout ?? "").trim();
-      let silentCompact = false;
-      if (trimmed === "") {
-        try {
-          const eventName = JSON.parse(payload)?.hook_event_name;
-          silentCompact = eventName === "PreCompact" || eventName === "PostCompact";
-        } catch {
-          //
-        }
-      }
-      if (silentCompact) {
-        nativeAnswer = "";
-      } else {
-        try {
-          JSON.parse(trimmed);
-          nativeAnswer = `${trimmed}\n`;
-        } catch {
-          recordFailure("native_fallback", "workit-native returned invalid JSON on exit 0");
-        }
-      }
+      if (isHookAnswer(trimmed, payload)) nativeAnswer = trimmed && `${trimmed}\n`;
+      else recordFailure("native_fallback", "workit-native printed no hook answer on exit 0");
     } else if (spawnErr || run.signal || run.status !== 4) {
       recordFailure(
         "native_fallback",

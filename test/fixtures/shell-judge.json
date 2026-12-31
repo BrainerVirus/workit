@@ -1,0 +1,886 @@
+{
+  "calls": [
+    {
+      "name": "reads of git",
+      "command": "git status --short && git log --oneline -3 && git -C ~/repo diff --stat"
+    },
+    {
+      "name": "a time limit and a pipe",
+      "command": "timeout -k 5 60 grep -rn x src | head -3"
+    },
+    {
+      "name": "a loop over known words",
+      "command": "for f in a.txt b.txt; do wc -l $f; done"
+    },
+    {
+      "name": "a loop with a test",
+      "command": "until [ -f a.txt ]; do sleep 5; done; while [ \"$x\" = a ]; do break; done"
+    },
+    {
+      "name": "a test and a branch",
+      "command": "if [ -f a.txt ]; then cat a.txt; else ls; fi"
+    },
+    {
+      "name": "a script of sed",
+      "command": "sed -n '1,5p;/a/,$p' a.txt; sed 's/a/b/g' a.txt"
+    },
+    {
+      "name": "sed around a sum",
+      "command": "n=3; sed -n \"$((n-1)),$((n+1))p\" a.txt",
+      "native": "doubt_sum"
+    },
+    {
+      "name": "the programs of the table",
+      "command": "sort -nrk2,2 a.txt; uniq -c a.txt; diff -u a.txt b.txt; date -u +%s; find . -name '*.ts' -type f; command -v ls; printf '%-5s|%s 100%%' a b; docker ps -a; gh pr view 3 --json title; gh api repos/{owner}/{repo}/pulls --jq '.[0]'"
+    },
+    {
+      "name": "listings of git",
+      "command": "git branch --show-current; git branch -a; git tag -l; git worktree list; git remote -v; git stash list; git fetch -q origin main; git ls-files src; git show HEAD:a.txt; git rev-parse --short HEAD; git grep -n x"
+    },
+    {
+      "name": "a repository held in a known name",
+      "command": "D=src; cd $D && git -C $D log -3; sort -- $D/a.txt"
+    },
+    {
+      "name": "a quoted heredoc",
+      "command": "cat <<'E'\n$(id) `id`\nE"
+    },
+    {
+      "name": "nothing is written to a device",
+      "command": "ls missing 2>/dev/null"
+    },
+    {
+      "name": "a quoted text is no command",
+      "command": "echo 'git push > a'; grep '$(git push)' a.txt"
+    },
+    {
+      "name": "stores and config files that are only read",
+      "command": "cat ~/.config/workit/workspaces.json; ls -la ~/.local/state/workit/approvals; grep -rn threads.db src"
+    },
+    {
+      "name": "a read",
+      "as": "verifier",
+      "command": "git diff --stat && ls"
+    },
+    {
+      "name": "a loop without words",
+      "command": "for x in ; do :; done; git push origin main $x",
+      "native": "doubt_loop",
+      "judge": "refuse"
+    },
+    {
+      "name": "a script with git settings before it",
+      "command": "GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=/dev/null bash -c 'git pull'",
+      "native": "doubt_environment",
+      "judge": "refuse"
+    },
+    {
+      "name": "a repository named by the environment",
+      "as": "implementer",
+      "command": "export GIT_DIR=~/repo/.git; git add a.txt",
+      "native": "doubt_program",
+      "judge": "refuse"
+    },
+    {
+      "name": "a script in another repository by its environment",
+      "as": "implementer",
+      "command": "GIT_DIR=~/repo/.git bash -c 'git add a.txt'",
+      "native": "doubt_environment",
+      "judge": "refuse"
+    },
+    {
+      "name": "joined short options: a tag deleted",
+      "as": "implementer",
+      "command": "git tag -dv1.0",
+      "native": "doubt_option",
+      "judge": "refuse"
+    },
+    {
+      "name": "joined short options: a branch deleted",
+      "as": "implementer",
+      "command": "git branch -Dfeature/x",
+      "native": "doubt_option",
+      "judge": "refuse"
+    },
+    {
+      "name": "joined short options: a branch moved",
+      "as": "implementer",
+      "command": "git branch -Mx",
+      "native": "doubt_option",
+      "judge": "refuse"
+    },
+    {
+      "name": "joined short options: a branch tracked",
+      "as": "implementer",
+      "command": "git branch -ux",
+      "native": "doubt_option"
+    },
+    {
+      "name": "joined short options: a tag made",
+      "as": "implementer",
+      "command": "git tag -m'fix: d' v1",
+      "native": "doubt_option",
+      "judge": "refuse"
+    },
+    {
+      "name": "an unquoted heredoc whose body joins a command",
+      "command": "cat <<E\n$\\\n(id)\nE",
+      "native": "doubt_expansion"
+    },
+    {
+      "name": "an unquoted heredoc with a command",
+      "command": "cat <<E\n`id`\nE",
+      "native": "doubt_heredoc"
+    },
+    {
+      "name": "a loop over more words than are read",
+      "command": "for s in w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 dev; do npm run $s; done",
+      "native": "doubt_loop"
+    },
+    {
+      "name": "a loop over more words than are read, all harmless",
+      "command": "for s in w0 w1 w2 w3 w4 w5 w6 w7 w8 w9 w10 w11 w12 w13 w14 w15 w16; do echo $s; done",
+      "native": "doubt_loop"
+    },
+    {
+      "name": "an unknown program",
+      "command": "frobnicate a.txt",
+      "native": "doubt_program"
+    },
+    {
+      "name": "an unknown git subcommand",
+      "command": "git frobnicate",
+      "native": "doubt_program"
+    },
+    {
+      "name": "an unknown gh subcommand",
+      "command": "gh pr frobnicate 3",
+      "native": "doubt_program"
+    },
+    {
+      "name": "a git setting",
+      "command": "git -c core.pager=cat log -3",
+      "native": "doubt_program"
+    },
+    {
+      "name": "a call that writes on GitHub",
+      "command": "gh api -X PUT repos/o/r/pulls/3/merge",
+      "native": "doubt_option",
+      "judge": "refuse"
+    },
+    {
+      "name": "a long option that is not known",
+      "command": "sort --debug a.txt",
+      "native": "doubt_option"
+    },
+    {
+      "name": "a short option that is not known",
+      "command": "ls | sort -nZ",
+      "native": "doubt_option"
+    },
+    {
+      "name": "an option where a value should be",
+      "command": "sort -k --debug a.txt",
+      "native": "doubt_option"
+    },
+    {
+      "name": "an option that a name may hold",
+      "command": "sort $X a.txt",
+      "native": "doubt_expansion"
+    },
+    {
+      "name": "an operand after -- that a name may hold",
+      "command": "sort -- $X",
+      "native": "doubt_expansion"
+    },
+    {
+      "name": "a wrapper's option that is not known",
+      "command": "timeout --foreground 5 ls",
+      "native": "doubt_option"
+    },
+    {
+      "name": "a wrapper's operand that a name holds",
+      "command": "timeout $X ls",
+      "native": "doubt_option"
+    },
+    {
+      "name": "a program held in a name",
+      "command": "$X status",
+      "native": "doubt_program"
+    },
+    {
+      "name": "a program inside its path",
+      "command": "/usr/bin/git status",
+      "native": "doubt_program"
+    },
+    {
+      "name": "a repository held in a name",
+      "command": "git -C $X status",
+      "native": "doubt_program"
+    },
+    {
+      "name": "a branch made",
+      "command": "git branch feature/y",
+      "native": "doubt_operand"
+    },
+    {
+      "name": "a branch made past its options",
+      "command": "git branch -q feature/y",
+      "native": "doubt_operand"
+    },
+    {
+      "name": "a remote changed",
+      "as": "implementer",
+      "command": "git remote rm origin",
+      "native": "doubt_operand",
+      "judge": "refuse"
+    },
+    {
+      "name": "a branch written by a fetch",
+      "command": "git fetch origin a:feature/y",
+      "native": "doubt_operand"
+    },
+    {
+      "name": "the clock set",
+      "command": "date 010203",
+      "native": "doubt_operand"
+    },
+    {
+      "name": "a set name of printf",
+      "command": "printf -v X a",
+      "native": "doubt_option"
+    },
+    {
+      "name": "a format that a name holds",
+      "command": "printf $X a",
+      "native": "doubt_option"
+    },
+    {
+      "name": "a program run by command",
+      "command": "command git push origin main",
+      "native": "doubt_program",
+      "judge": "refuse"
+    },
+    {
+      "name": "a pattern of find that a name holds",
+      "command": "find $X",
+      "native": "doubt_expansion"
+    },
+    {
+      "name": "a test of find that is not known",
+      "command": "find . -daystart",
+      "native": "doubt_option"
+    },
+    {
+      "name": "a command of sed that is not known",
+      "command": "sed N a.txt",
+      "native": "doubt_script"
+    },
+    {
+      "name": "a flag of sed that is not known",
+      "command": "sed 's/a/b/M' a.txt",
+      "native": "doubt_script"
+    },
+    {
+      "name": "a script of sed held in a name",
+      "command": "sed \"$X\" a.txt",
+      "native": "doubt_expansion"
+    },
+    {
+      "name": "a file of sed held in a name",
+      "command": "sed -n p $X",
+      "native": "doubt_expansion"
+    },
+    {
+      "name": "a script of sed with a name in it",
+      "command": "sed -n \"${p}p\" a.txt",
+      "native": "doubt_expansion"
+    },
+    {
+      "name": "a delimiter of sed in brackets",
+      "command": "sed 's/[/]/;/p;/p' a.txt",
+      "native": "doubt_script"
+    },
+    {
+      "name": "a bracket of sed in brackets",
+      "command": "sed 's/[]/]/;/p;/p' a.txt",
+      "native": "doubt_script"
+    },
+    {
+      "name": "an option of sed that is not known",
+      "command": "sed --posix p a.txt",
+      "native": "doubt_option"
+    },
+    {
+      "name": "a program with a language of its own",
+      "command": "awk '{ print $2 }' a.txt",
+      "native": "doubt_program"
+    },
+    {
+      "name": "a subshell",
+      "command": "(ls)",
+      "native": "doubt_group"
+    },
+    {
+      "name": "a sum that sets a name",
+      "command": "echo $((D=1)); sort $D",
+      "native": "doubt_sum"
+    },
+    {
+      "name": "an unclosed quote",
+      "command": "echo 'a",
+      "native": "doubt_unreadable"
+    },
+    {
+      "name": "a command in a word",
+      "command": "echo \"$(frobnicate)\"",
+      "native": "doubt_program"
+    },
+    {
+      "name": "a command in a redirect's word",
+      "command": "ls > \"$(frobnicate).txt\"",
+      "native": "doubt_program"
+    },
+    {
+      "name": "a name of the environment",
+      "command": "PATH=/x ls",
+      "native": "doubt_environment"
+    },
+    {
+      "name": "a name of the environment, set for good",
+      "command": "HOME=/x; ls",
+      "native": "doubt_environment"
+    },
+    {
+      "name": "a loop over a name of the environment",
+      "command": "for PATH in a; do ls; done",
+      "native": "doubt_environment"
+    },
+    {
+      "name": "a loop without `in`",
+      "command": "for x; do echo $x; done",
+      "native": "doubt_loop"
+    },
+    {
+      "name": "a loop over the script's own words",
+      "command": "for x do git push origin main; done",
+      "native": "doubt_loop"
+    },
+    {
+      "name": "a name set twice",
+      "command": "F=a; F=-o; sort $F",
+      "native": "doubt_expansion"
+    },
+    {
+      "name": "a name added to",
+      "command": "F+=-o; sort $F",
+      "native": "doubt_expansion"
+    },
+    {
+      "name": "a name set in a branch",
+      "command": "if ls; then F=a; fi; sort $F",
+      "native": "doubt_expansion"
+    },
+    {
+      "name": "a name set if the command before went well",
+      "command": "ls && F=a; sort $F",
+      "native": "doubt_expansion"
+    },
+    {
+      "name": "a name after its loop",
+      "command": "for F in a; do ls; done; sort $F",
+      "native": "doubt_expansion"
+    },
+    {
+      "name": "a name set in a loop of its own",
+      "command": "for F in a; do F=-o; sort $F; done",
+      "native": "doubt_expansion"
+    },
+    {
+      "name": "a name set again in a command's own script",
+      "command": "F=a; ls \"$(F=-o; F=$F; sort $F)\"",
+      "native": "doubt_expansion"
+    },
+    {
+      "name": "a name that holds a sign of the shell",
+      "command": "F='a;b'; sort $F",
+      "native": "doubt_expansion"
+    },
+    {
+      "name": "a pattern",
+      "command": "sort *.txt",
+      "native": "doubt_expansion"
+    },
+    {
+      "name": "folders moved to",
+      "command": "cd src && cd ..; for d in a b; do cd $d; git status; cd -; done"
+    },
+    {
+      "name": "another account's home",
+      "command": "sort ~nobody/a.txt",
+      "native": "doubt_expansion"
+    },
+    {
+      "name": "a skill's file",
+      "command": "cat ~/plain/SKILL.md",
+      "native": "skill_read"
+    },
+    {
+      "name": "too many texts for one line",
+      "command": "for a in 1 2 3 4 5; do for b in 1 2 3 4 5; do echo $a $b; done; done",
+      "native": "doubt_loop"
+    },
+    {
+      "name": "an approval ticket, only read",
+      "command": "grep -rn WORKIT_APPROVAL_TICKET src",
+      "native": "approval_ticket",
+      "judge": "refuse"
+    },
+    {
+      "name": "an approval ticket in quotes",
+      "command": "echo W'ORKIT_APPROVAL_UNASKED'",
+      "native": "approval_ticket",
+      "judge": "refuse"
+    },
+    {
+      "name": "a file deleted",
+      "command": "rm a.txt",
+      "native": "doubt_program"
+    },
+    {
+      "name": "a file written",
+      "command": "ls > a.txt",
+      "native": "writes_file"
+    },
+    {
+      "name": "a ledger",
+      "command": "rm -rf .git/workit/ledger",
+      "native": "user_only",
+      "judge": "refuse"
+    },
+    {
+      "name": "sed told to edit",
+      "command": "sed -i p a.txt",
+      "native": "doubt_option"
+    },
+    {
+      "name": "a heavy command of the user's",
+      "command": "./ci/all.sh a.txt",
+      "native": "doubt_program"
+    },
+    {
+      "name": "a stash",
+      "as": "verifier",
+      "command": "git stash",
+      "native": "doubt_program",
+      "judge": "refuse"
+    },
+    {
+      "name": "a quoted word of a loop",
+      "command": "for x in a b; do ls; 'done'; done",
+      "native": "doubt_program"
+    },
+    {
+      "name": "a quoted name with a value",
+      "command": "'F=a.txt'; ls",
+      "native": "doubt_program"
+    },
+    {
+      "name": "a command in a sum, by an agent: implementer",
+      "as": "implementer",
+      "command": "echo $(( $(git stash) ))",
+      "native": "doubt_sum",
+      "judge": "refuse"
+    },
+    {
+      "name": "a command in a sum, by backticks, by an agent: implementer",
+      "as": "implementer",
+      "command": "echo $(( `git stash` ))",
+      "native": "doubt_sum",
+      "judge": "refuse"
+    },
+    {
+      "name": "a command in the old form of a sum, by an agent: implementer",
+      "as": "implementer",
+      "command": "echo $[ $(git stash) ]",
+      "native": "doubt_sum",
+      "judge": "refuse"
+    },
+    {
+      "name": "a command in a sum, by an agent: reviewer",
+      "as": "reviewer",
+      "command": "echo $(( $(git stash) ))",
+      "native": "doubt_sum",
+      "judge": "refuse"
+    },
+    {
+      "name": "a command in a sum, by backticks, by an agent: reviewer",
+      "as": "reviewer",
+      "command": "echo $(( `git stash` ))",
+      "native": "doubt_sum",
+      "judge": "refuse"
+    },
+    {
+      "name": "a command in the old form of a sum, by an agent: reviewer",
+      "as": "reviewer",
+      "command": "echo $[ $(git stash) ]",
+      "native": "doubt_sum",
+      "judge": "refuse"
+    },
+    {
+      "name": "a command in a sum that is a command",
+      "command": "(( $(frobnicate) ))",
+      "native": "doubt_sum"
+    },
+    {
+      "name": "a command in the sum of a loop",
+      "command": "while (( $(frobnicate) )); do ls; done",
+      "native": "doubt_sum"
+    },
+    {
+      "name": "a sum",
+      "command": "echo $((1+2))",
+      "native": "doubt_sum"
+    },
+    {
+      "name": "a name with a default",
+      "command": "echo ${X:-a}",
+      "native": "doubt_expansion"
+    },
+    {
+      "name": "a quote with escapes of its own",
+      "command": "echo $'a'",
+      "native": "doubt_expansion"
+    },
+    {
+      "name": "a line that goes on behind a dollar",
+      "command": "echo \"$\\\n(frobnicate)\"",
+      "native": "doubt_expansion"
+    },
+    {
+      "name": "a backslash between backticks",
+      "command": "echo `echo \\'; frobnicate; echo \\'`",
+      "native": "doubt_expansion"
+    },
+    {
+      "name": "a row of numbers",
+      "command": "sort {-3..-1}",
+      "native": "doubt_expansion"
+    },
+    {
+      "name": "more than a name",
+      "command": "F=a; sort $F:h",
+      "native": "doubt_expansion"
+    },
+    {
+      "name": "a home behind a colon",
+      "command": "sort b:~/c",
+      "native": "doubt_expansion"
+    },
+    {
+      "name": "a program's place by its name",
+      "command": "sort =ls",
+      "native": "doubt_expansion"
+    },
+    {
+      "name": "a line that ends as on Windows",
+      "command": "echo a \\\r\nfrobnicate",
+      "native": "doubt_unreadable"
+    },
+    {
+      "name": "a space that is none",
+      "command": "echo a b",
+      "native": "doubt_unreadable"
+    },
+    {
+      "name": "a heredoc's end word set apart",
+      "command": "cat << -E\na\n-E\nls\nE",
+      "native": "doubt_heredoc"
+    },
+    {
+      "name": "a line that looks like a heredoc's end",
+      "command": "cat <<'E'\n E\nls\nE",
+      "native": "doubt_heredoc"
+    },
+    {
+      "name": "a heredoc's end before a bracket",
+      "command": "echo $(cat <<'E'\na\nE)\nls",
+      "native": "doubt_heredoc"
+    },
+    {
+      "name": "a text given as input",
+      "command": "cat <<< a",
+      "native": "doubt_heredoc"
+    },
+    {
+      "name": "a stream given by a text",
+      "command": "cat <&'a'",
+      "native": "doubt_input"
+    },
+    {
+      "name": "a digit in quotes before a redirect",
+      "command": "git branch '1'>/dev/null",
+      "native": "doubt_target"
+    },
+    {
+      "name": "a name that holds another alphabet",
+      "command": "F=ñ; sort $F",
+      "native": "doubt_expansion"
+    },
+    {
+      "name": "a name set if the line before went well",
+      "command": "ls &&\nF=a\nsort $F",
+      "native": "doubt_expansion"
+    },
+    {
+      "name": "a test that looks up a name",
+      "command": "[ -v X ]",
+      "native": "doubt_option"
+    },
+    {
+      "name": "a test that compares numbers",
+      "command": "[ 1 -eq 1 ]",
+      "native": "doubt_option"
+    },
+    {
+      "name": "a test of a name that may be more words",
+      "command": "[ $X = a ]",
+      "native": "doubt_option"
+    },
+    {
+      "name": "a test that a name asks",
+      "command": "[ \"$X\" a ]",
+      "native": "doubt_option"
+    },
+    {
+      "name": "a test without an end",
+      "command": "[ -f a.txt b",
+      "native": "doubt_option"
+    },
+    {
+      "name": "a number printed",
+      "command": "printf %d 1",
+      "native": "doubt_option"
+    },
+    {
+      "name": "a way out that a name holds",
+      "command": "exit $X",
+      "native": "doubt_program"
+    },
+    {
+      "name": "a branch made before a list option",
+      "command": "git branch feature/y -- -l",
+      "native": "doubt_operand"
+    },
+    {
+      "name": "a repository named by its folder",
+      "command": "git fetch ../other",
+      "native": "doubt_operand"
+    },
+    {
+      "name": "sed told in one word to edit",
+      "command": "sed -ni p a.txt",
+      "native": "doubt_option"
+    },
+    {
+      "name": "one word that is two",
+      "command": "uniq a.txt{,}",
+      "native": "doubt_operand"
+    },
+    {
+      "name": "braces in braces",
+      "command": "sort {{a,b},c}",
+      "native": "doubt_expansion"
+    },
+    {
+      "name": "a list in braces",
+      "command": "sort src/{a,b}"
+    },
+    {
+      "name": "a script of sed in braces",
+      "command": "sed {p,a.txt}",
+      "native": "doubt_expansion"
+    },
+    {
+      "name": "a class of sed with a delimiter beside it",
+      "command": "sed 's/[[:alpha:]/]//p/p' a.txt",
+      "native": "doubt_script"
+    },
+    {
+      "name": "a class of sed",
+      "command": "sed 's/^[[:space:]]*//' a.txt"
+    },
+    {
+      "name": "a named letter of sed",
+      "command": "sed 's/[[.a.]]//' a.txt",
+      "native": "doubt_script"
+    },
+    {
+      "name": "an input by backticks",
+      "command": "cat < `echo a.txt`",
+      "native": "doubt_input"
+    },
+    {
+      "name": "a list option that may not be the first",
+      "command": "git branch {-l,a}",
+      "native": "doubt_operand"
+    },
+    {
+      "name": "a sign that the tokenizer uses for itself",
+      "command": "sort ",
+      "native": "doubt_unreadable"
+    },
+    {
+      "name": "a program with more to its name",
+      "command": "ls$(echo a)",
+      "native": "doubt_program"
+    },
+    {
+      "name": "a time limit with more to its name",
+      "command": "timeout$(echo a) 5 ls",
+      "native": "doubt_program"
+    },
+    {
+      "name": "a time with more to it",
+      "command": "timeout 5$(echo a) ls",
+      "native": "doubt_option"
+    },
+    {
+      "name": "an option of sed with more to it",
+      "command": "sed -n$(echo i) p a.txt",
+      "native": "doubt_expansion"
+    },
+    {
+      "name": "a way out with more to it",
+      "command": "exit 1$(echo a)",
+      "native": "doubt_program"
+    },
+    {
+      "name": "an option of git with more to it",
+      "command": "git --no-pager$(echo a) log",
+      "native": "doubt_program"
+    },
+    {
+      "name": "an option of command with more to it",
+      "command": "command -v$(echo a) ls",
+      "native": "doubt_program"
+    },
+    {
+      "name": "the end of a test with more to it",
+      "command": "[ -f a.txt ]$(echo a)",
+      "native": "doubt_option"
+    },
+    {
+      "name": "a device that a name holds",
+      "command": "F=/dev/null; ls > $F",
+      "native": "writes_file"
+    },
+    {
+      "name": "a stream added to",
+      "command": "ls >>&1",
+      "native": "doubt_target"
+    },
+    {
+      "name": "a stream closed as it is copied",
+      "command": "ls 2>&1-",
+      "native": "doubt_target"
+    },
+    {
+      "name": "streams put together",
+      "command": "ls missing 2>&1 | head -1; ls >&2"
+    },
+    {
+      "name": "a word behind a closed stream",
+      "command": "ls <&-a",
+      "native": "doubt_input"
+    },
+    {
+      "name": "a program that comes twice",
+      "command": "{ls,ls} a.txt",
+      "native": "doubt_program"
+    },
+    {
+      "name": "a folder of git that comes twice",
+      "command": "git -C {log,log} log",
+      "native": "doubt_program"
+    },
+    {
+      "name": "a time that comes twice",
+      "command": "timeout {5,5} ls",
+      "native": "doubt_option"
+    },
+    {
+      "name": "a value that comes twice",
+      "command": "sort -k {2,2} a.txt",
+      "native": "doubt_option"
+    },
+    {
+      "name": "a format that comes twice",
+      "command": "printf {a,a}",
+      "native": "doubt_option"
+    },
+    {
+      "name": "a way out that comes twice",
+      "command": "exit {1,1}",
+      "native": "doubt_program"
+    },
+    {
+      "name": "a file written over",
+      "command": "ls >|a.txt",
+      "native": "doubt_target"
+    },
+    {
+      "name": "a file written over with both streams",
+      "command": "ls >&|a.txt",
+      "native": "doubt_target"
+    },
+    {
+      "name": "a program with more to its quoted name",
+      "command": "\"ls$(echo a)\"",
+      "native": "doubt_program"
+    },
+    {
+      "name": "a text that looks like a heredoc, by an agent",
+      "as": "reviewer",
+      "command": "echo '<<E\n$(ls)\nE'",
+      "native": "doubt_heredoc",
+      "judge": "refuse"
+    },
+    {
+      "name": "a comment that looks like a heredoc, by an agent",
+      "as": "verifier",
+      "command": "ls # <<E\necho `ls`",
+      "native": "doubt_heredoc",
+      "judge": "refuse"
+    },
+    {
+      "name": "a name the shell writes itself",
+      "command": "_=a; ls $_",
+      "native": "doubt_environment"
+    },
+    {
+      "name": "a loop over a name the shell writes itself",
+      "command": "for _ in a; do ls; done",
+      "native": "doubt_environment"
+    },
+    {
+      "name": "braces with a word behind them",
+      "command": "{ ls } always { ls }",
+      "native": "doubt_expansion"
+    },
+    {
+      "name": "a brace as a word",
+      "command": "echo a }",
+      "native": "doubt_expansion"
+    },
+    {
+      "name": "a heredoc that holds a text",
+      "command": "cat <<E\na\nE"
+    },
+    {
+      "name": "a word of a loop that is two",
+      "command": "for F in 'a.txt b.txt'; do uniq $F; done",
+      "native": "doubt_expansion"
+    }
+  ]
+}

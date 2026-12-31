@@ -566,3 +566,55 @@ test.skipIf(process.platform === "win32")(
     }
   },
 );
+
+test
+  .skipIf(process.platform === "win32")
+  .each([
+    "0",
+    "null",
+    "[]",
+    '"{}"',
+    '{"allowed":true}',
+    '{"decision":1}',
+    '{"decision":"fast_allow"}',
+    '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":5}}',
+    '{"hookSpecificOutput":{"hookEventName":"PostToolUse"}}',
+    '{"hookSpecificOutput":[]}',
+  ])(
+  "Given a workit-native that prints %s, When either launcher asks it, Then the TypeScript judge answers and the failure is on record",
+  (printed) => {
+    const dir = makeTempDir("odd-answer");
+    try {
+      const state = path.join(dir, "state");
+      const stub = path.join(dir, "workit-native");
+      writeFileSync(stub, `#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' '${printed}'\n`);
+      chmodSync(stub, 0o755);
+      const env = { ...process.env, WORKIT_NATIVE_BIN: stub, WORKIT_STATE_DIR: state };
+      const asked = runNativeHookFastPath("codex_cli", '{"hook_event_name":"PreToolUse"}', { env });
+      expect(asked).toMatchObject({ handled: false, reason: "broken" });
+
+      const launcher = path.resolve(
+        import.meta.dir,
+        "../../../packages/workit-claude-code/bin/workit-hook.mjs",
+      );
+      const ran = spawnSync("node", [launcher], {
+        input: JSON.stringify({
+          hook_event_name: "PreToolUse",
+          session_id: "s-odd",
+          cwd: dir,
+          tool_name: "Read",
+          tool_input: { file_path: "README.md" },
+        }),
+        encoding: "utf8",
+        timeout: 15_000,
+        env,
+      });
+      expect(ran.stdout.trim()).not.toBe(printed);
+      expect(readNativeFallbacks(env, state).map(({ host }) => host)).toEqual(
+        expect.arrayContaining(["claude_code", "codex_cli"]),
+      );
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  },
+);

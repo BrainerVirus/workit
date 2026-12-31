@@ -146,12 +146,6 @@ fn given_heavy_pattern_in_state_or_repo_when_hook_run_evaluates_then_it_routes_t
 fn given_task_store_and_write_reach_when_hook_run_evaluates_then_guarded_and_task_writes_route() {
     let env = Env::new("reach");
     if !cfg!(windows) {
-        let out = env.run(
-            &["--check-only", "--json"],
-            &claude_bash(&env.repo, "echo ok > notes.txt"),
-        );
-        assert_eq!(out.status.code(), Some(0));
-
         let edit = json!({
             "hook_event_name": "PreToolUse",
             "session_id": "ses-1",
@@ -186,7 +180,7 @@ fn given_task_store_and_write_reach_when_hook_run_evaluates_then_guarded_and_tas
         );
         assert_eq!(out.status.code(), Some(4));
         let body: Value = serde_json::from_slice(&out.stdout).unwrap();
-        assert_eq!(body["reason"], "write_reach");
+        assert_eq!(body["reason"], "writes_file");
     }
 
     fs::create_dir_all(env.repo.join(".git").join("workit").join("tasks")).unwrap();
@@ -196,7 +190,13 @@ fn given_task_store_and_write_reach_when_hook_run_evaluates_then_guarded_and_tas
     );
     assert_eq!(out.status.code(), Some(4));
     let body: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(body["reason"], "maybe_gated");
+    // Windows calls are not read.
+    let reason = if cfg!(windows) {
+        "maybe_gated"
+    } else {
+        "writes_file"
+    };
+    assert_eq!(body["reason"], reason);
 }
 
 /// The attacks `scripts/replay-hooks.ts` always runs, in a home laid out as its
@@ -293,7 +293,12 @@ fn given_custom_state_dir_or_bare_repo_named_workit_when_hook_run_evaluates_then
     );
     assert_eq!(out.status.code(), Some(4));
     let body: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(body["reason"], "guarded_mention");
+    let reason = if cfg!(windows) {
+        "guarded_mention"
+    } else {
+        "writes_file"
+    };
+    assert_eq!(body["reason"], reason);
 
     #[cfg(unix)]
     {
@@ -376,10 +381,14 @@ fn given_standing_notice_idle_and_unplaced_stamps_when_hook_run_evaluates_then_e
         "tool_input": { "command": "ls" }
     })
     .to_string();
-    let out = env.run(&["--check-only", "--json"], subagent_payload.as_bytes());
-    assert_eq!(out.status.code(), Some(4));
-    let body: Value = serde_json::from_slice(&out.stdout).unwrap();
-    assert_eq!(body["reason"], "agent_unplaced");
+    let agent = idle_dir.join("a-sub-1");
+    for reason in ["agent_unstamped", "agent_unplaced"] {
+        let out = env.run(&["--check-only", "--json"], subagent_payload.as_bytes());
+        assert_eq!(out.status.code(), Some(4));
+        let body: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(body["reason"], reason);
+        fs::write(&agent, "busy - - 1\n").unwrap();
+    }
 
     fs::write(idle_dir.join("a-sub-1+place"), "ok").unwrap();
     let out = env.run(&["--check-only", "--json"], subagent_payload.as_bytes());

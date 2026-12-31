@@ -18,11 +18,12 @@ use wk_core::hook::limits::{DEFAULT_MAX_INPUT_BYTES, DEFAULT_MAX_JSON_DEPTH, che
 use wk_core::hook::prefilter::{
     CallKind, HostKind, LATE_DENY_REASON, PreFilterDecision, ShellContext,
     classify_post_tool_shell, classify_pre_tool_shell, denied_unjudged, is_workit_call,
-    may_run_user_only, maybe_heavy_word, mentions_guarded_text, names_ytrack,
+    may_run_user_only, maybe_heavy_word, mentions_guarded_text, names_ytrack, only_runtime,
 };
 use wk_core::hook::raw_git::{
     DirState, ExpandedArgs, RawAction, RawInvocation, raw_action, raw_invocations,
 };
+use wk_core::hook::shell_read::read_shell;
 use wk_core::hook::shell_words::{Segment, SegmentOptions, ShellDialect, segments_of};
 
 use crate::Failure;
@@ -683,7 +684,10 @@ fn evaluate_with_fs(
             {
                 return PreFilterDecision::NeedsRuntime("stale_plugin");
             }
-            if let Some(input) = tool_input {
+            // A shell command that names one is read (`judge_shell`).
+            if let Some(input) = tool_input
+                && !(tool == "Bash" || is_codex_shell(Some(tool)))
+            {
                 let serialized = input.to_string();
                 if mentions_guarded_text(&serialized)
                     || hook_state::mentions_guarded_dirs(&serialized, dirs)
@@ -711,6 +715,12 @@ fn evaluate_with_fs(
             }
             if hook_state::stamped_idle(&dirs.state, session_id, agent_id) {
                 return PreFilterDecision::NeedsRuntime("stamped_idle");
+            }
+            // The judge writes an agent's first stamp, which says that it is at work.
+            if let (Some(session), Some(_)) = (session_id, agent_id)
+                && !hook_state::activity_file(&dirs.state, session, agent_id).exists()
+            {
+                return PreFilterDecision::NeedsRuntime("agent_unstamped");
             }
             if host == HostKind::ClaudeCode
                 && let Some(aid) = agent_id
@@ -915,7 +925,9 @@ fn evaluate_antigravity_with_fs(
             if lead_id.is_some() && hook_state::stamped_idle(&dirs.state, lead_id, agent_id) {
                 return PreFilterDecision::NeedsRuntime("stamped_idle");
             }
-            if let Some(input) = tool_input {
+            if let Some(input) = tool_input
+                && !is_antigravity_shell(Some(tool))
+            {
                 let serialized = input.to_string();
                 if mentions_guarded_text(&serialized)
                     || hook_state::mentions_guarded_dirs(&serialized, dirs)
@@ -943,26 +955,18 @@ fn evaluate_antigravity_with_fs(
                 return PreFilterDecision::NeedsRuntime("heavy_config_error");
             };
             let pattern_refs: Vec<&str> = patterns.iter().map(String::as_str).collect();
-            let has_store = hook_state::has_task_store(cwd, &dirs.state);
-            let has_youtrack = hook_state::has_youtrack_config(dirs);
-            let pure = classify_pre_tool_shell(&ShellContext {
+            let ctx = ShellContext {
                 host: HostKind::Antigravity,
                 command: &command,
                 agent_id_present: false,
                 agent_type,
-                has_task_store: has_store,
-                has_youtrack_config: has_youtrack,
+                has_task_store: hook_state::has_task_store(cwd, &dirs.state),
+                has_youtrack_config: hook_state::has_youtrack_config(dirs),
                 is_windows: cfg!(windows),
                 is_powershell: false,
                 extra_heavy_patterns: &pattern_refs,
-            });
-            if pure != PreFilterDecision::FastAllow {
-                return pure;
-            }
-            if hook_state::may_reach_shell(&command, cwd, dirs) {
-                return PreFilterDecision::NeedsRuntime("write_reach");
-            }
-            PreFilterDecision::FastAllow
+            };
+            judge_shell(&ctx, cwd, dirs, tool_input)
         }
         _ => PreFilterDecision::NeedsRuntime("other_event"),
     }
@@ -990,25 +994,18 @@ fn evaluate_claude_pre_tool(
             return PreFilterDecision::NeedsRuntime("heavy_config_error");
         };
         let pattern_refs: Vec<&str> = patterns.iter().map(String::as_str).collect();
-        let has_store = hook_state::has_task_store(cwd, &dirs.state);
-        let pure = classify_pre_tool_shell(&ShellContext {
+        let ctx = ShellContext {
             host: HostKind::ClaudeCode,
             command: &command,
             agent_id_present: agent_id.is_some(),
             agent_type,
-            has_task_store: has_store,
+            has_task_store: hook_state::has_task_store(cwd, &dirs.state),
             has_youtrack_config: hook_state::has_youtrack_config(dirs),
             is_windows: cfg!(windows),
             is_powershell: tool == "PowerShell",
             extra_heavy_patterns: &pattern_refs,
-        });
-        if pure != PreFilterDecision::FastAllow {
-            return pure;
-        }
-        if hook_state::may_reach_shell(&command, cwd, dirs) {
-            return PreFilterDecision::NeedsRuntime("write_reach");
-        }
-        return PreFilterDecision::FastAllow;
+        };
+        return judge_shell(&ctx, cwd, dirs, tool_input);
     }
 
     if matches!(tool, "Agent" | "Task") {
@@ -1096,14 +1093,15 @@ fn evaluate_codex_pre_tool(
     if matches!(normalized.as_str(), "applypatch" | "edit" | "write") {
         return PreFilterDecision::NeedsRuntime("write_tool");
     }
-    if matches!(
-        agent_type,
-        Some("workit-implementer" | "workit-verifier" | "workit-reviewer")
-    ) {
-        return PreFilterDecision::NeedsRuntime("confined");
-    }
     if !is_codex_shell(Some(tool)) {
-        return PreFilterDecision::FastAllow;
+        return if matches!(
+            agent_type,
+            Some("workit-implementer" | "workit-verifier" | "workit-reviewer")
+        ) {
+            PreFilterDecision::NeedsRuntime("confined")
+        } else {
+            PreFilterDecision::FastAllow
+        };
     }
     let Some(command) = extract_command(HostKind::Codex, tool_input) else {
         return PreFilterDecision::NeedsRuntime("no_command");
@@ -1112,25 +1110,57 @@ fn evaluate_codex_pre_tool(
         return PreFilterDecision::NeedsRuntime("heavy_config_error");
     };
     let pattern_refs: Vec<&str> = patterns.iter().map(String::as_str).collect();
-    let has_store = hook_state::has_task_store(cwd, &dirs.state);
-    let pure = classify_pre_tool_shell(&ShellContext {
+    let ctx = ShellContext {
         host: HostKind::Codex,
         command: &command,
         agent_id_present: agent_id.is_some(),
         agent_type,
-        has_task_store: has_store,
+        has_task_store: hook_state::has_task_store(cwd, &dirs.state),
         has_youtrack_config: hook_state::has_youtrack_config(dirs),
         is_windows: cfg!(windows),
         is_powershell: false,
         extra_heavy_patterns: &pattern_refs,
-    });
-    if pure != PreFilterDecision::FastAllow {
-        return pure;
+    };
+    judge_shell(&ctx, cwd, dirs, tool_input)
+}
+
+/// The answer to one shell command: silence for what is known in full and writes nothing
+/// (`hook/shell_read.rs`), and the TypeScript judge for the rest. Windows and PowerShell
+/// have no reader yet, only a look at the words.
+fn judge_shell(
+    ctx: &ShellContext<'_>,
+    cwd: &Path,
+    dirs: &HookDirs,
+    tool_input: Option<&Value>,
+) -> PreFilterDecision {
+    if ctx.is_windows || ctx.is_powershell {
+        if hook_state::mentions_guarded_dirs(ctx.command, dirs) {
+            return PreFilterDecision::NeedsRuntime("guarded_mention");
+        }
+        let looked = classify_pre_tool_shell(ctx);
+        let reaches = hook_state::may_reach_shell(ctx.command, cwd, dirs);
+        return if looked == PreFilterDecision::FastAllow && reaches {
+            PreFilterDecision::NeedsRuntime("write_reach")
+        } else {
+            looked
+        };
     }
-    if hook_state::may_reach_shell(&command, cwd, dirs) {
-        return PreFilterDecision::NeedsRuntime("write_reach");
+    // The words of a list are no command line.
+    if is_argv(ctx.host, tool_input) {
+        return PreFilterDecision::NeedsRuntime("argv");
     }
-    PreFilterDecision::FastAllow
+    if let Some(reason) = only_runtime(ctx) {
+        return PreFilterDecision::NeedsRuntime(reason);
+    }
+    // A skill read by its file is recorded.
+    if ctx.command.contains("SKILL.md") {
+        return PreFilterDecision::NeedsRuntime("skill_read");
+    }
+    let home = dirs.home.to_string_lossy();
+    match read_shell(ctx.command, &home, ctx.extra_heavy_patterns) {
+        Ok(()) => PreFilterDecision::FastAllow,
+        Err(doubt) => PreFilterDecision::NeedsRuntime(doubt),
+    }
 }
 
 fn has_valid_worktree_line(prompt: &str) -> bool {
@@ -1387,15 +1417,24 @@ fn is_antigravity_write(tool_name: &str) -> bool {
     )
 }
 
-fn extract_command(host: HostKind, tool_input: Option<&Value>) -> Option<String> {
+fn command_of(host: HostKind, tool_input: Option<&Value>) -> Option<&Value> {
     let input = tool_input?;
-    let command = match host {
+    match host {
         HostKind::Antigravity => input
             .get("CommandLine")
             .or_else(|| input.get("commandLine"))
-            .or_else(|| input.get("command"))?,
-        HostKind::ClaudeCode | HostKind::Codex => input.get("command")?,
-    };
+            .or_else(|| input.get("command")),
+        HostKind::ClaudeCode | HostKind::Codex => input.get("command"),
+    }
+}
+
+/// Whether the command is a list of words, whose quoting `extract_command` loses.
+fn is_argv(host: HostKind, tool_input: Option<&Value>) -> bool {
+    command_of(host, tool_input).is_some_and(Value::is_array)
+}
+
+fn extract_command(host: HostKind, tool_input: Option<&Value>) -> Option<String> {
+    let command = command_of(host, tool_input)?;
     if let Some(text) = command.as_str() {
         return Some(text.to_owned());
     }

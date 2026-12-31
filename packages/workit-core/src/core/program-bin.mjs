@@ -73,12 +73,28 @@ export const findProgram = (version, env = process.env, platform = process.platf
 const isObject = (/** @type {unknown} */ value) =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
+/** What a host reads as a decision: Stop, Antigravity's `PreToolUse`, and the others'. */
+const DECISIONS = new Set(["block", "continue", "deny", "ask"]);
+const PERMISSIONS = new Set(["deny", "ask"]);
+
+/** The event that `payload` tells of, or "". */
+const eventOf = (/** @type {string} */ payload) => {
+  try {
+    const call = JSON.parse(payload);
+    return String(call?.hook_event_name ?? call?.hookEventName ?? "");
+  } catch {
+    return "";
+  }
+};
+
 /**
- * An answer that a hook can give (hooks/hosts/*.ts), so that any other output goes to Node: a
- * field that no host reads would let a guarded call pass. Rust's answers have the first three
- * fields alone.
+ * Whether `text`, of Rust or of this program, answers the hook call `payload` (hooks/hosts/*.ts).
+ * Any other output goes to Node: a field that no host reads would let a guarded call pass.
+ * @param {string} text
+ * @param {string} payload
  */
-const isHookAnswer = (/** @type {string} */ text, /** @type {string} */ event) => {
+export const isHookAnswer = (text, payload) => {
+  const event = eventOf(payload);
   // Claude Code reads these as plain words, or as nothing to say; they guard no call.
   if (/^(?:Pre|Post)Compact$/.test(event)) return true;
   try {
@@ -87,10 +103,14 @@ const isHookAnswer = (/** @type {string} */ text, /** @type {string} */ event) =
     if (!isObject(answer) || event.startsWith("Workit")) return isObject(answer);
     const { hookSpecificOutput, decision, reason, systemMessage, overwrite, injectSteps, ...rest } =
       answer;
+    const { hookEventName = event, permissionDecision } = hookSpecificOutput ?? {};
     return (
       Object.keys(rest).length === 0 &&
-      [decision, reason, systemMessage].every((it) => it === undefined || typeof it === "string") &&
+      [reason, systemMessage].every((it) => it === undefined || typeof it === "string") &&
       [hookSpecificOutput, overwrite].every((it) => it === undefined || isObject(it)) &&
+      (decision === undefined || DECISIONS.has(decision)) &&
+      (permissionDecision === undefined || PERMISSIONS.has(permissionDecision)) &&
+      hookEventName === event &&
       (injectSteps === undefined || Array.isArray(injectSteps))
     );
   } catch {
@@ -121,20 +141,12 @@ export const askProgram = ({ script, version, payload, limitMs, env = process.en
     windowsHide: true,
     env: { ...env, [STARTED_ENV]: String(performance.timeOrigin) },
   });
-  /** @type {{ hook_event_name?: unknown, hookEventName?: unknown } | null} */
-  let call = null;
-  try {
-    call = JSON.parse(payload);
-  } catch {
-    // Not JSON: the answer still has to be.
-  }
-  const event = String(call?.hook_event_name ?? call?.hookEventName ?? "");
   // EPIPE: it ended before it had read everything, and how it ended says the rest.
   if (run.error && /** @type {any} */ (run.error).code !== "EPIPE")
     return { failed: `${found.file}: ${run.error.message}` };
   if (run.signal) return { failed: `${found.file} was stopped by ${run.signal}` };
   if (run.status !== 0) return { failed: `${found.file} exited ${run.status}` };
-  if (!isHookAnswer(run.stdout, event)) return { failed: `${found.file} gave no answer` };
+  if (!isHookAnswer(run.stdout, payload)) return { failed: `${found.file} gave no answer` };
   return { stdout: run.stdout, stderr: run.stderr };
 };
 

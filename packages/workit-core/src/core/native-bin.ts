@@ -10,6 +10,7 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { installRoot } from "./cli-locate";
 import { ownFile } from "./compiled";
+import { isHookAnswer } from "./program-bin.mjs";
 import { stateDir } from "./workit-paths.mjs";
 
 export const NATIVE_ENV = "WORKIT_NATIVE";
@@ -426,24 +427,11 @@ export const runNativeHookFastPath = (
   }
   if (run.status === 0) {
     const out = (run.stdout ?? "").trim();
-    if (out === "" && host === "claude-code") {
-      try {
-        const parsed = JSON.parse(payload) as { hook_event_name?: unknown };
-        if (parsed.hook_event_name === "PreCompact" || parsed.hook_event_name === "PostCompact") {
-          return { handled: true, stdout: "", exitCode: 0 };
-        }
-      } catch {
-        //
-      }
-    }
-    try {
-      JSON.parse(out);
-      return { handled: true, stdout: `${out}\n`, exitCode: 0 };
-    } catch {
-      const cause = `invalid JSON on exit 0: ${out.slice(0, 80)}`;
-      recordNativeFallback(hostLabel, cause, env);
-      return { handled: false, reason: "broken", cause };
-    }
+    if (isHookAnswer(out, payload))
+      return { handled: true, stdout: out && `${out}\n`, exitCode: 0 };
+    const cause = `no hook answer on exit 0: ${out.slice(0, 80)}`;
+    recordNativeFallback(hostLabel, cause, env);
+    return { handled: false, reason: "broken", cause };
   }
   const cause = `unexpected exit ${run.status ?? "unknown"}: ${(run.stderr ?? "").trim().slice(0, 200)}`;
   recordNativeFallback(hostLabel, cause, env);
