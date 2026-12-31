@@ -192,6 +192,33 @@ test("Given two windows in which the person types at the same moment, Then one o
   expect([first, other].filter((screen) => screen?.includes("Pick a color"))).toHaveLength(1);
 });
 
+test("Given two windows that both read the old stamps, When one is too slow before the other goes on, Then it is one absence: without news its length alone does not show", () => {
+  const cwd = repo([seen(300)]);
+  const { writeFileSync: write } = fs;
+  let isFirst = true;
+  const wrote = spyOn(fs, "writeFileSync").mockImplementation((...args) => {
+    write(...args);
+    if (!isFirst || String(args[0]) !== path.join(stateDir(), "person.seen")) return;
+    isFirst = false;
+    // Its stamps are from after what the first one read.
+    slowly(1_100, () => types(cwd, "s-b"));
+  });
+  try {
+    expect(types(cwd).screen).toBeUndefined();
+  } finally {
+    wrote.mockRestore();
+  }
+  expect(isFirst).toBe(false);
+});
+
+test("Given a clock that went back five hours and a return that is still owed, When a second long absence ends, Then its length counts from the return", () => {
+  const cwd = repo([seen(0)]);
+  later(-300);
+  slowly(1_100, () => types(cwd));
+  later(300);
+  expect(types(cwd).screen).toBe("You were away 5 h.");
+});
+
 const announced = (ago: number) =>
   writeFileSync(
     path.join(stateDir(), "away.json"),
@@ -238,6 +265,13 @@ test("Given a return that is still owed, When an announced absence ends, or the 
   later(45);
   expect(types(first).screen).toBe("You were away 3 h 20 min.");
   expect(types(first).screen).toBeUndefined();
+
+  clockAt(12);
+  const long = repo([seen(300), seen(100)]);
+  announced(200);
+  slowly(1_100, () => types(long));
+  later(300);
+  expect(types(long).screen).toBe("You were away 8 h 20 min.");
 });
 
 test("Given a ledger that is always too slow, When a new absence ends between the tries, Then the third try is still the last, and a later absence is owed anew", () => {

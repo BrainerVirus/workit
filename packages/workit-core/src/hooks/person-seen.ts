@@ -221,14 +221,18 @@ const isOpen = (owed: Owed): boolean => !owed.isGivenUp && !isHeld(owed);
  */
 const noteReturn = (now: number, last: number, left: string | undefined, hasStore: boolean) => {
   const owed = owedReturn();
-  if (!owed || owed.isGivenUp || owed.tries >= TRIES) {
+  if (!owed || owed.tries >= TRIES) {
     // Where Workit keeps nothing there is nothing to tell, but the sessions that ask something have to know.
-    if (hasStore) owe({ came: now, tries: 0, from: new Date(last).toISOString(), left });
+    // A clock that went back puts `last` after now.
+    if (hasStore)
+      owe({ came: now, tries: 0, from: new Date(Math.min(last, now)).toISOString(), left });
     else put(backStamp(), "", now);
     return false;
   }
   const from = owed.left ?? owed.from;
-  if (from && (left || now - last >= RETURN_MS)) owe({ ...owed, came: now, left: from });
+  // Another window that read the old stamps may have noted this very absence: then `last` is before it.
+  const isSecond = now - last >= RETURN_MS && Math.round(last) >= owed.came;
+  if (from && (left || isSecond)) owe({ ...owed, came: now, left: from });
   return true;
 };
 
