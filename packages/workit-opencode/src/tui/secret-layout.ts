@@ -64,6 +64,14 @@ export const fieldRows = (
   // The title of a session is no word of Workit's either, and it may take a second row.
   const [asker, ...more] = prose(words.asker, width - 2);
   const command = wrapped(words.command, width - 2).map((row) => `  ${row}`);
+  const field = `> ${"•".repeat(Math.min(typed, width - 3))}▏`;
+  const answers = part(`Enter: ${words.run} · Esc: ${words.decline}`);
+  // What went wrong stands where the folder was, so it is in view at any size.
+  const place = part(note || words.place);
+  const promise = part(words.promise);
+  /** The line above the command, with the place in it where the command scrolls. */
+  const only = (where = "") => part(words.only + where);
+  const most = only(` ↑↓ ${command.length}-${command.length}/${command.length}`).length;
   const head = [
     ...part(words.title),
     asker,
@@ -71,14 +79,18 @@ export const fieldRows = (
     ...part(words.nameLabel),
     ...theirs(words.name),
     ...part(words.whyLabel),
-    ...theirs(words.why),
   ];
-  const field = `> ${"•".repeat(Math.min(typed, width - 3))}▏`;
-  const answers = part(`Enter: ${words.run} · Esc: ${words.decline}`);
-  // What went wrong stands where the folder was, so it is in view at any size.
-  const place = part(note || words.place);
-  const promise = part(words.promise);
-  const room = height - RIM - head.length - answers.length - place.length - 2;
+  const why = theirs(words.why);
+  /** What is left for the reason and the command, beside the rest and the row of the field. */
+  const left = height - RIM - head.length - answers.length - place.length - most - 1;
+  // In a window too small for all of it the end of the reason gives way first.
+  if (why.length > left - LEAST) {
+    why.length = Math.max(1, left - LEAST);
+    const row = Array.from(why.pop()!);
+    while (displayWidth(row.join("")) >= width) row.pop();
+    why.push(`${row.join("").trimEnd()}…`);
+  }
+  const room = left - why.length;
   // Blank rows go first, then the promise.
   const isAiry = room - promise.length - BLANKS >= Math.min(command.length, 2 * LEAST);
   const isFull = isAiry || room - promise.length >= Math.min(command.length, LEAST);
@@ -94,8 +106,9 @@ export const fieldRows = (
   return {
     rows: [
       ...head,
+      ...why,
       ...blank,
-      ...part(words.only + where),
+      ...only(where),
       ...command.slice(from, from + view),
       ...place,
       ...blank,

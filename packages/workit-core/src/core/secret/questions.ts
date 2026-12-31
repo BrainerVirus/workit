@@ -16,19 +16,31 @@ export type SecretQuestion = SecretCommand & {
 };
 export type SecretAnswer =
   | { kind: "value"; value: string }
-  | { kind: "declined" | "no_answer" | "no_field" | "remote" | "stopped" | "away" };
+  | {
+      kind:
+        | "declined"
+        | "again"
+        | "no_answer"
+        | "no_field"
+        | "busy"
+        | "remote"
+        | "stopped"
+        | "away";
+    };
 
 type Open = {
   question: SecretQuestion;
   key: Buffer | null;
   /** A window on another machine wanted it. */
   isElsewhere: boolean;
+  /** A window that shows another one has seen it, and takes it when that is closed. */
+  isBusy: boolean;
   timer: NodeJS.Timeout;
   settle: (answer: SecretAnswer) => void;
 };
 
-/** How long a field may take to come up, and how long the person has once it is up. */
-const SECRET_TIMES = { field: 5_000, answer: 5 * 60_000 };
+/** How long a field may take to come up, also behind another one, and how long the person has once it is up. */
+const SECRET_TIMES = { field: 5_000, busy: 30_000, answer: 5 * 60_000 };
 
 /** With Ctrl it opens the field in the terminal: OpenCode 2.7.0 binds nothing to it, and no sentence has it. */
 export const OPEN_KEY = "y";
@@ -41,7 +53,8 @@ const isSame = (key: Buffer, given: string): boolean => {
   return other.length === key.length && timingSafeEqual(key, other);
 };
 
-export const createSecretQuestions = (times = SECRET_TIMES) => {
+export const createSecretQuestions = (given: Partial<typeof SECRET_TIMES> = {}) => {
+  const times = { ...SECRET_TIMES, ...given };
   const open = new Map<string, Open>();
   return {
     /** Waits for the answer. `asked` gets the id, which is all that is ever broadcast. */
@@ -63,17 +76,28 @@ export const createSecretQuestions = (times = SECRET_TIMES) => {
           () => settle({ kind: open.get(id)?.isElsewhere ? "remote" : "no_field" }),
           times.field,
         );
-        open.set(id, { question, key: null, isElsewhere: false, timer, settle });
+        open.set(id, { question, key: null, isElsewhere: false, isBusy: false, timer, settle });
         if (signal?.aborted) return stop();
         signal?.addEventListener("abort", stop, { once: true });
         asked(id);
       }),
     /** The question for the one field that shows it, or null: another has it, it is over, or the field is not `here`. */
-    take: (id: string, here: boolean): { question: SecretQuestion; key: string } | null => {
+    take: (
+      id: string,
+      here: boolean,
+      isBusy = false,
+    ): { question: SecretQuestion; key: string } | null => {
       const entry = open.get(id);
       if (!entry || entry.key) return null;
       if (!here) {
         entry.isElsewhere = true;
+        return null;
+      }
+      if (isBusy) {
+        if (entry.isBusy) return null;
+        entry.isBusy = true;
+        clearTimeout(entry.timer);
+        entry.timer = setTimeout(() => entry.settle({ kind: "busy" }), times.busy);
         return null;
       }
       entry.key = randomBytes(32);
@@ -81,6 +105,8 @@ export const createSecretQuestions = (times = SECRET_TIMES) => {
       entry.timer = setTimeout(() => entry.settle({ kind: "no_answer" }), times.answer);
       return { question: entry.question, key: entry.key.toString("hex") };
     },
+    /** The person declined its command while it waited for a field. */
+    refuse: (id: string): void => open.get(id)?.settle({ kind: "again" }),
     /** The field comes up now, after the person stopped typing elsewhere: their time starts. Not while they are away. */
     open: (id: string, key: string, isAway: boolean): boolean => {
       const entry = open.get(id);
@@ -89,11 +115,11 @@ export const createSecretQuestions = (times = SECRET_TIMES) => {
       else entry.timer.refresh();
       return !isAway;
     },
-    /** `value` undefined: the person declined. False when it reached nothing. */
-    answer: (id: string, key: string, value?: string): boolean => {
+    /** `value` undefined: the person declined, or the field `isGone` with its window. False when it reached nothing. */
+    answer: (id: string, key: string, value?: string, isGone = false): boolean => {
       const entry = open.get(id);
       if (!entry?.key || !isSame(entry.key, key) || hasControl(value ?? "")) return false;
-      entry.settle(value ? { kind: "value", value } : { kind: "declined" });
+      entry.settle(value ? { kind: "value", value } : { kind: isGone ? "no_field" : "declined" });
       return true;
     },
     stop: (): void => {
@@ -107,10 +133,7 @@ const YOURSELF = `${NEVER_IN_CHAT}: give the user the command to run in their ow
 
 /** What the agent reads when the command did not run. */
 export const NOT_RUN: Readonly<
-  Record<
-    Exclude<SecretAnswer["kind"], "value"> | "again" | "many" | "taken" | "failed" | "off",
-    string
-  >
+  Record<Exclude<SecretAnswer["kind"], "value"> | "many" | "taken" | "failed" | "off", string>
 > = {
   declined:
     "The user declined; the command did not run. Do not ask in the chat or another way: say what is blocked and go on without it.",
@@ -124,6 +147,7 @@ export const NOT_RUN: Readonly<
     "No answer in time; the command did not run. Do not ask in the chat; go on with other work and ask again when the user is back.",
   away: "The user is away; nothing was asked and the command did not run. Do not ask in the chat; go on with other work and ask again when the user is back.",
   no_field: `No password field answered, so the command did not run. Tell the user: in OpenCode Desktop enable Workit under Settings > Extensions > Plugins and ask again, or run the command yourself in a terminal. ${NEVER_IN_CHAT}.`,
+  busy: "Another question for a secret stands on the user's screen, so this one was not asked and the command did not run. The user sees that it came. Do not ask in the chat; go on with other work and ask again in a few minutes.",
   remote: `OpenCode's server is not on the user's machine, so the command did not run. ${YOURSELF}`,
   off: `The user turned the password field off; the command did not run. ${YOURSELF}`,
   stopped: "Stopped; the command did not run.",

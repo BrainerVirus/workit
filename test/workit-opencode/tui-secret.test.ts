@@ -37,6 +37,24 @@ test.each(["en", "es", "pt"])(
   },
 );
 
+test.each(["en", "es", "pt"])(
+  "in %s it fits a terminal of 40x24 and one of 30x31, less 8 columns: the reason gives way",
+  (locale) => {
+    const long = { ...words(LONG, locale), place: "In /home/person/projects/some/place" };
+    for (const [width, height] of [
+      [32, 24],
+      [22, 31],
+    ]) {
+      const { rows, view } = fieldRows(long, { width, height, offset: 400, typed: 200 });
+      expect(rows.length).toBeLessThanOrEqual(height - 4);
+      expect(Math.max(...rows.map(displayWidth))).toBeLessThanOrEqual(width);
+      expect(view).toBeGreaterThanOrEqual(3);
+      const text = rows.join("\n");
+      for (const part of ["> ••", long.run, long.decline, "w…"]) expect(text).toContain(part);
+    }
+  },
+);
+
 test("scrolling shows every character of the command, and stops at its end", () => {
   const long = words(LONG);
   const { last, view } = fieldRows(long, SMALL);
@@ -107,6 +125,7 @@ const terminal = ({ sessionID = "ses_a", draws = true, serves = true, mayOpen = 
   let drawn: { content: string } | null = null;
   let line: { at: string; text: string } | null = null;
   let onClose: (() => void) | undefined;
+  let isShown = 0;
   const stop = watchSecrets(
     {
       renderer: {
@@ -129,7 +148,9 @@ const terminal = ({ sessionID = "ses_a", draws = true, serves = true, mayOpen = 
         rpc: () => ({
           take: async (input: object) => {
             calls.push(["take", input]);
-            return serves ? { key: "k", words: words("npm publish", "en", "npm asks") } : {};
+            return serves && !("busy" in input)
+              ? { key: "k", words: words("npm publish", "en", "npm asks") }
+              : {};
           },
           open: async (input: object) => {
             calls.push(["open", input]);
@@ -147,18 +168,28 @@ const terminal = ({ sessionID = "ses_a", draws = true, serves = true, mayOpen = 
       ui: {
         router: { current: () => ({ sessionID }) },
         slot: ({ append, render }: { append: string; render: () => unknown }) => {
-          line = { at: append, text: (render() as { content: string }).content };
+          const drawnLine = render() as { content: string };
+          line = {
+            at: append,
+            get text() {
+              return drawnLine.content;
+            },
+          };
           return () => void (line = null);
         },
         dialog: {
           show: (render: () => unknown, close?: () => void) => {
+            // As the app does it: the dialog that stands there is told first.
+            onClose?.();
             drawn = render() as typeof drawn;
             onClose = close;
+            isShown += 1;
           },
           set: () => {},
           clear: () => {
-            drawn = null;
             onClose?.();
+            drawn = null;
+            onClose = undefined;
           },
         },
       },
@@ -203,7 +234,13 @@ const terminal = ({ sessionID = "ses_a", draws = true, serves = true, mayOpen = 
     listens: () => keys.size > 0,
     asked,
     over: (id: string) => tell("over", { id }),
-    close: () => onClose?.(),
+    /** The app closes the dialog, as at a click beside it; with a text it opens one of its own there. */
+    closes: (own?: string) => {
+      onClose?.();
+      onClose = undefined;
+      drawn = own ? { content: own } : null;
+    },
+    shows: () => isShown,
     press,
     paste: (text: string) => {
       for (const fn of keys.get("paste") ?? []) fn({ text, preventDefault: () => {} });
@@ -233,8 +270,6 @@ test("Given a question, When the person types and presses Enter, Then dots show,
 const DECLINES: [string, (app: ReturnType<typeof terminal>) => unknown][] = [
   ["Escape", (app) => app.press("escape", "\u001B")],
   ["Ctrl+C", (app) => app.press("c", "\u0003", { ctrl: true })],
-  ["a dialog that the app closes", (app) => app.close()],
-  ["the app's end", (app) => app.stop()],
 ];
 test.each(DECLINES)("Given %s, Then an answer without a value goes, once", async (_what, act) => {
   const app = terminal();
@@ -246,29 +281,85 @@ test.each(DECLINES)("Given %s, Then an answer without a value goes, once", async
   expect(app.listens()).toBe(false);
 });
 
-test("Given a question that ends while the person types, Then what they typed is gone, and no key goes on until they close it", async () => {
-  const app = terminal();
-  await app.opened("q1");
-  app.press("x");
-  await app.over("q1");
-  expect(app.screen()).toStartWith("Too late: ");
-  expect(app.press("y")).toBe(true);
+/** The question has ended under an open field: every key is held and thrown away until they close it. */
+const holds = async (app: ReturnType<typeof terminal>, line: string, answers: object[] = []) => {
+  expect(app.screen()).toStartWith(line);
+  for (const letter of "made-up") expect(app.press(letter)).toBe(true);
   app.paste("made-up");
-  expect(app.screen()).toStartWith("Too late: ");
+  app.press("backspace", "\u007F");
+  expect(app.screen()).toStartWith(line);
   expect(app.press("return", "\r")).toBe(true);
+  await Bun.sleep(40);
   expect(app.screen()).toBeNull();
   expect(app.listens()).toBe(false);
-  expect(app.answers()).toEqual([]);
-});
+  expect(app.answers()).toEqual(answers);
+};
+const TYPED: [string, (app: ReturnType<typeof terminal>) => void][] = [
+  ["empty", () => {}],
+  ["typed into", (app) => void app.press("x")],
+  ["typed into and emptied", (app) => void (app.press("x"), app.press("backspace", "\u007F"))],
+];
 
-test("Given a question that ends before they type, Then the field closes by itself", async () => {
-  const app = terminal();
-  await app.opened("q1");
-  await app.over("q1");
-  expect(app.screen()).toBeNull();
-  expect(app.listens()).toBe(false);
-  expect(app.answers()).toEqual([]);
-});
+test.each(TYPED)(
+  "Given a field that is %s, When its question ends, Then it says so, and no key goes on until they close it",
+  async (_what, type) => {
+    const app = terminal();
+    await app.opened("q1");
+    type(app);
+    await app.over("q1");
+    await holds(app, "Too late: ");
+  },
+);
+
+test.each(TYPED)(
+  "Given a field that is %s, When the server says no to the chord, as when they are away, Then it says that the question is closed, not late, and holds the keys",
+  async (_what, type) => {
+    const app = terminal({ mayOpen: false });
+    await app.opened("q1");
+    type(app);
+    // The server tells the end by an event too, before its answer or after it.
+    await app.over("q1");
+    await app.over("q1");
+    await holds(app, "This question is closed: ");
+  },
+);
+
+test.each(TYPED)(
+  "Given a field that is %s, When the plugin is stopped, as at a reload, Then the question is declined, and the field holds the keys",
+  async (_what, type) => {
+    const app = terminal();
+    await app.opened("q1");
+    type(app);
+    app.stop();
+    expect(app.answers()).toEqual([{ id: "q1", key: "k" }]);
+    await holds(app, "This question is closed: ", [{ id: "q1", key: "k" }]);
+  },
+);
+
+test.each([
+  ["closes the field, as at a click beside it", undefined],
+  ["opens a dialog of its own", "What is new"],
+])(
+  "Given an app that %s, Then no key goes on meanwhile, and the field is back with what they typed",
+  async (_what, own) => {
+    const app = terminal();
+    await app.opened("q1");
+    app.press("Z");
+    app.closes(own);
+    expect(app.press("q")).toBe(true);
+    await Bun.sleep(40);
+    expect(app.screen()).toContain("> ••▏");
+    // Once: a field that takes its own place would do so for ever.
+    await Bun.sleep(60);
+    expect(app.shows()).toBe(2);
+    app.press("7");
+    app.press("return", "\r");
+    expect(app.answers()).toEqual([{ id: "q1", key: "k", value: "Zq7" }]);
+    await Bun.sleep(40);
+    expect(app.screen()).toBeNull();
+    expect(app.listens()).toBe(false);
+  },
+);
 
 test("Given a question of another session, or a second one, Then this terminal leaves it, until any may take it", async () => {
   const app = terminal({ sessionID: "ses_b" });
@@ -276,7 +367,40 @@ test("Given a question of another session, or a second one, Then this terminal l
   expect(app.calls).toEqual([]);
   await app.asked("q1", true);
   await app.asked("q2", true);
-  expect(app.calls.filter(([method]) => method === "take").map(([, { id }]) => id)).toEqual(["q1"]);
+  expect(app.calls.map(([method, { id, busy }]) => [method, id, busy])).toEqual([
+    ["take", "q1", undefined],
+    ["take", "q2", true],
+  ]);
+});
+
+test("Given a second question while the first one's line, field or end stands, Then it says so, the server hears that it is busy, and the second one's line comes when the first is closed", async () => {
+  for (const stage of ["line", "field", "end"]) {
+    const app = terminal();
+    await app.asked("q1");
+    if (stage !== "line") app.chord();
+    if (stage === "end") await app.over("q1");
+    const seen = () => app.screen() ?? app.line()?.text;
+    expect(seen()).not.toContain("one more question came");
+    // Told of twice, as the server does it, and the first one again too.
+    for (const [id, anywhere] of [
+      ["q2", false],
+      ["q1", true],
+      ["q2", true],
+    ] as const)
+      await app.asked(id, anywhere);
+    expect(seen()).toContain("one more question came");
+    const busy = () => app.calls.filter(([, input]) => input.busy).map(([, { id }]) => id);
+    expect(busy()).toEqual(["q2", "q2"]);
+    if (stage === "line") app.chord();
+    app.press("escape", "\u001B");
+    await Bun.sleep(1);
+    expect(app.screen()).toBeNull();
+    expect(app.line()?.text).toBe("An agent asks for a secret. Ctrl+Y opens the field.");
+    app.chord();
+    app.press("Z");
+    app.press("return", "\r");
+    expect(app.answers().at(-1)).toEqual({ id: "q2", key: "k", value: "Z" });
+  }
 });
 
 test("Given an app that cannot draw it, Then the question is not taken; one that got none is free for the next", async () => {
@@ -294,7 +418,8 @@ test("Given a question, Then one line shows, and no key or paste but the chord i
   const app = terminal();
   await app.asked("q1");
   const line = "An agent asks for a secret. Ctrl+Y opens the field.";
-  expect(app.line()).toEqual({ at: "session.composer.top", text: line });
+  expect(app.line()?.at).toBe("session.composer.top");
+  expect(app.line()?.text).toBe(line);
   for (const [name, more] of [
     ...Array.from("and then test it, y or n?", (letter) => [letter, {}] as const),
     ...["return", "escape", "space", "backspace"].map((key) => [key, {}] as const),
@@ -341,25 +466,6 @@ test("Given a question that ends or an app that closes before the chord, Then th
   }
   await over.opened("q2");
   expect(over.screen()).not.toBeNull();
-});
-
-test("Given a server that says no to the chord, as when they are away, Then the field closes, or says so when they typed already", async () => {
-  const empty = terminal({ mayOpen: false });
-  await empty.opened("q1");
-  await Bun.sleep(1);
-  expect(empty.screen()).toBeNull();
-  expect(empty.listens()).toBe(false);
-  const typed = terminal({ mayOpen: false });
-  await typed.opened("q1");
-  typed.press("Z");
-  await Bun.sleep(1);
-  expect(typed.screen()).toStartWith("Too late: ");
-  // The server tells the end by an event too: the rest of what they type stays here.
-  await typed.over("q1");
-  expect(typed.press("q")).toBe(true);
-  typed.press("return", "\r");
-  expect(typed.screen()).toBeNull();
-  expect([...empty.answers(), ...typed.answers()]).toEqual([]);
 });
 
 test("Given a paste with a line break or a NUL in it, Then none of it is taken, and the field says so until the next key", async () => {

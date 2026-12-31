@@ -92,12 +92,22 @@ export const createSecret = async (ctx: Context) => {
   const marks = new Set<string>();
   /** By lead session, since the person last wrote there: how many questions, and the commands they declined. */
   const turns = new Map<string, { asked: number; declined: Set<string> }>();
+  /** By question that is open: whose it is. */
+  const asking = new Map<string, { lead: string; command: string }>();
   const stopped = new AbortController();
   const { events } = await ctx.rpc.register(SECRET_RPC, {
     take: async (input) => {
-      const { id, local, machine } = input as { id: string; local?: boolean; machine?: Machine };
+      const { id, local, machine, busy } = input as {
+        id: string;
+        local?: boolean;
+        machine?: Machine;
+        busy?: boolean;
+      };
       if (marks.delete(id)) return {};
-      const taken = questions.take(id, machine ? isThisMachine(machine) : local === true);
+      const { lead = "", command = "" } = asking.get(id) ?? {};
+      if (turns.get(lead)?.declined.has(command)) questions.refuse(id);
+      const isHere = machine ? isThisMachine(machine) : local === true;
+      const taken = questions.take(id, isHere, busy);
       if (!taken) return {};
       const { key, question } = taken;
       return {
@@ -110,12 +120,18 @@ export const createSecret = async (ctx: Context) => {
       return { open: questions.open(id, key, readAway() !== null) };
     },
     answer: async (input) => {
-      const { id, key, value } = input as { id: string; key: string; value?: string };
-      return { reached: questions.answer(id, key, value) };
+      const { id, key, value, gone } = input as {
+        id: string;
+        key: string;
+        value?: string;
+        gone?: boolean;
+      };
+      return { reached: questions.answer(id, key, value, gone) };
     },
   });
 
   const ask = async (
+    lead: string,
     question: SecretQuestion,
     sessions: string[],
     signal: AbortSignal,
@@ -128,12 +144,14 @@ export const createSecret = async (ctx: Context) => {
       question,
       (id) => {
         asked = id;
+        asking.set(id, { lead, command: question.command });
         emit(id, false);
         timer = setTimeout(() => emit(id, true), ANY_WINDOW_MS);
       },
       signal,
     );
     clearTimeout(timer);
+    asking.delete(asked);
     void events.emit("over", { id: asked }).catch(() => {});
     return answer;
   };
@@ -159,26 +177,22 @@ export const createSecret = async (ctx: Context) => {
     if (turn?.declined.has(command)) return "again";
     return turn && turn.asked >= MOST ? "many" : null;
   };
-  /** One question at a time: a window shows one, and a second would find no field. */
-  let last: Promise<unknown> = Promise.resolve();
-  const askInTurn = (
+  const askOnce = async (
     lead: string,
     question: SecretQuestion,
     sessions: string[],
     signal: AbortSignal,
   ): Promise<SecretAnswer | { kind: Refused }> => {
-    const next = last.then(async () => {
-      // Again: it may have waited long for the one before it.
-      const bar = barred(lead, question.command) ?? ((await isOurs()) ? null : "taken");
-      if (bar) return { kind: bar };
-      turnOf(lead).asked += 1;
-      const answer = await ask(question, sessions, signal);
-      // Looked up again: they may have written while it waited, and the no came after that.
-      if (answer.kind === "declined") turnOf(lead).declined.add(question.command);
-      return answer;
-    });
-    last = next.catch(() => {});
-    return next;
+    if (!(await isOurs())) return { kind: "taken" };
+    const bar = barred(lead, question.command);
+    if (bar) return { kind: bar };
+    turnOf(lead).asked += 1;
+    const answer = await ask(lead, question, sessions, signal);
+    // Looked up again: they may have written while it waited, and the no came after that.
+    if (answer.kind === "declined") turnOf(lead).declined.add(question.command);
+    // The person was not asked, and there it says to ask again.
+    if (answer.kind === "busy") turnOf(lead).asked = Math.max(0, turnOf(lead).asked - 1);
+    return answer;
   };
 
   /** What was asked and how it ended, never the value. */
@@ -233,7 +247,7 @@ export const createSecret = async (ctx: Context) => {
     const signal = AbortSignal.any([call.signal, stopped.signal]);
     const sessions = parentID ? [sessionID, parentID] : [sessionID];
     const base = { ...process.env, ...opencodeShellEnv(), OPENCODE_SESSION_ID: sessionID };
-    const answer = await askInTurn(lead, question, sessions, signal);
+    const answer = await askOnce(lead, question, sessions, signal);
     if (answer.kind !== "value") {
       record(question, { sessionID, isHelper }, answer.kind);
       return NOT_RUN[answer.kind];

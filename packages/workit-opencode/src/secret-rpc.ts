@@ -12,6 +12,8 @@ export const SECRET_RPC = {
         {
           id: text,
           local: { type: "boolean" },
+          /** It shows another question now, and takes this one when that is closed. */
+          busy: { type: "boolean" },
           machine: object({ host: text, boot: { type: "number" } }),
         },
         ["id"],
@@ -24,7 +26,7 @@ export const SECRET_RPC = {
       output: object({ open: { type: "boolean" } }),
     },
     answer: {
-      input: object({ id: text, key: text, value: text }, ["id", "key"]),
+      input: object({ id: text, key: text, value: text, gone: { type: "boolean" } }, ["id", "key"]),
       output: object({ reached: { type: "boolean" } }),
     },
   },

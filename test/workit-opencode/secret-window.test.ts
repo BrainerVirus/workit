@@ -16,7 +16,7 @@ test("Given the part's files, Then they are the ones that people enabled: a chan
     hash.update(`${file}\0${readFileSync(path.join(PART, file), "utf8")}\0`);
   // Changed on purpose? Then take the new hash, and say in the changelog that OpenCode Desktop asks again.
   expect(hash.digest("hex")).toBe(
-    "36d1b11b06d98b212fa53e3f4da4db62b3788e5f34814c74cf16a5f9d52a4d8b",
+    "3527fd0d6a32a3d0200f85a9564baab8cec88ce985eeff0c12cb0b33dd5adc98",
   );
 });
 
@@ -43,6 +43,7 @@ const WORDS = {
   place: "place",
   placeholder: "type",
   promise: "promise",
+  more: "one more",
   odd: "not taken",
   late: "too late",
   decline: "No",
@@ -61,7 +62,9 @@ const open = ({ routed = "ses_a", local = true, composer = "signals" } = {}) => 
       { Connect: (fn: () => void) => void typed.push(fn) },
     ]),
   );
-  let focused = 0;
+  let focused = "";
+  let onDisposing = () => {};
+  const keyed: ((key: string) => void)[] = [];
   let spec: { render: (view: object) => Node | null; onDismiss: () => void };
   let shown = false;
   const services: Record<string, object> = {
@@ -73,27 +76,34 @@ const open = ({ routed = "ses_a", local = true, composer = "signals" } = {}) => 
       RpcAsync: async (_id: string, method: string, input: Record<string, unknown>) => {
         calls.push([method, input]);
         const output =
-          method === "take" ? (input.local ? { key: "k", words: WORDS } : {}) : { open: true };
+          method === "take"
+            ? input.local && !input.busy
+              ? { key: "k", words: WORDS }
+              : {}
+            : { open: true };
         return { ok: true, json: { output } };
       },
     },
-    // The app may tell the part of a close that the part asked for.
+    // The app gives the first field the focus, and may tell the part of a close that it asked for.
     Dialog: {
-      Open: () => void (shown = true),
-      Close: () => {
-        shown = false;
-        spec.onDismiss();
-      },
+      Open: () => void ([shown, focused] = [true, "secret"]),
+      Close: () => dismiss(),
     },
+    Layout: { Focus: (key: string) => void (focused = key) },
     Sessions: { Routed: () => ({ id: routed }) },
     ...(composer === "none" ? {} : { Composer: composer === "signals" ? signals : {} }),
+  };
+  /** As a click beside the dialog: it is closed before the part hears of it. */
+  const dismiss = () => {
+    [shown, focused] = [false, "message box"];
+    spec.onDismiss();
   };
   const node =
     (kind: string) =>
     (props = {}, children: Node[] = []): Node => ({ kind, props, children });
   const ui = {
     ...Object.fromEntries(
-      ["row", "col", "box", "field", "button"].map((kind) => [kind, node(kind)]),
+      ["row", "col", "box", "frame", "field", "button"].map((kind) => [kind, node(kind)]),
     ),
     text: (text: string, props = {}): Node => ({ kind: "text", props, children: [], text }),
   };
@@ -116,10 +126,11 @@ const open = ({ routed = "ses_a", local = true, composer = "signals" } = {}) => 
         Text: () => editor.text,
         SetText: (text: string) => void (editor.text = text),
         Version: () => 0,
-        Focus: () => void (focused += 1),
+        KeyPressed: { Connect: (fn: (key: string) => void) => void keyed.push(fn) },
       };
     },
     AddDialog: (given: typeof spec) => void (spec = given),
+    Disposing: { Connect: (fn: () => void) => void (onDisposing = fn) },
   });
   const view = {
     Memo: (_k: string, _v: string, build: () => Node) => build(),
@@ -134,7 +145,18 @@ const open = ({ routed = "ses_a", local = true, composer = "signals" } = {}) => 
     types: () => typed[0](),
     focused: () => focused,
     nodes,
-    dismiss: () => spec.onDismiss(),
+    dismiss,
+    goesAway: () => onDisposing(),
+    /** Where the app has the focus: the field hands the key to its editor, all else in the dialog to the frame. */
+    escape: () => {
+      const taking = nodes().filter(({ props }) => props.keys?.includes("Escape"));
+      const field = taking.find(({ kind }) => kind === "field");
+      if (focused === "secret" && field) return keyed.at(-1)!("Escape");
+      const frame = taking.find(({ kind }) => kind === "frame");
+      return frame ? frame.props.onKey({ keyName: "Escape" }) : dismiss();
+    },
+    /** The person clicks the field. */
+    click: () => void (focused = "secret"),
     press: (key: string) =>
       nodes()
         .find(({ props }) => props.key === key)!
@@ -152,10 +174,13 @@ test("Given a question of the session on the screen, Then the field is hidden, a
   await host.asked("q1");
   expect(host.nodes().find(({ kind }) => kind === "field")!.props.secure).toBe(true);
   // The person clicks it: what they write elsewhere must not go into it.
-  expect(host.focused()).toBe(0);
+  expect(host.focused()).toBe("command");
+  expect(host.nodes().find(({ props }) => props.key === "command")!.props.focusable).toBe(true);
   expect(host.nodes().flatMap(({ text }) => text ?? [])).toEqual(
     "title,who,what,npm login code,because,why,only,npm publish,place,promise".split(","),
   );
+  // Outside a column the app cuts a long text off, unless told so.
+  expect(host.nodes().filter(({ kind, props }) => kind === "text" && !props.wrap)).toEqual([]);
   host.press("run");
   expect(host.answers()).toEqual([]);
   host.editors[0].text = "made-up";
@@ -169,7 +194,8 @@ test("Given Decline or Escape, Then an answer without a value goes, also when so
   const host = open();
   for (const [id, act] of [
     ["q1", () => host.press("decline")],
-    ["q2", () => host.dismiss()],
+    ["q2", () => host.escape()],
+    ["q3", () => (host.click(), host.escape())],
   ] as const) {
     await host.asked(id);
     host.editors.at(-1)!.text = "made-up";
@@ -178,7 +204,39 @@ test("Given Decline or Escape, Then an answer without a value goes, also when so
   expect(host.answers()).toEqual([
     { id: "q1", key: "k" },
     { id: "q2", key: "k" },
+    { id: "q3", key: "k" },
   ]);
+  expect(host.nodes()).toEqual([]);
+});
+
+test("Given a click beside the dialog, which closes any dialog of the app, Then it is back with what was typed and has the keys, and nobody declined", async () => {
+  const host = open();
+  await host.asked("q1");
+  host.dismiss();
+  expect([host.nodes().length > 0, host.focused()]).toEqual([true, "command"]);
+  host.editors[0].text = "made";
+  host.dismiss();
+  expect([host.nodes().length > 0, host.focused()]).toEqual([true, "secret"]);
+  expect(host.answers()).toEqual([]);
+  host.editors[0].text += "-up";
+  host.press("run");
+  expect(host.answers()).toEqual([{ id: "q1", key: "k", value: "made-up" }]);
+  // The end of its question changes nothing in that.
+  await host.asked("q2");
+  host.over("q2");
+  host.dismiss();
+  expect(host.nodes().map(({ text }) => text)).toContain("too late");
+});
+
+test("Given a part that the app takes away, Then the server hears that the field is gone, once and only while the question stands", async () => {
+  const host = open();
+  host.goesAway();
+  await host.asked("q1");
+  host.goesAway();
+  expect(host.answers()).toEqual([{ id: "q1", key: "k", gone: true }]);
+  host.over("q1");
+  host.goesAway();
+  expect(host.answers()).toHaveLength(1);
 });
 
 test("Given a question of another session, or a second one, Then this window leaves it, until any window may take it", async () => {
@@ -190,35 +248,60 @@ test("Given a question of another session, or a second one, Then this window lea
   expect(host.calls.map(([method, { id }]) => [method, id])).toEqual([
     ["take", "q1"],
     ["open", "q1"],
+    ["take", "q2"],
   ]);
 });
 
-test("Given a question that is over, Then the field closes; another one's end changes nothing", async () => {
+test("Given a second question while the first one stands, Then the dialog says so, the server hears that it is busy, and the second one is shown when the first is closed", async () => {
   const host = open();
   await host.asked("q1");
-  host.over("q0");
-  expect(host.nodes()).not.toEqual([]);
-  host.over("q1");
-  expect(host.nodes()).toEqual([]);
-  expect(host.answers()).toEqual([]);
+  await host.asked("q2");
+  await host.asked("q1", true);
+  expect(host.nodes().map(({ text }) => text)).toContain("title · one more");
+  expect(host.calls.at(-1)).toEqual(["take", { id: "q2", local: true, busy: true }]);
+  host.press("decline");
+  await Bun.sleep(1);
+  expect(host.nodes().map(({ text }) => text)).toContain("title");
+  host.editors.at(-1)!.text = "made-up";
+  host.press("run");
+  expect(host.answers()).toEqual([
+    { id: "q1", key: "k" },
+    { id: "q2", key: "k", value: "made-up" },
+  ]);
 });
 
-test("Given a question that ends while the person types, Then what they typed is gone, and the field stays for the rest until they close it", async () => {
-  const host = open();
-  await host.asked("q1");
-  host.editors[0].text = "made";
-  host.over("q1");
-  expect(host.editors[0].text).toBe("");
-  expect(host.nodes().map(({ text }) => text)).toContain("too late");
-  host.editors[0].text = "-up";
-  host
-    .nodes()
-    .find(({ kind }) => kind === "field")!
-    .props.onSubmit();
-  expect(host.nodes()).toEqual([]);
-  expect(host.editors[0].text).toBe("");
-  expect(host.answers()).toEqual([]);
-});
+test.each([
+  ["empty", []],
+  ["typed into", ["made"]],
+  ["typed into and emptied", ["made", ""]],
+])(
+  "Given a field that is %s, When its question ends, Then it says so, and stays for the rest until they close it",
+  async (_what, texts) => {
+    for (const how of ["Enter", "decline", "Enter outside the field"]) {
+      const host = open();
+      await host.asked("q1");
+      for (const text of texts) host.editors[0].text = text;
+      host.over("q0");
+      expect(host.nodes().map(({ text }) => text)).not.toContain("too late");
+      host.over("q1");
+      expect(host.editors[0].text).toBe("");
+      expect(host.nodes().map(({ text }) => text)).toContain("too late");
+      host.editors[0].text = "-up";
+      const frame = host.nodes().find(({ kind }) => kind === "frame")!;
+      expect(frame.props.keys).toEqual(["Escape", "Enter"]);
+      if (how === "decline") host.press("decline");
+      else if (how !== "Enter") frame.props.onKey({ keyName: "Enter" });
+      else
+        host
+          .nodes()
+          .find(({ kind }) => kind === "field")!
+          .props.onSubmit();
+      expect(host.nodes()).toEqual([]);
+      expect(host.editors[0].text).toBe("");
+      expect(host.answers()).toEqual([]);
+    }
+  },
+);
 
 test("Given a server on another machine, Then no field opens", async () => {
   const host = open({ local: false });
