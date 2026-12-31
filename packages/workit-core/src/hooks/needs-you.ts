@@ -922,7 +922,7 @@ export function recordAnswers(input: HookInput, questions: unknown, answers: unk
 
 /**
  * The quotes of a message of OpenCode Desktop, each with the comment written on it, and the text of the
- * message itself. A question that was answered in its own field comes as a note, with the question as its subject.
+ * message itself. A question with a comment from the card's box comes as a note, with the question as its subject.
  */
 const quotesIn = (metadata: unknown) => {
   const { comments, displayText } = isRecord(metadata) ? metadata : {};

@@ -27,7 +27,7 @@ export type CatchUpCard = {
   name: string;
   close: string;
   quote: string;
-  /** What stands in the empty field of a question. */
+  /** What stands in the empty comment box of a question, and the name of its tick. */
   comment: string;
   add: string;
   title: string;
