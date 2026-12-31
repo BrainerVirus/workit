@@ -24,6 +24,8 @@ type Sent = {
   resume?: boolean;
 };
 type Stored = { type: string; [key: string]: unknown };
+export type CardEvent = { session: string; id?: string };
+export type CardRpc = Record<"take" | "line", (input: { id: string }) => Promise<any>>;
 
 export const user = (text: string, id?: string): Message => ({
   ...(id ? { id } : {}),
@@ -44,6 +46,8 @@ export const fakeHost = async (
   model: Record<string, unknown>,
   /** What the server knows when the plugin starts. */
   known: { stored?: Stored[]; time?: Child["time"] } = {},
+  /** The windows of the server: what they do with an event of the catch-up's RPC. Without it the host has none. */
+  windows?: (event: CardEvent, rpc: CardRpc) => unknown,
 ) => {
   const hooks = new Map<string, (event: any) => Promise<void> | void>();
   const on = (domain: string) => async (name: string, fn: (event: any) => void) => {
@@ -102,8 +106,18 @@ export const fakeHost = async (
     location: { directory: root },
     ...(id === lead ? { model: state.chosen } : { parentID: lead }),
   });
+  const rpc = windows && {
+    register: async ({ id }: { id: string }, handlers: CardRpc) => ({
+      events: {
+        emit: async (_type: string, data: CardEvent) => {
+          if (id === "workit-catch-up") void windows(data, handlers);
+        },
+      },
+    }),
+  };
   const stop = await definition.setup({
     location: { directory: root },
+    ...(rpc ? { rpc } : {}),
     session: {
       get: async ({ sessionID }: { sessionID: string }) => session(sessionID),
       list: async ({ parentID }: { parentID?: string }) => ({
@@ -197,12 +211,13 @@ export const fakeHost = async (
       await hooks.get("session.compaction")!(event);
       return event;
     },
-    prompt: async (text: string, messageID: string, delivery = "steer") =>
+    prompt: async (text: string, messageID: string, delivery = "steer", metadata?: object) =>
       hooks.get("session.prompt")!({
         sessionID: lead,
         messageID,
         prompt: { text },
         delivery,
+        metadata,
       }),
     /** A request that the provider refused; the event as the plugin leaves it. */
     refuse: async (

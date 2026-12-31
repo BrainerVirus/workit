@@ -27,7 +27,7 @@
   "files": [
     "dist/",
     "assets/",
-    "gui-secret/",
+    "gui-workit/",
     "index.ts"
   ],
   "type": "module",
@@ -35,7 +35,7 @@
   "exports": {
     ".": "./dist/plugin.js",
     "./tui": "./dist/tui.js",
-    "./gui-experimental": "./gui-secret/plugin.toml"
+    "./gui-experimental": "./gui-workit/plugin.toml"
   },
   "publishConfig": {
     "access": "public"

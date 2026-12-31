@@ -11,8 +11,11 @@ import { createBandFlow, type BandPort } from "./catch-up-flow";
 import { MIN_ROWS, roomOf, type BandData } from "./catch-up-view";
 import { parseSessions, sessionLine } from "./sessions-view";
 
-const PANE = "workit-sessions";
-const COMMAND = "workit-sessions";
+const PANE = "wk-sessions";
+const COMMAND = "wk-sessions";
+/** The names up to 5.0.1: they still work, and no menu lists them. */
+const OLD_COMMAND = "workit-sessions";
+const OLD_CATCH_UP = "workit-catch-up";
 const snapshot = atom(
   { plugin: "workit", key: "sessions" } as const,
   { rows: [], error: null },
@@ -63,6 +66,12 @@ const bandPort = ($: EngineInterface): BandPort => ({
   redraw: () => $.ui.invalidate("ui.render"),
 });
 
+const openSessions = async ($: EngineInterface): Promise<{ text?: string }> => {
+  await refresh($);
+  await $.ui.open({ id: PANE, title: "Workit sessions" });
+  return { text: "Workit sessions pane opened." };
+};
+
 const openAll = async ($: EngineInterface): Promise<{ text?: string }> => {
   whole = await catchUp.all(bandPort($));
   if (!whole) return { text: "The catch-up could not be read." };
@@ -112,16 +121,19 @@ export const register: Register = (on) => {
       description: "Show the whole Workit catch-up in a pane",
       immediate: true,
     });
+    for (const old of [
+      { name: OLD_COMMAND, description: `Now /${COMMAND}` },
+      { name: OLD_CATCH_UP, description: `Now /${CATCH_UP}`, immediate: true as const },
+    ])
+      await $.command.register({ ...old, isHidden: true }).catch(() => {});
     return next(e);
   });
 
-  on("command.run", { command: COMMAND }, async ($) => {
-    await refresh($);
-    await $.ui.open({ id: PANE, title: "Workit sessions" });
-    return { text: "Workit sessions pane opened." };
-  });
+  on("command.run", { command: COMMAND }, ($) => openSessions($));
+  on("command.run", { command: OLD_COMMAND }, ($) => openSessions($));
 
   on("command.run", { command: CATCH_UP }, ($) => openAll($));
+  on("command.run", { command: OLD_CATCH_UP }, ($) => openAll($));
 
   on("ui.render", { component: "Pane", requestId: CATCH_UP }, ($, e, next) =>
     whole ? wholeCatchUp({ ui: $.ui.resolve(e), data: whole }) : next(e),

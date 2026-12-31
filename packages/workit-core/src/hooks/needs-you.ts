@@ -24,6 +24,7 @@ import {
   leftToSee,
   outKey,
   quoted,
+  quotedQuestion,
   readAsks,
   reopenedRow,
   settledItems,
@@ -916,5 +917,55 @@ export function recordAnswers(input: HookInput, questions: unknown, answers: unk
     write(input, at, rows);
   } catch {
     // Fail open: the question stays.
+  }
+}
+
+/** The quotes of a message of OpenCode Desktop, each with the comment written on it, and the text of the message itself. */
+const quotesIn = (metadata: unknown) => {
+  const { comments, displayText } = isRecord(metadata) ? metadata : {};
+  return {
+    body: typeof displayText === "string" ? displayText : "",
+    quotes: (Array.isArray(comments) ? comments : [])
+      .filter(isRecord)
+      .flatMap(({ type, text, comment }) =>
+        type === "quote" && typeof text === "string"
+          ? [{ text, comment: typeof comment === "string" ? comment.trim() : "" }]
+          : [],
+      ),
+  };
+};
+
+/** A message without the words that it only quotes. */
+export const withoutQuotes = (prompt: string, metadata: unknown): string => {
+  const { body, quotes } = quotesIn(metadata);
+  return quotes.length ? [body, ...quotes.map(({ comment }) => comment)].join("\n") : prompt;
+};
+
+/**
+ * The person wrote on a quote of what this session asked (`catch-up-card.ts`), or beside one. No rule
+ * can tell whether that answers it: "ok" on something that they have to do does not. So it closes
+ * nothing. The agent is told which ones it was, and closes them with its own line. The person's words
+ * are not kept.
+ */
+export function quotedAsksNote(input: HookInput, metadata: unknown): string | null {
+  try {
+    const { body, quotes } = quotesIn(metadata);
+    const on = quotes.filter(({ comment }) => comment || body.trim());
+    const at = on.length ? personSession(input) : null;
+    const read = at && sessionAskRows(input.cwd, at.session);
+    if (!read?.ok) return null;
+    const { open, left } = asksIn(read.value);
+    const keys = new Set(on.map(({ text }) => askKey(quotedQuestion(text))));
+    const asks = [...open, ...leftToSee({ left })].filter(({ text }) => keys.has(askKey(text)));
+    if (!asks.length) return null;
+    const texts = cutApart(
+      asks.map(({ text }) => quoted(text)),
+      120,
+    );
+    const named = asks.map((ask, nth) => `[${shortId(ask)}] "${texts[nth]}"`).join(" · ");
+    return `Workit: the user wrote on a quote of what you asked: ${named}. Where their words answer it, end with \`- Settled: <what> [<id>]\`; where they will do it themselves, \`- Yours: <what> [<id>]\`; one line for each id. A question back, "not yet", "yes, but not now" or words about something else answer nothing: write no line for it. What has no line stays open, and Workit keeps it: no new **Needs you** list for that.`;
+  } catch {
+    // Fail open: the agent still reads the quote itself.
+    return null;
   }
 }

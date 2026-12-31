@@ -37,7 +37,12 @@ const listing = (sessions: unknown[]) =>
   JSON.stringify({ ok: true, code: "ok", data: { sessions, total: sessions.length, sync: [] } });
 
 type Layer = {
-  commands: { id: string; palette?: true; slash?: { name: string }; run: () => unknown }[];
+  commands: {
+    id: string;
+    palette?: true;
+    slash?: { name: string; aliases?: string[] };
+    run: () => unknown;
+  }[];
 };
 
 const fakeContext = () => {
@@ -53,7 +58,7 @@ const fakeContext = () => {
   };
 };
 
-test("loading the plugin registers /workit-sessions in the palette and spawns no CLI", async () => {
+test("loading the plugin registers /wk-sessions, which its old name still finds, and spawns no CLI", async () => {
   const { context, layers, slots } = fakeContext();
   expect(plugin.id).toBe("workit.tui");
   await plugin.setup(context as never);
@@ -61,8 +66,8 @@ test("loading the plugin registers /workit-sessions in the palette and spawns no
   expect(layers).toEqual([]);
   expect(slots.map((slot) => [slot.append, slot.render()])).toEqual([["app", null]]);
   const commands = layers.flatMap((layer) => layer.commands);
-  expect(commands.map((command) => [command.id, command.slash?.name, command.palette])).toEqual([
-    ["workit.sessions", "workit-sessions", true],
+  expect(commands.map((command) => [command.id, command.slash, command.palette])).toEqual([
+    ["workit.sessions", { name: "wk-sessions", aliases: ["workit-sessions"] }, true],
     ["workit.next-model", undefined, true],
   ]);
 });
@@ -81,10 +86,10 @@ test("the palette's next model runs the server's command in the open session, an
   await run();
   route = { type: "session", sessionID: "ses_a" };
   await run();
-  expect(calls).toEqual([{ sessionID: "ses_a", name: "workit-next-model", text: "" }]);
+  expect(calls).toEqual([{ sessionID: "ses_a", name: "wk-next-model", text: "" }]);
 });
 
-test("/workit-sessions lists the CLI's sessions, newest first, grouped by host", async () => {
+test("/wk-sessions lists the CLI's sessions, newest first, grouped by host", async () => {
   const calls: (readonly string[])[] = [];
   const options = await loadSessionOptions(
     async (args) => {
@@ -252,7 +257,7 @@ test("the build ships dist/tui.js as the package's ./tui export, free of host im
     const tui = readFileSync(path.join(out, "dist/tui.js"), "utf8");
     // OpenCode gives plugins only its own effect and @opencode/plugin modules.
     expect(tui).not.toMatch(/from\s+["'](?:@opencode|effect|solid-js|@opentui)/);
-    expect(tui).toContain('slash: { name: "workit-sessions" }');
+    expect(tui).toContain('name: "wk-sessions"');
   } finally {
     rmSync(out, { recursive: true, force: true });
   }

@@ -13,6 +13,7 @@ import path from "node:path";
 import { handToBand } from "../catch-up-band";
 import { runningChecks, type RunningReader } from "../catch-up-checks";
 import { bootedAt, readCatchUp, readReturn, type CatchUp } from "../catch-up";
+import { cardOf, ownCard, type CatchUpCard } from "../catch-up-card";
 import { askedLines, briefLines, ownLines, returnLine, tellsMore } from "../catch-up-person";
 import { configuredLocale, timeOf, wordsFor } from "../catch-up-words";
 import { catchUpMode } from "../core/config";
@@ -34,13 +35,15 @@ import type { HookInput } from "./protocol";
 const LIMIT_MS = 1_000;
 
 /** The command of a host that shows the catch-up when the person asks for it. */
-export const CATCH_UP_COMMAND = "workit-catch-up";
+export const CATCH_UP_COMMAND = "wk-catch-up";
 
 export type Overview = {
   /** The person's text. */
   text: string;
   /** What the model is told. */
   note: string;
+  /** The same for a host that draws it above the message box, and what the model is told then. */
+  card?: () => { card: CatchUpCard; note: string };
 };
 /** One that comes by itself, before it is on the screen. */
 export type OwedOverview = Overview & {
@@ -83,6 +86,8 @@ const claimAbsence = (store: string, name: string): boolean => {
 
 const MORE = "if they ask what happened: workit catch-up --agent.";
 
+const IN_CARD = "in a card above their message box, where they can quote a question";
+
 /** The server of OpenCode cannot tell which of its apps shows the message. */
 const foldedIn = (host: HookInput["host"]): string =>
   host === "opencode" ? ", folded to its first line in OpenCode Desktop" : "";
@@ -92,6 +97,10 @@ const overviewOf = (state: CatchUp, host: HookInput["host"]): Overview => {
   const first = state.needsYou.length ? ", the first question on top," : "";
   return {
     text: lines.join("\n"),
+    card: () => ({
+      card: cardOf(state, wordsFor(configuredLocale())),
+      note: `Workit: the user was away ${awayFor(state)}; the catch-up is ${IN_CARD}; ${MORE}`,
+    }),
     note: `Workit: the user was away ${awayFor(state)}; a summary of ${lines.length} ${lines.length === 1 ? "line" : "lines"}${first} is on their screen${foldedIn(host)}; ${MORE}`,
   };
 };
@@ -122,6 +131,10 @@ const ownOf = (state: CatchUp, { session }: PersonHere, host: HookInput["host"])
   return {
     state: own,
     text: ownLines(own, wordsFor(configuredLocale())).join("\n"),
+    card: () => ({
+      card: ownCard(own, wordsFor(configuredLocale())),
+      note: `Workit: what this session still asks the user is ${IN_CARD}; ${MORE}`,
+    }),
     note: `Workit: what this session still asks the user is on their screen${foldedIn(host)}; ${MORE}`,
   };
 };
@@ -281,6 +294,10 @@ export const catchUpNow = (input: HookInput, running: RunningReader): Overview |
   if (!read.ok) return null;
   return {
     text: askedLines(read.value, wordsFor(configuredLocale())).join("\n"),
+    card: () => ({
+      card: cardOf(read.value, wordsFor(configuredLocale())),
+      note: `Workit: the user ran /${CATCH_UP_COMMAND}. The catch-up is ${IN_CARD}; nothing to do now; ${MORE}`,
+    }),
     note: `Workit: the user ran /${CATCH_UP_COMMAND}. The catch-up is on their screen${foldedIn(input.host)}; nothing to do now; ${MORE}`,
   };
 };

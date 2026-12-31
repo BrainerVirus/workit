@@ -139,7 +139,7 @@ background. In a directory it has not used before, the first call can answer
 
 ## The catch-up does not show
 
-Ask for it first: `/workit-catch-up` in OpenCode and in Claude Code 2.1.326 or newer,
+Ask for it first: `/wk-catch-up` in OpenCode and in Claude Code 2.1.326 or newer,
 `workit catch-up` in any terminal. When that has something to show and nothing came by itself:
 
 - **You were not away long enough.** It shows by itself at your first message after four hours, or on a new day,

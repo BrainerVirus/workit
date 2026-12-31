@@ -416,8 +416,8 @@ The package also exports a TUI plugin (`@workit-dev/opencode/tui`, built to
 `opencode.json` that registers Workit; no `cli.json` entry is needed (checked
 live on 2026-12-15).
 
-It adds "Workit: go on with the next model" (`/workit-next-model`) to the command palette, and `/workit-sessions` to slash completion and the palette
-(OpenCode's own `/sessions` switches OpenCode sessions). The command runs
+It adds "Workit: go on with the next model" (`/wk-next-model`) to the command palette, and `/wk-sessions` to slash completion and the palette
+(OpenCode's own `/sessions` switches OpenCode sessions; the old name `/workit-sessions` still finds it). The command runs
 `workit sessions list --json` when you invoke it, never at load, and opens a
 picker of the newest 50 sessions grouped by host. Each row reads repo, branch,
 age and the id's start (`shop-api  fix/login  2h  ses_d818`), fits the narrow
@@ -433,13 +433,29 @@ moves an entry from the deprecated `plugin` key, and doctor warns until it does.
 
 ### The catch-up in OpenCode
 
-`/workit-catch-up`, in the Desktop app and in the terminal, shows the [catch-up](concepts.md#catch-up) in the
-conversation: what `workit catch-up` says, with the first question on top, without a model turn. While the agent works, it comes after its next
-tool call or at the end of its run. When you are back after four hours or on a new day, a short one of at most eight
-lines comes by itself.
+`/wk-catch-up` shows the [catch-up](concepts.md#catch-up) any time, with the first question on top and without a model
+turn. When you are back after four hours or on a new day, a short one comes by itself.
 
-The terminal shows all lines. Desktop 2.6.7 shows the first one, which is the first question, and the others when you click it and then point at it.
-There is nothing to enable for it: up to 5.0.1 the Desktop app asked for a panel of Workit's, which is gone.
+**In the Desktop app** (tried on 2.6.7) it is a card right above the message box. By itself it comes as one line, with the
+number of questions, the first of them and how long you were away; a click opens it. The command opens it at once.
+
+![The open card above the message box: "Needs you (3)", three questions with a recommendation and a quote button each, then what is done, what runs and how long you were away](catch-up-card.png)
+
+- The quote button beside a question adds it to your message, where a click on the quote gives you a field for your answer. Quote as
+  many as you like. Write your answer on the quote or below it, in your own words; the agent reads it and closes the question in its reply.
+
+![Two questions of the card quoted in the message box, with the answer "yes, everywhere" written on the first](catch-up-quote.png)
+
+- You can select and copy its text, and follow its links. A long list scrolls.
+- It goes with your next message, or with the cross. Escape folds it, and then sends it away. The command brings it back, as of now.
+- With the keyboard: Tab goes through it, Enter or Space presses. It never takes the keyboard by itself.
+
+The app asks once whether Workit may bring a part for its window: choose **Enable** there, or later under
+**Settings > Extensions > Plugins**. It asks again after an update that changes the part. Without it the catch-up is one grey line in the
+conversation, cut at its width: a click on that does nothing, and pointing at it shows all lines in small text.
+
+**In the terminal** it is text in the conversation, all lines of it. While the agent works, it comes after its next tool
+call or at the end of its run; the card in Desktop does not wait for that.
 
 ### A password for one command
 
@@ -462,8 +478,8 @@ cannot ask for that command again until you write to it, and it can ask three ti
 ![The field in the terminal: "An agent asks for a secret", who asks, "npm login code" and why under "in the agent's words", the command npm publish --access public, nine dots for the typed code, and "Enter: Run it, Esc: Decline"](password-field.png)
 
 - **Terminal:** nothing to enable. The arrow and page keys scroll a long command.
-- **Desktop:** the app asks once whether Workit may bring a part for its window: enable it under **Settings > Extensions > Plugins**. That part is
-  this one field; nothing else of it shows.
+- **Desktop:** the app asks once whether Workit may bring a part for its window: enable it under **Settings > Extensions > Plugins**. That part also
+  shows the [catch-up](#the-catch-up-in-opencode).
 - It opens only when OpenCode's server is on your machine. After 5 minutes without an answer the command does not run; an open field says so and stays until you close it, so what you type late goes nowhere.
   A click beside it does not close it either.
 - When a second question comes, the first one says so, and the second one follows when you close it. While you are

@@ -142,7 +142,7 @@ for (const surface of ["terminal", "desktop", "vscode"] as const)
     expect(await ui.find({ type: "Text", text: "2 h away · Needs you 12 · New 2" })).toBeDefined();
     await ui.press({ key: "open" });
     await ui.press({ key: "all" });
-    expect(opened).toEqual(["workit-catch-up"]);
+    expect(opened).toEqual(["wk-catch-up"]);
 
     // The band makes place for the next message.
     await $.prompt.submit(typed());
@@ -170,9 +170,9 @@ test("a narrow band leaves the command out of the line for the rest", async ($, 
   await $.prompt.submit(typed());
   await settle($);
   expect(await ui.find({ key: "all" })).toBeDefined();
-  expect(await ui.find({ type: "Text", text: "/workit-catch-up" })).toBeUndefined();
+  expect(await ui.find({ type: "Text", text: "/wk-catch-up" })).toBeUndefined();
   await ui.redraw({ ...band("terminal").props, bodyColumns: 45 });
-  expect(await ui.find({ type: "Text", text: "/workit-catch-up" })).toBeDefined();
+  expect(await ui.find({ type: "Text", text: "/wk-catch-up" })).toBeDefined();
 });
 
 test("the pane has all of it, with links only to the hosts of the catch-up", async ($, on) => {
@@ -185,7 +185,7 @@ test("the pane has all of it, with links only to the hosts of the catch-up", asy
     plugin: "workit",
     component: "Pane",
     surface: "terminal",
-    requestId: "workit-catch-up",
+    requestId: "wk-catch-up",
     props: {
       title: "Workit",
       isFocused: true,

@@ -65,10 +65,10 @@ An image for a model that takes none, a PDF and the ChatGPT websocket were not t
 - A helper is never moved; the lead hears of its death as before.
 - L: with extra usage switched on, a subscription refuses nothing at 100%, and the session stays.
 
-`ask`, the default: one line with the choice, near the limit when there is much to carry over, else at it; never both. It names `/workit-next-model`, also in the command palette of the terminal app: what `auto` would do now, in this session and until this limit is over.
+`ask`, the default: one line with the choice, near the limit when there is much to carry over, else at it; never both. It names `/wk-next-model`, also in the command palette of the terminal app: what `auto` would do now, in this session and until this limit is over.
 Near the limit it compacts now and goes on at the limit; at the limit it goes on at once with the run that failed, which starts a turn. Words behind it are the next message. With no limit near it changes nothing and says so. With no second model in `models.lead` one line names that setting. `off`: nothing.
 Each line is for the person alone, comes when the run is over and starts no turn by itself. OpenCode Desktop draws one row for each and cuts the rest (105 letters in a window of 700 points), so a line has some 90, what matters first, with the names that the host shows; the question of `ask` has three rows. Several fold into "3 Notices" once the next message is there.
-L: the line of `ask` waits in the session's inbox until the next message. When `/workit-next-model` without words behind it, or `/compact`, begins a compaction before that, OpenCode delivers the line after it and starts one short model turn, on the model that is nearly used up. The model is told to answer with one word, and the context is small by then.
+L: the line of `ask` waits in the session's inbox until the next message. When `/wk-next-model` without words behind it, or `/compact`, begins a compaction before that, OpenCode delivers the line after it and starts one short model turn, on the model that is nearly used up. The model is told to answer with one word, and the context is small by then.
 A plugin has no call to take a waiting line back (2.6.7). Holding the compaction until the next message would read the whole context once more, and the limit could come before it.
 
 **Work that must not go on with a weaker model** has no mark of its own yet. What there is: name in `models.lead` only models that are good enough, or set `whenUsedUp` to `ask` for that workspace.
@@ -83,7 +83,7 @@ Live on 2.6.7, isolated, the built plugin, `claude-agent` over a scripted API an
 | the limit at the next message, one more queued behind it | both answered by the second model, each sent once, no failed run |
 | a helper at work, SIGKILL of the server | the session is still on the second model, the helper goes on |
 | the reset | back on the first model with its variant after the pause, one line; the next message there |
-| `ask` | one line, no change; the run at the limit fails as before, with no second line; `/workit-next-model` then goes on with the second model |
+| `ask` | one line, no change; the run at the limit fails as before, with no second line; `/wk-next-model` then goes on with the second model |
 | a pick of a third model while the first is asked and then refuses | the request goes to the pick, never to the second one |
 | the second model answers 400, or the server is killed while it works | the line names who got the conversation, once, also after the restart |
 

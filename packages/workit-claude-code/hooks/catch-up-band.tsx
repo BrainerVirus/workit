@@ -5,7 +5,7 @@ import type { ElementTable } from "claude-code";
 import { elsewhereIn, linesIn, linkOf, smallLine, type BandData, type Item } from "./catch-up-view";
 
 type Elements = Pick<ElementTable, "Box" | "Text" | "Button" | "Link">;
-export const CATCH_UP = "workit-catch-up";
+export const CATCH_UP = "wk-catch-up";
 
 const SIGNS: Record<Item["sign"], { mark: string; color?: string }> = {
   open: { mark: "○", color: "warning" },

@@ -237,4 +237,11 @@ module.exports = plugin.defineWindow((ctx) => {
     shown.editor.SetText("");
     changed.Fire();
   });
+
+  // The catch-up above the message box (catch-up.js): its code loads with the first one.
+  let onCatchUp = null;
+  Server.OnEvent("rpc.workit-catch-up.changed").Connect((event) => {
+    onCatchUp ??= require("./catch-up.js")(ctx);
+    return onCatchUp(event);
+  });
 });

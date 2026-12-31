@@ -23,7 +23,7 @@ test(
       listTarball(tarball)
         .filter((file) => /gui|panel/u.test(file))
         .toSorted(),
-    ).toEqual(["gui-secret/init.js", "gui-secret/plugin.toml"]);
+    ).toEqual(["gui-workit/catch-up.js", "gui-workit/init.js", "gui-workit/plugin.toml"]);
   },
   SLOW_TEST_TIMEOUT_MS,
 );
