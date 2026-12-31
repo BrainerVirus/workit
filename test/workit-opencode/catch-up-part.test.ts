@@ -173,6 +173,8 @@ test("Given a person who is back at the window, Then the card is there without a
 test("Given a window that hears no event yet, as right after its start, Then the answer to its question names the card", async () => {
   const { host } = await setup(() => {});
   const { id } = (await host.rpc!.back({ session: LEAD })) as { id: string };
+  // The answer got lost on its way: the next one names the same card.
+  expect(await host.rpc!.back({ session: LEAD })).toEqual({ id });
   expect(await host.rpc!.take({ id })).toMatchObject({ title: "Needs you (1)" });
   expect(await host.rpc!.back({ session: LEAD })).toEqual({});
 });

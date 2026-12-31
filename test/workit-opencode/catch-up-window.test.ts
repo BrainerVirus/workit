@@ -85,8 +85,8 @@ const open = (
       ) => {
         if (method === "back") {
           asked.push(input.session);
-          // What 2.6.7 answers then.
-          if (!hasServer) return { ok: false, status: 0 };
+          // What 2.6.7 answers while it starts; without any connection the status is 0.
+          if (!hasServer) return { ok: false, status: 503 };
           const id = owed();
           return { ok: true, status: 200, json: { output: id ? { id } : {} } };
         }
@@ -440,7 +440,18 @@ test("Given a catch-up that is owed, Then the answer brings the card, open, and 
   expect(at.asked).toHaveLength(2);
 });
 
-test("Given no server at the moment, Then the next sign of the person asks again", async () => {
+test("Given the session off the screen for a moment while the card comes, as at the app's start, When it is back, Then the card opens", async () => {
+  const at = open({ 1: { ...CARD, id: "1" } }, LEAD, { owed: () => "1" });
+  at.shows(null);
+  await Bun.sleep(5);
+  expect(at.texts()).toEqual([]);
+  at.shows(LEAD);
+  await Bun.sleep(5);
+  expect(at.texts()).toContain("Tabs?");
+  expect(at.asked).toHaveLength(2);
+});
+
+test("Given a server that is not ready yet, Then the next sign of the person asks again", async () => {
   const at = open({}, LEAD);
   later(60);
   at.server(false);
