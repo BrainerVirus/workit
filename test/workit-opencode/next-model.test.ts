@@ -9,6 +9,7 @@ import {
   readdirSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   utimesSync,
   writeFileSync,
 } from "node:fs";
@@ -19,7 +20,8 @@ import {
   exhaustedProviders,
   markExhausted,
 } from "@/packages/workit-core/src/core/model-fallback";
-import { nextLines } from "@/packages/workit-core/src/next-model";
+import type { HookInput } from "@/packages/workit-core/src/hooks/protocol";
+import { nextLines, readNext } from "@/packages/workit-core/src/next-model";
 import { LEAD, cleanup, standingRepo } from "../workit-core/hooks/standing-fixture";
 import { fakeHost } from "./fake-host";
 
@@ -968,3 +970,20 @@ test("Given every line about a limit, in each language and with the long names o
     "Opus (claude-agent) this session goes on with Opus (anthropic)",
   );
 });
+
+// Windows makes a link only with a right of its own.
+test.skipIf(process.platform === "win32")(
+  "Given the hooks folder of the store cannot be read, When the state of a session is read, Then it is as with no file",
+  () => {
+    const { root } = standingRepo();
+    // A link to itself: every read of a file in it throws ELOOP.
+    symlinkSync("hooks", path.join(root, ".git", "workit", "hooks"));
+    expect(
+      readNext({
+        host: "opencode",
+        cwd: root,
+        session: { id: LEAD, agentId: null },
+      } as HookInput),
+    ).toEqual({});
+  },
+);
