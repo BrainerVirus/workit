@@ -376,6 +376,10 @@ const positiveInt = (value: string | undefined, flag: string): number | undefine
     : new Error(`${flag} must be a positive integer`);
 };
 
+/** Who records the ruling that ends `rounds_exhausted`, and how: a judge cannot, and a decider only says it. */
+export const rulingUnblock = (branch: string): string =>
+  `the lead records the decider's words: workit ledger decision "<what>" --by decider --why "<why>" --branch ${branch}`;
+
 const failed = (io: Io, result: Extract<LedgerResult<unknown>, { ok: false }>): number =>
   emit(io, fail(result.code, result.error, result.unblock ? { unblock: result.unblock } : {}));
 
@@ -1338,7 +1342,9 @@ async function runLedger(argv: string[], ioIn: Io, filing: Held): Promise<number
             : {}),
         },
       }
-    : verdict;
+    : verdictBranch !== null && verdict.error.startsWith("rounds_exhausted")
+      ? { ...verdict, unblock: `${rulingUnblock(verdictBranch)}; or record failed/blocked` }
+      : verdict;
   return fromResult(io, withGate, (row) =>
     [
       `recorded verdict ${row.id}: ${row.result} [${row.kind}] for ${row.branch} @ ${(row.head ?? "").slice(0, 12)} as ${actor.session ?? "no session"}${row.self ? ` (self${row.selfReason === "no_session" ? ": WORKIT_SESSION_ID unset" : ""}; never accepted)` : ""}`,
