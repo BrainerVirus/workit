@@ -222,7 +222,6 @@ import { isOwnedLauncher } from "../install/owned";
 import { CLI_FIX, planPath } from "../install/path-plan";
 import { ownedPaths, ownedVersion, realpathOr } from "../install/paths";
 import { readUpdateCache, readUpdatesMode } from "../update-settings";
-import own from "../../package.json";
 import {
   CODEX_AGENT_MARKER,
   CODEX_LEGACY_MARKETPLACE,
@@ -4448,6 +4447,9 @@ const onMusl = (platform: NodeJS.Platform): boolean => {
  */
 const checkProgram = (res: Resolved): DoctorCheck | null => {
   const id = "compiled_program" as const;
+  // Only the CLI knows its version, and no program of another one runs.
+  const version = res.cliVersion;
+  if (version === null) return null;
   const env: NodeJS.ProcessEnv = { ...res.env, HOME: res.home, PATH: res.env.PATH ?? "" };
   const target = programTarget(res.platform);
   if (!programOn(env, target)) {
@@ -4463,13 +4465,13 @@ const checkProgram = (res: Resolved): DoctorCheck | null => {
       status: "info",
       detail: `none for this system (${target} with musl): Node runs Workit`,
     };
-  const found = findProgram(own.version, env, res.platform);
+  const found = findProgram(version, env, res.platform);
   const reinstall = "workit upgrade";
   if (!found)
     return {
       id,
       status: "info",
-      detail: `${programPackage(target)}@${own.version} is not installed: Node runs Workit`,
+      detail: `${programPackage(target)}@${version} is not installed: Node runs Workit`,
       fix: reinstall,
     };
   const probe = spawnSync(found.file, ["--program-version"], {
@@ -4478,7 +4480,7 @@ const checkProgram = (res: Resolved): DoctorCheck | null => {
     windowsHide: true,
   });
   const said = (probe.stdout ?? "").trim();
-  if (said !== `workit-program ${own.version}`) {
+  if (said !== `workit-program ${version}`) {
     const why =
       probe.error?.message ??
       (probe.signal ? `stopped by ${probe.signal}` : `exit ${probe.status}`);

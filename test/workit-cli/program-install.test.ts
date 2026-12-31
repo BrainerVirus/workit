@@ -100,6 +100,7 @@ const row = (extra: Record<string, string>, stateDir?: string) => {
   mkdirSync(home, { recursive: true });
   return runDoctor({
     host: "cli",
+    cliVersion: cli.version,
     home,
     cwd: home,
     configDir: path.join(home, "config"),

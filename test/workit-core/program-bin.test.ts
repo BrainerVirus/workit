@@ -14,6 +14,7 @@ import {
   programTarget,
 } from "@/packages/workit-core/src/core/program-bin.mjs";
 import { readHookRuns } from "@/packages/workit-core/src/hooks/hook-runs";
+import { isolatedEnv } from "@/test/shared/helpers/packages";
 import { installedPlugin } from "@/test/workit-claude-code/plugin-helpers";
 
 const ROOT = path.resolve(import.meta.dir, "../..");
@@ -98,7 +99,7 @@ const push = (host: Host, name: string, env: Record<string, string>) => {
     encoding: "utf8",
     timeout: 30_000,
     env: {
-      ...process.env,
+      ...isolatedEnv(path.join(dir, "home")),
       WORKIT_STATE_DIR: state,
       WORKIT_NATIVE: "0",
       WORKIT_CLAUDE_RUNTIME: "dist",
