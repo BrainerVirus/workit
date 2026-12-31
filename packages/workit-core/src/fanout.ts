@@ -45,6 +45,7 @@ import {
   storeRoot,
   type LedgerActor,
 } from "./ledger";
+import { distance } from "./fanout-names";
 import { detectLanding, inSliceRun, sliceStart } from "./fanout-landed";
 import { validateBranchNameFor } from "./core/branch";
 import { CHECKS_FILE, lightCommand, loadCheckConfig, splitCommand } from "./check-config";
@@ -1201,11 +1202,17 @@ export function selectFanout(
     if (read.data) return { ok: true, data: read.data };
     const names = listFanouts(cwd);
     const known = names.ok ? names.data.map((plan) => plan.name) : [];
+    const nearest = known
+      .map((one) => ({ one, far: distance(name, one) }))
+      .toSorted((a, b) => a.far - b.far)
+      .slice(0, 3)
+      .map(({ one }) => one);
+    const which = known.length > 3 ? `nearest of ${known.length} registered` : "registered";
     return fanoutFail(
       "not_found",
-      `no fanout plan named ${name}${known.length ? ` (registered: ${known.join(", ")})` : " (none is registered)"}`,
+      `no fanout plan named ${name}${known.length ? ` (${which}: ${nearest.join(", ")})` : " (none is registered)"}`,
       `workit fanout plan <plan.json>, or pass the plan file as --name <path>/plan.json`,
-      { registered: known },
+      { registered: known.length, nearest },
     );
   }
   const all = listFanouts(cwd);

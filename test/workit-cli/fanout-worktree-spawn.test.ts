@@ -185,6 +185,16 @@ test("Given a plan file in `workit dir plans` that is not registered, When `work
   expect(JSON.parse(unknown.stdout).error).toContain(
     "no fanout plan named nope (registered: wave12c)",
   );
+  for (const name of ["alpha", "beta", "wave12b", "wave13c", "gamma"]) {
+    const file = path.join(plans, `${name}.json`);
+    writePlan(file, name, ["a"]);
+    const made = await run(cwd, ["fanout", "plan", file]);
+    expect(made.code, made.stdout + made.stderr).toBe(0);
+  }
+  const typo = await run(cwd, ["fanout", "worktree", "create", "a", "--name", "wave12", "--json"]);
+  expect(JSON.parse(typo.stdout).error).toBe(
+    "no fanout plan named wave12 (nearest of 6 registered: wave12b, wave12c, wave13c)",
+  );
 });
 
 test("Given no plan, When `worktree create fix-x --branch fix/fix-x` runs, Then a worktree with the fanout token exists, its spawn passes the gate, and `fanout status` lists the slice", async () => {
