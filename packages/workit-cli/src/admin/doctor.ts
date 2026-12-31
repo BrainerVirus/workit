@@ -4123,7 +4123,7 @@ const checkHookRuns = (res: Resolved): DoctorCheck => {
 /**
  * The oldest `agy` the plugin works in, from its changelog: 1.5.30 stops
  * refusing a call that a hook answers with `{}`, as Workit answers each one it
- * lets run; 1.5.29 stops failing on `user_markdown`, which carries the catch-up.
+ * lets run; 1.5.29 stops failing on `user_markdown`, which every catch-up carries.
  */
 const AGY_MINIMUM = "1.5.30";
 
@@ -4139,7 +4139,7 @@ const agyVersion = (bin: string | null, env: NodeJS.ProcessEnv): { says: string;
     };
   if (semverAtLeast(installed, AGY_MINIMUM)) return { says: `agy ${installed}` };
   return {
-    says: `agy ${installed} is older than ${AGY_MINIMUM}: it refuses calls that Workit lets run, and before 1.5.29 it loses the catch-up`,
+    says: `agy ${installed} is older than ${AGY_MINIMUM}: it refuses calls that Workit lets run, and before 1.5.29 it loses what a hook says with a catch-up`,
     fix,
   };
 };

@@ -17,6 +17,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { agentModelDecision, antigravityModelDecision, type SpawnChange } from "./agent-model";
 import type { HostDescriptor } from "./descriptor";
+import { isRecord } from "./hosts/fields";
 import type { HookDecision } from "./protocol";
 import { workitRole } from "./steering";
 import { FANOUT_TOKEN_FILE } from "./worktree-confine";
@@ -125,7 +126,7 @@ const antigravityDecision = (
   };
   const own = judge(tool);
   if (own.kind === "deny" || !Array.isArray(tool.subagents)) return own;
-  const refused = (tool.subagents as Record<string, unknown>[]).flatMap((helper) => {
+  const refused = tool.subagents.filter(isRecord).flatMap((helper) => {
     const decision = judge(helper);
     return decision.kind === "deny"
       ? [{ ...decision, name: `${String(helper.entry)} (${String(helper.subagent_type)})` }]
