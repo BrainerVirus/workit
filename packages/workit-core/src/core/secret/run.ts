@@ -9,8 +9,15 @@ const MASK = "[SECRET]";
 const WITHHELD = "[output withheld: it could not be searched for the value]";
 /** A shorter value stands in any text by chance, so its mask would say what it is: no output then. */
 const MASKABLE = 6;
+/** Of a value without its start, fewer characters stand in any text by chance. */
+const LEAST = 4;
 /** The agent gets the end of a long output; less of it also gives fewer guesses at a short code. */
 const OUTPUT = 8_000;
+/**
+ * A blank next to another one, and a backslash twice as much, doubles the ways to read a text. With
+ * more of them than this the search takes seconds, then hours; with so many about half a second.
+ */
+const CROWDED = 8;
 /** A character of the value takes no more than so many in one of its forms. */
 const LONGEST_FORM = 20;
 /** So many bytes at the end of the output are kept while the command runs. */
@@ -84,7 +91,7 @@ export const refusal = ({
   if (process.platform === "win32" && /['^%]/u.test(command))
     return "on Windows the shell reads ', ^ and % in its own way: use double quotes, or put it into a script and name that";
   if (!isPlain(command))
-    return "only one plain command can get the value, with no chain, pipe, redirection, $, backtick, backslash, & or assignment, and no word of the shell such as cd or eval: put it into a script and name that, or run the other parts with the shell tool";
+    return "the command gets the value by itself, on stdin or in env, so name only the program that reads it. One plain command, with no chain, pipe, redirection, $, backtick, backslash, & or assignment, and no word of the shell such as cd or eval: put it into a script and name that, or run the other parts with the shell tool";
   if (keepsOutput(command))
     return "workit check, run and lock run write the output into a log before it is masked: name the command itself";
   if (env === undefined) return null;
@@ -138,6 +145,10 @@ const formsOf = (value: string): RegExp => {
 /** Stands between the output and the copy of the value behind it: no form of a value has it. */
 const END = "\0";
 
+/** Whether `text` has no form of `value`: the first one found has to be the copy behind the text. */
+const isWithout = (text: string, value: string): boolean =>
+  `${text}${END}${value}`.search(formsOf(value)) === text.length + END.length;
+
 /**
  * The text with each form of the value masked, or null. The search runs without the gaps, so any
  * number of them inside the value does not matter. A search that takes too many steps ends as if
@@ -145,6 +156,8 @@ const END = "\0";
  * `skipped`: so many characters at the start are left out, gaps not counted.
  */
 const masked = (text: string, value: string, skipped: number): string | null => {
+  const doubles = (value.match(/ (?= )/gu)?.length ?? 0) + 2 * (value.split("\\").length - 1);
+  if (doubles > CROWDED) return null;
   const [first, ...rest] = Array.from(value);
   const whole = `${text}${END}${first}\x1B[m\n${rest.join("")}`;
   let clean = "";
@@ -184,7 +197,13 @@ const masked = (text: string, value: string, skipped: number): string | null => 
     shown += MASK;
     from = placeOf(hit.end, false);
   }
-  return shown + text.slice(from);
+  shown += text.slice(from);
+  // A colour that never ends takes the start of a value behind it, up to its first letter. So the
+  // value is looked for as it stands, and without that start where the colours are gone.
+  const behind = value.replace(/^[0-?]*[ -/]*[@-~]/u, "");
+  const isClean =
+    isWithout(shown, value) && (behind.length < LEAST || isWithout(shown.replace(GAP, ""), behind));
+  return isClean ? shown : null;
 };
 
 /** `isCut`: the start of `text` is missing, so a part of the value may stand there. */

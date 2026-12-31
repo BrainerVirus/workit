@@ -24,9 +24,19 @@ module.exports = plugin.defineWindow((ctx) => {
   const Dialog = ctx.GetService("Dialog");
   const Sessions = ctx.GetService("Sessions");
   const Composer = ctx.GetService("Composer");
+  const Layout = ctx.GetService("Layout");
   const changed = ctx.CreateSignal();
   /** The question on the screen: its words, its field, and what its answer goes to. */
   let shown = null;
+  /** The last question that came while another one was shown. */
+  let waiting = null;
+  /** The place of `shown` is free: the one that waited gets it. */
+  const free = () => {
+    const next = waiting;
+    shown = null;
+    waiting = null;
+    if (next) void ask(next);
+  };
   /** When the message box last changed. What stands in it is not looked at. */
   let typedAt = 0;
   const onTyped = () => {
@@ -52,8 +62,9 @@ module.exports = plugin.defineWindow((ctx) => {
   const settle = (value) => {
     if (!shown?.key) return;
     const { directory, id, key, isOver } = close();
-    if (isOver) return;
-    void call(directory, "answer", { id, key, ...(value ? { value } : {}) }).catch(() => null);
+    if (!isOver)
+      void call(directory, "answer", { id, key, ...(value ? { value } : {}) }).catch(() => null);
+    free();
   };
   const run = () => {
     const value = shown?.editor?.Text();
@@ -64,83 +75,122 @@ module.exports = plugin.defineWindow((ctx) => {
     changed.Fire();
   };
 
+  /**
+   * Shows the dialog. The app would give the field the focus: an empty one leaves it to the command,
+   * so no sentence goes into it by chance. The person clicks the field.
+   */
+  const show = () => {
+    Dialog.Open(DIALOG);
+    Layout.Focus(shown.editor.Text() ? "secret" : "command");
+  };
+
   ctx.AddDialog({
     id: DIALOG,
-    onDismiss: () => settle(),
+    // A click beside it closes any dialog here, and the rest of a value would go into the chat: it
+    // comes back with what was typed. Escape is taken below, before the app closes the dialog for it.
+    onDismiss: () => {
+      if (shown?.editor) show();
+    },
     render: (view) => {
       if (!shown?.editor) return null;
       const { id, words, editor, isOver, isOdd } = shown;
-      const small = { size: 12, color: "text-base" };
+      const small = { wrap: true, size: 12, color: "text-base" };
       return view.Memo("field", `${id}:${editor.Version()}:${changed.Version()}`, () =>
-        ui.col({ w: "full", pad: 16, gap: 12 }, [
-          // First what is always the same, then who asks, then the agent's words, each under a label.
-          ui.col({ w: "full", gap: 2 }, [
-            ui.text(words.title, { size: 16, weight: "semibold", color: "text-strong" }),
-            ui.text(words.asker, small),
-          ]),
-          ui.col({ w: "full", gap: 2 }, [
-            ui.text(words.nameLabel, small),
-            ui.text(words.name, { weight: "semibold", color: "text-strong" }),
-            ui.text(words.whyLabel, small),
-            ui.text(words.why, { color: "text-strong" }),
-          ]),
-          ui.col({ w: "full", gap: 6 }, [
-            ui.text(words.only, small),
-            ui.box(
-              {
-                key: "command",
-                w: "full",
-                maxH: COMMAND,
-                scrollY: true,
-                pad: 10,
-                radius: 6,
-                fill: "surface-1",
-                border: "border-weak",
-              },
-              // In a column: only there does the app wrap it.
-              [ui.col({ w: "full" }, [ui.text(words.command, { mono: true, size: 12 })])],
-            ),
-            ...(words.scroll ? [ui.text(words.scroll, small)] : []),
-            ui.text(words.place, small),
-          ]),
-          ui.field({
-            key: "secret",
+        ui.frame(
+          {
             w: "full",
-            editor,
-            secure: true,
-            size: "large",
-            placeholder: words.placeholder,
-            onSubmit: view.Handler(run),
-          }),
-          isOver || isOdd
-            ? ui.text(isOver ? words.late : words.odd, { color: "text-strong" })
-            : ui.text(words.promise, small),
-          ui.row({ w: "full", gap: 8 }, [
-            ui.button({
-              key: "decline",
-              text: words.decline,
-              grow: 1,
-              onPress: view.Handler(() => settle()),
+            pad: 16,
+            gap: 12,
+            // Once it is over, Enter closes it from anywhere, as the sentence says.
+            keys: isOver ? ["Escape", "Enter"] : ["Escape"],
+            onKey: view.Handler(() => settle()),
+          },
+          [
+            // First what is always the same, then who asks, then the agent's words, each under a label.
+            ui.col({ w: "full", gap: 2 }, [
+              ui.text(waiting ? `${words.title} · ${words.more}` : words.title, {
+                wrap: true,
+                size: 16,
+                weight: "semibold",
+                color: "text-strong",
+              }),
+              ui.text(words.asker, small),
+            ]),
+            ui.col({ w: "full", gap: 2 }, [
+              ui.text(words.nameLabel, small),
+              ui.text(words.name, { wrap: true, weight: "semibold", color: "text-strong" }),
+              ui.text(words.whyLabel, small),
+              ui.text(words.why, { wrap: true, color: "text-strong" }),
+            ]),
+            ui.col({ w: "full", gap: 6 }, [
+              ui.text(words.only, small),
+              ui.box(
+                {
+                  key: "command",
+                  w: "full",
+                  maxH: COMMAND,
+                  scrollY: true,
+                  focusable: true,
+                  pad: 10,
+                  radius: 6,
+                  fill: "surface-1",
+                  border: "border-weak",
+                },
+                [
+                  ui.col({ w: "full" }, [
+                    ui.text(words.command, { wrap: true, mono: true, size: 12 }),
+                  ]),
+                ],
+              ),
+              ...(words.scroll ? [ui.text(words.scroll, small)] : []),
+              ui.text(words.place, small),
+            ]),
+            ui.field({
+              key: "secret",
+              w: "full",
+              editor,
+              secure: true,
+              keys: ["Escape"],
+              size: "large",
+              placeholder: words.placeholder,
+              onSubmit: view.Handler(run),
             }),
-            ui.button({
-              key: "run",
-              text: words.run,
-              grow: 1,
-              variant: "primary",
-              disabled: editor.Text() === "",
-              onPress: view.Handler(run),
-            }),
-          ]),
-        ]),
+            isOver || isOdd
+              ? ui.text(isOver ? words.late : words.odd, { wrap: true, color: "text-strong" })
+              : ui.text(words.promise, small),
+            ui.row({ w: "full", gap: 8 }, [
+              ui.button({
+                key: "decline",
+                text: words.decline,
+                grow: 1,
+                onPress: view.Handler(() => settle()),
+              }),
+              ui.button({
+                key: "run",
+                text: words.run,
+                grow: 1,
+                variant: "primary",
+                disabled: editor.Text() === "",
+                onPress: view.Handler(run),
+              }),
+            ]),
+          ],
+        ),
       );
     },
   });
 
-  Server.OnEvent("rpc.workit-secret.asked").Connect(async (event) => {
+  const ask = async (event) => {
     // The app puts the place of a plugin's event into its data (seen in 2.6.7).
     const { id, sessions, anywhere, eventLocation } = event.data ?? {};
-    if (shown || (!anywhere && !sessions?.includes(Sessions.Routed()?.id))) return;
+    if (id === shown?.id || (!anywhere && !sessions?.includes(Sessions.Routed()?.id))) return;
     const directory = eventLocation?.directory ?? event.directory;
+    if (shown) {
+      waiting = event;
+      changed.Fire();
+      await call(directory, "take", { id, local: Server.IsLocal(), busy: true }).catch(() => null);
+      return;
+    }
     // Set before the first wait: this window takes one question at a time.
     const mine = { id, directory };
     shown = mine;
@@ -148,10 +198,7 @@ module.exports = plugin.defineWindow((ctx) => {
       () => null,
     );
     if (shown !== mine) return;
-    if (!question?.key) {
-      shown = null;
-      return;
-    }
+    if (!question?.key) return free();
     // Not under the hands of a person who writes: the dialog may take the focus from the message box.
     Object.assign(mine, question);
     for (let isAllowed = false; ;) {
@@ -161,23 +208,31 @@ module.exports = plugin.defineWindow((ctx) => {
       else {
         const may = await call(directory, "open", { id, key: mine.key }).catch(() => null);
         isAllowed = Boolean(may?.open);
-        if (!isAllowed && shown === mine) shown = null;
+        if (!isAllowed && shown === mine) free();
       }
       if (shown !== mine) return;
     }
     // A field of its own for each question: an undo in it brings back no older value.
     mine.editor = ctx.CreateEditor();
+    mine.editor.KeyPressed.Connect((key) => {
+      if (key === "Escape") settle();
+    });
     changed.Fire();
-    Dialog.Open(DIALOG);
-    // The field gets no focus: the person clicks it, so no sentence goes into it by chance.
+    show();
+  };
+  Server.OnEvent("rpc.workit-secret.asked").Connect(ask);
+
+  // The part goes away with its dialog, as after an update of the plugin: the agent does not wait for it.
+  ctx.Disposing.Connect(() => {
+    const { directory, id, key, isOver } = shown ?? {};
+    if (key && !isOver) void call(directory, "answer", { id, key, gone: true }).catch(() => null);
   });
 
   Server.OnEvent("rpc.workit-secret.over").Connect((event) => {
     if (!shown || event.data?.id !== shown.id) return;
     // It still waits for the person to stop writing: nothing is on the screen.
-    if (!shown.editor) return void (shown = null);
-    if (!shown.editor.Text()) return void close();
-    // Closed at once, the rest of what they type would go into the message box, and to the model.
+    if (!shown.editor) return free();
+    // Closed here, also when it is empty, what they type next would go into the message box, and to the model.
     shown.isOver = true;
     shown.editor.SetText("");
     changed.Fire();

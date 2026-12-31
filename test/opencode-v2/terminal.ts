@@ -164,10 +164,10 @@ export const askSecret = (
   h: Harness,
   session: string,
   args: object,
-  { tool = "workit_secret", times = 1 } = {},
+  { tool = "workit_secret", times = 1, together = false } = {},
 ): Promise<unknown> =>
   h.api("POST", `/api/session/${session}/prompt`, {
-    text: `secret:${Buffer.from(JSON.stringify({ tool, args, times })).toString("base64")}`,
+    text: `secret:${Buffer.from(JSON.stringify({ tool, args, times, together })).toString("base64")}`,
   });
 
 /** What the tool answered to the last call of the session, once it is over. */

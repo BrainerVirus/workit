@@ -26,10 +26,14 @@ type Phrases = {
   env: (folder: string, name: string) => string;
   placeholder: string;
   promise: string;
+  /** Behind the first line: another question came, which waits, or was told to come again. */
+  more: string;
   /** What they pasted has a line break or another control character. */
   odd: string;
-  /** The question ended while the person typed. */
+  /** The question ended under the open field. It holds the keys, so both of these say where they go. */
   late: string;
+  /** The server did not take the open field, or the plugin was stopped. */
+  refused: string;
   decline: string;
   run: string;
 };
@@ -48,8 +52,11 @@ const EN: Phrases = {
   env: (folder, name) => `In ${folder}, in the variable ${name}`,
   placeholder: "Click here, then type it",
   promise: "Workit shows it neither to the agent nor in the chat, and keeps it in no log.",
+  more: "one more question came",
   odd: "Not taken: it has a line break or another control character.",
-  late: "Too late: the command did not run, and what you typed is gone. Enter closes this.",
+  late: "Too late: the command did not run. What you type here is thrown away. Enter closes this.",
+  refused:
+    "This question is closed: the command did not run. What you type here is thrown away. Enter closes this.",
   decline: "Decline",
   run: "Run it",
 };
@@ -68,8 +75,11 @@ const ES: Phrases = {
   env: (folder, name) => `En ${folder}, en la variable ${name}`,
   placeholder: "Haz clic aquí y escríbelo",
   promise: "Workit no se lo muestra al agente ni lo deja en el chat o en los registros.",
+  more: "llegó otra pregunta",
   odd: "No se aceptó: tiene un salto de línea u otro carácter de control.",
-  late: "Se acabó el tiempo: el comando no se ejecutó y lo que escribiste se borró. Cierra con Enter.",
+  late: "Se acabó el tiempo: el comando no se ejecutó. Lo que escribas aquí se descarta. Cierra con Enter.",
+  refused:
+    "Esta pregunta ya se cerró: el comando no se ejecutó. Lo que escribas aquí se descarta. Cierra con Enter.",
   decline: "Rechazar",
   run: "Ejecutar",
 };
@@ -88,8 +98,11 @@ const PT: Phrases = {
   env: (folder, name) => `Em ${folder}, na variável ${name}`,
   placeholder: "Clique aqui e digite",
   promise: "O Workit não mostra isso ao agente nem deixa no chat ou nos registros.",
+  more: "chegou outra pergunta",
   odd: "Não foi aceito: tem uma quebra de linha ou outro caractere de controle.",
-  late: "O tempo acabou: o comando não foi executado e o que você digitou foi apagado. Feche com Enter.",
+  late: "O tempo acabou: o comando não foi executado. O que você digitar aqui é descartado. Feche com Enter.",
+  refused:
+    "Esta pergunta já foi encerrada: o comando não foi executado. O que você digitar aqui é descartado. Feche com Enter.",
   decline: "Recusar",
   run: "Executar",
 };
@@ -113,7 +126,7 @@ export const secretWords = (
 ) => {
   const words = PHRASES.get(locale.toLowerCase().split(/[-_]/u)[0]) ?? EN;
   const { invite, title, nameLabel, whyLabel, only, placeholder } = words;
-  const { promise, odd, late, decline, run } = words;
+  const { promise, more, odd, late, refused, decline, run } = words;
   const shown = visible(command);
   const rows = Math.ceil(shown.length / BOX.width);
   const session = asker.session.replace(new RegExp(UNSEEN, "gu"), " ").replace(/ +/gu, " ");
@@ -131,8 +144,10 @@ export const secretWords = (
     place: env ? words.env(cwd, env) : words.stdin(cwd),
     placeholder,
     promise,
+    more,
     odd,
     late,
+    refused,
     decline,
     run,
   };

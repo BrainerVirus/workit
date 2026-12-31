@@ -469,6 +469,8 @@ until you press **Ctrl+Y**, which opens the field.
 You read who asks, what for and why in the agent's words, and the whole command. Type the value and press **Enter** (Run it), or **Escape**
 (Decline). In Desktop the field comes up when you have not written for 2 seconds; click it to type.
 
+![The field in Desktop: "An agent asks for a secret · one more question came", who asks, what to type and why in the agent's words, the command npm publish --access public, nine dots for the typed code, and the buttons Decline and Run it](password-desktop.png)
+
 The command gets the value once; the agent gets the output with the value masked, and none with a value under 6 characters.
 Workit writes the value nowhere, and the ledger keeps what was asked and how it ended.
 It is one plain command, and your permission rules hold for it as in the shell tool; what needs more goes into a script. After a no the agent
@@ -478,8 +480,10 @@ cannot ask for that command again until you write to it, and it can ask three ti
 
 - **Terminal:** nothing to enable. The arrow and page keys scroll a long command.
 - **Desktop:** the app asks once whether Workit may bring a part for its window: enable it under **Settings > Extensions > Plugins**. That part also
-  shows the [catch-up](#the-catch-up-in-opencode). (Not tried in the real app yet.)
-- It opens only when OpenCode's server is on your machine. After 5 minutes without an answer it closes, and the command does not run. While you are
+  shows the [catch-up](#the-catch-up-in-opencode).
+- It opens only when OpenCode's server is on your machine. After 5 minutes without an answer the command does not run; an open field says so and stays until you close it, so what you type late goes nowhere.
+  A click beside it does not close it either.
+- When a second question comes, the first one says so, and the second one follows when you close it. While you are
   [away](concepts.md#i-am-away) nothing is asked.
 - `"secretField": "off"` in `config.json` turns it off.
 

@@ -35,7 +35,10 @@ const node = (code: string, ...args: string[]): string => {
 };
 
 describe("a question", () => {
-  const ask = (times = { field: 5_000, answer: 5_000 }, signal?: AbortSignal) => {
+  const ask = (
+    times: { field?: number; busy?: number; answer?: number } = {},
+    signal?: AbortSignal,
+  ) => {
     const questions = createSecretQuestions(times);
     let id = "";
     const answer = questions.ask(QUESTION, (given) => void (id = given), signal);
@@ -101,6 +104,32 @@ describe("a question", () => {
       expect(questions.answer(id, key, VALUE)).toBe(true);
     },
   );
+
+  test("Given a field that goes away with its window, Then nobody declined, and the agent hears that no field is there", async () => {
+    const { questions, id, answer } = ask();
+    const { key } = questions.take(id, true)!;
+    expect(questions.answer(id, "0".repeat(64), undefined, true)).toBe(false);
+    expect(questions.answer(id, key, undefined, true)).toBe(true);
+    expect((await answer).kind).toBe("no_field");
+  });
+
+  test("Given a window that shows another question, Then this one waits for it so long and no longer, and can be taken meanwhile", async () => {
+    const lost = ask({ field: 20, busy: 60, answer: 20 });
+    expect(lost.questions.take(lost.id, true, true)).toBeNull();
+    let kind = "";
+    void lost.answer.then((answer) => (kind = answer.kind));
+    // A window that says it again and again does not make it wait longer.
+    for (let time = 0; time < 12; time += 1) {
+      await Bun.sleep(30);
+      lost.questions.take(lost.id, true, true);
+    }
+    expect(kind).toBe("busy");
+    const { questions, id, answer } = ask({ field: 20, busy: 5_000, answer: 5_000 });
+    questions.take(id, true, true);
+    await Bun.sleep(40);
+    expect(questions.answer(id, questions.take(id, true)!.key, VALUE)).toBe(true);
+    expect((await answer).kind).toBe("value");
+  });
 
   test("Given a turn that is stopped, Then it ends", async () => {
     const turn = new AbortController();
@@ -321,6 +350,58 @@ describe("the mask", () => {
     expect(shown).toBe("[output withheld: it could not be searched for the value]");
   });
 
+  const HIDDEN = "[output withheld: it could not be searched for the value]";
+  test.each(["\u001B[0", "\u001B[", "\u001B[1;", "\u001B[31;1"])(
+    "Given the value right behind the unfinished colour %j, which takes its first letter, Then no output is shown",
+    (start) => {
+      expect(mask(`the code is ${start}made-up-1 end`, "made-up-1")).toBe(HIDDEN);
+    },
+  );
+
+  test.each([
+    ["\u001B[0", "made-up-1"],
+    ["\u001B[1;", "x4711-made-up"],
+    ["\u001B[31;1", "47x11-made-up"],
+  ])(
+    "Given the unfinished colour %j before the value %s that has a colour in it too, Then no output is shown",
+    (start, value) => {
+      const coloured = `${value.slice(0, 5)}\u001B[1m${value.slice(5)}`;
+      expect(mask(`the code is ${start}${coloured} end`, value)).toBe(HIDDEN);
+    },
+  );
+  test("Given a value whose start alone was near a colour, Then other text stays", () => {
+    const text = "\u001B[1mmade-up\u001B[0m is no value, and up-1 neither";
+    expect(mask(text, "made-up-1")).toBe(text);
+  });
+
+  // Each could be read in thousands of ways, and the search would try them all.
+  test.each([
+    ["30 blanks", `ab${" ".repeat(30)}cd`, "ab               x"],
+    ["2 blanks at 20 places", `ab${"  x".repeat(20)}`, `ab${" x".repeat(19)}y`],
+    ["20 backslashes", `ab${"\\".repeat(20)}cd`, `ab${"\\".repeat(40)}x`],
+    ["a backslash at 20 places", `ab${"\\x".repeat(20)}`, `ab${"\\\\x".repeat(19)}y`],
+  ])(
+    "Given a value with %s, Then no search starts and no output is shown",
+    (_what, value, near) => {
+      const output = near.repeat((256 * 1024) / near.length);
+      expect(mask(output, value)).toBe(HIDDEN);
+      expect(mask(`it is ${value}`, value)).toBe(HIDDEN);
+    },
+    1_000,
+  );
+  test.each([
+    ["9 blanks", `ab${" ".repeat(9)}cd`, `ab${" ".repeat(5)}x`],
+    ["4 backslashes", `ab${"\\x".repeat(4)}`, `ab${"\\\\x".repeat(3)}y`],
+    ["a blank between 20 words", "ab ".repeat(20).trim(), `${"ab ".repeat(19)}x`],
+  ])(
+    "but one with %s is searched for, in no more than a moment",
+    (_what, value, near) => {
+      const output = near.repeat((250 * 1024) / near.length);
+      expect(mask(`${output} ${value} end`, value)).toEndWith(" [SECRET] end");
+    },
+    5_000,
+  );
+
   test.each(["12345", " 12345 "])("Given the short value %p, Then nothing is shown", (value) => {
     const shown = mask("the pin 12345 is wrong", value);
     expect(shown).not.toContain("pin");
@@ -382,6 +463,13 @@ describe("is not asked", () => {
     const line = refusal({ ...asked, command });
     expect(line).toContain("put it into a script");
     expect(line).not.toContain("\n");
+  });
+
+  // As a weak model wrote it in the bench: it did not know that the value comes by itself.
+  test("Given a command that feeds the value to a program, Then the line says to name only that program", () => {
+    expect(refusal({ ...asked, command: 'echo "$MY_CODE" | sh login.sh' })).toStartWith(
+      "the command gets the value by itself, on stdin or in env, so name only the program that reads it",
+    );
   });
 
   test.each([

@@ -66,6 +66,7 @@ const open = (cards: Record<string, object>, routed: object = { id: "ses_a" }) =
       Close: () => void (live.dialogs -= 1),
     },
     Sessions: { Routed: () => routed },
+    Layout: { Focus: () => {} },
     Composer: {
       TextChanged: signal(),
       FocusChanged: signal(),
@@ -103,6 +104,7 @@ const open = (cards: Record<string, object>, routed: object = { id: "ses_a" }) =
     return module.exports;
   };
   load("init.js")({
+    Disposing: { Connect: () => {} },
     GetService: (name: string) => services[name],
     CreateSignal: () => ({ Fire: () => void (live.fires += 1), Version: () => live.fires }),
     CreateEditor: () => ({ Version: () => 0, Text: () => "", SetText: () => {} }),

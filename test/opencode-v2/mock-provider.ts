@@ -30,13 +30,13 @@ const chunk = (delta: object, finish: string | null) =>
 const textTurn = (text: string, finish: string | null) =>
   chunk({ role: "assistant", content: text }, finish);
 
-const toolTurn = (id: string, name: string, args: object) =>
+const toolTurn = (id: string, name: string, args: object, index = 0) =>
   chunk(
     {
       role: "assistant",
       content: null,
       tool_calls: [
-        { index: 0, id, type: "function", function: { name, arguments: JSON.stringify(args) } },
+        { index, id, type: "function", function: { name, arguments: JSON.stringify(args) } },
       ],
     },
     null,
@@ -200,8 +200,10 @@ const scripts: Record<string, (() => Response)[]> = {
   ],
 };
 
-/** The tool, its input and how often to call it, as the last message of the user gives them; null when it has none. */
-const secretCall = (body: any): { tool: string; args: object; times: number } | null => {
+/** The tool, its input and how often to call it, one after the other or `together`, as the last message of the user gives them; null when it has none. */
+const secretCall = (
+  body: any,
+): { tool: string; args: object; times: number; together: boolean } | null => {
   const text = JSON.stringify(body?.messages?.findLast((m: any) => m?.role === "user") ?? "");
   const [, encoded] = /secret:([A-Za-z0-9+/=]+)/u.exec(text) ?? [];
   return encoded ? JSON.parse(Buffer.from(encoded, "base64").toString()) : null;
@@ -290,9 +292,15 @@ Bun.serve({
         const call = secretCall(body);
         const asked = body.messages.findLastIndex((m: any) => m?.role === "user");
         const done = body.messages.slice(asked).filter((m: any) => m?.role === "tool").length;
-        return !call || done >= call.times
-          ? sse([textTurn("secret done", null), textTurn("", "stop")])
-          : sse([toolTurn(`call_${done + 1}`, call.tool, call.args), textTurn("", "tool_calls")]);
+        if (!call || done >= call.times)
+          return sse([textTurn("secret done", null), textTurn("", "stop")]);
+        const calls = call.together ? call.times : 1;
+        return sse([
+          ...Array.from({ length: calls }, (_, index) =>
+            toolTurn(`call_${done + index + 1}`, call.tool, call.args, index),
+          ),
+          textTurn("", "tool_calls"),
+        ]);
       }
       const continued = continueSessionId(body);
       if (continued)

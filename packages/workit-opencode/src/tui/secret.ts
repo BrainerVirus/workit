@@ -76,17 +76,34 @@ const PADDING = 3;
 /** Its padding, and the column that the app keeps free at each side. */
 const MARGIN = 8;
 
-/** The one question of this terminal, and what its end does. */
-type Shown = { readonly id: string; over: () => void; close: () => void };
+/** The one question of this terminal, what its end does, and what draws it again. */
+type Shown = { readonly id: string; over: () => void; close: () => void; draw: () => void };
+/** The app gives the focus back to the message box first, so that it is back there after the field too. */
+const BACK_MS = 20;
 
 /** Shows the line, and then the field, when a session asks for a secret. Returns what stops it. */
 export const watchSecrets = (context: SecretContext, load = loadDrawing): (() => void) => {
   const rpc = context.client.rpc(SECRET_RPC);
   const { keyInput } = context.renderer;
   let shown: Shown | null = null;
+  /** The last question that came while another one was shown. */
+  let waiting: (() => void) | null = null;
+  /** The place of `shown` is free: the one that waited gets it. */
+  const free = (): void => {
+    const next = waiting;
+    [shown, waiting] = [null, null];
+    next?.();
+  };
 
   /** Shows the line until the person presses the chord, or `drop` is called; every other key is left alone. */
-  const invite = (drawing: Drawing, line: string, opened: () => void): (() => void) => {
+  const invite = (
+    drawing: Drawing,
+    words: SecretWords,
+    mine: Shown,
+    opened: () => void,
+  ): (() => void) => {
+    let line: Text | null = null;
+    const text = (): string => words.invite + (waiting ? ` (${words.more})` : "");
     const onKey = (pressed: Key): void => {
       if (!pressed.ctrl || pressed.meta || pressed.name !== OPEN_KEY) return;
       pressed.preventDefault();
@@ -97,11 +114,14 @@ export const watchSecrets = (context: SecretContext, load = loadDrawing): (() =>
     const release = context.ui.slot({
       append: context.ui.router.current().sessionID ? "session.composer.top" : "home.footer",
       render: () =>
-        new drawing.TextRenderable(context.renderer, {
-          content: line,
+        (line = new drawing.TextRenderable(context.renderer, {
+          content: text(),
           fg: context.theme.text.base,
-        }),
+        })),
     });
+    mine.draw = () => {
+      if (line) line.content = text();
+    };
     const drop = (): void => {
       keyInput.off("keypress", onKey);
       release();
@@ -116,23 +136,32 @@ export const watchSecrets = (context: SecretContext, load = loadDrawing): (() =>
     mine: Shown,
     words: SecretWords,
     reply: (answer?: string) => void,
-  ): void => {
+  ): (() => void) => {
     let value = "";
     let note = "";
     let field: Text | null = null;
     let offset = 0;
-    let isOver = false;
+    /** What stands there once the question is over. */
+    let over = "";
     const width = (): number => Math.min(WIDTH, context.renderer.width - MARGIN);
+    const title = (): string => (waiting ? `${words.title} · ${words.more}` : words.title);
     const layout = () =>
-      fieldRows(words, {
-        width: width(),
-        height: context.renderer.height,
-        offset,
-        typed: Array.from(value).length,
-        note,
-      });
+      fieldRows(
+        { ...words, title: title() },
+        {
+          width: width(),
+          height: context.renderer.height,
+          offset,
+          typed: Array.from(value).length,
+          note,
+        },
+      );
     const draw = (): void => {
-      if (field) field.content = (isOver ? prose(words.late, width()) : layout().rows).join("\n");
+      if (!field) return;
+      const rows = over
+        ? prose(over + (waiting ? ` (${words.more})` : ""), width())
+        : layout().rows;
+      field.content = rows.join("\n");
     };
     const scroll = (by: number): void => {
       offset = Math.max(0, Math.min(layout().last, offset + by));
@@ -145,7 +174,8 @@ export const watchSecrets = (context: SecretContext, load = loadDrawing): (() =>
       context.renderer.off("resize", draw);
       value = "";
       context.ui.dialog.clear();
-      if (!isOver) reply(answer);
+      if (!over) reply(answer);
+      free();
     };
     const onKey = (pressed: Key): void => {
       pressed.preventDefault();
@@ -153,10 +183,10 @@ export const watchSecrets = (context: SecretContext, load = loadDrawing): (() =>
       const { name, sequence, ctrl, meta } = pressed;
       if (name === "escape" || (ctrl && name === "c")) return end();
       if (name === "return" || name === "enter") {
-        if (value || isOver) end(value);
+        if (value || over) end(value);
         return;
       }
-      if (isOver) return;
+      if (over) return;
       note = "";
       if (name === "up" || name === "down") scroll(name === "up" ? -1 : 1);
       else if (name === "pageup" || name === "pagedown")
@@ -168,7 +198,7 @@ export const watchSecrets = (context: SecretContext, load = loadDrawing): (() =>
     };
     const onPaste = (paste: Paste): void => {
       paste.preventDefault();
-      if (isOver) return;
+      if (over) return;
       const text = (paste.text ?? new TextDecoder().decode(paste.bytes)).replace(/[\r\n]+$/u, "");
       note = hasControl(text) ? words.odd : "";
       if (!note) value += text;
@@ -177,37 +207,51 @@ export const watchSecrets = (context: SecretContext, load = loadDrawing): (() =>
     keyInput.prependListener("keypress", onKey);
     keyInput.prependListener("paste", onPaste);
     context.renderer.on("resize", draw);
-    mine.close = () => end();
-    // Closed at once, the rest of what they type would go into the message box, and to the model.
-    mine.over = () => {
-      if (isOver) return;
-      isOver = true;
-      if (!value) return end();
+    // Only the person closes an open field, also an empty one. Else what they type next, perhaps the
+    // value they went to fetch, would go into the message box, and to the model.
+    const hold = (line: string): void => {
+      over = line;
       value = "";
       draw();
     };
-    context.ui.dialog.show(
-      () => {
-        field = new drawing.TextRenderable(context.renderer, {
-          content: layout().rows.join("\n"),
-          wrapMode: "none",
-          fg: context.theme.text.base,
-          paddingLeft: PADDING,
-          paddingRight: PADDING,
-        });
-        return field;
-      },
-      () => end(),
-    );
-    // In the middle there is room above and below; the default place is a quarter down.
-    context.ui.dialog.set({ size: "large", centered: true });
+    mine.draw = draw;
+    mine.over = () => {
+      if (!over) hold(words.late);
+    };
+    mine.close = () => {
+      if (!over) reply();
+      hold(words.refused);
+    };
+    const show = (): void => {
+      context.ui.dialog.show(
+        () => {
+          field = new drawing.TextRenderable(context.renderer, {
+            wrapMode: "none",
+            fg: context.theme.text.base,
+            paddingLeft: PADDING,
+            paddingRight: PADDING,
+          });
+          draw();
+          return field;
+        },
+        () => {
+          // Not by a key: at a click beside it, or for a dialog of the app's own.
+          field = null;
+          if (shown === mine) setTimeout(() => shown === mine && show(), BACK_MS);
+        },
+      );
+      // In the middle there is room above and below; the default place is a quarter down.
+      context.ui.dialog.set({ size: "large", centered: true });
+    };
+    show();
+    return () => hold(words.refused);
   };
 
   const open = async (id: string, location: unknown): Promise<void> => {
     const drop = (): void => {
-      shown = null;
+      if (shown === mine) free();
     };
-    const mine: Shown = { id, over: drop, close: drop };
+    const mine: Shown = { id, over: drop, close: drop, draw: () => {} };
     shown = mine;
     // Loaded first: a question that is taken and cannot be drawn would wait for nobody.
     const drawing = await load().catch(() => null);
@@ -223,14 +267,14 @@ export const watchSecrets = (context: SecretContext, load = loadDrawing): (() =>
       void rpc
         .answer({ id, key, ...(answer ? { value: answer } : {}) }, { location })
         .catch(() => {});
-    const uninvite = invite(drawing, words.invite, () => {
+    const uninvite = invite(drawing, words, mine, () => {
       const isOpen = rpc.open({ id, key }, { location }).then(
         (answer) => answer.open,
         () => false,
       );
       // Without a wait for the answer: the first keys of the value would go into the message box.
-      showField(drawing, mine, words, reply);
-      void isOpen.then((is) => is || mine.over());
+      const refuse = showField(drawing, mine, words, reply);
+      void isOpen.then((is) => is || refuse());
     });
     mine.over = () => {
       uninvite();
@@ -245,13 +289,20 @@ export const watchSecrets = (context: SecretContext, load = loadDrawing): (() =>
   const stop = context.data.listen(({ details }) => {
     const data = details.data as { id: string; sessions?: string[]; anywhere?: boolean };
     if (details.type === "rpc.workit-secret.over" && data.id === shown?.id) shown.over();
-    if (details.type !== "rpc.workit-secret.asked" || shown) return;
+    if (details.type !== "rpc.workit-secret.asked" || data.id === shown?.id) return;
     const { sessionID } = context.ui.router.current();
-    if (data.anywhere || (sessionID && data.sessions?.includes(sessionID)))
-      void open(data.id, details.location);
+    if (!data.anywhere && !(sessionID && data.sessions?.includes(sessionID))) return;
+    const { location } = details;
+    if (!shown) return void open(data.id, location);
+    waiting = () => void open(data.id, location);
+    shown.draw();
+    void rpc
+      .take({ id: data.id, machine: thisMachine(), busy: true }, { location })
+      .catch(() => {});
   });
   return () => {
     stop();
+    waiting = null;
     shown?.close();
   };
 };

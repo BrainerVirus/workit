@@ -364,6 +364,101 @@ harnessTest(
   TIMEOUT,
 );
 
+harnessTest.each<[scene: string, opened: string, how: "stopped" | "reloaded"]>([
+  ["an empty field, When the turn is stopped", "", "stopped"],
+  ["a field that was typed into and emptied, When the turn is stopped", "x\u007F", "stopped"],
+  ["an empty field, When the plugin is loaded again", "", "reloaded"],
+])(
+  "Given %s, Then the field says that it is over and takes the value and its Enter; neither gets into the message box or to the model",
+  async (_scene, opened, how) => {
+    const value = marker();
+    const before = runs();
+    const { id, screen } = await start("Slow person");
+    await askSecret(h, id, QUESTION);
+    await openField(screen);
+    for (const key of opened) {
+      screen.type(key);
+      await Bun.sleep(300);
+    }
+    if (how === "stopped") await h.api("POST", `/api/session/${id}/interrupt`, undefined, true);
+    else inside(h, `echo '// again' >> ${WORK}/plugins/workit/dist/tui.js`);
+    // Not by its words: the app sends only the cells that change, so a sentence comes in pieces.
+    await Bun.sleep(3_000);
+    for (const letter of value) {
+      screen.type(letter);
+      await Bun.sleep(20);
+    }
+    screen.type("\r");
+    await Bun.sleep(1_000);
+    // The message box has the keys again, and nothing stood in it.
+    screen.type("the next message\r");
+    const end = Date.now() + 20_000;
+    while (!(await messages(id)).includes("the next message") && Date.now() < end)
+      await Bun.sleep(300);
+    expect(await messages(id)).toContain('"the next message"');
+    expect(screen.drawn()).not.toContain(value);
+    expect(filesWith(...forms(value))).toEqual([]);
+    expect(runs()).toBe(before);
+    await screen.kill();
+  },
+  TIMEOUT,
+);
+
+harnessTest(
+  "Given a click beside the open field, which closes a dialog of the app, Then the field is back with what was typed, and no key of the value goes elsewhere",
+  async () => {
+    const value = marker();
+    const { id, screen } = await start("Back from another window");
+    await askSecret(h, id, QUESTION);
+    await openField(screen);
+    screen.type(value.slice(0, 5));
+    await screen.until("•▏");
+    screen.mark();
+    screen.type("\u001B[<0;3;3M\u001B[<0;3;3m");
+    for (const letter of value.slice(5)) {
+      screen.type(letter);
+      await Bun.sleep(5);
+    }
+    await Bun.sleep(1_000);
+    screen.type("\r");
+    expect(await secretAnswer(h, id)).toContain(createHash("sha256").update(value).digest("hex"));
+    expect(await messages(id)).not.toContain(value.slice(5));
+    expect(screen.drawn()).not.toContain(value.slice(5));
+    await screen.kill();
+  },
+  TIMEOUT,
+);
+
+harnessTest(
+  "Given two questions at once, Then the line and the field say that one more came, and it has its own line as soon as the first is closed",
+  async () => {
+    const [first, second] = [marker(), marker()];
+    const { id, screen } = await start("Two questions");
+    await askSecret(h, id, QUESTION, { times: 2, together: true });
+    // Of "one more question came": the app sends only the cells that change, so not the blanks.
+    await screen.until("came)");
+    screen.mark();
+    screen.type("\u0019");
+    await screen.until("came");
+    screen.type(first);
+    await screen.until("•▏");
+    screen.mark();
+    screen.type("\r");
+    await openField(screen);
+    screen.type(second);
+    await screen.until("•▏");
+    screen.type("\r");
+    await screen.until("secret done");
+    const said = await messages(id);
+    for (const value of [first, second]) {
+      expect(said).toContain(createHash("sha256").update(value).digest("hex"));
+      expect(said).not.toContain(value);
+    }
+    await screen.kill();
+  },
+  TIMEOUT,
+);
+
 harnessTest(
   "Given a terminal on the home screen, Then the line stands there too, and the chord opens the field",
   async () => {

@@ -1,5 +1,5 @@
 // `workit_secret` on the server's side: who can answer, what the agent reads and what the ledger keeps.
-import { afterEach, beforeEach, expect, setDefaultTimeout, test } from "bun:test";
+import { afterEach, beforeEach, expect, jest, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -185,20 +185,60 @@ test("Given `workit away`, the setting off, a command nobody could read or one t
   expect(ran()).toBe(false);
 });
 
-test("Given two questions at once, Then the second is asked after the first is answered", async () => {
-  let open = 0;
-  const { ask } = await server(async (event, rpc) => {
-    if (event.type !== "asked" || event.data.anywhere) return;
-    open += 1;
-    expect(open).toBe(1);
-    await Bun.sleep(50);
-    open -= 1;
-    await types(VALUE)(event, rpc);
-  });
-  expect(await Promise.all([ask("cat"), ask("cat")])).toEqual([
+/** A window that shows one question at a time: it tells of the others that it is busy, and takes them after. */
+const oneByOne = (value?: string, act = () => {}) => {
+  const waiting = new Set<string>();
+  let isShown = false;
+  return async ({ type, data: { id } }: Event, rpc: Handlers): Promise<void> => {
+    if (type !== "asked") return;
+    if (isShown) {
+      waiting.add(id);
+      expect(await rpc.take({ id, machine: thisMachine(), busy: true })).toEqual({});
+      return;
+    }
+    isShown = true;
+    for (let at: string | undefined = id; at; [at] = waiting) {
+      waiting.delete(at);
+      await Bun.sleep(50);
+      const { key } = await rpc.take({ id: at, machine: thisMachine() });
+      if (key && (await rpc.open({ id: at, key })).open)
+        await rpc.answer({ id: at, key, ...(value ? { value } : {}) });
+      act();
+      await Bun.sleep(1);
+    }
+    isShown = false;
+  };
+};
+
+test("Given two questions at once and one window, Then the second is asked as soon as the first is answered", async () => {
+  const { ask, events } = await server(oneByOne(VALUE));
+  expect(await Promise.all([ask("cat"), ask("cat -")])).toEqual([
     "exit 0\n[SECRET]\n",
     "exit 0\n[SECRET]\n",
   ]);
+  // No queue in the server: a window that shows none can take the second one at once.
+  expect(events.slice(0, 2).map(({ type }) => type)).toEqual(["asked", "asked"]);
+});
+
+test("Given a window that stays busy, Then the second agent is told so and to go on, and that question does not count as one of its three", async () => {
+  const { ask, secret } = await server(async ({ type, data: { id } }, rpc) => {
+    if (type === "asked") await rpc.take({ id, machine: thisMachine(), busy: true });
+  });
+  jest.useFakeTimers();
+  try {
+    for (let time = 0; time < 5; time += 1) {
+      const answer = ask(command());
+      for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+      jest.advanceTimersByTime(31_000);
+      const line = await answer;
+      expect(line).toStartWith("Another question for a secret stands on the user's screen");
+      expect(line).toContain("Do not ask in the chat");
+    }
+  } finally {
+    jest.useRealTimers();
+    secret.stop();
+  }
+  expect(ran()).toBe(false);
 });
 
 test("Given a helper, Then the person reads whose helper asks, and the row names the helper", async () => {
@@ -216,20 +256,20 @@ test("Given a helper, Then the person reads whose helper asks, and the row names
 });
 
 test("Given a declined command, Then it is not asked again until the person writes, also when it waited or has other blanks; another one is", async () => {
-  const { ask, events, secret } = await server(types());
-  const questions = () => events.filter(({ type }) => type === "asked").length;
+  const { ask, events, secret } = await server(oneByOne());
+  const questions = () => new Set(events.map(({ data }) => data.id)).size;
   const [first, waiting] = await Promise.all([ask("cat -"), ask("  cat - ")]);
   expect(first).toStartWith("The user declined; ");
   expect(waiting).toStartWith("The user declined this command before");
   expect(await ask("cat -", { name: "another name" })).toBe(waiting);
-  expect(questions()).toBe(1);
+  expect(questions()).toBe(2);
   // A message to a helper is its lead's; the person writes in the lead's session.
   secret.typed("ses_helper");
   expect(await ask("cat -")).toBe(waiting);
   expect(await ask("cat")).toStartWith("The user declined; ");
   secret.typed("ses_a");
   expect(await ask("cat -")).toStartWith("The user declined; ");
-  expect(questions()).toBe(3);
+  expect(questions()).toBe(4);
 });
 
 test("Given a person who writes while the question waits, and then declines, Then the no counts", async () => {
@@ -255,15 +295,10 @@ test("Given three questions since the person wrote, Then a session and its helpe
 
 test("Given `workit away` while a question waits for the one before it, or for the person to stop typing, Then it does not open", async () => {
   let opened: unknown;
-  const { ask, events } = await server(async (event, rpc) => {
-    if (event.type !== "asked") return;
-    setAway(process.env, null);
-    await types(VALUE)(event, rpc);
-  });
+  const { ask } = await server(oneByOne(VALUE, () => setAway(process.env, null)));
   const both = await Promise.all([ask("cat"), ask(command())]);
   expect(both[0]).toStartWith("exit 0");
   expect(both[1]).toStartWith("The user is away");
-  expect(events.filter(({ type }) => type === "asked")).toHaveLength(1);
   endAway(process.env);
   const { ask: typing } = await server(async ({ type, data: { id } }, rpc) => {
     if (type !== "asked") return;
