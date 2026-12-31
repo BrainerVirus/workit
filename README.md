@@ -10,7 +10,7 @@
 </picture>
 
 Let a coding agent work for hours, and know what it really did. For **Claude
-Code, OpenCode and Codex**, in the terminal and on the desktop.
+Code, OpenCode, Codex and Antigravity**, in the terminal and on the desktop.
 
 - **You can leave.** What only you can decide waits, with the agent's
   recommendation. When you are back, one look shows what needs you, what goes
@@ -47,16 +47,21 @@ Run `workit setup` in your own terminal: it shows the change and asks once.
 | Host | What it gets | When you are back |
 | --- | --- | --- |
 | [Claude Code](docs/guides/claude-code.md) | a plugin: hooks, skills, and agents that build, verify and review | a band [above the prompt](docs/guides/claude-code.md#the-catch-up-above-the-prompt) (2.1.326+; older: text in the conversation) |
-| [OpenCode](docs/guides/hosts.md#opencode) (2.0.18+) | a plugin: hooks, `workit_*` tools, skills, agents and approvals in its own prompt | a [card above the message box](docs/guides/hosts.md#the-catch-up-in-opencode) in Desktop, text in the conversation in the terminal; `/wk-catch-up` any time |
+| [OpenCode](docs/guides/hosts.md#opencode) (2.0.18+) | a plugin: hooks, `workit_*` tools, skills, agents and approvals in its own prompt | a [card above the message box](docs/guides/hosts.md#the-catch-up-in-opencode) in Desktop, which opens by itself and has a box for your comments; text in the conversation in the terminal; `/wk-catch-up` any time |
 | [Codex](docs/guides/hosts.md#codex-cli--desktop) CLI and desktop | a plugin: hooks, skills and agents, plus the CLI | text in the conversation |
+| [Antigravity](docs/guides/hosts.md#antigravity--t3-code) (`agy`), also in T3 Code | a plugin: hooks, skills and read-only tools, plus the CLI | text in the conversation |
 | [No host](docs/guides/install.md) | the `workit` CLI alone; every verb works without one | `workit catch-up` |
+
+In T3 Code, Workit works in the threads that run on Antigravity, also when such a
+thread hands work to an agent of another provider. What each host cannot do is in
+[the hosts guide](docs/guides/hosts.md).
 
 Every host updates with `workit upgrade` and comes out with `workit uninstall`.
 More, also by hand: [quickstart in depth](docs/guides/quickstart.md).
 
 ## How it works
 
-<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/how-it-works-dark.svg"><img alt="Your agent runs in Claude Code, OpenCode or Codex; every host feeds the same workit CLI and its ledger. A raw push to main is refused, a check is recorded with exit 0, a verdict from another session is stamped Verified, and the pull request merges on the forge, where main is protected and checks are required." src="docs/assets/how-it-works.svg" width="880"></picture></p>
+<p align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/assets/how-it-works-dark.svg"><img alt="Your agent runs in Claude Code, OpenCode, Codex or Antigravity; every host feeds the same workit CLI and its ledger. A raw push to main is refused, a check is recorded with exit 0, a verdict from another session is stamped Verified, and the pull request merges on the forge, where main is protected and checks are required." src="docs/assets/how-it-works.svg" width="880"></picture></p>
 
 Host hooks steer the agent toward Workit's verbs and deny a short list of real
 mistakes; the CLI refuses at the point of effect. The rules are the same on
@@ -75,12 +80,15 @@ reads the text: with a token, or a real-looking value for a password, it is
 3. **Come back.** At your first message the
    [catch-up](docs/guides/concepts.md#catch-up) shows what needs you.
 4. **Ship.** `workit pr create`, `workit ci wait` and `workit pr merge`, as far
-   as your grant allows.
+   as your grant allows. The pull request shows its
+   [proof](docs/guides/delivery.md#the-proof-block): the checks and the review.
 
 After a compaction the agent [gets back](docs/guides/concepts.md#a-long-session) what runs and
 what is open. On OpenCode a session can [go on with the next model](docs/guides/configuration.md#usage-limit-fallback)
-you named when a subscription is used up. A command that needs a password gets it from
-[a hidden field](docs/guides/hosts.md#a-password-for-one-command), never from the chat. Independent slices can run in
+you named when a subscription is used up, and a command that needs a password gets it from
+[a hidden field](docs/guides/hosts.md#a-password-for-one-command), never from the chat.
+`workit sessions search` finds [what was said](docs/guides/configuration.md#the-words-of-your-sessions)
+in your Claude Code, OpenCode and Codex sessions. Independent slices can run in
 parallel, one worktree each ([fanout](docs/guides/delivery.md#parallel-slices-fanout)).
 
 ## Core ideas
@@ -94,8 +102,8 @@ Each idea in depth, with the commands that keep it, is in
 ## Skills
 
 Skills load automatically when the task fits, or explicitly: `/wk-<name>`
-(OpenCode), `/workit:<name>` (Claude Code), `$workit-<name>`
-(Codex).
+(OpenCode), `/workit:<name>` (Claude Code), `$workit-<name>` (Codex), or by the
+name `workit-<name>` in your message (Antigravity).
 
 | Skill | Use it to |
 | --- | --- |

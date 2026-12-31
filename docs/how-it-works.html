@@ -19,7 +19,7 @@
     <meta property="og:title" content="Workit: what your coding agent did, and what needs you" />
     <meta
       property="og:description"
-      content="For Claude Code, OpenCode and Codex. Checks that really ran, reviews by a session that did not write the code, and one look at what needs you when you are back."
+      content="For Claude Code, OpenCode, Codex and Antigravity. Checks that really ran, reviews by a session that did not write the code, and one look at what needs you when you are back."
     />
     <meta property="og:url" content="https://brainervirus.github.io/workit/" />
     <meta property="og:image" content="https://brainervirus.github.io/workit/social-preview.png" />
@@ -377,7 +377,7 @@
         color: var(--pencil);
       }
 
-      /* ---------- Hosts: three bookmarks bound into one spine ---------- */
+      /* ---------- Hosts: bookmarks bound into one spine ---------- */
       .ribbons {
         display: flex;
         gap: clamp(0.75rem, 3vw, 2.5rem);
@@ -411,6 +411,9 @@
       }
       .ribbon.cx {
         background: #3d6b47;
+      }
+      .ribbon.ag {
+        background: #6d5a1e;
       }
       .spine {
         max-width: 760px;
@@ -811,11 +814,12 @@
           font-size: 0.7rem;
         }
         .ribbons {
+          display: grid;
+          grid-template-columns: repeat(4, 1fr);
           gap: 0.5rem;
         }
         .ribbon {
           width: auto;
-          flex: 1 1 5.5rem;
           padding: 0.5rem 0.5rem 1.4rem;
           font-size: 0.9rem;
         }
@@ -839,6 +843,12 @@
           padding-bottom: calc(5rem + env(safe-area-inset-bottom));
         }
       }
+      /* On a phone the ribbons stand two by two. */
+      @media (max-width: 600px) {
+        .ribbons {
+          grid-template-columns: repeat(2, 1fr);
+        }
+      }
       /* The smallest phones (320 px): the install command and the ribbons shrink to fit. */
       @media (max-width: 359px) {
         .install {
@@ -854,10 +864,8 @@
         }
         .ribbons {
           gap: 0.35rem;
-          flex-wrap: wrap;
         }
         .ribbon {
-          flex: 1 1 6.5rem;
           padding: 0.4rem 0.4rem 1.3rem;
           font-size: 0.8rem;
         }
@@ -937,7 +945,7 @@
           <h1>Workit</h1>
           <p class="lede">
             Let a coding agent work for hours, and know what it really did. For Claude Code,
-            OpenCode and Codex.
+            OpenCode, Codex and Antigravity.
           </p>
           <p>
             The agent decides what to do. The <code>workit</code> CLI does the how: branch, commit,
@@ -1006,9 +1014,9 @@
             <h2 id="hosts-h">One book, bound for every host</h2>
             <p>
               Workit is one core with a native integration for each coding agent you run: a plugin
-              for Claude Code, one for OpenCode and one for Codex. The rules, the verbs and the
-              ledger are the same everywhere, so switching hosts mid-task does not change what
-              counts as done.
+              for Claude Code, one for OpenCode, one for Codex and one for Antigravity, which also
+              works inside T3 Code. The rules, the verbs and the ledger are the same everywhere, so
+              switching hosts mid-task does not change what counts as done.
             </p>
             <div class="ribbons ink" style="--i: 0" role="list" aria-label="Supported hosts">
               <div class="ribbon cc" role="listitem">
@@ -1018,6 +1026,9 @@
                 OpenCode<small>plugin, tools, prompts</small>
               </div>
               <div class="ribbon cx" role="listitem">Codex<small>plugin, hooks, agents</small></div>
+              <div class="ribbon ag" role="listitem">
+                Antigravity<small>plugin, hooks, skills</small>
+              </div>
             </div>
             <div class="spine ink" style="--i: 2">
               workit core: one set of verbs, one ledger, one threat model
@@ -1043,7 +1054,8 @@ workit doctor</pre>
               push to a protected branch, a merge without green checks, a verdict from the wrong
               session. Before Workit sends a PR, an issue, a comment, a commit message or a release
               note, it reads the text: with a token, or a real-looking value for a password, it is
-              refused and nothing is sent. Each refusal names the way forward, so the agent's next
+              refused and nothing is sent. On OpenCode a command that needs a password gets it from a
+              hidden field, never from the chat. Each refusal names the way forward, so the agent's next
               call is the right one.
             </p>
             <table class="ledger">
@@ -1213,7 +1225,8 @@ workit grant set my-repo push=true pr=true merge=verified</pre>
               The delivery loop runs on verbs, not on a model watching a spinner.
               <code>workit ci wait</code> polls CI with no model at all; a babysitter agent starts
               only when a check goes red or a reviewer leaves a thread. The merge happens when the
-              grant allows it and is checked against the forge afterwards.
+              grant allows it and is checked against the forge afterwards. The pull request shows its
+              proof: the checks and the review, from Workit's own records.
             </p>
             <table class="ledger">
               <thead>
@@ -1302,14 +1315,14 @@ workit pr merge --squash</pre>
               <tbody>
                 <tr>
                   <td>OpenCode Desktop</td>
-                  <td class="what">one line in the conversation, the others with a click</td>
+                  <td class="what">a card above the message box: it opens by itself and has a box for your comments</td>
                 </tr>
                 <tr>
                   <td>Claude Code</td>
                   <td class="what">a band above the prompt, from 2.1.326 on</td>
                 </tr>
                 <tr>
-                  <td>Codex, OpenCode terminal</td>
+                  <td>Codex, Antigravity, OpenCode terminal</td>
                   <td class="what">the text, in the conversation</td>
                 </tr>
               </tbody>
@@ -1336,7 +1349,9 @@ workit catch-up</pre>
               are stale, the verdict, your rulings and the next command, so a new session (or a
               different host) picks up from evidence instead of re-reading the codebase and asking
               settled questions again. On OpenCode a session can also go on with the next model you
-              named when a subscription is used up.
+              named when a subscription is used up. What you typed and what the agents answered in
+              Claude Code, OpenCode and Codex stays on your machine for 400 days, so a later session
+              can search it.
             </p>
             <div class="cf ink" style="--i: 0">
               <span class="label">Carried forward: branch, head and dirty state</span
@@ -1347,7 +1362,7 @@ workit catch-up</pre>
             </div>
             <pre class="cmd">
 workit handoff --note "usage page done, tests stale" --next "workit check test" --record
-workit sessions list --since 2026-12-01
+workit sessions search "login form" --since 2026-12-01
 workit sessions continue-in 3f2a --host codex</pre>
           </div>
         </section>

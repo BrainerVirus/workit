@@ -105,8 +105,8 @@ hard limit together, set `WORKIT_HOOK_DEADLINE_MS`.
 
 ## The catch-up above the prompt
 
-When you are back after half an hour or more, the [catch-up](concepts.md#catch-up) stands above
-the message box: what needs you first, then what goes on and what is new. It needs Claude Code
+When the [catch-up](concepts.md#catch-up) comes by itself, after four hours, on a new day or after you said
+that you leave, it stands above the message box: what needs you first, then what goes on and what is new. It needs Claude Code
 2.1.326 or newer; an older one, and a band you collapsed, show all of it in the conversation instead.
 
 ```text
