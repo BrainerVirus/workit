@@ -16,11 +16,17 @@ const shSingle = (value: string): string => `'${value.replaceAll("'", `'\\''`)}'
 /** The compiled program inside `current`; absent where it is off or was not installed (musl). */
 type Program = { program?: string };
 
+/** The line by which a launcher names its program. */
+export const programLine = (program: string, platform: NodeJS.Platform): string =>
+  platform === "win32"
+    ? `set "WORKIT_EXE=${program.replaceAll("/", "\\")}"`
+    : `program=${shSingle(program)}`;
+
 /**
  * A program that is missing, damaged or blocked cannot say so once the shell has become it, so it
  * first starts for its version (17 ms on Linux).
  */
-const programSh = (program: string): string => `program=${shSingle(program)}
+const programSh = (program: string): string => `${programLine(program, "linux")}
 case \${${PROGRAM_ENV}:-} in 0|false|off|no) ;; *)
   # The braces keep the shell's own word on a crash off the screen too.
   case $({ "$program" --program-version; } 2>/dev/null) in
@@ -35,15 +41,16 @@ esac
  * empty or cut-short one must be found by its size, never by starting it.
  */
 const programCmd = (program: string): string[] => [
-  `set "WORKIT_EXE=${program.replaceAll("/", "\\")}"`,
-  `if "%${PROGRAM_ENV}%"=="0" goto node`,
+  programLine(program, "win32"),
+  `for %%V in (0 false off no) do if /i "%${PROGRAM_ENV}%"=="%%V" goto node`,
   'set "WORKIT_SIZE="',
   'set "WORKIT_WANT=?"',
   'for %%F in ("%WORKIT_EXE%") do set "WORKIT_SIZE=%%~zF"',
   'if exist "%WORKIT_EXE%.size" set /p WORKIT_WANT=<"%WORKIT_EXE%.size"',
   'if not "%WORKIT_SIZE%"=="%WORKIT_WANT%" goto noprogram',
   '"%WORKIT_EXE%" --program-version >nul 2>&1',
-  "if not errorlevel 1 (",
+  // Not `if errorlevel`: a crash ends in a negative code, which that takes for a good one.
+  'if "%ERRORLEVEL%"=="0" (',
   '  set "WORKIT_PICK=%WORKIT_EXE%"',
   "  goto run",
   ")",

@@ -4,7 +4,7 @@ name: Compiled program
 # system it runs on alone, so each system builds its own. Publishes nothing.
 #
 # It runs where a changed file can break the program, by hand, and before every
-# release: ci.yml calls it, and its `release` job needs it. No required check comes
+# release: ci.yml calls it, and its `release` job waits for it. No required check comes
 # from here, so a PR without one of these files has nothing to wait for.
 on:
   pull_request:
@@ -80,7 +80,8 @@ jobs:
   program:
     name: program ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    # A release waits for it; it takes 4 to 14 minutes.
+    timeout-minutes: 20
     permissions:
       contents: read
     strategy:
@@ -114,6 +115,18 @@ jobs:
       - name: Install deps
         run: bun install --frozen-lockfile
 
+      # As a release does it, so that the upgrade starts from the version people have.
+      - name: Stamp the next version
+        run: |
+          bun -e '
+            const { version } = await (await fetch("https://registry.npmjs.org/@workit-dev%2fcli/latest")).json();
+            const next = version.replace(/\d+$/, (patch) => String(Number(patch) + 1));
+            for (const file of new Bun.Glob("packages/*/package.json").scanSync())
+              await Bun.write(file, JSON.stringify({ ...(await Bun.file(file).json()), version: next }, null, 2) + "\n");
+            console.log(version, "->", next);
+          '
+          bun packages/workit-core/scripts/rewrite-workspace-deps.ts
+
       - name: Build packages
         run: bun run build
 
@@ -136,10 +149,16 @@ jobs:
         if: ${{ !cancelled() && contains(fromJSON('["linux-x64", "darwin-arm64", "win32-x64"]'), matrix.name) }}
         run: bun scripts/test-program.ts "$EXE"
 
-      - name: Without Node, on other distributions
+      # The oldest glibc that is still in use, and musl, where Workit stays on Node.
+      - name: On other distributions
         if: ${{ !cancelled() && runner.os == 'Linux' }}
         run: |
-          for image in debian:11 centos:7 alpine:3.21; do
-            echo "== $image"
-            docker run --rm -v "$PWD/program:/p:ro" "$image" /p/workit-program --program-version || true
+          start() { docker run --rm -v "$PWD/program:/p:ro" "$1" /p/workit-program --program-version 2>&1; }
+          for image in debian:11 centos:7; do
+            said="$(start "$image" | tail -n 1)"
+            echo "$image: $said"
+            [[ "$said" == "workit-program "* ]]
           done
+          said="$(start alpine:3.21 | tail -n 1 || true)"
+          echo "alpine:3.21: $said"
+          [[ "$said" == *"no such file or directory"* ]]

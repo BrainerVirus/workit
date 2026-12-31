@@ -76,6 +76,20 @@ test.skipIf(process.platform === "win32")(
 
 // --- markers on a real checkout ---------------------------------------------
 
+test("hostPid: a hook launcher that started another runtime for the call is no host; a program that only names one is", () => {
+  const above = 4242;
+  const seen = (command: string, platform: string): number | null => {
+    liveProbe.platform = platform;
+    liveProbe.run = (args) =>
+      args.at(-1) === String(process.ppid) ? `${above} ${command}\n` : "1 /usr/local/bin/claude\n";
+    return hostPid("hook-process");
+  };
+  // Another platform each time: the walk is cached per platform and parent.
+  expect(seen("/usr/bin/node /p/bin/workit-hook.mjs", "openbsd")).toBe(above);
+  expect(seen("node /p/dist/workit-hook.js --x", "netbsd")).toBe(above);
+  expect(seen("/usr/local/bin/claude /p/workit-hook.mjs.md", "aix")).toBe(process.ppid);
+});
+
 const dirs: string[] = [];
 let previousState: string | undefined;
 let sleeper: ChildProcess | undefined;

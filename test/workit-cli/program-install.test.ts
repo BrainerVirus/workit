@@ -3,14 +3,29 @@
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { runDoctor } from "@/packages/workit-cli/src/admin/doctor";
 import { launcherCmd, launcherScript } from "@/packages/workit-cli/src/install/launcher";
+import { writeLaunchers } from "@/packages/workit-cli/src/install/owned";
+import { planCli } from "@/packages/workit-cli/src/upgrade/plan";
+import type { UpgradePlan } from "@/packages/workit-cli/src/upgrade/shared";
 import { npmStandIn } from "@/packages/workit-cli/src/install/registry";
 import cli from "@/packages/workit-cli/package.json";
-import { programPackage, programTarget } from "@/packages/workit-core/src/core/program-bin.mjs";
+import {
+  programFile,
+  programPackage,
+  programTarget,
+} from "@/packages/workit-core/src/core/program-bin.mjs";
 import { recordHookFailure } from "@/packages/workit-core/src/hooks/hook-runs";
 
 const scratch = mkdtempSync(path.join(tmpdir(), "wk-program-install-"));
@@ -96,6 +111,48 @@ test("Given no program installed, Then the launcher of either system says nothin
   const size = cmd.indexOf('if not "%WORKIT_SIZE%"=="%WORKIT_WANT%" goto noprogram');
   expect(size).toBeGreaterThan(0);
   expect(size).toBeLessThan(start);
+  // A crash ends in a negative code, which `if errorlevel` takes for a good one.
+  expect(cmd).toContain('if "%ERRORLEVEL%"=="0" (');
+  expect(cmd).not.toMatch(/if (?:not )?errorlevel/i);
+  // Both launchers turn it off by the same words.
+  expect(sh).toContain(" in 0|false|off|no) ;;");
+  expect(cmd).toContain('for %%V in (0 false off no) do if /i "%WORKIT_PROGRAM%"=="%%V" goto node');
+});
+
+test("Given an install whose launcher does not name its program, When an upgrade is planned, Then it is written once, an apostrophe in the path or not", () => {
+  for (const name of ["plain", "o'brien"]) {
+    const home = path.join(scratch, name);
+    const root = path.join(home, "install");
+    const owned: NodeJS.ProcessEnv = {
+      HOME: home,
+      PATH: process.env.PATH,
+      WORKIT_INSTALL_ROOT: root,
+      WORKIT_STATE_DIR: path.join(home, "state"),
+    };
+    const modules = path.join(root, "versions/9.0.0/node_modules");
+    const put = (file: string, text: string) => {
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, text);
+    };
+    put(
+      path.join(modules, "@workit-dev/cli/package.json"),
+      JSON.stringify({ name: "@workit-dev/cli", version: "9.0.0" }),
+    );
+    put(path.join(modules, "@workit-dev/cli/dist/index.js"), "");
+    symlinkSync(path.join(root, "versions/9.0.0"), path.join(root, "current"), "junction");
+    writeLaunchers({ env: owned, installNode: "" });
+    put(path.join(modules, PROGRAM, "bin", programFile()), "");
+    const planned = (given: NodeJS.ProcessEnv): boolean => {
+      const plan = { release: undefined, skipped: [], failed: [] } as unknown as UpgradePlan;
+      planCli(plan, () => ({ status: 0, stdout: "9.0.0\n" }), { env: given, home });
+      return plan.cli !== undefined;
+    };
+    expect(planned(owned), "the switch off").toBe(false);
+    const on = { ...owned, WORKIT_PROGRAM: "1" };
+    expect(planned(on), name).toBe(true);
+    writeLaunchers({ env: on, installNode: "" });
+    expect(planned(on), name).toBe(false);
+  }
 });
 
 let homes = 0;

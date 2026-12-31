@@ -14,6 +14,7 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
+  askProgram,
   findProgram,
   PROGRAM_TARGETS,
   programFile,
@@ -66,6 +67,10 @@ const BROKEN: Record<string, { body: string | null; says: RegExp; mode?: number 
   "stopped by the system": { body: "#!/bin/sh\nkill -9 $$\n", says: /SIGKILL/ },
   "unable to judge": { body: "#!/bin/sh\ncat >/dev/null; exit 70\n", says: /exited 70/ },
   silent: { body: "#!/bin/sh\ncat >/dev/null\n", says: /gave no answer/ },
+  "of another mind": {
+    body: `#!/bin/sh\ncat >/dev/null; echo '{"result":"ok"}'\n`,
+    says: /gave no answer/,
+  },
   "cut off in its answer": {
     body: "#!/bin/sh\ncat >/dev/null; printf '{\"hookSpecific'\n",
     says: /gave no answer/,
@@ -165,6 +170,64 @@ for (const host of ["claude-code", "codex", "antigravity"] as const) {
   );
 }
 
+test.if(posix)(
+  "Given what a program prints, Then only an answer that a hook can give is taken for one",
+  () => {
+    const said = path.join(scratch, "said");
+    const file = path.join(scratch, "says.program");
+    writeFileSync(file, `#!/bin/sh\ncat >/dev/null; cat '${said}'\n`, { mode: 0o755 });
+    const env = { ...process.env, WORKIT_PROGRAM: "1", WORKIT_PROGRAM_BIN: file };
+    const taken = (stdout: string, event = "PreToolUse"): boolean => {
+      writeFileSync(said, stdout);
+      const payload = JSON.stringify({ hook_event_name: event });
+      const asked = askProgram({ script: "x", version: "1.0.0", payload, limitMs: 1e9, env });
+      return asked !== null && !("failed" in asked);
+    };
+    for (const answer of [
+      "{}",
+      '{"hookSpecificOutput":{"permissionDecision":"deny"},"systemMessage":"m"}',
+      '{"decision":"block","reason":"r"}',
+      '{"injectSteps":[{}]}',
+      '{"overwrite":{"CommandLine":"ls"}}',
+    ])
+      expect(taken(answer), answer).toBe(true);
+    for (const other of [
+      "",
+      "[]",
+      "null",
+      '"ok"',
+      "true",
+      '{"result":"ok"}',
+      '{"decision":1}',
+      '{"hookSpecificOutput":"deny"}',
+      '{"injectSteps":{}}',
+      '{"overwrite":[]}',
+      "{}{}",
+    ])
+      expect(taken(other), other).toBe(false);
+    // Claude Code reads this one as plain words, and these two are asked by the plugin's own mod.
+    expect(taken("Keep the task list.\n", "PreCompact")).toBe(true);
+    expect(taken("", "PreCompact")).toBe(true);
+    expect(taken('{"text":"t"}', "WorkitCompact")).toBe(true);
+    expect(taken('{"isOff":true}', "WorkitCatchUp")).toBe(true);
+    expect(taken("no JSON", "WorkitCatchUp")).toBe(false);
+  },
+);
+
+test("Given the program started by a launcher, Then the hook's time counts from the launcher's start", () => {
+  const script = path.join(scratch, "started.ts");
+  writeFileSync(
+    script,
+    `import { setCompiledParts } from ${JSON.stringify(path.join(ROOT, "packages/workit-core/src/core/compiled.ts"))};
+setCompiledParts({} as never, 12345);
+const { PROCESS_START } = await import(${JSON.stringify(path.join(ROOT, "packages/workit-core/src/hooks/deadline.ts"))});
+console.log(PROCESS_START);
+`,
+  );
+  const run = spawnSync(process.execPath, [script], { encoding: "utf8", timeout: 30_000 });
+  expect(run.stdout.trim(), run.stderr).toBe("12345");
+});
+
 test("Given the program without its ytrack guard, When a YouTrack write comes, Then it is refused, never passed", () => {
   // In a process of its own: a process is the compiled program or it is not.
   const config = path.join(scratch, "youtrack.json");
@@ -194,12 +257,12 @@ test.if(posix)(
   "Given a program that answers, When a hook call comes, Then its answer is the launcher's, byte for byte",
   () => {
     const file = path.join(scratch, "answers.program");
-    writeFileSync(file, `#!/bin/sh\ncat >/dev/null; printf '{"from":"%s"}\\n' "$1"\n`, {
+    writeFileSync(file, `#!/bin/sh\ncat >/dev/null; printf '{"reason":"%s"}\\n' "$1"\n`, {
       mode: 0o755,
     });
     for (const host of ["claude-code", "codex", "antigravity"] as const) {
       const run = ask(host, "answers", { WORKIT_PROGRAM_BIN: file });
-      expect(run.stdout, run.stderr).toBe(`{"from":"${realpathSync(launcher(host)[1])}"}\n`);
+      expect(run.stdout, run.stderr).toBe(`{"reason":"${realpathSync(launcher(host)[1])}"}\n`);
       expect(run.rows).toEqual([]);
     }
   },

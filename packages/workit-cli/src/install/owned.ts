@@ -23,7 +23,7 @@ import {
 } from "@workit-dev/core/src/core/program-bin.mjs";
 import { retryTransient } from "@workit-dev/core/src/store/event-log";
 import { takeMoveLock } from "@workit-dev/core/src/store/folder-store";
-import { CURRENT_OLD, launcherCmd, launcherScript } from "./launcher";
+import { CURRENT_OLD, launcherCmd, launcherScript, programLine } from "./launcher";
 import { type InstallNode } from "./node";
 import {
   CLI_PACKAGE_NAME,
@@ -106,7 +106,9 @@ const installedProgram = (
 /** Whether the launcher at `file` was written before the compiled program was here. */
 export const lacksProgram = (file: string, env: NodeJS.ProcessEnv): boolean => {
   const program = installedProgram(env);
-  return program !== null && !readFileSync(file, "utf8").includes(program);
+  return (
+    program !== null && !readFileSync(file, "utf8").includes(programLine(program, process.platform))
+  );
 };
 
 /**

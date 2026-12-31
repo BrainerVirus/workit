@@ -134,6 +134,8 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+    outputs:
+      programs: ${{ steps.switch.outputs.programs }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -152,6 +154,11 @@ jobs:
 
       - name: Install deps
         run: bun install --frozen-lockfile
+
+      # The systems whose users get the compiled program, for `release` below.
+      - name: Read the compiled program's switch
+        id: switch
+        run: echo "programs=$(bun -p 'JSON.stringify(require("./packages/workit-core/src/core/program-bin.mjs").PROGRAM_TARGETS)')" >> "$GITHUB_OUTPUT"
 
       - name: Restore CI tools cache
         uses: actions/cache@v6
@@ -881,6 +888,8 @@ jobs:
   # PR-only *-affected jobs upstream of test/portability/windows are skipped on
   # main, and GitHub Actions skips downstream jobs whose implicit success() sees
   # any skipped transitive ancestor.
+  # The compiled program is waited for, but a red one stops the release only
+  # when some system gets it: what nobody is sent must not hold back the rest.
   release:
     needs: [fast, test, portability, windows, install, program]
     if: >-
@@ -892,7 +901,7 @@ jobs:
         needs.portability.result == 'success' &&
         needs.windows.result == 'success' &&
         needs.install.result == 'success' &&
-        needs.program.result == 'success' &&
+        (needs.program.result == 'success' || needs.fast.outputs.programs == '[]') &&
         (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') &&
         github.ref == 'refs/heads/main'
       }}

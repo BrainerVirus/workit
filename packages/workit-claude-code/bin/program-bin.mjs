@@ -70,12 +70,29 @@ export const findProgram = (version, env = process.env, platform = process.platf
   }
 };
 
-/** An answer a host can read; an empty one only where a hook has nothing to say. */
-const answers = (/** @type {string} */ stdout, /** @type {string} */ event) => {
-  if (stdout.trim() === "") return /^(?:Pre|Post)Compact$/.test(event);
+const isObject = (/** @type {unknown} */ value) =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/**
+ * An answer that a hook can give (hooks/hosts/*.ts), so that any other output goes to Node: a
+ * field that no host reads would let a guarded call pass. Rust's answers have the first three
+ * fields alone.
+ */
+const isHookAnswer = (/** @type {string} */ text, /** @type {string} */ event) => {
+  // Claude Code reads these as plain words, or as nothing to say; they guard no call.
+  if (/^(?:Pre|Post)Compact$/.test(event)) return true;
   try {
-    JSON.parse(stdout);
-    return true;
+    const answer = JSON.parse(text);
+    // What the plugin's own mod asks has fields of its own.
+    if (!isObject(answer) || event.startsWith("Workit")) return isObject(answer);
+    const { hookSpecificOutput, decision, reason, systemMessage, overwrite, injectSteps, ...rest } =
+      answer;
+    return (
+      Object.keys(rest).length === 0 &&
+      [decision, reason, systemMessage].every((it) => it === undefined || typeof it === "string") &&
+      [hookSpecificOutput, overwrite].every((it) => it === undefined || isObject(it)) &&
+      (injectSteps === undefined || Array.isArray(injectSteps))
+    );
   } catch {
     return false;
   }
@@ -117,7 +134,7 @@ export const askProgram = ({ script, version, payload, limitMs, env = process.en
     return { failed: `${found.file}: ${run.error.message}` };
   if (run.signal) return { failed: `${found.file} was stopped by ${run.signal}` };
   if (run.status !== 0) return { failed: `${found.file} exited ${run.status}` };
-  if (!answers(run.stdout, event)) return { failed: `${found.file} gave no answer` };
+  if (!isHookAnswer(run.stdout, event)) return { failed: `${found.file} gave no answer` };
   return { stdout: run.stdout, stderr: run.stderr };
 };
 

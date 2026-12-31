@@ -7,7 +7,7 @@ import { existsSync, lstatSync, readdirSync, readlinkSync, realpathSync } from "
 import os from "node:os";
 import path from "node:path";
 import { isCompiled } from "@workit-dev/core/src/core/compiled";
-import { renameSync, rmSync, rmdirSync, unlinkSync } from "../admin/guarded-fs";
+import { mkdtempSync, renameSync, rmSync, rmdirSync, unlinkSync } from "../admin/guarded-fs";
 import { isOwnedLauncher } from "./owned";
 import { ownedPaths, packageDirOf, packageVersion, realpathOr } from "./paths";
 
@@ -222,21 +222,23 @@ export const planOwnedRemoval = (
 
 /**
  * Windows removes no program that runs, and this one may be the compiled program inside
- * `versions`; it does let it move. So it goes to the temp folder, and a last command
- * deletes it there once this process is gone, trying for a minute: a scanner may hold it too.
+ * `versions`; it does let it move, on the same drive. So it goes to a folder of its own beside
+ * `versions`, which a last command removes once this process is gone, trying for a minute: a
+ * scanner may hold it too.
  */
 const moveOwnProgramAway = (versions: string, platform: NodeJS.Platform): void => {
   if (platform !== "win32" || !isCompiled()) return;
-  // Already moved, or there is nothing to move it out of.
-  if (!existsSync(process.execPath) || !existsSync(versions)) return;
+  // Already moved; or `versions` is a link, and what it points to stays.
+  const stat = lstatOr(versions);
+  if (!existsSync(process.execPath) || !stat || stat.isSymbolicLink()) return;
   // The native one: only it turns a short name (`C:\\Users\\JOHNSM~1`) into the long one that
   // Windows gives for the running program.
   const own = realpathSync.native(process.execPath);
   if (!inside(own, realpathSync.native(versions))) return;
-  const away = path.join(os.tmpdir(), `workit-program-${process.pid}.exe`);
-  renameSync(own, away);
-  const again = `if exist "${away}" (ping -n 3 127.0.0.1 >nul & del /f /q "${away}")`;
-  spawn("cmd.exe", ["/d", "/s", "/c", `"for /l %i in (1,1,30) do @${again}"`], {
+  const folder = mkdtempSync(path.join(path.dirname(versions), ".gone-"));
+  renameSync(own, path.join(folder, path.basename(own)));
+  const remove = `if exist "${folder}" (ping -n 3 127.0.0.1 >nul & rd /s /q "${folder}")`;
+  spawn("cmd.exe", ["/d", "/s", "/c", `"for /l %i in (1,1,30) do @${remove}"`], {
     detached: true,
     stdio: "ignore",
     windowsHide: true,

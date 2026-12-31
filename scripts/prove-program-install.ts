@@ -172,6 +172,10 @@ const makeHome = async (name: string, registry: string, node: boolean): Promise<
       /^(?:CLAUDE|CODEX_|OPENCODE|npm_|NPM_)/.test(key)
     )
       delete env[key];
+  // A version manager of the person who runs this holds a Node too.
+  if (!node)
+    for (const key of ["FNM_DIR", "NVM_DIR", "VOLTA_HOME", "MISE_DATA_DIR", "ASDF_DATA_DIR"])
+      delete env[key];
   env.npm_config_registry = registry;
   env.npm_config_cache = path.join(dir, ".npm");
   const { linked } = ownedPaths(env);
@@ -278,11 +282,10 @@ const uninstall = async (home: Home): Promise<string> => {
   const { root, launcher, linked, versions } = ownedPaths(home.env);
   for (const left of [launcher, linked, versions])
     need(!existsSync(left), `${path.relative(root, left)} is still there\n${screen.slice(-3000)}`);
-  const inTemp = () =>
-    readdirSync(os.tmpdir()).filter((name) => /^workit-program-\d+\.exe$/.test(name));
-  for (let look = 0; look < 70 && inTemp().length > 0; look += 1) await Bun.sleep(1000);
-  const strays = inTemp();
-  need(strays.length === 0, `left in the temp folder: ${strays.join(", ")}`);
+  // Where Windows moves the program that ran the uninstall, until it can be removed.
+  const moved = () => readdirSync(root).filter((name) => name.startsWith(".gone-"));
+  for (let look = 0; look < 70 && moved().length > 0; look += 1) await Bun.sleep(1000);
+  need(moved().length === 0, `left in ${root}: ${moved().join(", ")}`);
   return "launcher, link and versions are gone";
 };
 
@@ -318,7 +321,26 @@ const BROKEN: Record<string, (file: string) => void> = {
     copyFileSync(Bun.which("git"), file);
   },
   ...(WINDOWS
-    ? {}
+    ? {
+        // Its code is negative, as that of a missing DLL or a bad CPU instruction.
+        "crashing at its start": (file: string) => {
+          const [source, exe] = [path.join(base, "crash.cs"), path.join(base, "crash.exe")];
+          writeFileSync(source, "class P { static int Main() { return -1073741819; } }");
+          const csc = ["Framework64", "FrameworkArm64", "Framework"]
+            .map((name) =>
+              path.join(process.env.SystemRoot, "Microsoft.NET", name, "v4.0.30319/csc.exe"),
+            )
+            .find(existsSync);
+          need(csc, "there is no C# compiler here");
+          const made = spawnSync(csc, ["/nologo", `/out:${exe}`, source], { timeout: 60_000 });
+          need(made.status === 0, `csc: ${made.stdout}`);
+          // As long as the program: a wrong size is found before anything starts.
+          const bytes = Buffer.alloc(statSync(file).size);
+          readFileSync(exe).copy(bytes);
+          rmSync(file);
+          writeFileSync(file, bytes);
+        },
+      }
     : {
         "blocked (not executable)": (file: string) => {
           spawnSync("chmod", ["a-x", file], { timeout: 10_000 });

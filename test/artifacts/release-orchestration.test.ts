@@ -1,8 +1,11 @@
 import { expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { runInNewContext } from "node:vm";
 import { RELEASE_PACKAGES, TAG_PREFIX } from "@/packages/workit-core/scripts/analyze-release-scope";
+import { PROGRAM_TARGETS } from "@/packages/workit-core/src/core/program-bin.mjs";
 import { REPO_ROOT } from "@/test/shared/helpers/packages";
 
 // Task 24 release-orchestration gate (AR-01/AR-02, CA-33/CA-44): the real
@@ -454,7 +457,8 @@ test("ci.yml release job guards direct needs with always() so skipped PR-only *-
   expect(needs).toEqual(["fast", "test", "portability", "windows", "install", "program"]);
   expect(expr).toContain("always()");
   expect(expr).toContain("!cancelled()");
-  for (const gate of needs) {
+  // The program's result decides only while a system is on (the test at the end).
+  for (const gate of needs.filter((one) => one !== "program")) {
     expect(expr).toContain(`needs.${gate}.result == 'success'`);
   }
   expect(expr).toContain(
@@ -463,7 +467,55 @@ test("ci.yml release job guards direct needs with always() so skipped PR-only *-
   expect(expr).toContain("github.ref == 'refs/heads/main'");
 });
 
-test("a release needs the compiled program proven on its own commit; PRs and main prove it under one filter (#1539)", () => {
+test("a release waits for the compiled program, and stops at a red one only when a system is on (#1539)", () => {
+  type Job = {
+    if: string;
+    needs: string[];
+    outputs: Record<string, string>;
+    steps: Array<{ id?: string; run?: string }>;
+  };
+  const { jobs } = Bun.YAML.parse(read(".github/workflows/ci.yml")) as {
+    jobs: { release: Job; fast: Job };
+  };
+  const released = (program: string, programs: string): boolean => {
+    const needs = Object.fromEntries(
+      jobs.release.needs.map((name) => [name, { result: "success", outputs: { programs } }]),
+    );
+    needs.program.result = program;
+    const github = { event_name: "schedule", ref: "refs/heads/main" };
+    // What GitHub reads here is JavaScript too.
+    const said = jobs.release.if.replace(/^\s*\$\{\{|\}\}\s*$/g, "");
+    return runInNewContext(said, {
+      needs,
+      github,
+      always: () => true,
+      cancelled: () => false,
+    }) as boolean;
+  };
+  for (const result of ["failure", "cancelled", "skipped"]) {
+    expect(released(result, "[]"), result).toBe(true);
+    expect(released(result, '["linux-x64"]'), result).toBe(false);
+    // The switch could not be read: as if it were on.
+    expect(released(result, ""), result).toBe(false);
+  }
+  expect(released("success", '["linux-x64"]')).toBe(true);
+
+  // The switch itself, read by the job that a release needs in any case.
+  expect(jobs.fast.outputs.programs).toBe("${{ steps.switch.outputs.programs }}");
+  const step = jobs.fast.steps.find((one) => one.id === "switch");
+  const out = path.join(mkdtempSync(path.join(os.tmpdir(), "wk-switch-")), "out");
+  const run = spawnSync("bash", ["-c", step?.run ?? "exit 9"], {
+    cwd: REPO_ROOT,
+    encoding: "utf8",
+    timeout: 30_000,
+    env: { ...process.env, GITHUB_OUTPUT: out },
+  });
+  expect(run.status, run.stderr).toBe(0);
+  expect(readFileSync(out, "utf8").trim()).toBe(`programs=${JSON.stringify(PROGRAM_TARGETS)}`);
+  rmSync(path.dirname(out), { recursive: true, force: true });
+});
+
+test("the compiled program is proven on the released commit; PRs and main prove it under one filter (#1539)", () => {
   type On = Record<string, { paths?: string[] } | null>;
   const ci = Bun.YAML.parse(read(".github/workflows/ci.yml")) as {
     jobs: { program: { uses: string; if: string; with?: unknown }; release: { if: string } };

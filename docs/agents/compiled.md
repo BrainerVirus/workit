@@ -68,8 +68,9 @@ stops every matching call; for Codex and Antigravity no such setting was looked 
 
 `program.yml` takes 11 to 12 minutes on Windows, so it runs on a PR, and on a push to `main`, only when
 a file of its `paths` changed; always before a release, on the released commit (`ci.yml` calls it and
-the `release` job needs it); and by hand: `gh workflow run program.yml --ref <branch>`. A new script or
-folder that the program or its proofs import goes into both lists.
+the `release` job waits for it); and by hand: `gh workflow run program.yml --ref <branch>`. A new script or
+folder that the program or its proofs import goes into both lists. While `PROGRAM_TARGETS` is empty a
+red run does not stop a release; with one system on it does, without any other change.
 
 ## Try it
 
@@ -93,5 +94,7 @@ All of it runs in throwaway homes and publishes nothing.
 
 The next release then builds the program for the systems on that list, publishes them before the CLI,
 and the CLI installs its own. `scripts/install.sh` and `scripts/install.ps1` install Workit on a
-machine without Node; they work from that release on. Taking a system off the list undoes it: the
+machine without Node; they work from that release on. They trust HTTPS and the registry alone and
+check no hash or signature of what they fetch; an upgrade checks the registry's sha512. Until then
+only CI runs them, for the install without Node. Taking a system off the list undoes it: the
 next release stops naming the package, and `workit upgrade` leaves the program behind.
