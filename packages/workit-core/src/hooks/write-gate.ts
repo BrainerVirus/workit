@@ -29,7 +29,15 @@ import {
 } from "./raw-git";
 import { MAX_SCRIPT_DEPTH, ScriptDepthError } from "./shell-wrappers";
 import { segmentsOf, type Segment, type ShellDialect } from "./shell-words";
-import { inStateStore } from "./write-reach";
+import {
+  expandPath,
+  fromTilde,
+  inStateStore,
+  reachDirs,
+  reachTests,
+  unknownReach,
+  valueIn,
+} from "./write-reach";
 import { unlessStopped } from "../git/run";
 
 const NONE: HookDecision = { kind: "none" };
@@ -408,13 +416,38 @@ export const gitBashPaths = (
     ? command.replace(/[^\s'"|;&<>()]*\\[^\s'"|;&<>()]+/g, (word) => word.replaceAll("\\", "/"))
     : command;
 
+/** The operands a simple command deletes or moves away, folders with all they hold. */
+const takenBy = (input: readonly string[]): string[] => {
+  const [verb = "", ...args] = pastLead(input);
+  const files = operands(args);
+  switch ((verb.split(/[\\/]/).at(-1) ?? "").toLowerCase()) {
+    case "rm":
+      return args.some((arg) => /^-[a-zA-Z]*[rR]|^--recursive$/.test(arg)) ? files : [];
+    case "mv": {
+      const into = valueOf(args, /^(?:-[a-zA-Z]*t|--target-directory=?)(.*)$/s);
+      return into === undefined ? files.slice(0, -1) : files.filter((file) => file !== into);
+    }
+    case "remove-item":
+    case "del":
+      return args.some((arg) => /^-r/i.test(arg)) ? files : [];
+    case "move-item":
+      return [valueOf(args, /^-(?:path|literalpath)(?::(.+))?$/is) ?? files[0] ?? []].flat();
+    default:
+      return [];
+  }
+};
+
+/** A write whose words alone do not tell its file: a pattern, a folder taken whole, an unknown variable. */
+type WideWrite = { file: string; takes: boolean };
+
 /** The most directories a command's moves are followed to; the latest are kept. */
 const MAX_DIRS = 64;
 
 /**
  * The literal files `command` writes, each in every directory of `dirs` and in
  * every one a `cd` or `pushd` before it names, whether or not that move runs:
- * a registry is guarded wherever the command may stand.
+ * a registry is guarded wherever the command may stand. `wide` gathers the
+ * writes that name more than one file, read only where the command stands (`here`).
  */
 export const literalWrites = (
   command: string,
@@ -422,36 +455,71 @@ export const literalWrites = (
   dirs: string[],
   platform: NodeJS.Platform = process.platform,
   depth = 0,
+  wide: WideWrite[] = [],
+  start: string | null = dirs[0] ?? null,
 ): string[] => {
   const win = platform === "win32";
   const p = win ? path.win32 : path.posix;
   // On Windows a backslash parts a path or, as in `c\d`, quotes a letter: both count.
   const readings = [...new Set([gitBashPaths(command, dialect, platform), command])];
-  const segments = readings.flatMap((text) => segmentsOf(text, dialect));
-  return segments.flatMap((segment) => {
-    const words = commandWords(segment.words);
-    const literal = (file: string, collapse = false): string[] => {
-      // `$HOME` as the command itself sees it.
-      const text = file.startsWith("$") && /\bHOME=/.test(command) ? file : homeExpanded(file);
-      if (/[$`]/.test(text)) return [];
-      if (p.isAbsolute(text)) return [win ? driveForm(text) : text];
-      return dirs.map((dir) => (collapse ? p.resolve(dir, text) : resolvedUnder(dir, text, p)));
-    };
-    const [verb = "", ...args] = pastLead(words);
-    const name = (verb.split(/[\\/]/).at(-1) ?? "").toLowerCase();
-    if (CD.has(name) || PUSHD.has(name)) {
-      const to = args.find((arg) => !arg.startsWith("-")) ?? "~";
-      dirs.push(...literal(to, !args.includes("-P")).filter((dir) => !dirs.includes(dir)));
-      dirs.splice(0, dirs.length - MAX_DIRS);
-    }
-    const inner = deeper(wrappedScript(words), depth);
-    const runs = (dir: string) => workitRunDir(dir, words, (to) => literal(to));
-    return [
-      ...(inner === null
-        ? []
-        : literalWrites(inner, "posix", dirs.flatMap(runs), platform, depth + 1)),
-      ...writtenIn(segment, words).known.flatMap((file) => literal(file)),
-    ];
+  const known = valueIn(reachDirs());
+  // A variable the command itself sets has the value it gives, which is not read here.
+  const sets = (name: string) => new RegExp(`\\b${name}\\+?=`).test(command);
+  const spelled = (file: string) =>
+    fromTilde(
+      expandPath(file, (name) => (sets(name) ? undefined : known(name))),
+      process.env.HOME || os.homedir(),
+    );
+  const under = (file: string, from: string[], collapse = false): string[] => {
+    const text = spelled(file);
+    if (/[$`]/.test(text)) return [];
+    if (p.isAbsolute(text)) return [win ? driveForm(text) : text];
+    return from.map((dir) => (collapse ? p.resolve(dir, text) : resolvedUnder(dir, text, p)));
+  };
+  const literal = (file: string, collapse = false) => under(file, dirs, collapse);
+  return readings.flatMap((reading) => {
+    let here = start;
+    const groups: Array<string | null> = [];
+    return segmentsOf(reading, dialect).flatMap((segment) => {
+      if (segment.group === "open") groups.push(here);
+      else if (segment.group === "close") here = groups.pop() ?? null;
+      const words = commandWords(segment.words);
+      const [verb = "", ...args] = pastLead(words);
+      const name = (verb.split(/[\\/]/).at(-1) ?? "").toLowerCase();
+      if (CD.has(name) || PUSHD.has(name)) {
+        const to = args.find((arg) => !arg.startsWith("-")) ?? "~";
+        here = under(to, here === null ? [] : [here], !args.includes("-P"))[0] ?? null;
+        dirs.push(...literal(to, !args.includes("-P")).filter((dir) => !dirs.includes(dir)));
+        dirs.splice(0, dirs.length - MAX_DIRS);
+      }
+      const inner = deeper(wrappedScript(words), depth);
+      const runs = (dir: string) => workitRunDir(dir, words, (to) => literal(to));
+      const files = writtenIn(segment, words).known;
+      const taken = new Set(takenBy(words));
+      for (const file of files) {
+        const takes = taken.has(file);
+        const text = spelled(file);
+        const [, braced, bare] = /\$(?:\{(?:env:)?(\w+)|(?:env:)?(\w+))[^$]*$/i.exec(text) ?? [];
+        if (braced ?? bare) {
+          if (!sets(braced ?? bare)) wide.push({ file: text, takes });
+        } else if (takes || /[*?[]/.test(text))
+          for (const at of under(file, here === null ? [] : [here])) wide.push({ file: at, takes });
+      }
+      return [
+        ...(inner === null
+          ? []
+          : literalWrites(
+              inner,
+              "posix",
+              dirs.flatMap(runs),
+              platform,
+              depth + 1,
+              wide,
+              here === null ? null : (runs(here)[0] ?? null),
+            )),
+        ...files.flatMap((file) => literal(file)),
+      ];
+    });
   });
 };
 
@@ -888,8 +956,10 @@ const expandWorkitDir = (text: string, dir: string | undefined): string =>
 
 /** A leading `~`, `$HOME` or `${HOME}` the shell would expand. */
 const homeExpanded = (file: string): string => {
-  const match = /^(?:~|\$HOME|\$\{HOME\})(?=[\\/]|$)/.exec(file);
-  return match ? (process.env.HOME || os.homedir()) + file.slice(match[0].length) : file;
+  const home = process.env.HOME || os.homedir();
+  return /^(?:~|\$HOME|\$\{HOME\})(?=[\\/]|$)/.test(file)
+    ? fromTilde(file.replace(/^\$(?:HOME|\{HOME\})/, "~"), home)
+    : file;
 };
 
 /**
@@ -1310,6 +1380,29 @@ const registryTarget = (
   return null;
 };
 
+/** The first of `wide` that can reach a guarded registry, with it. */
+const wideTarget = (wide: readonly WideWrite[]): { file: string; registry: Registry } | null => {
+  if (wide.length === 0) return null;
+  const { covers } = reachTests({
+    ...reachDirs(),
+    state: resolveStateDir(),
+    configs: configDirs(),
+  });
+  for (const { file, takes } of wide) {
+    const store = file.includes("$") ? unknownReach(file) : covers(file, takes);
+    if (store === null) continue;
+    const registry = store.startsWith("issued")
+      ? "issued"
+      : store === "config"
+        ? "grants"
+        : store === "approvals"
+          ? store
+          : "ledger";
+    return { file, registry };
+  }
+  return null;
+};
+
 /**
  * The parts of `target` (resolved against `cwd`) below `dir`, or null outside
  * it. Pure over `platform`, so Windows shapes are testable anywhere: mixed `\`
@@ -1400,11 +1493,14 @@ const REGISTRY_DENY: Record<Registry, { label: string; what: string; unblock: st
   },
 };
 
-const registryDeny = ({ file, registry }: { file: string; registry: Registry }): HookDecision => {
+const registryDeny = (
+  { file, registry }: { file: string; registry: Registry },
+  how = "is under",
+): HookDecision => {
   const { label, what, unblock } = REGISTRY_DENY[registry];
   return {
     kind: "deny",
-    reason: `workit ${label}: ${file} is under ${what}. ${unblock}`,
+    reason: `workit ${label}: ${file} ${how} ${what}. ${unblock}`,
     unblock,
   };
 };
@@ -1453,7 +1549,11 @@ function shellGates(
   dialect: ShellDialect,
   deps: LiveDeps | undefined,
 ): HookDecision {
-  const forged = registryTarget(cwd, literalWrites(command, dialect, [cwd]));
+  const wide: WideWrite[] = [];
+  const written = literalWrites(command, dialect, [cwd], process.platform, 0, wide);
+  const forged = registryTarget(cwd, written);
   if (forged) return registryDeny(forged);
+  const reached = wideTarget(wide);
+  if (reached) return registryDeny(reached, "reaches");
   return owner ? noteAndClaim(owner, shellMutationTargets(cwd, command, dialect), deps) : NONE;
 }
