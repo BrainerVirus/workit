@@ -142,6 +142,22 @@ export const nativePlatformPackage = (
   return target ? `@workit-dev/native-${target}` : null;
 };
 
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** Whether the binary printed what it answers a hook with; any other text means it is broken. */
+const isHookAnswer = (text: string): boolean => {
+  try {
+    const answer: unknown = JSON.parse(text);
+    if (!isObject(answer)) return false;
+    const { hookSpecificOutput: said, decision, reason, ...rest } = answer;
+    const texts = [decision, reason].every((it) => it === undefined || typeof it === "string");
+    return texts && (said === undefined || isObject(said)) && Object.keys(rest).length === 0;
+  } catch {
+    return false;
+  }
+};
+
 const isRegularFile = (file: string): boolean => {
   try {
     return statSync(file).isFile();
@@ -435,14 +451,10 @@ export const runNativeHookFastPath = (
         //
       }
     }
-    try {
-      JSON.parse(out);
-      return { handled: true, stdout: `${out}\n`, exitCode: 0 };
-    } catch {
-      const cause = `invalid JSON on exit 0: ${out.slice(0, 80)}`;
-      recordNativeFallback(hostLabel, cause, env);
-      return { handled: false, reason: "broken", cause };
-    }
+    if (isHookAnswer(out)) return { handled: true, stdout: `${out}\n`, exitCode: 0 };
+    const cause = `no hook answer on exit 0: ${out.slice(0, 80)}`;
+    recordNativeFallback(hostLabel, cause, env);
+    return { handled: false, reason: "broken", cause };
   }
   const cause = `unexpected exit ${run.status ?? "unknown"}: ${(run.stderr ?? "").trim().slice(0, 200)}`;
   recordNativeFallback(hostLabel, cause, env);

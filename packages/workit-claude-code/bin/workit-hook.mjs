@@ -223,6 +223,19 @@ const parseNativeFlag = (specific, master) => {
   if (on.test(all)) return { enabled: true, explicit: "on" };
   return { enabled: true, explicit: "default" };
 };
+const isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+// As core/native-bin.ts isHookAnswer: any other text means that the binary is broken.
+const isHookAnswer = (text) => {
+  try {
+    const answer = JSON.parse(text);
+    if (!isObject(answer)) return false;
+    const { hookSpecificOutput: said, decision, reason, ...rest } = answer;
+    const texts = [decision, reason].every((it) => it === undefined || typeof it === "string");
+    return texts && (said === undefined || isObject(said)) && Object.keys(rest).length === 0;
+  } catch {
+    return false;
+  }
+};
 const nativeHook = parseNativeFlag(process.env.WORKIT_NATIVE_HOOK, process.env.WORKIT_NATIVE);
 if (nativeAnswer === null && nativeHook.enabled) {
   const isFile = (file) => {
@@ -298,12 +311,8 @@ if (nativeAnswer === null && nativeHook.enabled) {
       if (silentCompact) {
         nativeAnswer = "";
       } else {
-        try {
-          JSON.parse(trimmed);
-          nativeAnswer = `${trimmed}\n`;
-        } catch {
-          recordFailure("native_fallback", "workit-native returned invalid JSON on exit 0");
-        }
+        if (isHookAnswer(trimmed)) nativeAnswer = `${trimmed}\n`;
+        else recordFailure("native_fallback", "workit-native printed no hook answer on exit 0");
       }
     } else if (spawnErr || run.signal || run.status !== 4) {
       recordFailure(
