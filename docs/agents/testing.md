@@ -47,6 +47,7 @@ point the host at a worktree of the branch for the test only, then switch back.
 | --- | --- | --- | --- |
 | Claude Code | `claude --plugin-dir <wt>/packages/workit-claude-code` (loads in place, shadows the marketplace plugin) | hook scripts on the next call; `/reload-plugins` for hooks.json, skills, MCP | start `claude` without the flag |
 | OpenCode | `"plugins": ["file://<wt>/packages/workit-opencode"]` after `bun packages/workit-opencode/scripts/build.ts` | rebuild; OpenCode 2.x loads plugin code live, no restart; `opencode reload` for config | `"plugins": ["@workit-dev/opencode"]`, then `opencode reload` |
+| Antigravity | in a throwaway repository `.agents/plugins/workit`, a copy of `packages/workit-antigravity` built with `scripts/build.ts <copy>`, and `agy --no-server --settings '{"trustedWorkspaces":["<repo>"]}' -p …`: it takes the place of the installed plugin of the same name there (`agy` 1.6.7) and changes no setting | rebuild, then a new session | delete the repository, and the conversations with `agy conversations clean <id>` |
 | Codex | `codex plugin marketplace add <wt>`, then `codex plugin add workit@<name>` | new Codex session; re-trust changed hooks in `/hooks` | remove that marketplace, `codex plugin add workit@workit` |
 
 To see OpenCode Desktop with a build, use an isolated `HOME`, XDG and `WORKIT_*` directories, a service port of

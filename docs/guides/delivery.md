@@ -1572,8 +1572,8 @@ workit fanout check [<slice>…] [--name <n>] [--base <ref>] [--offline]  # fan-
   (their brief's orders are not repeated). A worker is a subagent or child
   session of the lead, a session acting as `<lead>:<x>` or `<lead>-w-<slice>`,
   or any session on a slice's branch; the lead itself gets nothing. Claude
-  Code and Codex carry it as the pre-tool hook's `additionalContext`, Antigravity with the worker's
-  next model call, and OpenCode in the child's
+  Code and Codex carry it as the pre-tool hook's `additionalContext`, Antigravity with the next
+  model call of a session on the slice's branch, and OpenCode in the child's
   system context on every model call while the change stands. A call with nothing new costs two small file
   reads (`<git common dir>/workit/standing/`) and never loads the runtime.
 - `standing add --stop ["<note>"]` is the stop line: an order every running
@@ -1764,7 +1764,7 @@ resume`). It also makes the worker's scratch dir for its temp files,
   `INSTALL:` line repeats it until the worktree has `node_modules`.
 - An implementer subagent is confined to such a worktree by Workit's
   pre-tool hooks (Claude Code; Codex when it names the agent on the tool call;
-  Antigravity when the helper's prompt names the role): its first edit or mutating git command inside one binds it
+  not yet a helper that Antigravity itself starts, where only the start is judged): its first edit or mutating git command inside one binds it
   (`worktree.bound` ledger row), and afterwards a change outside it is denied
   naming the worktree. Before it is bound, a change outside every Workit
   worktree is denied, so it never edits the lead's checkout. Files outside any
