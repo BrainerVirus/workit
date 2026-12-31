@@ -6,6 +6,7 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { pathOnWindows } from "../shared/helpers/launcher-windows";
 import { FAST, POSIX_SHAPES, ROUTED_MENTIONS } from "../workit-core/hooks/ytrack-shapes";
 
 const LAUNCHER = path.resolve(import.meta.dir, "../../packages/workit-codex/hooks/launcher.ts");
@@ -109,7 +110,7 @@ const quietOnly = (): string => {
   return path.join(dist, "workit-hook.js");
 };
 
-test("G the Codex hook entry, W a command only mentions ytrack in a path or an argument, T it answers quietly; every shape the gate decides reaches the runtime", () => {
+test("G the Codex hook entry, W a command only mentions ytrack in a path or an argument, T it answers quietly (on Windows a path goes to the runtime); every shape the gate decides reaches the runtime", () => {
   const entry = quietOnly();
   const quiet = (command: string) => {
     const child = spawnSync("node", [entry], {
@@ -130,7 +131,7 @@ test("G the Codex hook entry, W a command only mentions ytrack in a path or an a
     );
   };
   expect(quiet("ls")).toBe(true);
-  for (const command of FAST) expect(quiet(command), command).toBe(true);
+  for (const command of FAST) expect(quiet(command), command).toBe(!pathOnWindows(command));
   // The shared test routes a bare mention; the gate then decides nothing.
   for (const command of ROUTED_MENTIONS) {
     expect(quiet(command), command).toBe(false);
