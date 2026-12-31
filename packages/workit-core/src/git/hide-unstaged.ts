@@ -88,17 +88,16 @@ export const processAlive = (pid: number): boolean => {
   }
 };
 
-/** `ps` has whole seconds, and Linux works them out from the time of the boot. */
-const PS_SLACK_MS = 2_000;
-
 /**
  * The process `pid` that was at work at `at` still runs. One that started later only got its number,
  * which Windows gives out again at once; when the system does not say when it started, it counts as the same.
  */
 export const stillRuns = (pid: number, at: number): boolean => {
   if (!processAlive(pid)) return false;
-  if (pid === process.pid) return true;
   const windows = process.platform === "win32";
+  // Only these two keep the time of the start. Elsewhere it is worked out from the clock of now, so a
+  // clock put ahead would make a commit that runs look dead, and a pid is not given out again soon there.
+  if (pid === process.pid || !(windows || process.platform === "darwin")) return true;
   const [command, args] = windows
     ? [
         "powershell.exe",
@@ -118,7 +117,7 @@ export const stillRuns = (pid: number, at: number): boolean => {
   });
   const said = String(run.stdout).trim();
   // Nothing said is NaN, which is not later.
-  return !(windows ? Date.parse(said) > at : Date.parse(`${said} UTC`) > at + PS_SLACK_MS);
+  return !(Date.parse(windows ? said : `${said} UTC`) > at);
 };
 
 type Content =

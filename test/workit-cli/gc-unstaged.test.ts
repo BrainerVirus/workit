@@ -15,7 +15,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { main } from "@/packages/workit-cli/src/main";
 import type { Io } from "@/packages/workit-cli/src/output";
 import { unstagedBackupsCheck } from "@/packages/workit-cli/src/admin/doctor";
-import { hideUnstaged } from "@/packages/workit-core/src/git/hide-unstaged";
+import { hideUnstaged, stillRuns } from "@/packages/workit-core/src/git/hide-unstaged";
 
 // #907 follow-up: a `workit git commit` killed while its hooks ran leaves a
 // partly staged file at its staged content and the original under
@@ -198,14 +198,41 @@ test("Given a repository with no folder, When doctor runs, Then unstaged_backups
   expect(unstagedBackupsCheck(outside)).toBeNull();
 });
 
-test("Given another process got the pid of the killed commit, When workit gc --unstaged --apply runs, Then the original is put back", async () => {
+/** A process that started ten minutes after the time the folder has. */
+const later = async (run: (pid: number, at: number) => Promise<void> | void) => {
   const other = spawn(process.execPath, ["-e", "setTimeout(() => {}, 60000)"]);
   try {
-    const killed = killedCommit({ pid: other.pid, ageMs: 10 * 60_000 });
-    const applied = await gc(killed.cwd, "--apply");
-    expect(applied.stdout).toContain(`removed ${killed.dir}`);
-    expect(readFileSync(killed.file, "utf8")).toBe(ORIGINAL);
+    await run(other.pid!, Date.now() - 10 * 60_000);
   } finally {
     other.kill();
   }
-});
+};
+const STEADY = ["win32", "darwin"].includes(process.platform);
+
+test.if(STEADY)(
+  "Given another process got the pid of the killed commit, When workit gc --unstaged --apply runs, Then the original is put back",
+  () =>
+    later(async (pid) => {
+      const killed = killedCommit({ pid, ageMs: 10 * 60_000 });
+      const applied = await gc(killed.cwd, "--apply");
+      expect(applied.stdout).toContain(`removed ${killed.dir}`);
+      expect(readFileSync(killed.file, "utf8")).toBe(ORIGINAL);
+    }),
+);
+
+test.if(!STEADY)(
+  "Given the clock was put ahead while a commit runs, so its process seems to have started after its folder, Then it still counts as running",
+  () => later((pid, at) => expect(stillRuns(pid, at)).toBe(true)),
+);
+
+test("Given the start of a process cannot be read, Then it counts as running", () =>
+  later((pid, at) => {
+    const PATH = process.env.PATH;
+    // An empty one means the usual folders.
+    process.env.PATH = path.join(os.tmpdir(), "nothing-here");
+    try {
+      expect(stillRuns(pid, at)).toBe(true);
+    } finally {
+      process.env.PATH = PATH;
+    }
+  }));
