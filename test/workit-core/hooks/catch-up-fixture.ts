@@ -1,6 +1,6 @@
 // Repositories with a made-up ledger, and the person who types in them: for the tests of the
 // catch-up that shows by itself.
-import { expect } from "bun:test";
+import { expect, setSystemTime } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, utimesSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -17,6 +17,13 @@ import { fixture, tempRoot } from "./hook-fixtures";
 export const roots: string[] = [];
 
 export const MINUTE = 60_000;
+/**
+ * The clock stands at this time of today. An absence over midnight has a shorter limit, so no test
+ * of one takes the time of day at which it happens to run.
+ */
+export const clockAt = (hours: number, minutes = 0): void => {
+  setSystemTime(new Date(new Date().setHours(hours, minutes, 0, 0)));
+};
 export type Row = { type: string; ago: number; session?: string } & Record<string, unknown>;
 export const seen = (ago: number, session = "s-a"): Row => ({ type: "person.seen", ago, session });
 /** A commit every five minutes, `from` to `to` minutes ago. */

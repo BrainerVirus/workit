@@ -11,6 +11,7 @@ import {
   MINUTE,
   ask,
   askedIn,
+  clockAt,
   leaves,
   merged,
   repo,
@@ -33,7 +34,7 @@ beforeEach(() => {
   process.env.WORKIT_STATE_DIR = mkdtempSync(path.join(os.tmpdir(), "workit-owed-state-"));
   roots.push(stateDir());
   // The clock stands, so only `slowly` reaches the time limit.
-  setSystemTime(new Date());
+  clockAt(12);
   uptime = spyOn(os, "uptime").mockReturnValue(30 * 86_400);
 });
 afterEach(() => {
@@ -106,15 +107,20 @@ test("Given a ledger that takes 0.9 s to read, Then the first message still show
   expect(slowly(0, () => types(cwd))).toMatchObject({ value: { screen: undefined }, reads: 0 });
 });
 
-test("Given a first message that was too slow, When the next one comes 45 minutes later in another session, Then it tells of the same absence, and the first session tells nothing twice", () => {
-  const cwd = repo(NEWS);
-  slowly(1_100, () => types(cwd));
-  later(45);
-  const { screen } = types(cwd, "s-b");
-  expect(screen).toContain("the last day counts");
-  expect(screen).toContain("You were away 5 h.");
-  expect(types(cwd, "s-b").screen).toBeUndefined();
-});
+for (const [time, ...clock] of [
+  ["noon", 12, 0],
+  ["23:40, so over midnight", 23, 40],
+] as const)
+  test(`Given a first message at ${time} that was too slow, When the next one comes 45 minutes later in another session, Then it tells of the same absence, and the first session tells nothing twice`, () => {
+    clockAt(...clock);
+    const cwd = repo(NEWS);
+    slowly(1_100, () => types(cwd));
+    later(45);
+    const { screen } = types(cwd, "s-b");
+    expect(screen).toContain("the last day counts");
+    expect(screen).toContain("You were away 5 h.");
+    expect(types(cwd, "s-b").screen).toBeUndefined();
+  });
 
 test("Given a session of another repository whose own questions were too slow, Then its next message shows them", () => {
   const cwd = repo(OLD);
