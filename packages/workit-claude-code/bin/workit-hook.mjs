@@ -805,8 +805,8 @@ const mayReachWith = (text, cwd, dirs) => {
   )
     return true;
   const expanded = expandPath(bare, valueIn(dirs));
-  // A folder counts too where it goes with a delete or a move, or a variable takes it.
-  const takes = /\b(?:rm|mv)\b|=/.test(bare);
+  // A folder counts too where it goes with a delete or a move.
+  const takes = /\b(?:rm|mv)\b/.test(bare);
   const words = new Set(expanded.split(/[\s;&|()<>=:,]+/).filter(Boolean));
   if (words.size > 64) return true;
   const home = dirs.env.HOME || dirs.home;

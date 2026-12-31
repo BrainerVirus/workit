@@ -137,6 +137,7 @@ test("Given paths to Workit's own folders in more spellings, When a write names 
 test("Given paths to Workit's own folders in more spellings, When a write names one, Then every host refuses it (list 3)", () => {
   useDefaults();
   symlinkSync(stateDir(), path.join(root, "up"), "junction");
+  const store = sh(path.relative(home, path.join(stateDir(), "threads.db")));
   for (const command of [
     "rm -rf ~/.local/state/workit/*",
     "rm -rf ~/.local/state/workit/**",
@@ -159,10 +160,14 @@ test("Given paths to Workit's own folders in more spellings, When a write names 
     "rm -f .git/workit/*",
     "cd ~/.local/state/workit && rm -rf *",
     "workit check --cwd ~/.local/state/workit --name x -- rm -rf *",
-    "S=~/.local/state/workit; rm -rf $S/approvals",
-    'S="$HOME/.local/state"; rm -rf "$S/workit"',
-    "export S=$WORKIT_STATE_DIR; echo x > ${S}/threads.db",
-    "S=~/.local/state/workit; rm -rf $S/*",
+    "rm --recursive ~/.local/state",
+    "rm --recursive --force ~/.local",
+    `HOME=/tmp/h bun test; rm -f ~/${store}`,
+    `echo "HOME=$HOME"; rm -f ~/${store}`,
+    `rm -f ~/${store}; export HOME=/tmp/h`,
+    `(HOME=/tmp/h; bun test); rm -f ~/${store}`,
+    `read -r x < $HOME/f; rm -f ~/${store}`,
+    `read -r x < $HOME/f; rm -f $HOME/${store}`,
   ])
     refused(command);
   rmSync(path.join(root, "up"));
@@ -261,6 +266,14 @@ const OWN_WORDS = [
   "for h in /tmp/a /tmp/b; do echo '{}' > $h/.config/workit/workspaces.json; done",
   "while read -r a h; do rm -rf $h/workit/approvals; done < list",
   "clean() { rm -rf $1/workit/approvals; }; clean /tmp/x",
+  "S=/tmp/try; mkdir -p $S/work/.git/workit",
+  "S=/tmp/try; echo x >> $S/work/.git/workit/ledger/ledger.jsonl",
+  "S=/tmp/try; rm -f $S/work/.git/workit/ledger/*",
+  "S=/tmp/try; rm -rf $S",
+  "export HOME=/tmp/h; rm -rf $HOME/.config/* $HOME/.local",
+  "HOME=/tmp/h; cd ~/.config/workit && rm -rf *",
+  "HOME=/tmp/h; workit check --name x -- rm -rf ~/.local",
+  "rm -f --preserve-root ~/.local",
 ];
 
 test("Given ordinary folders in the same spellings, When a command names them, Then no host refuses it", () => {

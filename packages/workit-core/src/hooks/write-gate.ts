@@ -422,7 +422,8 @@ const takenBy = (input: readonly string[]): string[] => {
   const [verb = "", ...args] = pastLead(input);
   const flag = (option: RegExp) => args.some((arg) => option.test(arg));
   const name = (verb.split(/[\\/]/).at(-1) ?? "").toLowerCase();
-  if (name === "rm" || name === "remove-item") return flag(/^-[a-z]*r/i) ? operands(args) : [];
+  if (name === "rm" || name === "remove-item")
+    return flag(/^--?r|^-[a-z]*r/i) ? operands(args) : [];
   // `mv -t <dir> …`: which operand stays is not read.
   if (name === "mv" || name === "move-item")
     return flag(/^-[a-z]*t$/) ? [] : operands(args).slice(0, -1);
@@ -430,34 +431,16 @@ const takenBy = (input: readonly string[]): string[] => {
 };
 
 /**
- * What the variables of `command` hold where it is read: the environment's value, or the one
- * the command gives (`setTo`, a plain word set once); `null` for any other it sets itself.
+ * What the variables of `command` hold where it is read: the environment's value, or `null`
+ * for one the command sets itself (`X=`, `for X in`, `read X`), whose value is not read.
  */
-const valuesOf = (command: string, dialect: ShellDialect, outer: ValueOf) => {
-  const own = new Map<string, string>();
+const valuesOf = (command: string, dialect: ShellDialect, outer: ValueOf): ValueOf => {
   const gap = dialect === "powershell" ? "\\s*" : "";
   const sets = (name: string) =>
-    command.match(
-      new RegExp(
-        `\\b${name}${gap}\\+?=|\\b${name}\\s+in\\b|\\bread\\b[^;&|\\n]*\\b${name}\\b`,
-        "g",
-      ),
-    )?.length ?? 0;
-  const value: ValueOf = (name) =>
-    own.get(name) ?? (/^\d/.test(name) || sets(name) ? null : outer(name));
-  const setTo = (segment: Segment) => {
-    for (const [name, text] of segment.conditional ? [] : assignmentsOf(segment.words)) {
-      const plain = expandPath(text, value);
-      if (sets(name) === 1 && !/[$`]/.test(plain)) own.set(name, plain);
-    }
-  };
-  return { value, setTo };
-};
-
-/** `file` with a leading `~` as the home, unless the command sets another. */
-const tilded = (file: string, value: ValueOf): string => {
-  const home = value("HOME");
-  return home ? fromTilde(file, home) : file;
+    new RegExp(
+      `\\b${name}${gap}\\+?=|\\b${name}\\s+in\\b|\\bread\\b[^;&|\\n]*(?<![\${])\\b${name}\\b`,
+    ).test(command);
+  return (name) => (/^\d/.test(name) || sets(name) ? null : outer(name));
 };
 
 /** A write whose words alone do not tell its file: a pattern, a folder taken whole, an unknown variable. */
@@ -485,10 +468,16 @@ export const literalWrites = (
   const p = win ? path.win32 : path.posix;
   // On Windows a backslash parts a path or, as in `c\d`, quotes a letter: both count.
   const readings = [...new Set([gitBashPaths(command, dialect, platform), command])];
-  const { value, setTo } = valuesOf(command, dialect, outer);
-  const spelled = (file: string) => tilded(expandPath(file, value), value);
-  const under = (file: string, from: string[], collapse = false): string[] => {
-    const text = spelled(file);
+  const value = valuesOf(command, dialect, outer);
+  // One file by `~` is in the hook's home whatever the command does to HOME, as before; a
+  // pattern or a folder taken whole (`whole`) is read only where the command leaves HOME alone.
+  const spelled = (file: string, whole = false) => {
+    const home = whole ? value("HOME") : process.env.HOME || os.homedir();
+    const text = expandPath(file, value);
+    return home ? fromTilde(text, home) : text;
+  };
+  const under = (file: string, from: string[], collapse = false, whole = false): string[] => {
+    const text = spelled(file, whole);
     if (/[$`]/.test(text)) return [];
     if (p.isAbsolute(text)) return [win ? driveForm(text) : text];
     return from.map((dir) => (collapse ? p.resolve(dir, text) : resolvedUnder(dir, text, p)));
@@ -500,13 +489,14 @@ export const literalWrites = (
     return segmentsOf(reading, dialect).flatMap((segment) => {
       if (segment.group === "open") groups.push(here);
       else if (segment.group === "close") here = groups.pop() ?? null;
-      setTo(segment);
       const words = commandWords(segment.words);
       const [verb = "", ...args] = pastLead(words);
       const name = (verb.split(/[\\/]/).at(-1) ?? "").toLowerCase();
       if (CD.has(name) || PUSHD.has(name)) {
         const to = args.find((arg) => !arg.startsWith("-")) ?? "~";
-        here = args.includes("-") ? null : (under(to, here === null ? [] : [here])[0] ?? null);
+        here = args.includes("-")
+          ? null
+          : (under(to, here === null ? [] : [here], false, true)[0] ?? null);
         dirs.push(...literal(to, !args.includes("-P")).filter((dir) => !dirs.includes(dir)));
         dirs.splice(0, dirs.length - MAX_DIRS);
       } else if (POPD.has(name)) here = null;
@@ -516,12 +506,13 @@ export const literalWrites = (
       const taken = new Set(takenBy(words));
       for (const file of files) {
         const takes = taken.has(file);
-        const text = spelled(file);
+        const text = spelled(file, true);
         const unknown = /\$\{?(?:env:)?(\w+)[^$]*$/i.exec(text)?.[1];
         if (unknown) {
           if (value(unknown) === undefined) wide.push({ file: text, takes });
         } else if (takes || /[*?[]/.test(text))
-          for (const at of under(file, here === null ? [] : [here])) wide.push({ file: at, takes });
+          for (const at of under(file, here === null ? [] : [here], false, true))
+            wide.push({ file: at, takes });
       }
       return [
         ...(inner === null
