@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- On Antigravity the start of a helper is judged in both forms of the call, and `workit doctor` names the `agy` version and warns below 1.5.30
+
 ## [5.1.0] - 2026-12-31
 
 ### Added
