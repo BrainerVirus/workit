@@ -42,15 +42,17 @@ const joined = (prompt: string): string | null => {
   return at < 0 ? null : prompt.slice(at + T3_THEIRS.length);
 };
 
+/** How Claude Code begins what it relays itself. */
+const CLAUDE_RELAY =
+  /^\s*(Another Claude session sent a message\b|<agent-message\s+from=|\[SYSTEM NOTIFICATION\b|<task-notification>)/;
+
 /**
  * A prompt that relays another agent's words, not the user's: Claude Code
  * delivers subagent hand-backs, teammate messages and background-task
  * notifications through UserPromptSubmit, T3 Code its messages through the prompt of each host.
  */
 export const relayedMessage = (prompt: string): boolean =>
-  /^\s*(Another Claude session sent a message\b|<agent-message\s+from=|\[SYSTEM NOTIFICATION\b|<task-notification>)/.test(
-    prompt,
-  ) ||
+  CLAUDE_RELAY.test(prompt) ||
   (T3_LABEL.test(prompt) && !joined(prompt)?.trim()) ||
   T3_NOTICES.test(prompt);
 
@@ -113,14 +115,15 @@ export const typedText = (prompt: string): string => {
 };
 
 /**
- * A message as the index keeps it. One that begins as T3 Code begins another's is kept whole as a
- * `report`: the person may have pasted that line and written below it, and nothing tells the two apart.
+ * A message as the index keeps it. One that begins as T3 Code or Claude Code begins another's is kept
+ * whole as a `report`: the person may have pasted that line and written below it, and nothing tells the
+ * two apart. Claude Code marks what it relays itself, and the index leaves that out before this.
  */
 export const keptText = (prompt: string): { kind: "typed" | "report"; text: string } => {
   const text = typedText(prompt);
-  return text || !T3_LABEL.test(prompt)
-    ? { kind: "typed", text }
-    : { kind: "report", text: ownWords(prompt).replace(HOST_BLOCKS, "").trim() };
+  if (text || !(T3_LABEL.test(prompt) || CLAUDE_RELAY.test(prompt))) return { kind: "typed", text };
+  const message = (found: string) => (/^\s*<agent-message\s/.test(found) ? found : "");
+  return { kind: "report", text: ownWords(prompt).replace(HOST_BLOCKS, message).trim() };
 };
 
 /** `decision` with `line` added: a context grows by a line, `none` becomes one. */

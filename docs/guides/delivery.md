@@ -508,7 +508,9 @@ to `<git-common-dir>/workit/session-trailer.sh` and installs a
 `prepare-commit-msg` hook that runs it, so a plain `git commit` gets
 `Workit-Session: <id>`. Outside a configured workspace it writes nothing, and
 plain `workit doctor` only reports (`session_hook`) whether the hook is there
-and how to fix it.
+and how to fix it. After an upgrade the next `workit git commit` writes the new
+text of the helper and of Workit's own hook where they are there in an older
+one; it installs neither, and never touches another hook or one you changed.
 
 - Git runs the hook for `-m`, `-F`, amend, merge and squash commits, also
   with `--no-verify`, and before `commit-msg`, so a commitlint there sees the
@@ -627,7 +629,9 @@ order on every poll; the `ci wait` bullets below give each case in detail.
   continuing up to `--ci-timeout` if checks are still pending); merges through
   the exact `pr merge` gate (an old-head verdict never counts when the head
   changes unless `pr merge`'s own carry rules accept it), waiting up to
-  `--verdict-wait` (default `30m`) for a missing verdict. A PR that fails is
+  `--verdict-wait` (default `30m`) for a missing verdict. When another merge
+  lands meanwhile and the branch no longer merges (two PRs that both add to
+  the changelog), it updates the branch again and goes on. A PR that fails is
   skipped (naming any conflicting files), `--after <n>` / `--after <pr>:<dep>`
   skips dependents of a skipped PR, and the last line summarizes what landed,
   what was skipped, and why.

@@ -20,6 +20,8 @@
 //      verdict (`needs_verdict`), wait up to `--verdict-wait` polling the local
 //      ledger (0 forge calls) and merge as soon as a valid verdict arrives; a
 //      `failed_verdict` stops waiting immediately.
+//      When another merge lands during 3 or 4 and the branch no longer merges,
+//      it goes back to 2, a bounded number of times.
 //   5. Any failure skips that PR, records why (including conflicting files),
 //      and moves on to the next PR.
 import { randomBytes } from "node:crypto";
@@ -60,6 +62,7 @@ import {
   mergePullRequest,
   otherAuthor,
   type MergeInput,
+  type MergeRefusal,
   type Sleep,
 } from "./pr-ops";
 import {
@@ -79,6 +82,8 @@ import { failure, success, type ForgePrStatus, type ForgeResult, type MergeMetho
 
 /** Consecutive transient forge errors tolerated while polling CI. */
 const MAX_POLL_ERRORS = 3;
+/** Times one PR is brought up to date again because another merge landed meanwhile. */
+const MAX_UPDATES_AGAIN = 5;
 
 /** Test seams: push preflight, CI waiter registry, and rebase timeout. */
 export const prLandDeps: {
@@ -838,6 +843,12 @@ function probeLocalVerdict(
   }
 }
 
+/** Whether `pr merge` refused because the branch no longer merges into its base as it should. */
+const outdated = (refusal: MergeRefusal | undefined): boolean =>
+  refusal?.reason === "changelog_misplaced" ||
+  (refusal?.reason === "not_ready" &&
+    (refusal.next === "RESOLVE_CONFLICTS" || refusal.next === "REBASE"));
+
 // ---------------------------------------------------------------------------
 // Summary formatting
 
@@ -1118,46 +1129,79 @@ export async function landPullRequests(
 
     let currentHead = headSha;
     let updated: PrLandUpdateMode = "none";
-    let justPushed = false;
-    if (needsUpdate) {
-      input.onProgress?.(`Updating ${label} (${branch}) onto ${resolved.baseRemote}/${doc.base}`);
-      const update = updateBranchOntoBase(cwd, resolved, doc, baseSha, input);
-      if (!update.ok) {
+    let joinedCiWait = false;
+    let updatesAgain = 0;
+    const onto = `${resolved.baseRemote}/${doc.base}`;
+
+    /** Brings the branch onto `base`; null when that skipped the PR. */
+    const update = (base: string, by: string | undefined): { pushed: boolean } | null => {
+      input.onProgress?.(`Updating ${label} (${branch}) onto ${onto}`);
+      const result = updateBranchOntoBase(cwd, resolved, doc, base, input);
+      if (!result.ok) {
+        const unblock = result.unblock ?? by;
         skip({
           pr: item.pr,
           branch,
-          reason: update.reason,
-          detail: update.detail,
-          ...(update.conflicts ? { conflicts: update.conflicts } : {}),
-          ...(update.unblock ? { unblock: update.unblock } : {}),
+          reason: result.reason,
+          detail: result.detail,
+          ...(result.conflicts ? { conflicts: result.conflicts } : {}),
+          ...(unblock ? { unblock } : {}),
         });
-        continue;
+        return null;
       }
-      currentHead = update.head;
-      updated = update.mode;
-      justPushed = update.pushed;
-    }
+      currentHead = result.head;
+      if (result.mode !== "none") updated = result.mode;
+      return { pushed: result.pushed };
+    };
+    /** The same once another merge made the branch conflict after its update. */
+    const updateAgain = async (by?: string): Promise<{ pushed: boolean } | null> => {
+      updatesAgain += 1;
+      doc = { ...doc, head: { ...doc.head, sha: currentHead }, conflicts: true };
+      const latest = fetchBaseAndHead(cwd, resolved, doc);
+      if (!latest.ok) {
+        skip({ pr: item.pr, branch, reason: "fetch_failed", detail: latest.error });
+        return null;
+      }
+      const result = update(latest.data.baseSha, by);
+      // Nothing to update: the forge has not read the last push yet.
+      if (result && !result.pushed) await sleep(input.intervalMs);
+      return result;
+    };
+    /** Waits for the CI of the head; false when the PR is done with (skipped, or merged by another). */
+    const ciPassed = async (pushedNow: boolean): Promise<boolean> => {
+      let justPushed = pushedNow;
+      for (;;) {
+        const ci = await awaitPrCi(ctx, item.pr, currentHead, justPushed, input);
+        joinedCiWait ||= ci.joined;
+        if (ci.ok && ci.state === "ready") {
+          doc = ci.doc;
+          return true;
+        }
+        if (ci.ok) {
+          outcome.alreadyMerged.push({ pr: item.pr, branch });
+          landedIds.add(item.pr);
+          return false;
+        }
+        if (ci.reason !== "conflicts" || updatesAgain >= MAX_UPDATES_AGAIN) {
+          skip({ pr: item.pr, branch, reason: ci.reason, detail: ci.detail });
+          return false;
+        }
+        const again = await updateAgain();
+        if (!again) return false;
+        justPushed = again.pushed;
+      }
+    };
+
+    const first = needsUpdate ? update(baseSha, undefined) : { pushed: false };
+    if (!first) continue;
 
     // 4. Wait for CI (joining any running wait, continuing up to ciTimeoutMs).
-    let joinedCiWait = false;
-    const ci = await awaitPrCi(ctx, item.pr, currentHead, justPushed, input);
-    joinedCiWait = ci.joined;
-    if (!ci.ok) {
-      skip({ pr: item.pr, branch, reason: ci.reason, detail: ci.detail });
-      continue;
-    }
-    if (ci.state === "already_merged") {
-      outcome.alreadyMerged.push({ pr: item.pr, branch });
-      landedIds.add(item.pr);
-      continue;
-    }
-    doc = ci.doc;
+    if (!(await ciPassed(first.pushed))) continue;
 
     // 5. Merge through the exact `workit pr merge` gate, waiting for verdict up to `--verdict-wait`.
     const verdictWaitStart = now();
     const verdictDeadline = verdictWaitStart + input.verdictWaitMs;
     let waitedForVerdictMs = 0;
-    let changelogRebaseRetries = 0;
     let mergeabilityRetries = 0;
     let settled = false;
 
@@ -1230,25 +1274,20 @@ export async function landPullRequests(
         break;
       }
 
-      if (refusal?.reason === "rebased_pushed" && refusal.rebased && changelogRebaseRetries < 1) {
-        changelogRebaseRetries += 1;
-        currentHead = refusal.rebased.head;
-        updated = "rebased";
-        const reCi = await awaitPrCi(ctx, item.pr, currentHead, true, input);
-        joinedCiWait ||= reCi.joined;
-        if (!reCi.ok) {
-          skip({ pr: item.pr, branch, reason: reCi.reason, detail: reCi.detail });
-          settled = true;
+      if (updatesAgain < MAX_UPDATES_AGAIN) {
+        // `pr merge` updates only the branch of its own checkout; this one may be in another worktree.
+        if (refusal?.reason === "rebased_pushed" && refusal.rebased) {
+          updatesAgain += 1;
+          currentHead = refusal.rebased.head;
+          updated = "rebased";
+          if (await ciPassed(true)) continue;
           break;
         }
-        if (reCi.state === "already_merged") {
-          outcome.alreadyMerged.push({ pr: item.pr, branch });
-          landedIds.add(item.pr);
-          settled = true;
+        if (merged.code === "blocked" && outdated(refusal)) {
+          const again = await updateAgain(merged.unblock);
+          if (again && (await ciPassed(again.pushed))) continue;
           break;
         }
-        doc = reCi.doc;
-        continue;
       }
 
       if (
