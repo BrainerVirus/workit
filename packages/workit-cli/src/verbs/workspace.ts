@@ -63,6 +63,7 @@ import {
   isDefaultEndpoint,
   raises,
   raisesEndpoint,
+  changesOfWrite,
   sealAccount,
   sealAfterWrite,
   sealBefore,
@@ -106,7 +107,7 @@ import { readReleasePackages } from "@workit-dev/core/src/core/release-packages"
 import { closest } from "../help";
 import { emit, fail, ok, type Io } from "../output";
 import { askLine, askOrCancel, cancelled, confirmKey } from "../prompt";
-import { sealWords, settingName } from "../person-window-words";
+import { settingName } from "../person-window-words";
 import { createStyle, type Style } from "../style";
 import {
   FileChanged,
@@ -166,10 +167,6 @@ const allowsUnreported = (entry: Record<string, unknown>): boolean =>
 const SCOPE_KEYS = new Set(["name"]);
 /** Where an entry's grants apply (#1017): the user's, at their own terminal, like remotes. */
 const GLOB_KEY = "glob";
-/** The keys `set` changes only with the user's yes, and a value of one in full, for them to read. */
-const USER_KEYS = new Set([REMOTES_KEY, "externalRepos", "additiveRiskPaths", GLOB_KEY]);
-const wordsOf = (value: unknown): string =>
-  value === undefined ? "none" : Array.isArray(value) ? value.join(", ") : String(value);
 /** The top-level keys `set` changes: the schema's non-grant, non-scope keys. */
 const SETTABLE_KEYS = new Set([
   "vcs",
@@ -301,38 +298,81 @@ const raisedKinds = (before: Ceiling, after: Ceiling): string[] => [
   ...(looser(before.verification, after.verification) ? ["verification"] : []),
 ];
 
+/** One reason why a write needs the user. */
+type Need = {
+  refused: (agentShell: string) => string;
+  question: string;
+  declined: string;
+  title: string;
+  /** What the window says besides the settings that change. */
+  notes?: readonly string[];
+};
+
 /**
- * Refuse, or ask the user, a write that lowers the release-notes gate
- * (`lowered`, releaseNotesLowered): like a grant raise, never from an agent
- * or headless shell by itself (from an agent's, a window asks).
- * Null when nothing is lowered; else what personAllows says.
+ * Ask the user for all that one call needs: one by one at their terminal, in
+ * one window elsewhere, which shows everything that `after` changes.
  */
-const releaseNotesGate = async (
+const allowAll = async (
   io: Io,
   deps: GrantDeps,
-  lowered: readonly string[],
-  command: string,
+  needs: readonly Need[],
+  write: {
+    command: string;
+    file: string;
+    before: readonly Entry[];
+    after: readonly Entry[];
+    /** For more than one reason. */
+    title: string;
+    subject?: string;
+  },
 ): Promise<"terminal" | "window" | number | null> => {
-  if (lowered.length === 0) return null;
+  const [only] = needs;
+  if (!only) return null;
+  if (atTerminal(io, deps)) {
+    for (const need of needs) {
+      const said = await personAllows(io, deps, { ...need, command: write.command });
+      if (typeof said === "number") return said;
+    }
+    return "terminal";
+  }
   return personAllows(io, deps, {
-    refused: (agentShell) =>
-      `grant_raise_refused: releaseNotes review is the user's release-notes gate and this change lowers it for ${lowered.join(", ")}; lowering it needs the user at an interactive terminal${agentShell}`,
-    command,
-    question: `Lower the release-notes gate (releaseNotes review) for ${lowered.join(", ")}? Release notes there then publish without your approval.`,
-    declined: "release-notes gate change not confirmed; nothing was written",
+    refused: (agentShell) => needs.map(({ refused }) => refused(agentShell)).join("; "),
+    command: write.command,
+    question: only.question,
+    declined: only.declined,
     window: {
-      title: "allow release notes without your approval?",
-      change: [ungated(lowered)],
+      title: needs.length === 1 ? only.title : write.title,
+      changes: changesOfWrite(path.dirname(write.file), write.before, write.after),
+      ...(write.subject === undefined ? {} : { subject: write.subject }),
+      notes: needs.flatMap(({ notes = [] }) => notes),
       holds: HOLDS,
     },
   });
 };
 
-const ungated = (lowered: readonly string[]): string =>
-  `Your approval of release notes for ${lowered.join(", ")}: needed \u2192 not needed`;
+/**
+ * Why a write that lowers the release-notes gate (`lowered`,
+ * releaseNotesLowered) needs the user: like a grant raise, never from an agent
+ * or headless shell by itself (from an agent's, a window asks).
+ */
+const releaseNotesNeed = (lowered: readonly string[]): Need[] =>
+  lowered.length === 0
+    ? []
+    : [
+        {
+          refused: (agentShell) =>
+            `grant_raise_refused: releaseNotes review is the user's release-notes gate and this change lowers it for ${lowered.join(", ")}; lowering it needs the user at an interactive terminal${agentShell}`,
+          question: `Lower the release-notes gate (releaseNotes review) for ${lowered.join(", ")}? Release notes there then publish without your approval.`,
+          declined: "release-notes gate change not confirmed; nothing was written",
+          title: "allow release notes without your approval?",
+          notes: [
+            `Your approval of release notes for ${lowered.join(", ")}: needed \u2192 not needed`,
+          ],
+        },
+      ];
 
 /** How long a yes in the window holds, for a setting. */
-const HOLDS = "This stays allowed until you change it back.";
+const HOLDS = "This holds until you change it back.";
 
 const PATH_LIKE_KEYS = new Set(["path", "dir", "directory", "root", "folder", "cwd"]);
 
@@ -686,14 +726,16 @@ async function add(argv: string[], io: Io, deps: GrantDeps): Promise<number> {
     ...clampToShadowed(shadowedCeiling(entries)),
     ...(remotes ? { remotes } : {}),
   };
-  const gate = await releaseNotesGate(
-    io,
-    deps,
-    releaseNotesLowered(entries, [...entries, entry]),
-    personLine(["workit", "workspace", "add", ...argv]),
-  );
+  const after = [...entries, entry];
+  const gate = await allowAll(io, deps, releaseNotesNeed(releaseNotesLowered(entries, after)), {
+    command: personLine(["workit", "workspace", "add", ...argv]),
+    file: current.path,
+    before: entries,
+    after,
+    title: `add ${name} to your workspaces?`,
+  });
   if (typeof gate === "number") return gate;
-  const result = save(current, [...entries, entry], {}, gate === "window" || atTerminal(io, deps));
+  const result = save(current, after, {}, gate === "window" || atTerminal(io, deps));
   if (!result.ok) return emit(io, fail("invalid_input", result.error));
   const seal = await settleSeal(io, deps, result.seal);
   const ceiling = ceilingOf(entry);
@@ -940,7 +982,7 @@ async function set(rawArgv: string[], io: Io, deps: GrantDeps): Promise<number> 
   const topLevel: Record<string, unknown> = structuredClone(current.document ?? {});
   const entry = global ? topLevel : entries.find((item) => item.name === name);
   if (!entry) return emit(io, fail("not_found", `no workspace named "${name}" in ${current.path}`));
-  let person = atTerminal(io, deps);
+  const needs: Need[] = [];
   if (remoteSpecs.length) {
     // Removing a claim raises the checkouts it capped; adding one moves where
     // this entry's grants reach. Either is the user's, at their own terminal.
@@ -952,32 +994,19 @@ async function set(rawArgv: string[], io: Io, deps: GrantDeps): Promise<number> 
     const globNote = glob
       ? ` Folders matching ${glob} get "${name}"'s grants, and folders it no longer matches lose them${overlaps.length ? `; it may overlap ${overlaps.map((item) => item.name).join(", ")} (the most specific glob wins)` : ""}.`
       : "";
-    const before: Record<string, unknown> = entry;
-    const said = await personAllows(io, deps, {
+    needs.push({
       refused: (agentShell) =>
         `grant_raise_refused: glob and remotes decide which checkouts get or are capped at "${name}"'s grants, externalRepos which other owners' issues an agent writes to, and additiveRiskPaths which risk paths an additive edit leaves; changing any of them needs the user at an interactive terminal${agentShell}`,
-      command: personLine(["workit", "workspace", "set", name, ...remoteSpecs]),
       question: `Change workspace "${name}": ${remoteSpecs.join(" ")}?${globNote} Checkouts of a remote no longer listed keep their own folder's grants; agents write issues to every externalRepos repository; an additive edit to an additiveRiskPaths path follows the rest of the diff's review lane.${remoteSpecs.some((spec) => spec.startsWith(`${ADDITIVE_RISK_PATHS_KEY}=`)) ? ` ${ADDITIVE_WARNING}` : ""}`,
       declined: "remotes change not confirmed; nothing was written",
-      window: {
-        title: `change where ${name} applies and what agents may do there?`,
-        change: [
-          ...changes
-            .filter(({ path: [key] }) => USER_KEYS.has(key ?? ""))
-            .map(
-              ({ path: [key = ""], value }) =>
-                `${key}: ${wordsOf(before[key])} \u2192 ${wordsOf(value ?? undefined)}`,
-            ),
-          ...(globNote ? [globNote.trim()] : []),
-          ...(changes.some(({ path: [key] }) => key === ADDITIVE_RISK_PATHS_KEY)
-            ? [ADDITIVE_WARNING]
-            : []),
-        ],
-        holds: "This holds until you change it back.",
-      },
+      title: `change where ${name} applies and what agents may do there?`,
+      notes: [
+        ...(globNote ? [globNote.trim()] : []),
+        ...(changes.some(({ path: [key] }) => key === ADDITIVE_RISK_PATHS_KEY)
+          ? [ADDITIVE_WARNING]
+          : []),
+      ],
     });
-    if (typeof said === "number") return said;
-    person = true;
   }
   // Configured grants need vcs.account (autonomy.ts): changing the entry's vcs
   // could switch them on or move them to another credential.
@@ -1026,48 +1055,33 @@ async function set(rawArgv: string[], io: Io, deps: GrantDeps): Promise<number> 
     );
     if (added.length) return usage(io, added.join("; "));
   }
-  if (!global) {
-    const gate = await releaseNotesGate(
-      io,
-      deps,
-      releaseNotesLowered(entriesOf(current), entries),
-      personLine(["workit", "workspace", "set", name, ...specs]),
-    );
-    if (typeof gate === "number") return gate;
-    if (gate) person = true;
-  }
-  if (!global && !wasAuto && autoWrites(entry)) {
-    const said = await personAllows(io, deps, {
+  if (!global) needs.push(...releaseNotesNeed(releaseNotesLowered(entriesOf(current), entries)));
+  if (!global && !wasAuto && autoWrites(entry))
+    needs.push({
       refused: (agentShell) =>
         `grant_raise_refused: youtrack.writes=auto lets an agent post to YouTrack in "${name}" without asking the user; turning it on needs the user at an interactive terminal${agentShell}`,
-      command: personLine(["workit", "workspace", "set", name, ...specs]),
       question: `Let agents post to YouTrack in workspace "${name}" without asking you (youtrack.writes=auto)?`,
       declined: "youtrack.writes change not confirmed; nothing was written",
-      window: {
-        title: `allow posting to YouTrack in ${name} without asking you?`,
-        change: ["Posting to YouTrack: asks you \u2192 allowed"],
-        holds: HOLDS,
-      },
+      title: `allow posting to YouTrack in ${name} without asking you?`,
     });
-    if (typeof said === "number") return said;
-    person = true;
-  }
-  if (!global && !wasAllowed && allowsUnreported(entry)) {
-    const said = await personAllows(io, deps, {
+  if (!global && !wasAllowed && allowsUnreported(entry))
+    needs.push({
       refused: (agentShell) =>
         `grant_raise_refused: unreportedChecks=allow lets an agent merge a PR in "${name}" whose CI never reported without asking the user; turning it on needs the user at an interactive terminal${agentShell}`,
-      command: personLine(["workit", "workspace", "set", name, ...specs]),
       question: `Let agents merge PRs in workspace "${name}" whose CI never reported, without asking you (unreportedChecks=allow)?`,
       declined: "unreportedChecks change not confirmed; nothing was written",
-      window: {
-        title: `allow merging in ${name} when CI never reported?`,
-        change: ["Merging a pull request whose CI never reported: asks you \u2192 allowed"],
-        holds: HOLDS,
-      },
+      title: `allow merging in ${name} when CI never reported?`,
     });
-    if (typeof said === "number") return said;
-    person = true;
-  }
+  const said = await allowAll(io, deps, needs, {
+    command: personLine(["workit", "workspace", "set", name, ...specs]),
+    file: current.path,
+    before: entriesOf(current),
+    after: entries,
+    title: `change what agents may do in ${name}?`,
+    subject: name,
+  });
+  if (typeof said === "number") return said;
+  const person = said !== null || atTerminal(io, deps);
   const result = save(current, entries, global ? topLevel : {}, person);
   if (!result.ok) return emit(io, fail("invalid_input", result.error));
   const seal = await settleSeal(io, deps, result.seal);
@@ -1216,42 +1230,39 @@ async function rm(argv: string[], io: Io, deps: GrantDeps): Promise<number> {
         },
       ),
     );
-  const command = personLine(["workit", "workspace", "rm", ...names]);
+  const title = `remove ${names.toSorted().join(", ")} from your workspaces?`;
   const lowered = releaseNotesLowered(entries, remaining);
   const raised = mergeRaises(gone.flatMap((removed) => raisesOf(removed, remaining)));
-  // One window for one command: a raise below asks for both.
-  let person: "terminal" | "window" | number | null =
-    raised.length > 0 && !atTerminal(io, deps)
-      ? null
-      : await releaseNotesGate(io, deps, lowered, command);
-  if (typeof person === "number") return person;
   const takers = remaining.filter((entry) =>
     gone.some((removed) => intersectingEntries(removed.glob, [entry]).length > 0),
   );
   const style = styleOf(io);
+  const needs = releaseNotesNeed(lowered);
   if (raised.length > 0) {
     const kinds = [...new Set(raised.flatMap((raise) => raise.kinds))];
     const detail = describeRaises(raised, new Set(takers.map((entry) => entry.name)), style);
     const plain = describeRaises(raised, new Set(takers.map((entry) => entry.name)), createStyle());
     const its = gone.length === 1 ? "it" : "they";
-    person = await personAllows(io, deps, {
+    needs.push({
       refused: (agentShell) =>
         `grant_raise_refused: removing ${label} may raise ${kinds.join(", ")} for the folders ${its} covered (${plain.join("; ")}); that needs the user at an interactive terminal${agentShell}; grants are never raised headless`,
-      command,
       question: `Remove ${gone.length === 1 ? "workspace" : `${gone.length} workspaces`} ${names.map((name) => style.bold(`"${name}"`)).join(", ")}? It may raise ${kinds.join(", ")} for the folders ${its} covered:\n${detail.map((line) => `  - ${line}`).join("\n")}\nAn agent there may then do more without asking.`,
       declined: "workspace removal not confirmed; nothing was written",
-      window: {
-        title: `remove ${names.join(", ")} from your workspaces?`,
-        change: [
-          `Agents may then do more in the folders ${its} covered:`,
-          ...kinds.map((kind) => `   ${settingName(kind)}`),
-          ...(lowered.length ? [ungated(lowered)] : []),
-        ],
-        holds: "This holds until you add it again.",
-      },
+      title,
+      notes: [
+        `Agents may then do more in the folders ${its} covered:`,
+        ...kinds.map((kind) => `   ${settingName(kind)}`),
+      ],
     });
-    if (typeof person === "number") return person;
   }
+  const person = await allowAll(io, deps, needs, {
+    command: personLine(["workit", "workspace", "rm", ...names]),
+    file: current.path,
+    before: entries,
+    after: remaining,
+    title,
+  });
+  if (typeof person === "number") return person;
   const result = save(current, remaining, {}, person === "window" || atTerminal(io, deps));
   if (!result.ok) return emit(io, fail("invalid_input", result.error));
   const seal = await settleSeal(io, deps, result.seal);
@@ -1337,9 +1348,8 @@ async function sealVerb(argv: string[], io: Io, deps: GrantDeps): Promise<number
         ? {
             window: {
               title: "accept these settings as yours?",
-              change: open.changes.length
-                ? sealWords(open.changes)
-                : ["No setting changes, only the seal is renewed."],
+              changes: open.changes,
+              notes: open.changes.length ? [] : ["No setting changes, only the seal is renewed."],
               holds: "Agents may act on them until the settings change again.",
             },
           }

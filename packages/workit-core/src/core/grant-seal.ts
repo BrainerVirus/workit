@@ -88,6 +88,10 @@ const RELEASE_KEYS = [
 ] as const;
 const keysOf = (version: SealVersion): readonly string[] =>
   version >= 2 ? [...ENTRY_KEYS, ...RELEASE_KEYS] : ENTRY_KEYS;
+/** Every field of an entry that a seal holds today. */
+export const SEALED_KEYS = keysOf(SEAL_VERSION);
+/** What of `youtrack` is authority. */
+export const YOUTRACK_KEYS = ["writes", "autoHosts"] as const;
 
 /**
  * The forge identity of an entry (provider, account, tokenFile, host): a
@@ -116,7 +120,7 @@ export const sealProjection = (
         vcs: pick(all.vcs, IDENTITY_KEYS),
         // A key absent from an entry stays absent here, so a seal taken before
         // autoHosts existed hashes as it did.
-        youtrack: pick(all.youtrack, ["writes", "autoHosts"]),
+        youtrack: pick(all.youtrack, YOUTRACK_KEYS),
         ...(version >= 2 ? releaseLineMapping(entry, true) : {}),
       },
       keys,
@@ -278,7 +282,16 @@ const show = (value: unknown): string => (value === undefined ? "(unset)" : cano
 /** One thing that sealing would accept. `fresh`: a field the older seal never held. */
 export type SealChange =
   | { what: "added"; name: string; fields: Record<string, unknown> }
-  | { what: "changed"; name: string; key: string; from: unknown; to: unknown; fresh?: true }
+  | {
+      what: "changed";
+      name: string;
+      key: string;
+      from: unknown;
+      to: unknown;
+      fresh?: true;
+      /** The entry has the old `autoApprove`: a grant that `autonomy` leaves out is not the default. */
+      legacy?: true;
+    }
   | { what: "removed"; name: string }
   | { what: "order" };
 
@@ -324,7 +337,14 @@ export function sealChanges(
     }
     for (const key of compared)
       if (key !== "name" && show(old[key]) !== show(entry[key]))
-        changes.push({ what: "changed", name, key, from: old[key], to: entry[key] });
+        changes.push({
+          what: "changed",
+          name,
+          key,
+          from: old[key],
+          to: entry[key],
+          ...((old.autoApprove ?? entry.autoApprove) ? { legacy: true as const } : {}),
+        });
     for (const key of keysOf(SEAL_VERSION))
       if (!compared.includes(key) && entry[key] !== undefined)
         changes.push({
@@ -337,9 +357,35 @@ export function sealChanges(
         });
   }
   for (const name of before.keys()) if (!after.has(name)) changes.push({ what: "removed", name });
-  const order = (list: Map<string, unknown>) => [...list.keys()].join("\0");
-  if (changes.length === 0 && order(before) !== order(after)) changes.push({ what: "order" });
+  // The first match wins a tie, so the order of those that stay counts beside any other change.
+  const order = (list: Map<string, unknown>, other: Map<string, unknown>) =>
+    JSON.stringify([...list.keys()].filter((name) => other.has(name)));
+  if (order(before, after) !== order(after, before)) changes.push({ what: "order" });
   return changes;
+}
+
+/**
+ * All that a person's yes to this write accepts: each authority field that it
+ * changes in the file, and where the seal is an older one (`version`) also the
+ * fields that it did not hold yet, which the new seal takes as they are.
+ */
+export function writeChanges(
+  before: readonly unknown[],
+  after: readonly unknown[],
+  version: SealVersion = SEAL_VERSION,
+): SealChange[] {
+  const old = sealProjection(before);
+  const changes = sealChanges(old, after);
+  const listed = new Set(
+    changes.map((change) => (change.what === "changed" ? `${change.name}\0${change.key}` : "")),
+  );
+  return [
+    ...changes,
+    ...sealChanges(old, after, version).filter(
+      (change) =>
+        change.what === "changed" && change.fresh && !listed.has(`${change.name}\0${change.key}`),
+    ),
+  ];
 }
 
 /** `sealChanges`, one line per change. */

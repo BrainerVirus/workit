@@ -10,7 +10,7 @@
 // `pr edit|reply` use) and leaves an `issue.*` ledger row. A `--repo` write
 // outside the workspace's forge owners also needs the repository in the
 // entry's `externalRepos` (#882).
-import { WINDOW_STEP, personSteps } from "../core/person-command";
+import { personLine, WINDOW_STEP } from "../core/person-command";
 import { createHash } from "node:crypto";
 import { externalReposPolicy, requireGrant, targetClaims } from "../autonomy";
 import { forgeTarget } from "../core/remotes";
@@ -82,7 +82,7 @@ function outsideOwners(
   return {
     error: `outside_owner: ${repo} is outside this workspace's forge owners (${[...owners].join(", ") || "none"}) and no externalRepos grant names it; workit never writes issues there on its own`,
     unblock: policy.workspace
-      ? `only if the user wants issues written there: ${WINDOW_STEP}: ${personSteps([["workit", "workspace", "set", policy.workspace, list], ...(policy.sealed ? [] : ["workit workspace seal"])])}`
+      ? `only if the user wants issues written there: ${WINDOW_STEP}: ${personLine(["workit", "workspace", "set", policy.workspace, list])}${policy.sealed ? "" : "\nthen, as a call of its own: workit workspace seal"}`
       : `run it from a folder a workspace covers, whose entry lists ${repo} in externalRepos (only the user changes that list)`,
   };
 }

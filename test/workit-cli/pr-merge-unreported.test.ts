@@ -1,5 +1,5 @@
 import { printedAfter, FOLDER, pasteBoard, posix, SHELLS } from "@/test/shared/helpers/paste";
-import { copyFileSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync } from "node:fs";
 import { parseGlobals } from "@/packages/workit-cli/src/main";
 import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -22,6 +22,7 @@ import {
   type ForgeRepo,
   type Reply,
 } from "@/test/shared/helpers/forge-replay";
+import { ALLOW, DENY, standIn, type Says } from "../shared/person-window";
 
 // #1038: `pr merge` on a head whose CI never reported. `--unreported-ok
 // --reason` merges past it with the user's yes (the host's prompt ticket),
@@ -307,24 +308,36 @@ test("given a host with no prompt on the call, when an agent runs pr merge --unr
   const { repo, runner } = setup([]);
   awaited(21 * MINUTE);
   const zenity = path.join(repo.root, "zenity");
-  copyFileSync(path.join(import.meta.dir, "../fixtures/person-window/stand-in.sh"), zenity);
   const program = spyOn(verbs, "windowProgram").mockReturnValue(zenity);
-  const codex = (exit: string, session: string) =>
-    run([...OVERRIDE, "--json"], repo.cwd, {
+  const asked = path.join(repo.root, "asked");
+  const codex = (says: Says, session: string) => {
+    standIn(zenity, asked, says);
+    return run([...OVERRIDE, "--json"], repo.cwd, {
       CLAUDECODE: "",
       OPENCODE: "",
       CODEX_THREAD_ID: session,
       WORKIT_SESSION_ID: session,
       WORKIT_STATE_DIR: path.join(repo.root, `state-${session}`),
-      STAND_IN_ASKED: path.join(repo.root, "asked"),
-      STAND_IN_EXIT: exit,
     });
+  };
   try {
-    const no = await codex("1", "c1");
+    const no = await codex(DENY, "c1");
     expect(no.code).toBe(3);
     expect(no.json().error).toEndWith('the user chose "Don\'t allow"');
     expect(merges(runner.calls)).toEqual([]);
-    expect((await codex("0", "c2")).code).toBe(0);
+    expect(readFileSync(asked, "utf8")).toMatch(/merge pull request #\d+ although its CI/u);
+    // Another reason is not another question.
+    rmSync(asked);
+    const reworded = await run([...OVERRIDE.slice(0, -1), "other words", "--json"], repo.cwd, {
+      CLAUDECODE: "",
+      OPENCODE: "",
+      CODEX_THREAD_ID: "c1",
+      WORKIT_SESSION_ID: "c1",
+      WORKIT_STATE_DIR: path.join(repo.root, "state-c1"),
+    });
+    expect(reworded.json().error).toContain("so it was not asked again");
+    expect(existsSync(asked)).toBe(false);
+    expect((await codex(ALLOW, "c2")).code).toBe(0);
     expect(merges(runner.calls)).toHaveLength(1);
     expect(rows(repo.cwd, "merge.unreported_ok")[0]).toMatchObject({ via: "ask" });
     expect(rows(repo.cwd, "person.allowed")[0]).toMatchObject({ by: "Codex", via: "window" });

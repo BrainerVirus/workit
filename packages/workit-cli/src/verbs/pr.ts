@@ -1872,7 +1872,12 @@ const ASKING_HOSTS: Readonly<Record<string, string>> = {
  * gives it: the host asks on a plain call, or `unreportedChecks: allow`
  * pre-authorizes it.
  */
-function unreportedConsent(io: Io, argv: readonly string[], reason: string): UnreportedConsent {
+async function unreportedConsent(
+  io: Io,
+  argv: readonly string[],
+  reason: string,
+  pr: number,
+): Promise<UnreportedConsent> {
   const args = argv.filter((arg) => arg !== "--json");
   const call = `workit pr merge ${shellLine(args)}`;
   const { workspace } = workspacePrTemplate(io.cwd);
@@ -1912,11 +1917,12 @@ function unreportedConsent(io: Io, argv: readonly string[], reason: string): Unr
   const said =
     unasked || host
       ? null
-      : askInWindow(io, {
-          title: "merge this pull request although its CI never reported?",
+      : await askInWindow(io, {
+          title: `merge pull request #${pr} although its CI never reported?`,
           change: ["Merging without a CI result: refused \u2192 allowed", `Reason: ${reason}`],
           command: call,
           holds: "This holds for this one merge.",
+          same: ["pr merge --unreported-ok", path.resolve(io.cwd), String(pr)],
         });
   if (said?.yes) return { ok: true, via: "ask" };
   return {
@@ -2121,7 +2127,7 @@ async function merge(argv: string[], io: Io): Promise<number> {
             ? {
                 unreportedOk: {
                   reason: baseRedReason,
-                  consent: () => unreportedConsent(io, argv, baseRedReason),
+                  consent: (found) => unreportedConsent(io, argv, baseRedReason, found),
                 },
               }
             : {}),

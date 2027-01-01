@@ -116,6 +116,7 @@ import { checkVerdictsCovered, type CoveredCheck } from "@workit-dev/core/src/ve
 import {
   derivedSession,
   recordSetVerdict,
+  isSetVerdict,
   recordSetVoid,
   SET_NAME,
   SET_SESSION_UNBLOCK,
@@ -1594,10 +1595,10 @@ function voidTicketRefusal(io: Io, values: Values, id: string, ticket: string): 
 }
 
 /** The window for a void from an agent's shell; the exit code when there is nothing to void. */
-const voidInWindow = (
+const voidInWindow = async (
   io: Io,
   input: { target: string; reason?: string },
-): WindowAnswer | number => {
+): Promise<WindowAnswer | number> => {
   const found = verdictToVoid(io.cwd, input);
   if (!found.ok) return failed(io, found);
   const { target, reason } = found.value;
@@ -1607,8 +1608,12 @@ const voidInWindow = (
       title: "stop counting this check result?",
       change: [
         `The result "${String(target.result)}"${typeof target.branch === "string" ? ` of ${target.branch}` : ""}: counts \u2192 no longer counts`,
+        ...(isSetVerdict(io.cwd, input.target)
+          ? ["It also stops counting for pull requests of other repositories."]
+          : []),
         `Reason: ${reason}`,
       ],
+      same: ["ledger void", input.target],
       command: `workit ledger void ${shellLine([input.target, "--reason", reason])}`,
       holds: "It cannot be undone; a new check can take its place.",
     },
@@ -1639,7 +1644,7 @@ async function voidVerdict(io: Io, values: Values, args: string[]): Promise<numb
   const said =
     ticket || !agent || hostAsks
       ? null
-      : voidInWindow(io, { target: args[0], reason: values.reason });
+      : await voidInWindow(io, { target: args[0], reason: values.reason });
   if (typeof said === "number") return said;
   if (!ticket && (!ledgerDeps.interactive() || agent) && !said?.yes)
     return emit(

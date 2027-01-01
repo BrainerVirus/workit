@@ -117,7 +117,7 @@ async function uninstallHosts(args: Args, io: Io): Promise<number> {
   if (agent && !args.preview) {
     const said =
       args.yes && actions.length > 0
-        ? askInWindow(io, {
+        ? await askInWindow(io, {
             title: `remove Workit from ${hostWords(args.hosts)}?`,
             change: uninstallWords(plan, io.env.HOME),
             command,

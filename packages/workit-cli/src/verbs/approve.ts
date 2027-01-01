@@ -113,7 +113,7 @@ export async function runApprove(
     const said: WindowAnswer =
       agent && ASKED_BY_HOST.has(agent)
         ? { yes: false, why: null }
-        : (deps.window ?? askInWindow)(
+        : await (deps.window ?? askInWindow)(
             io,
             {
               ...approvalWords(requests),
@@ -124,6 +124,16 @@ export async function runApprove(
           );
     if (!said.yes && said.why !== null)
       return emit(io, fail("blocked", `not approved: ${said.why}`, { unblock: said.unblock }));
+    if (!said.yes && agent && ASKED_BY_HOST.has(agent) && ids.length === 0) {
+      // The host asks only on a call that names its request.
+      const named = `workit approve ${requests.map(({ id }) => id).join(" ")}`;
+      return emit(
+        io,
+        fail("blocked", `nobody was asked and nothing is approved yet\n${rendered.join("\n")}`, {
+          unblock: `run it with the request's id, as its own call, and the host asks the user: ${named}`,
+        }),
+      );
+    }
     if (!said.yes) {
       const reason = agent
         ? `this shell belongs to an agent (${agent} is set)`

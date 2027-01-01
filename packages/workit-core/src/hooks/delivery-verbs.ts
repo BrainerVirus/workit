@@ -346,9 +346,11 @@ export const windowProgram = (
 export const asksInWindow = (
   command: string,
   dialect: ShellDialect = "posix",
-  program: string | null = windowProgram(),
+  program?: string | null,
 ): boolean =>
-  program !== null &&
+  // First what costs least: this runs on every shell call.
+  mayRunUserOnly(command) &&
+  (program === undefined ? windowProgram() : program) !== null &&
   segmentsOf(command, dialect).filter(({ words }) => words[0] !== "cd" && words.some(isWorkitWord))
     .length === 1 &&
   WINDOW_CALLS.has(userOnlyWorkitCall(command, dialect)?.join(" ") ?? "") &&

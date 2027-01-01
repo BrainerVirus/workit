@@ -2,8 +2,14 @@
 // with no words here is shown as it is written, never left out: a yes is to all of it.
 import path from "node:path";
 import type { ApprovalRequest } from "@workit-dev/core/src/approvals/store";
-import type { GrantKind } from "@workit-dev/core/src/autonomy";
-import type { SealChange } from "@workit-dev/core/src/core/grant-seal";
+import {
+  DEFAULT_ENDPOINT,
+  DEFAULT_GRANTS,
+  DEFAULT_VERIFICATION,
+  isGrantKind,
+  type GrantKind,
+} from "@workit-dev/core/src/autonomy";
+import { canonical, type SealChange } from "@workit-dev/core/src/core/grant-seal";
 import type { UninstallPlan } from "./admin/uninstall";
 import type { WindowAsk } from "./person-window";
 
@@ -56,6 +62,26 @@ const SETTINGS: Record<string, readonly [string, Record<string, string>]> = {
   vcs: ["Account", {}],
   remotes: ["Repositories it covers", {}],
   externalRepos: ["Other repositories whose issues agents may write to", {}],
+  additiveRiskPaths: ["CI files where an added command skips the review", {}],
+  autoApprove: ["What agents may do (older setting)", {}],
+  releaseTagPrefix: ["What release tags start with", {}],
+  branchPolicy: ["Branch rules for release tags", {}],
+  profiles: ["Profiles, for release tags", {}],
+  defaultProfile: ["Profile in use", {}],
+  releaseTracks: ["Release lines", {}],
+  releasePackages: ["Packages released on their own", {}],
+};
+/** What counts where a setting is not written down. */
+const UNSET: Record<string, unknown> = {
+  ...DEFAULT_GRANTS,
+  defaultEndpoint: DEFAULT_ENDPOINT,
+  verification: DEFAULT_VERIFICATION,
+  writes: "ask",
+  unreportedChecks: "ask",
+  remotes: [],
+  externalRepos: [],
+  additiveRiskPaths: [],
+  autoHosts: [],
 };
 const FORGES: Record<string, string> = { github: "GitHub", gitlab: "GitLab" };
 
@@ -66,36 +92,50 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const account = (vcs: Record<string, unknown>): string => {
   const { provider, account: name, host, ...rest } = vcs;
   return [
-    `on ${FORGES[String(provider)] ?? String(host ?? provider)}`,
+    ...(provider === undefined && host === undefined
+      ? []
+      : [`on ${FORGES[String(provider)] ?? String(host ?? provider)}`]),
     ...(host !== undefined && FORGES[String(provider)] ? [`(${String(host)})`] : []),
     ...(name === undefined ? [] : [`as ${String(name)}`]),
     ...Object.entries(rest).map(([key, value]) => `${key} ${String(value)}`),
   ].join(" ");
 };
 
-const valueWords = (key: string, value: unknown): string => {
+/** `isLegacy`: an older setting may say what is not written here, so it is not the default. */
+const valueWords = (key: string, given: unknown, isLegacy = false): string => {
+  const value =
+    given === undefined && Object.hasOwn(UNSET, key) && !(isLegacy && isGrantKind(key))
+      ? UNSET[key]
+      : given;
   if (value === undefined) return "not set";
   if (key === "vcs" && isRecord(value)) return account(value);
   if (Array.isArray(value) && value.every((item) => typeof item === "string"))
     return value.length ? value.join(", ") : "none";
   if (typeof value === "object") return JSON.stringify(value);
-  return SETTINGS[key]?.[1][String(value)] ?? String(value);
+  const words = SETTINGS[key]?.[1] ?? {};
+  return Object.hasOwn(words, String(value)) ? (words[String(value)] ?? "") : String(value);
 };
 
 export const settingName = (key: string): string => SETTINGS[key]?.[0] ?? key;
 
 /** `Merging: not allowed → allowed`. */
-export const settingChange = (key: string, from: unknown, to: unknown): string =>
-  `${SETTINGS[key]?.[0] ?? key}: ${valueWords(key, from)} \u2192 ${valueWords(key, to)}`;
+const settingChange = (key: string, from: unknown, to: unknown, isLegacy?: boolean): string => {
+  const [was, now] = [valueWords(key, from, isLegacy), valueWords(key, to, isLegacy)];
+  return `${settingName(key)}: ${was === now ? `${now}, as before` : `${was} \u2192 ${now}`}`;
+};
 
 /** The settings that hold others, one by one. */
 const parts = (key: string, value: unknown): [string, unknown][] =>
-  (key === "autonomy" || key === "youtrack") && isRecord(value)
+  (key === "autonomy" || key === "youtrack") && isRecord(value) && Object.keys(value).length
     ? Object.entries(value)
     : [[key, value]];
 
-/** What sealing accepts, one line per setting. */
-export const sealWords = (changes: readonly SealChange[]): string[] =>
+/**
+ * What a yes accepts, one line per setting that changes: the one place that
+ * says it, for a seal and for every write. `subject`: the workspace that the
+ * question names already.
+ */
+export const sealWords = (changes: readonly SealChange[], subject?: string): string[] =>
   changes.flatMap((change): string[] => {
     if (change.what === "order") return ["The order of the workspaces changed."];
     if (change.what === "removed") return [`${change.name}: removed`];
@@ -112,12 +152,18 @@ export const sealWords = (changes: readonly SealChange[]): string[] =>
           .map(([key, value]) => `   ${SETTINGS[key]?.[0] ?? key}: ${valueWords(key, value)}`),
       ];
     }
-    const { key, from, to } = change;
-    const before = new Map(from === undefined ? [] : parts(key, from));
-    const after = new Map(to === undefined ? [] : parts(key, to));
+    const { name, key, from, to, legacy } = change;
+    const at = name === subject ? "" : `${name}: `;
+    if (change.fresh)
+      return parts(key, to).map(
+        ([part, value]) => `${at}${settingName(part)}: ${valueWords(part, value)}`,
+      );
+    const nested = [from, to].some((side) => isRecord(side));
+    const before = new Map(from === undefined && nested ? [] : parts(key, from));
+    const after = new Map(to === undefined && nested ? [] : parts(key, to));
     return [...new Set([...before.keys(), ...after.keys()])]
-      .filter((part) => JSON.stringify(before.get(part)) !== JSON.stringify(after.get(part)))
-      .map((part) => `${change.name}: ${settingChange(part, before.get(part), after.get(part))}`);
+      .filter((part) => canonical(before.get(part)) !== canonical(after.get(part)))
+      .map((part) => `${at}${settingChange(part, before.get(part), after.get(part), legacy)}`);
   });
 
 const HOSTS: Record<string, string> = {

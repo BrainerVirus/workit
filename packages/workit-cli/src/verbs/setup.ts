@@ -8,6 +8,7 @@ import {
   permissionDiff,
   planHostPermissions,
 } from "../admin/host-permissions";
+import { shellLine } from "@workit-dev/core/src/core/person-command";
 import { emit, fail, ok, type Io } from "../output";
 import { askInWindow } from "../person-window";
 import { fileWords, hostWords } from "../person-window-words";
@@ -87,7 +88,7 @@ async function runSetup(argv: string[], io: Io): Promise<number> {
   };
   const said =
     plan.byAgent && args.yes
-      ? askInWindow(io, {
+      ? await askInWindow(io, {
           title: "change what agents may run without asking you?",
           change: [
             "Most Workit commands then run without a prompt. What you allow in Workit still decides.",
@@ -97,7 +98,7 @@ async function runSetup(argv: string[], io: Io): Promise<number> {
               return `${hostWords([change.host])}: ${count("+")} lines added to ${fileWords(change.file, io.env.HOME)}, ${count("-")} removed`;
             }),
           ],
-          command: `workit setup --hosts=${plan.changes.map((c) => c.host).join(",")}${args.shell ? "" : " --no-shell"} --yes`,
+          command: `workit setup ${shellLine(argv.filter((arg) => arg !== "--json"))}`,
           holds: "This stays until you run workit uninstall.",
         })
       : null;

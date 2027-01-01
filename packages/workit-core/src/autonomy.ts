@@ -54,6 +54,7 @@ import {
   SEAL_COMMAND,
   SEAL_FILE,
   SEAL_VERSION,
+  writeChanges,
   writeSeal,
   type SealChange,
   type SealCheck,
@@ -1406,7 +1407,7 @@ export function writeGrants(
   verification?: VerificationMode | null,
   /** The user at an interactive terminal outside an agent (see sealAfterWrite). */
   terminal = false,
-  judge: (row: GrantRow) => boolean = () => true,
+  judge: (row: GrantRow, writes: SealChange[]) => boolean = () => true,
 ): GrantWrite {
   if (dir === null) return { ok: false, code: "failed", error: accountUnread() ?? NO_ACCOUNT };
   const file = path.join(dir, "workspaces.json");
@@ -1433,10 +1434,57 @@ function writeGrantsLocked(
   endpoint: DefaultEndpoint | null | undefined,
   verification: VerificationMode | null | undefined,
   terminal: boolean,
-  judge: (row: GrantRow) => boolean,
+  judge: (row: GrantRow, writes: SealChange[]) => boolean,
   { write }: OpenConfigFile,
 ): GrantWrite {
   const before = sealBefore(dir);
+  const planned = planGrants(workspaceName, changes, dir, endpoint, verification);
+  if (!planned.ok) return planned;
+  const { path: file, document, entry, grants, row } = planned;
+  if (!judge(grantRow(row), planned.writes))
+    return { ok: false, code: "changed", error: `${file} changed` };
+  const backup = `${file}.bak`;
+  write(`${JSON.stringify(document, null, 2)}\n`, backup);
+  const full = { ...DEFAULT_GRANTS, ...grants };
+  const configured = GRANT_KINDS.filter((kind) => grants[kind] !== undefined);
+  return {
+    ok: true,
+    path: file,
+    backup,
+    workspace: workspaceName,
+    grants: full,
+    configured,
+    ...endpointView(entry, {
+      workspace: workspaceName,
+      grants: full,
+      configured,
+      accountConfigured: Boolean(accountOf(entry)),
+    }),
+    verification: verificationOf(entry),
+    seal: sealAfterWrite(before, terminal, document.workspaces ?? []),
+  };
+}
+
+type GrantPlan = {
+  ok: true;
+  path: string;
+  document: { workspaces?: Record<string, unknown>[] };
+  entry: Record<string, unknown>;
+  grants: Partial<Grants>;
+  row: WorkspaceConfig;
+  /** What a yes to this write accepts (core/grant-seal.ts writeChanges). */
+  writes: SealChange[];
+};
+
+/** The file that writeGrants would write, and all that it changes; nothing is written. */
+export function planGrants(
+  workspaceName: string,
+  changes: readonly { kind: GrantKind; value: GrantValue | undefined }[],
+  dir: string | null = shownGrantsDir(),
+  endpoint?: DefaultEndpoint | null,
+  verification?: VerificationMode | null,
+): GrantPlan | Extract<GrantWrite, { ok: false }> {
+  if (dir === null) return { ok: false, code: "failed", error: accountUnread() ?? NO_ACCOUNT };
   const current = readWorkspacesResult(dir);
   if (current.status !== "valid" || !current.document)
     return {
@@ -1455,8 +1503,7 @@ function writeGrantsLocked(
       error: `no workspace named "${workspaceName}" in ${current.path}`,
     };
   const row = current.entries.find((item) => item.name === workspaceName);
-  if (!row || !judge(grantRow(row)))
-    return { ok: false, code: "changed", error: `${current.path} changed` };
+  if (!row) return { ok: false, code: "changed", error: `${current.path} changed` };
   const { grants } = configuredGrants(entry);
   for (const { kind, value } of changes)
     if (value === undefined) delete grants[kind];
@@ -1489,27 +1536,26 @@ function writeGrantsLocked(
       code: "invalid_input",
       error: validated.error ?? "invalid result",
     };
-  const backup = `${current.path}.bak`;
-  write(`${JSON.stringify(document, null, 2)}\n`, backup);
-  const full = { ...DEFAULT_GRANTS, ...grants };
-  const configured = GRANT_KINDS.filter((kind) => grants[kind] !== undefined);
   return {
     ok: true,
     path: current.path,
-    backup,
-    workspace: workspaceName,
-    grants: full,
-    configured,
-    ...endpointView(entry, {
-      workspace: workspaceName,
-      grants: full,
-      configured,
-      accountConfigured: Boolean(accountOf(entry)),
-    }),
-    verification: verificationOf(entry),
-    seal: sealAfterWrite(before, terminal, document.workspaces ?? []),
+    document,
+    entry,
+    grants,
+    row,
+    writes: changesOfWrite(dir, current.entries, document.workspaces ?? []),
   };
 }
+
+/** `writeChanges` for a write to `<dir>/workspaces.json`, by the seal that stands there now. */
+export const changesOfWrite = (
+  dir: string,
+  before: readonly unknown[],
+  after: readonly unknown[],
+): SealChange[] => {
+  const check = sealBefore(dir)?.check;
+  return writeChanges(before, after, check?.state === "valid" ? check.version : SEAL_VERSION);
+};
 
 /** The seal as a writer found it before writing (see sealAfterWrite). */
 export type SealBefore = {
