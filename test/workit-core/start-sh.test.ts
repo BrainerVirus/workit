@@ -133,7 +133,14 @@ const machine = (host: Host) => {
       shell && existsSync("/bin/dash") ? "/bin/dash" : undefined,
     );
     const began = performance.now();
-    const env = { HOME: home, PATH: tools, WORKIT_STATE_DIR: state, CLAUDE_PLUGIN_ROOT: plugin };
+    const env = {
+      HOME: home,
+      PATH: tools,
+      WORKIT_STATE_DIR: state,
+      CLAUDE_PLUGIN_ROOT: plugin,
+      // Off but where a test turns it on, whatever the switch says.
+      WORKIT_PROGRAM: "0",
+    };
     const child = spawn(
       file,
       args.map((arg) => (shell ? arg.replaceAll("/bin/sh", shell) : arg)),

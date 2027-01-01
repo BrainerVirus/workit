@@ -22,6 +22,7 @@ import type { UpgradePlan } from "@/packages/workit-cli/src/upgrade/shared";
 import { npmStandIn } from "@/packages/workit-cli/src/install/registry";
 import cli from "@/packages/workit-cli/package.json";
 import {
+  PROGRAM_TARGETS,
   programFile,
   programPackage,
   programTarget,
@@ -139,6 +140,7 @@ test("Given an install whose launcher does not name its program, When an upgrade
       PATH: process.env.PATH,
       WORKIT_INSTALL_ROOT: root,
       WORKIT_STATE_DIR: path.join(home, "state"),
+      WORKIT_PROGRAM: "0",
     };
     const modules = path.join(root, "versions/9.0.0/node_modules");
     const put = (file: string, text: string) => {
@@ -183,8 +185,15 @@ const row = (extra: Record<string, string>, stateDir?: string) => {
   }).checks.find((check) => check.id === "compiled_program");
 };
 
-test("Given the switch off, Then doctor says nothing of the program; asked for and not installed, that Node runs Workit", () => {
-  expect(row({})).toBeUndefined();
+test("Given the program turned off, Then doctor says so; asked for and not installed, that Node runs Workit", () => {
+  // No row where no system has it.
+  const off = row({ WORKIT_PROGRAM: "0" });
+  if (PROGRAM_TARGETS.length === 0) expect(off).toBeUndefined();
+  else
+    expect(off).toMatchObject({
+      status: "info",
+      detail: expect.stringMatching(/Node runs Workit$/),
+    });
   const absent = row({ WORKIT_PROGRAM: "1" });
   expect(absent?.status).toBe("info");
   expect(absent?.detail).toContain("Node runs Workit");
