@@ -19,6 +19,7 @@ import {
 } from "../host-session";
 import { currentBranch, worktreeTop } from "../git/rev";
 import { cdWorkitSplit, cwdRewrite, npxWorkit, verbFirst } from "./cwd-normalize";
+import { withLookups } from "../core/lookups";
 import { workitOnPath } from "../core/heavy";
 import { approveCallDeny, approveCallIn } from "../approvals/call";
 import { namesTicket, TICKET_DENY } from "../approvals/store";
@@ -89,13 +90,15 @@ import { firstSighting } from "../core/model-fallback";
 import { invariantBootstrap } from "../core/methods";
 import { workitAt } from "../core/person-command";
 import { HOOK_GIT_MS, judgeWithGit } from "./git-stopped";
+import { withinCall } from "../git/facts";
 import { whenAnswered, withGitBudget } from "../git/run";
 import { stopDecision } from "./stop";
 import { packedOfSession } from "../core/old-notes-back";
 import { activityFile } from "../core/procs-stamp";
 import { endLiveSession, hostPid, liveOwner } from "../core/live-session";
 import { forgetActivity, stampActivity } from "../core/procs-activity";
-import { liveNote, liveTargets, shellGate, writeGate } from "./write-gate";
+import { canonical, liveNote, liveTargets, shellGate, writeGate } from "./write-gate";
+import { settingsEnvGate } from "./settings-env";
 import { runYtrackGate } from "./ytrack-loader";
 import { spoolDenial } from "./deny-spool";
 import { dropAgentStamps, noteAgentStamps } from "../agent-stamp";
@@ -354,7 +357,9 @@ const PRE_TOOL = new Set<HookEventKind>(["shell.pre", "write.pre", "tool.pre"]);
  */
 export function handleHook(input: HookInput, deps: HookDeps): HookDecision {
   if (PRE_TOOL.has(input.event.kind))
-    return judgeWithGit(input, HOOK_GIT_MS, () => handled(input, deps));
+    return withLookups(() =>
+      withinCall(() => judgeWithGit(input, HOOK_GIT_MS, () => handled(input, deps))),
+    );
   // What needs git is left out: a hook that gates nothing ends with what it has.
   return withGitBudget(HOOK_GIT_MS, () => whenAnswered(() => handled(input, deps)) ?? NONE).value;
 }
@@ -788,6 +793,9 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
         judge: () => confineJudge(named, targets()),
       });
       if (confined.kind === "deny") return confined;
+      const files = (event.paths ?? []).map((file) => canonical(path.resolve(named.cwd, file)));
+      const steered = settingsEnvGate(files, event.text ?? "");
+      if (steered.kind === "deny") return steered;
       return writeGate(
         named.cwd,
         event.paths,

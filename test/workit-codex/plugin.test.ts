@@ -12,7 +12,7 @@ import { codexCapabilities, detectCodexSurface } from "@/packages/workit-codex/h
 const HOOK = {
   type: "command",
   command:
-    "/usr/bin/env -u SHELLOPTS -u BASHOPTS -u OPTIND /bin/sh -c 'unset -f echo test; " +
+    "/usr/bin/env -u SHELLOPTS -u BASHOPTS -u OPTIND -u POSIXLY_CORRECT /bin/sh -c 'unset -f echo test; " +
     'if test -f "$0"; then . "$0"; fi; ' +
     `echo "[workit] the hooks are off in this session: $0 is gone; start a new session" >&2; exit 1' ` +
     '"${PLUGIN_ROOT}/bin/start.sh" codex',

@@ -1,7 +1,7 @@
 // Codex custom agents: rendered from the canonical Claude Code agents, shipped
 // in the plugin's agents/ dir, and copied into the Codex home by the MCP
 // launcher because codex-cli 0.160.1 plugins cannot register agents.
-import { afterAll, expect, test } from "bun:test";
+import { afterAll, expect, setDefaultTimeout, test } from "bun:test";
 import {
   chmodSync,
   cpSync,
@@ -29,6 +29,9 @@ import {
   stampCodexAgent,
 } from "@/packages/workit-codex/scripts/agents";
 import { syncCodexAgents } from "@/packages/workit-codex/scripts/launch-mcp";
+import { spawnHeavyTimeout } from "@/test/shared/timeouts";
+
+setDefaultTimeout(spawnHeavyTimeout());
 
 const repo = path.resolve(import.meta.dir, "../..");
 const packageRoot = path.join(repo, "packages/workit-codex");

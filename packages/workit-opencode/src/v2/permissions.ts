@@ -13,6 +13,7 @@ import {
   type HookInput,
 } from "@workit-dev/core/hooks";
 import { namesTicket, TICKET_DENY } from "@workit-dev/core/src/approvals/store";
+import { withLookups } from "@workit-dev/core/src/core/lookups";
 import { recordNativeFallback } from "@workit-dev/core/src/core/native-bin";
 import {
   getOptInWkWasm,
@@ -25,6 +26,7 @@ import { ytrackGate } from "@workit-dev/core/src/hooks/ytrack-guard";
 import { isYouTrackConfigured } from "@workit-dev/core/src/hooks/ytrack-loader";
 import { namesYtrack } from "@workit-dev/core/src/hooks/ytrack-word";
 import { ytrackAsk } from "@workit-dev/core/src/hooks/ytrack-ask-text";
+import { withinCall } from "@workit-dev/core/src/git/facts";
 import { whenAnswered, withGitBudget } from "@workit-dev/core/src/git/run";
 import { PLUGIN_GIT_MS, stoppedDenial } from "@workit-dev/core/src/hooks/git-stopped";
 import { spoolDenial } from "@workit-dev/core/src/hooks/deny-spool";
@@ -68,8 +70,12 @@ export const evaluateShellPermission = (
   workdirs: ReadonlyMap<string, string> = new Map(),
   asks: ApprovalAsks = new Map(),
 ): void => {
-  const { stop } = withGitBudget(PLUGIN_GIT_MS, () =>
-    whenAnswered(() => judgePermission(root, event, workdirs, asks)),
+  const { stop } = withLookups(() =>
+    withinCall(() =>
+      withGitBudget(PLUGIN_GIT_MS, () =>
+        whenAnswered(() => judgePermission(root, event, workdirs, asks)),
+      ),
+    ),
   );
   if (!stop || event.effect === "deny") return;
   // L: the event has no place for a line beside an allowed call, so only the deny is said.

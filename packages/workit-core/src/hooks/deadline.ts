@@ -113,8 +113,8 @@ export const hookDeadlineMs = (env: NodeJS.ProcessEnv, host = "", native?: strin
 
 /**
  * The hard limit for one native event's tool-call judgement. The
- * WORKIT_HOOK_DEADLINE_MS override sets both limits, so it stays the one
- * number a user tunes; an event with its own HOST_DEADLINES row keeps its soft
+ * WORKIT_HOOK_DEADLINE_MS override (tests; a released launcher drops it)
+ * sets both limits; an event with its own HOST_DEADLINES row keeps its soft
  * value.
  */
 export const hookHardLimitMs = (env: NodeJS.ProcessEnv, host: string, native: string): number => {

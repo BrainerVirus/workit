@@ -9,7 +9,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { readHookRuns } from "@/packages/workit-core/src/hooks/hook-runs";
 import { fixture, tempRoot } from "@/test/workit-core/hooks/hook-fixtures";
-import { installedPlugin, outputProblem, PLUGIN_DIR, runHook } from "./plugin-helpers";
+import { outputProblem, PLUGIN_DIR, runHook, steerablePlugin } from "./plugin-helpers";
 
 const dirs: string[] = [];
 afterAll(() => {
@@ -26,7 +26,7 @@ const scratch = (prefix: string) => {
 
 const RUNTIMES = [
   ["local pin (source)", () => PLUGIN_DIR],
-  ["installed (dist)", installedPlugin],
+  ["installed (dist)", steerablePlugin],
 ] as const;
 
 for (const [runtime, plugin] of RUNTIMES) {

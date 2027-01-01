@@ -102,6 +102,15 @@ test("Given a loop or chain around a raw merge, When the hook runs, Then it name
     const loop = claude(root, "for n in 7 8; do gh pr merge $n -R o/r; done");
     expect(loop.decision).toBe("deny");
     expect(loop.reason).toContain("Run `workit pr merge --pr <number>` as its own call");
+    // Also where another command runs it, and with what does not change each time.
+    for (const [command, call] of [
+      ["for n in 7 8; do workit check --name x -- gh pr merge $n -R o/r; done", "--pr <number>`"],
+      ['for n in 7 8; do bash -c "gh pr merge $n -R o/r"; done', "--pr <number>`"],
+      ["for n in 7 8; do gh pr merge $n -R o/r --squash; done", "--pr <number> --squash`"],
+      ["for n in 7; do gh pr merge $n -R o/r; done", "--pr 7`"],
+      ["for n in a b; do gh pr merge 9 -R o/r --body $n; done", "--pr 9 --body <body>`"],
+    ])
+      expect(claude(root, command).reason, command).toContain(`Run \`workit pr merge ${call}`);
     // A value the command itself sets is printed as that value.
     for (const [command, call] of [
       ["PR=12; gh pr merge $PR -R o/r", "Run `workit pr merge --pr 12`"],

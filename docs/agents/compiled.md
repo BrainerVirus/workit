@@ -26,7 +26,7 @@ stays on Node: nothing stands behind a program that is missing there ([below](#h
 | --- | --- |
 | `WORKIT_PROGRAM=1` | start the program where the switch is off (Windows) |
 | `WORKIT_PROGRAM=0` | never start it |
-| `WORKIT_PROGRAM_BIN=<file>` | the program to start in hooks (tests) |
+| `WORKIT_PROGRAM_BIN=<file>` | the program to start in hooks (tests, only in a checkout) |
 
 ## When it does not answer
 
@@ -52,7 +52,9 @@ date thus costs one command; Node does the next and says so. `workit.cmd` on Win
 
 Bun reads `BUN_OPTIONS` and `BUN_BE_BUN` before any code of the program, and some of their values end it. So
 `workit` and `start.sh` start it without them, and a check or a server that Workit starts gets the person's
-`BUN_OPTIONS` back (`personEnv`). `workit.cmd` cannot: where such a value ends the program, Node goes on. Git's hooks under `workit git` do not. A project's `.env` and `bunfig.toml`
+`BUN_OPTIONS` back (`personEnv`); Git's hooks under `workit git` do not. `workit.cmd` cannot: where such a value
+ends the program, Node goes on. `start.sh` also takes away the options of Bun's engine (`BUN_JSC_*`, `JSC_*`):
+a name or value that the engine does not know ends the program. A project's `.env` and `bunfig.toml`
 are not read.
 
 ## Hooks and MCP servers without Node
@@ -84,6 +86,13 @@ Each that is asked has a time limit: 2 s for Rust, 8 s (Claude Code) or 16 s for
 (`programLimitMs`), and for Node after a failed program 5 s more than that. Its output is read up to
 a last line written when it has ended, so a process it left behind keeps nobody waiting.
 
+`start.sh` works alike in every environment. It takes functions and its own names away, and puts the
+system's tools first; what it starts gets the `PATH` as it came, and the system's tools after it. What
+no hook needs goes too; proxies and `NODE_EXTRA_CA_CERTS` stay. What only tests set (`TEST_VARIABLES` in
+`program-bin.mjs`) is read only where the core's sources lie beside the plugin; the launchers hold to
+that too, so Windows has it. A variable that `start.sh` newly reads joins the table test of
+`start-sh.test.ts` by itself; `hook-environment.test.ts` has the one with the real guards.
+
 ### A plugin of another version
 
 A session that was open at an upgrade runs the older plugin, and a plugin can come before its command or
@@ -97,10 +106,6 @@ Released plugins say this line to every later program, so it is only ever added 
 CLI beside it. It reads one thing from the plugin: its version, for the line that the session start then says.
 An event that it does not know gets no answer, but a tool call before it runs is refused with that line. It
 does not put Codex's agents in place: they are the plugin's own.
-
-`start.sh` works alike in every environment: it takes functions and its own names away, puts the
-system's tools first and gives Node the `PATH` as it came. A variable that it newly reads joins the
-table test of `start-sh.test.ts` by itself.
 
 | Host | Linux, macOS | Windows |
 | --- | --- | --- |

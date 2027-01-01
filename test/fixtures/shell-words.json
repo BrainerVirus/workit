@@ -18,6 +18,12 @@
       "command": "cmd &> both.log; a |& b"
     },
     {
+      "name": "posix redirects that write over a file",
+      "dialect": "posix",
+      "spans": true,
+      "command": "sort a >| b c 2>| d; ls >&| e f | cat"
+    },
+    {
       "name": "posix conditional operators and background",
       "dialect": "posix",
       "command": "a && b || c; d & e"

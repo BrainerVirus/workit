@@ -20,24 +20,25 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { isCompiled, ownFile } from "@workit-dev/core/src/core/compiled";
-import { programOn, takeAsked } from "@workit-dev/core/src/core/program-bin.mjs";
+import { dropTestVariables, programOn, takeAsked } from "@workit-dev/core/src/core/program-bin.mjs";
 
 /** A Node below this package's own engines minimum cannot load the bundle. The
  * launcher then re-runs itself on a Node that can (core/node-resolve.mjs, loaded
  * only then so a current Node never parses it: $WORKIT_NODE, the node `workit
  * setup` recorded, a version-manager scan), with stdin, stdout, stderr and the
- * exit code passed through; WORKIT_HOOK_REEXEC stops a second hop. With none
+ * exit code passed through; `--again` stops a second hop. With none
  * found it fails open (exit 0, one stderr line, a hook-runs failure row for
  * `workit doctor`); SessionStart, UserPromptSubmit and SubagentStart answer
  * with a systemMessage and additionalContext naming the cause and the fix,
  * every other event with `{}`. WORKIT_HOOK_NODE_VERSION stands in for
  * process.versions.node (tests); an unreadable minimum never blocks. */
+const pluginRoot = path.resolve(path.dirname(ownFile(import.meta.url)), "..");
+dropTestVariables(pluginRoot);
 const foundNode = process.env.WORKIT_HOOK_NODE_VERSION || process.versions.node;
 const nodeFloor = (): { range: string; floor: number[] } | null => {
   try {
-    const root = path.resolve(path.dirname(ownFile(import.meta.url)), "..");
     const range = (
-      JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")) as {
+      JSON.parse(readFileSync(path.join(pluginRoot, "package.json"), "utf8")) as {
         engines?: { node?: string };
       }
     ).engines?.node;

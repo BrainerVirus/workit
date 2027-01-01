@@ -887,22 +887,15 @@ fn is_env_value_flag(word: &str) -> bool {
     false
 }
 
-fn after_env(words: &[String]) -> bool {
-    let Some(at) = words
-        .iter()
-        .rposition(|word| word.rsplit(['/', '\\']).next() == Some("env"))
-    else {
-        return false;
-    };
-    let rest = words.get(at + 1..).unwrap_or(&[]);
-    rest.iter().enumerate().all(|(idx, word)| {
-        word.starts_with('-')
-            || word.contains('=')
-            || idx
-                .checked_sub(1)
-                .and_then(|p| rest.get(p))
-                .is_some_and(|prev| is_env_value_flag(prev))
-    })
+/// Whether the word after `word` is still `env`'s, given `open`, the same for `word` itself, and
+/// `before` it: after `env` and only its options and assignments. Told word by word, so many
+/// assignments cost one look each.
+fn env_goes_on(open: bool, word: &str, before: Option<&String>) -> bool {
+    word.rsplit(['/', '\\']).next() == Some("env")
+        || (open
+            && (word.starts_with('-')
+                || word.contains('=')
+                || before.is_some_and(|before| is_env_value_flag(before))))
 }
 
 fn is_env_assignment_shape(word: &str) -> bool {
@@ -954,6 +947,10 @@ struct Tokenizer<'a> {
     current: Segment,
     word: String,
     in_word: bool,
+    /// Whether `word` holds an `OPEN`.
+    braced: bool,
+    /// Whether the next word is still `env`'s.
+    env: bool,
     word_start: Option<usize>,
     cursor: usize,
     expanding: bool,
@@ -975,6 +972,8 @@ impl<'a> Tokenizer<'a> {
             current: Segment::default(),
             word: String::new(),
             in_word: false,
+            braced: false,
+            env: false,
             word_start: None,
             cursor: 0,
             expanding: false,
@@ -1024,7 +1023,7 @@ impl<'a> Tokenizer<'a> {
             }
             None => {
                 let at0 = self.current.words.len();
-                let word = if is_env_assignment_shape(&word) && after_env(&self.current.words) {
+                let word = if is_env_assignment_shape(&word) && self.env {
                     sanitize_env_assignment(&word)
                 } else {
                     word
@@ -1035,7 +1034,10 @@ impl<'a> Tokenizer<'a> {
                 } else {
                     vec![word]
                 };
-                self.current.words.extend(expanded);
+                for text in expanded {
+                    self.env = env_goes_on(self.env, &text, self.current.words.last());
+                    self.current.words.push(text);
+                }
                 let added = self.current.words.len() - at0;
                 if self.spans {
                     self.current.spans.extend(std::iter::repeat_n(span, added));
@@ -1048,12 +1050,14 @@ impl<'a> Tokenizer<'a> {
         self.pending = None;
         self.duplicate = false;
         self.in_word = false;
+        self.braced = false;
         self.word_start = None;
         self.expanding = false;
     }
 
     fn flush_segment(&mut self) {
         self.flush_word();
+        self.env = false;
         let has_content = !self.current.words.is_empty()
             || !self.current.redirects.is_empty()
             || !self.current.stdin.is_empty()
@@ -1149,15 +1153,27 @@ impl<'a> Tokenizer<'a> {
     ) -> Result<usize, AnalysisError> {
         let mut index = newline_index;
         while let Some(hd) = self.heredocs.pop_front() {
-            let rest = self.command.get(index + 1..).unwrap_or("");
-            let lines: Vec<&str> = rest.split('\n').collect();
-            let at = lines
-                .iter()
-                .position(|line| line.trim_matches(is_js_whitespace) == hd.delimiter);
-            let body = match at {
-                Some(pos) => lines.get(..pos).unwrap_or(&[]).join("\n"),
-                None => lines.join("\n"),
+            let from = (index + 1).min(self.command.len());
+            let mut line = from;
+            let (end, closed) = loop {
+                state.step()?;
+                let rest = self.command.get(line..).unwrap_or("");
+                let length = rest.find('\n');
+                let end = length.map_or(self.command.len(), |length| line + length);
+                let text = self.command.get(line..end).unwrap_or("");
+                let closed = text.trim_matches(is_js_whitespace) == hd.delimiter;
+                if closed || length.is_none() {
+                    break (end, closed);
+                }
+                line = end + 1;
             };
+            // Without its delimiter line the body runs to the end.
+            let to = if closed {
+                line.saturating_sub(1).max(from)
+            } else {
+                end
+            };
+            let body = self.command.get(from..to).unwrap_or("").to_owned();
             let runs = if hd.expands && (body.contains("$(") || body.contains('`')) {
                 substitutions(&body, state)?
             } else {
@@ -1194,14 +1210,7 @@ impl<'a> Tokenizer<'a> {
                     self.current.subs.extend(runs);
                 }
             }
-            let consumed = match at {
-                Some(pos) => {
-                    let prefix = lines.get(..=pos).unwrap_or(&[]).join("\n");
-                    prefix.len() + 1
-                }
-                None => rest.len() + 1,
-            };
-            index = index.saturating_add(consumed).min(self.command.len());
+            index = end;
         }
         Ok(index)
     }
@@ -1436,6 +1445,10 @@ impl<'a> Tokenizer<'a> {
                 if self.duplicate {
                     advance += 1;
                 }
+                // `>|`, zsh's `>&|`: the file is written over, nothing is piped.
+                if posix && byte_at(self.command, advance) == Some(b'|') {
+                    advance += 1;
+                }
                 self.pending = Some(Pending::Redirect);
                 index = advance;
             } else if ch == '<' && posix {
@@ -1452,12 +1465,13 @@ impl<'a> Tokenizer<'a> {
                 }
             } else if posix && ch == '{' && !self.word.ends_with('$') {
                 self.word.push(OPEN);
+                self.braced = true;
                 self.in_word = true;
                 index = next_idx;
-            } else if posix && ch == ',' && self.word.contains(OPEN) {
+            } else if posix && ch == ',' && self.braced {
                 self.word.push(COMMA);
                 index = next_idx;
-            } else if posix && ch == '}' && self.word.contains(OPEN) {
+            } else if posix && ch == '}' && self.braced {
                 self.word.push(CLOSE);
                 index = next_idx;
             } else {

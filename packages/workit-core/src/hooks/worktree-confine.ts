@@ -35,6 +35,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { resolveStateDir } from "../core/logger";
+import { existingOf, lookup } from "../core/lookups";
 import { appendHookObserved } from "../ledger";
 import type { HookDecision, HookInput } from "./protocol";
 import { inWorkitWorkspace, rawInvocations, skipWorkitGlobals, workitInvocations } from "./raw-git";
@@ -89,7 +90,10 @@ const writtenBy = (
  * outside every repository); null when Workit cannot tell (a `.git` file
  * with no gitdir line).
  */
-const gitDirsAt = (dir: string): string[] | null => {
+const gitDirsAt = (dir: string): string[] | null =>
+  lookup(`git dirs ${dir}`, () => gitDirsFrom(dir));
+
+const gitDirsFrom = (dir: string): string[] | null => {
   for (let at = dir; ; at = path.dirname(at)) {
     const dotGit = path.join(at, ".git");
     let gitDir: string | null = null;
@@ -124,12 +128,15 @@ const gitDirsAt = (dir: string): string[] | null => {
  * repository.
  */
 const checkoutOf = (file: string): { root: string; workit: boolean } | null => {
-  for (let dir = canonical(file); ; dir = path.dirname(dir)) {
-    const dotGit = path.join(dir, ".git");
-    if (fs.existsSync(dotGit)) {
+  // Nothing below a folder that is not there holds a checkout.
+  for (let dir = existingOf(canonical(file)); ; dir = path.dirname(dir)) {
+    const found = lookup(`checkout at ${dir}`, () => {
+      const dotGit = path.join(dir, ".git");
+      if (!fs.existsSync(dotGit)) return null;
       const admin = fs.statSync(dotGit).isFile() ? gitDirsAt(dir)?.[0] : undefined;
       return { root: dir, workit: !!admin && fs.existsSync(path.join(admin, FANOUT_TOKEN_FILE)) };
-    }
+    });
+    if (found) return found;
     if (path.dirname(dir) === dir) return null;
   }
 };
@@ -423,6 +430,7 @@ const commonDir = (root: string): string => gitDirsAt(root)?.[1] ?? "";
  * repository: any), a scratch git repository made inside it included.
  */
 const inScratch = (real: string, repo: string | null): boolean => {
+  if (!real.includes(SCRATCH)) return false;
   for (let dir = real; path.dirname(dir) !== dir; dir = path.dirname(dir)) {
     if (path.basename(dir) !== SCRATCH) continue;
     const root = path.dirname(dir);

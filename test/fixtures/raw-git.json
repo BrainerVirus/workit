@@ -854,6 +854,83 @@
       ]
     },
     {
+      "name": "gh options before the noun",
+      "dialect": "posix",
+      "command": "gh -R o/r release create v1 --title edit",
+      "invocations": [
+        {
+          "tool": "gh",
+          "dir": null,
+          "args": ["-R", "o/r", "release", "create", "v1", "--title", "edit"]
+        }
+      ],
+      "actions": [
+        { "kind": "forge", "forge": "gh", "grant": "release", "repo": "o/r", "makes": true }
+      ]
+    },
+    {
+      "name": "gh options before the noun of a merge",
+      "dialect": "posix",
+      "command": "gh -R o/r pr merge 1",
+      "invocations": [{ "tool": "gh", "dir": null, "args": ["-R", "o/r", "pr", "merge", "1"] }],
+      "actions": [{ "kind": "merge", "forge": "gh", "repo": "o/r" }]
+    },
+    {
+      "name": "gh release edit",
+      "dialect": "posix",
+      "command": "gh release edit v1 --title create",
+      "invocations": [
+        { "tool": "gh", "dir": null, "args": ["release", "edit", "v1", "--title", "create"] }
+      ],
+      "actions": [{ "kind": "forge", "forge": "gh", "grant": "release" }]
+    },
+    {
+      "name": "gh api REST release delete",
+      "dialect": "posix",
+      "command": "gh api --method=DELETE repos/o/r/releases/7",
+      "invocations": [
+        { "tool": "gh", "dir": null, "args": ["api", "--method=DELETE", "repos/o/r/releases/7"] }
+      ],
+      "actions": [
+        { "kind": "forge", "forge": "gh", "grant": "release", "repo": "o/r", "makes": true }
+      ]
+    },
+    {
+      "name": "gh api REST release change",
+      "dialect": "posix",
+      "command": "gh api --method=PATCH repos/o/r/releases/7",
+      "invocations": [
+        { "tool": "gh", "dir": null, "args": ["api", "--method=PATCH", "repos/o/r/releases/7"] }
+      ],
+      "actions": [{ "kind": "forge", "forge": "gh", "grant": "release", "repo": "o/r" }]
+    },
+    {
+      "name": "gh api REST release notes",
+      "dialect": "posix",
+      "command": "gh api repos/o/r/releases/generate-notes -f tag_name=v1",
+      "invocations": [
+        {
+          "tool": "gh",
+          "dir": null,
+          "args": ["api", "repos/o/r/releases/generate-notes", "-f", "tag_name=v1"]
+        }
+      ],
+      "actions": [{ "kind": "forge", "forge": "gh", "grant": "release", "repo": "o/r" }]
+    },
+    {
+      "name": "gh api REST release asset",
+      "dialect": "posix",
+      "command": "gh api -X DELETE repos/o/r/releases/assets/7",
+      "invocations": [
+        {
+          "tool": "gh",
+          "dir": null,
+          "args": ["api", "-X", "DELETE", "repos/o/r/releases/assets/7"]
+        }
+      ],
+      "actions": [{ "kind": "forge", "forge": "gh", "grant": "release", "repo": "o/r" }]
+    },
+    {
       "name": "gh release create",
       "dialect": "posix",
       "command": "gh release create v1.0.0 -R owner/repo",
@@ -869,7 +946,8 @@
           "kind": "forge",
           "forge": "gh",
           "grant": "release",
-          "repo": "owner/repo"
+          "repo": "owner/repo",
+          "makes": true
         }
       ]
     },
@@ -888,7 +966,8 @@
         {
           "kind": "forge",
           "forge": "gh",
-          "grant": "release"
+          "grant": "release",
+          "makes": true
         }
       ]
     },
@@ -981,7 +1060,8 @@
         {
           "kind": "forge",
           "forge": "glab",
-          "grant": "release"
+          "grant": "release",
+          "makes": true
         }
       ]
     },
@@ -1127,7 +1207,8 @@
           "kind": "forge",
           "forge": "gh",
           "grant": "release",
-          "repo": "o/r"
+          "repo": "o/r",
+          "makes": true
         }
       ]
     },

@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
@@ -7,6 +7,9 @@ import { TaskStore, WorkitCore, success } from "@/packages/workit-core/src/core"
 import { taskStartRequest } from "@/test/workit-core/task-fixtures";
 import { createWorkitTools } from "@/packages/workit-opencode/src/tools/workit";
 import definition from "@/packages/workit-opencode/src/v2/plugin";
+import { spawnHeavyTimeout } from "@/test/shared/timeouts";
+
+setDefaultTimeout(spawnHeavyTimeout());
 
 const decisionFixture = (actor: string) => {
   const root = mkdtempSync(join(tmpdir(), `workit-opencode-decision-${actor}-`));

@@ -28,7 +28,7 @@ const FILES = `
     server-launcher stale-plugin ytrack-launcher
   workit-cli: doctor-hooks packed-cli task-commands
   workit-codex: plugin
-  workit-core: agent-stamp events-db/events-store hooks/bundle hooks/helper-failed
+  workit-core: agent-stamp events-db/events-store hook-environment hooks/bundle hooks/helper-failed
     hooks/hook-attacks hooks/model-limit hooks/standing-hosts hooks/user-only-gate
     hooks/verifier-confine hooks/write-reach
 `

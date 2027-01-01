@@ -23,12 +23,14 @@ export type DeadlineCallKind = "shell" | "write" | "tool";
 const LATE_DENY_REASON =
   "workit: host under load, this call was not judged. Retry once; if it repeats, stop and report (lead: run the workit verb, e.g. workit pr merge).";
 
-/** A `workit` call, from its segment start (after any `NAME=value` prefix) to the next separator. */
+/**
+ * A `workit` call, from its segment start (after any `NAME=value` prefix) to the next separator.
+ * Only where a word begins is it read whole, and of a prefix only so much: from each sign in
+ * them, they would be read again.
+ */
 const WORKIT_SEGMENT =
-  /(^|[;&|(`\n]|\$\()(\s*(?:\w+=\S*\s+)*)(?:\S*[\\/])?workit(?:-cli)?(?:\.exe|\.cmd)?(?=\s|$)[^;&|`)\n]*/g;
-const RAW_MERGE = /\bgh\b[^\n;&|]*\bpr\s+merge\b|\bglab\b[^\n;&|]*\bmr\s+merge\b/i;
-const RAW_PUSH = /\bgit\b[^\n;&|]*\bpush\b/i;
-const FORGE_API = /\b(?:gh|glab)\b[^\n;&|]*\bapi\b[^\n;&|]*/gi;
+  /(^|[;&|(`\n]|\$\()([^\S\n]*(?:\w+=\S{0,999}[^\S\n]+){0,32})(?:(?<=^|\s)\S*[\\/]|[^\s;&|(`]*[\\/])?workit(?:-cli)?(?:\.exe|\.cmd)?(?=\s|$)[^;&|`)\n]*/g;
+const FORGE = /\b(?:gh|glab)\b/i;
 const API_WRITE =
   /\s(?:-X\s*|--method[\s=]+)(?!GET\b)\w|\s-[a-zA-Z]*[fF](?=\s|$|=)|\s--(?:field|raw-field|input)\b/i;
 const YTRACK = /ytrack(?![\w/-]|\.(?!exe|cmd))/i;
@@ -46,10 +48,20 @@ const REGISTRY = new RegExp(
 );
 // A shell command that may write or run a script (launcher MAYBE_GATED and IMPLEMENTER_GATED).
 const FD_ONLY_REDIRECT =
-  /\d*>&(?:\d+|-)(?![^\s;&|()<>])|[\d&]*>>?\s*\/dev\/(?:null|stdout|stderr|tty)(?![^\s;&|()<>])/g;
+  /\d{0,9}>&(?:\d+|-)(?![^\s;&|()<>])|[\d&]{0,9}>>?\s*\/dev\/(?:null|stdout|stderr|tty)(?![^\s;&|()<>])/g;
 const MAY_WRITE =
-  />|\b(?:git|gh|glab|tee|sponge|touch|mkdir|rm|rmdir|mv|cp|truncate|install|ln|patch|dd|sed|perl|set-content|add-content|out-file|new-item|ni|remove-item|del|copy-item|move-item|unlink|chmod|chown|chgrp|shred|chattr|setfacl|rsync|find|xargs|g?awk|python[\d.]*|node|bunx?|deno|npx|tsx|ruby|php|sh|bash|zsh|dash|ksh|pwsh|powershell|mkfifo|wget|curl|tar|unzip|eval|source|exec)\b|\$\(|`|<\(|\/dev\/(?:stdin|fd)|(?:^|[;&|(\n])\s*(?:\.\s+\S|\.{0,2}\/)/i;
+  />|\b(?:git|gh|glab|tee|sponge|touch|mkdir|rm|rmdir|mv|cp|truncate|install|ln|patch|dd|sed|perl|set-content|add-content|out-file|new-item|ni|remove-item|del|copy-item|move-item|unlink|chmod|chown|chgrp|shred|chattr|setfacl|rsync|find|xargs|g?awk|python[\d.]*|node|bunx?|deno|npx|tsx|ruby|php|sh|bash|zsh|dash|ksh|pwsh|powershell|mkfifo|wget|curl|tar|unzip|eval|source|exec)\b|\$\(|`|<\(|\/dev\/(?:stdin|fd)|(?:^|[;&|(\n])[^\S\n]*(?:\.\s+\S|\.{0,2}\/)/i;
 const CONFINED = /(?:^|[:/-])(?:implementer|verifier|reviewer)$/i;
+
+/** Each part of `text` between two separators, from its first `tool` on: read once, however many there are. */
+const callsOf = (text: string, tool: RegExp): string[] =>
+  text.split(/[\n;&|]/).flatMap((part) => {
+    const at = part.search(tool);
+    return at < 0 ? [] : [part.slice(at)];
+  });
+
+/** `text` with `pr` and `merge` in one part, also where a line ends between them. */
+const mergeInOne = (text: string): string => text.replace(/\b([pm]r)\s+merge\b/gi, "$1 merge");
 
 /** The command with every `workit …` call blanked, as written and with quotes and backslashes gone. */
 const spellings = (text: string): string[] => {
@@ -58,6 +70,24 @@ const spellings = (text: string): string[] => {
     form.replace(WORKIT_SEGMENT, (_all, start, prefix) => `${start}${prefix}`),
   );
 };
+
+/** How the folders that hold a store, and the files of a host's settings, are named. */
+const PLACES = ["~", "HOME", "/home/", "/Users/", ".local", ".config", ".git"];
+/** Some of what hooks/settings-env.ts guards, as it stands where it gets a value. */
+const HOOK_VARIABLES = [
+  "NODE_OPTIONS",
+  "BUN_OPTIONS",
+  "BUN_BE_BUN",
+  "JSC_",
+  "BASH_ENV",
+  "WORKIT_",
+  "XDG_",
+  "LD_",
+].concat(['"', ".", "{"].flatMap((mark) => [`${mark}PATH`, `${mark}HOME`]));
+const holdsOne = (text: string, words: readonly string[]): boolean =>
+  words.some((word) => text.includes(word));
+const setsHooks = (text: string): boolean =>
+  holdsOne(text, ["settings.json", "settings.local.json"]) && holdsOne(text, HOOK_VARIABLES);
 
 /**
  * Whether a tool call past the hard limit is denied unjudged: `kind` the call
@@ -70,13 +100,18 @@ const deniedUnjudged = (
   agentType: string | null,
 ): boolean => {
   const confined = typeof agentType === "string" && CONFINED.test(agentType);
-  if (kind === "write") return confined || REGISTRY.test(text);
+  if (kind === "write") return confined || REGISTRY.test(text) || setsHooks(text);
   if (kind !== "shell") return false;
   return spellings(text).some(
     (form) =>
-      RAW_MERGE.test(form) ||
-      RAW_PUSH.test(form) ||
-      [...form.matchAll(FORGE_API)].some(([call]) => API_WRITE.test(call)) ||
+      callsOf(mergeInOne(form), /\bgh\b/i).some((call) => /\bpr merge\b/i.test(call)) ||
+      callsOf(mergeInOne(form), /\bglab\b/i).some((call) => /\bmr merge\b/i.test(call)) ||
+      callsOf(form, /\bgit\b/i).some((call) => /\bpush\b/i.test(call)) ||
+      callsOf(form, FORGE).some((call) => /\bapi\b/i.test(call) && API_WRITE.test(call)) ||
+      callsOf(form, FORGE).some((call) => /\brelease\s+(?:create|delete)\b/i.test(call)) ||
+      (holdsOne(form, PLACES) &&
+        callsOf(form, /\bfind\b/i).some((call) => /-delete|\brm\b/i.test(call))) ||
+      setsHooks(form) ||
       YTRACK.test(form) ||
       YTRACK.test(form.replace(/`/g, "")) ||
       REGISTRY.test(form) ||

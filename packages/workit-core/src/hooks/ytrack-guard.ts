@@ -753,8 +753,9 @@ const ytrackWrites = (
     !lines.later.every((line) => ytrackArgs(line, found, depth, none, false, expands))
   ) {
     found = [];
+    const named = aliases(command);
     for (const line of commandLines(command, dialect))
-      ytrackArgs(line, found, depth, aliases(command), false, expands);
+      ytrackArgs(line, found, depth, named, false, expands);
     found = found.map(hinted);
   }
   READ.set(key, found);

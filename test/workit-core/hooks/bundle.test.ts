@@ -354,7 +354,15 @@ const HOOK_ENTRIES = [
 // The notice of old notes, and the line on packed folders for a session that comes back (#1545, 2027-01-01, Bun 1.5.0):
 // hooks/old-notes-told.ts and core/old-notes-back.ts take core run from 863,381 B to 867,460 B (+4,079 B). The ceiling
 // is that plus 2 KiB.
-const BUDGET = 869_500;
+// The write guard reads more commands, a long one in time (2027-01-01, Bun 1.5.0): hooks/write-gate.ts and its
+// readers take core run from 862,352 B to 869,532 B (+7,180 B). The ceiling is that plus 2 KiB.
+// An agent's write to the host's settings that steers its hooks (2027-01-01, Bun 1.5.0): hooks/settings-env.ts takes
+// core run from 869,532 B to 871,238 B (+1,706 B). The ceiling is that plus 2 KiB.
+// The values a command sets to plain text (2027-01-01, Bun 1.5.0): hooks/known-values.ts takes core run
+// from 871,258 B to 875,159 B (+3,901 B), with what joins the compiled program. The ceiling is that plus 2 KiB.
+// The guards together with the notice of old notes (2027-01-01, Bun 1.5.0): core run is 879,458 B. The ceiling is
+// that plus 2 KiB.
+const BUDGET = 881_500;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");

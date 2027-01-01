@@ -25,8 +25,9 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { lookup } from "../core/lookups";
 import { releaseBranch, resolveBranchPolicyFor } from "../core/branch";
-import { grantsMatter, rawGrantDenial, type GrantKind } from "../autonomy";
+import { grantsMatter, rawGrantDenial, requireGrant, type GrantKind } from "../autonomy";
 import { releaseTagPrefixOf } from "../core/branch-policy";
 import {
   packageOfTag,
@@ -49,6 +50,7 @@ import { deniedUnjudged } from "./deadline-class";
 import { hookFolder } from "./cwd-normalize";
 import { mayRunUserOnly } from "./delivery-verbs";
 import { existingDirectory } from "./hosts/fields";
+import { withKnown } from "./known-values";
 import type { HookDecision, HookInput } from "./protocol";
 import { readSessionMarker, sessionMarkerFile, updateSessionMarker } from "./session-marker";
 import { segmentsOf, ShellAnalysisError, type Segment, type ShellDialect } from "./shell-words";
@@ -159,27 +161,28 @@ const cdTarget = (words: string[]): string | null => {
  * assignments that change git's configuration are kept aside.
  */
 const stripPrefixes = (input: string[]): { words: string[]; env: Record<string, string> } => {
-  let words = input;
+  // Where the command is looked for: cutting the words at each step would copy them each time.
+  let at = 0;
   const env: Record<string, string> = {};
   for (;;) {
-    const first = words[0];
-    if (first === undefined) return { words, env };
+    const first = input[at];
+    if (first === undefined) return { words: [], env };
     // `NAME+=value` before a command is an assignment too.
     const assignment = ASSIGNMENT.exec(first.replace(/^(\w+)\+=/, "$1="));
     if (assignment) {
       if (GIT_CONFIG_ENV.test(assignment[1])) env[assignment[1]] = assignment[2];
-      words = words.slice(1);
-    } else if (KEYWORDS.has(first)) words = words.slice(1);
+      at++;
+    } else if (KEYWORDS.has(first)) at++;
     // `function f { …` defines f to run its body: the body is read where it stands.
-    else if (first === "function") words = words.slice(2);
+    else if (first === "function") at += 2;
     else if (Object.hasOwn(WRAPPERS, commandName(first))) {
       const name = commandName(first);
-      words = words.slice(1);
-      while (words[0]?.startsWith("-") && words[0] !== "--")
-        words = words.slice(takesValue(WRAPPERS[name].values, words[0]) ? 2 : 1);
-      if (words[0] === "--") words = words.slice(1);
-      words = words.slice(WRAPPERS[name].operands ?? 0);
-    } else return { words, env };
+      at++;
+      while (input[at]?.startsWith("-") && input[at] !== "--")
+        at += takesValue(WRAPPERS[name].values, input[at]) ? 2 : 1;
+      if (input[at] === "--") at++;
+      at += WRAPPERS[name].operands ?? 0;
+    } else return { words: input.slice(at), env };
   }
 };
 
@@ -209,6 +212,11 @@ const substitute = (words: string[], vars: ReadonlyMap<string, string[]>): strin
   let lines: string[][] = [[]];
   for (const word of words) {
     const values = expandWord(word, vars);
+    // The usual word is one text: the lines only get longer, none is copied.
+    if (values.length === 1) {
+      for (const line of lines) line.push(values[0]);
+      continue;
+    }
     lines = lines
       .flatMap((line) => values.map((value) => [...line, value]))
       .slice(0, MAX_EXPANSIONS);
@@ -597,6 +605,9 @@ const withAssigned = (segment: Segment, vars: ReadonlyMap<string, string>): stri
           : word,
       );
 
+/** What git's readers take from the environment for a folder. */
+const homeOnly = (name: string) => (name === "HOME" ? userHome(process.env) : undefined);
+
 /** Notes what `segment` assigns; true when it only assigns (`R=o/r`, `export B=x`). */
 const assigns = (segment: Segment, vars: Map<string, string>): boolean => {
   const words = segment.words[0] === "export" ? segment.words.slice(1) : segment.words;
@@ -668,7 +679,7 @@ function literalInvocations(
     }
   };
   let vars = new Map<string, string>();
-  const segments = segmentsOf(command, dialect);
+  const segments = withKnown(segmentsOf(command, dialect), command, homeOnly);
   for (const [index, segment] of segments.entries()) {
     if (segment.group === "open") groups.push({ dir, stack: [...stack], vars: new Map(vars) });
     else if (segment.group === "close")
@@ -796,7 +807,8 @@ function collectLines(
     else if (name === "xargs") runs(xargsCommands(words, stdin));
     else if (name === "find") runs(findCommands(words));
   };
-  const segments = segmentsOf(command, dialect);
+  const read = segmentsOf(command, dialect);
+  const segments = checks ? withKnown(read, command, homeOnly) : read;
   for (const [index, segment] of segments.entries()) {
     if (segment.group) {
       if (segment.group === "open") groups.push({ dir, stack: [...stack] });
@@ -1032,6 +1044,8 @@ export type RawAction =
       forge: "gh" | "glab";
       grant: "pr" | "release";
       repo?: string;
+      /** It makes or deletes the release itself. */
+      makes?: true;
     }
   | { kind: "pr-read"; forge: "gh" | "glab" }
   /**
@@ -1603,7 +1617,16 @@ const apiAction = (
     : (tool === "gh" ? /\/pulls(?:\/\d+)?\/?$/i : /\/merge_requests(?:\/\d+)?\/?$/i).test(route)
       ? "pr"
       : null;
-  return grant ? { kind: "forge", forge: tool, grant, ...at } : null;
+  const makes = (verb === "POST" ? /\/releases\/?$/i : /\/releases\/[^/]+\/?$/i).test(route);
+  return grant
+    ? {
+        kind: "forge",
+        forge: tool,
+        grant,
+        ...at,
+        ...(makes && /^(?:POST|DELETE)$/.test(verb) && { makes }),
+      }
+    : null;
 };
 
 /** `git subtree push --prefix=<dir> <remote> <branch>`: a push of `<branch>` to `<remote>`. */
@@ -1657,24 +1680,30 @@ export function rawAction(invocation: RawInvocation): RawAction | null {
     return null;
   }
   const forge = invocation.tool;
-  const noun = forge === "gh" ? "pr" : "mr";
-  if (first !== noun && first !== "release") return null;
-  // The verb stands after any options (`gh pr -R o/r merge 1`).
   const values = VALUE_OPTIONS[forge];
-  let second: string | undefined;
+  // Options may stand before the noun and the verb (`gh -R o/r pr merge 1`).
+  const words: string[] = [];
   let repo: string | undefined;
-  for (let index = 1; index < args.length; index++) {
+  for (let index = 0; index < args.length; index++) {
     const arg = args[index];
     if (arg === "-R" || arg === "--repo") repo = args[++index];
     else if (/^(?:--repo=|-R)/.test(arg)) repo = arg.replace(/^(?:--repo|-R)=?/, "");
     else if (values.has(arg)) index++;
-    else if (!arg.startsWith("-")) second ??= arg;
+    else if (!arg.startsWith("-")) words.push(arg);
   }
+  const [noun, second] = words;
   const named = repo === undefined ? {} : { repo };
-  if (first === "release")
+  if (noun === "release")
     return (forge === "gh" ? ["create", "edit", "delete"] : ["create"]).includes(second ?? "")
-      ? { kind: "forge", forge, grant: "release", ...named }
+      ? {
+          kind: "forge",
+          forge,
+          grant: "release",
+          ...named,
+          ...(second !== "edit" && { makes: true }),
+        }
       : null;
+  if (noun !== (forge === "gh" ? "pr" : "mr")) return null;
   if (second === "merge") return { kind: "merge", forge, ...named };
   if (second === "create") return { kind: "pr-create", forge, ...named };
   if ((forge === "gh" ? ["edit", "ready"] : ["update"]).includes(second ?? ""))
@@ -1717,12 +1746,17 @@ const ELSEWHERE =
  * and the path leads there as spelled and past its links. A temp dir that holds the home itself does not count.
  */
 const thrownAway = (cwd: string, command: string, { dir }: RawInvocation): boolean => {
-  if (ELSEWHERE.test(unquoted(command))) return false;
+  if (lookup(`elsewhere ${command}`, () => ELSEWHERE.test(unquoted(command)))) return false;
+  const named = dir && isAbsolute(dir) ? dir : `${cwd}/${dir ?? "."}`;
+  return lookup(`thrown away ${named}`, () => throwaway(named));
+};
+
+/** Whether the repository of the folder `named` lies in a temporary one. */
+const throwaway = (named: string): boolean => {
   const home = userHome(process.env);
   const bases = [os.tmpdir(), "/tmp", "/var/tmp", stateDir(process.env)].filter(
     (base) => base !== home && !insideTempDir(home, base),
   );
-  const named = dir && isAbsolute(dir) ? dir : `${cwd}/${dir ?? "."}`;
   try {
     // Up from a link's folder is up from where the link leads.
     const led = named
@@ -2021,9 +2055,13 @@ const tagPrefixOf = (dir: string): string => {
   return releaseTagPrefixOf(dir, configured);
 };
 
+/** The repository a forge call names, when its name can be read. */
+const namedRepo = (action: { repo?: string }): string | undefined =>
+  action.repo === "?" ? undefined : action.repo;
+
 const refusal = (action: RawAction, branch: string | null, dir?: string): string => {
   if (action.kind === "merge")
-    return `workit: raw ${quote(action.via === "api" ? `${action.forge} api` : action.forge === "gh" ? "gh pr merge" : "glab mr merge")}${action.via === "api" ? " merge" : ""} bypasses the merge grant and the verdict gate. Run ${quote("workit pr merge")} instead (it checks both; ${quote("workit help pr")}).`;
+    return `workit: raw ${quote(action.via === "api" ? `${action.forge} api` : action.forge === "gh" ? "gh pr merge" : "glab mr merge")}${action.via === "api" ? " merge" : ""} bypasses the merge grant and the verdict gate. Run ${quote("workit pr merge")} ${namedRepo(action) ? `in a checkout of ${action.repo} ` : ""}instead (it checks both; ${quote("workit help pr")}).`;
   // Finishing a release (git-flow main/develop, the github-flow trunk, a
   // custom protected branch): the push has its own granted verb.
   const plainPush = action.kind === "push" && !action.blindForce && !action.deletes;
@@ -2091,7 +2129,16 @@ const adviceFor = (command: string, dialect: ShellDialect): Advice => {
   let written: Set<string> | undefined;
   const literal = (text: string) =>
     (written ??= expandingWords(command, dialect, new Set(), 0, false)).has(text);
-  return (text, what) => (/[$`]/.test(text) && !literal(text) ? `<${what}>` : shellWord(text));
+  // A word of a loop is another one each time round.
+  let looped: Set<string> | undefined;
+  const changes = (text: string) =>
+    (looped ??= new Set(
+      withKnown(segmentsOf(command, dialect), command, homeOnly).flatMap(
+        (segment) => segment.looped ?? [],
+      ),
+    )).has(text);
+  return (text, what) =>
+    (/[$`]/.test(text) && !literal(text)) || changes(text) ? `<${what}>` : shellWord(text);
 };
 const PLACEHOLDER = /<[a-z][\w-]*>/;
 
@@ -2213,8 +2260,9 @@ const mergeRetry = (
       );
     const number = url?.[2] ?? /^[#!]?(\d+)$/.exec(selector)?.[1];
     if (url) repos.push(url[1]);
-    if (number) pr.push("--pr", number);
-    else if (/\$[A-Za-z_{]/.test(selector)) pr.push("--pr", advice(selector, "number"));
+    const told = advice(selector, "number");
+    if (number || /\$[A-Za-z_{]/.test(selector))
+      pr.push("--pr", PLACEHOLDER.test(told) ? told : (number ?? told));
     else if (selector !== repo.branch) return null;
   }
   const env = invocation.env ?? {};
@@ -2702,7 +2750,10 @@ export const sameGitDir = (
  * `--allow-empty`, and with paths nothing else already staged. Anything else
  * keeps the host's own decision.
  */
-const cdCommitCall = (input: HookInput, command: string, target: string, repo: Repo) => {
+const cdCommitCall = (input: HookInput, command: string, target: string, repo: Repo) =>
+  lookup(`cd commit ${target}\0${command}`, () => cdCommitOf(input, command, target, repo));
+
+const cdCommitOf = (input: HookInput, command: string, target: string, repo: Repo) => {
   const { top, git, dir: store } = repo.location;
   if (
     !top ||
@@ -2781,21 +2832,17 @@ const historyRefusal = (verb: string, args: readonly string[], branch: string): 
  * never commits there, as `workit git commit` reads it), by `git commit` or a
  * verb that commits (#1176), or a `cd <worktree> && … git commit` chain. Judged in a Workit workspace, and wherever the
  * user's config names protected branches, never in a throwaway repository (#1514). A command that switches branch or
- * runs workit first commits elsewhere: its branch is not judged.
+ * runs workit first commits elsewhere (`switches`): its branch is not judged.
  */
 const commitRefusal = (
   input: HookInput,
   command: string,
   dialect: ShellDialect,
   { action, repo, invocation, workit }: Located,
+  switches: () => boolean,
 ): string | null => {
   if (action.kind !== "commit" && action.kind !== "history") return null;
   if (!(workit || policyDeclared()) || thrownAway(input.cwd, command, invocation)) return null;
-  const switches =
-    workitInvocations(command, dialect).length > 0 ||
-    rawInvocations(command, dialect).some((raw) =>
-      ["switch", "checkout", "worktree"].includes(raw.args[0] ?? ""),
-    );
   let guarded = false;
   try {
     guarded =
@@ -2804,10 +2851,12 @@ const commitRefusal = (
     unlessStopped(error);
   }
   if (action.kind === "history")
-    return guarded && !switches ? historyRefusal(action.verb, invocation.args, repo.branch!) : null;
-  if (guarded && !switches && noRefs(repo))
+    return guarded && !switches()
+      ? historyRefusal(action.verb, invocation.args, repo.branch!)
+      : null;
+  if (guarded && !switches() && noRefs(repo))
     return `workit: raw ${quote("git commit")} on ${repo.branch}, a protected branch. This repository has no commit yet, so its root commit may go there: run ${quote("workit git commit -m '<msg>' [--all | -- <paths>]")} (it adds the Workit-Session trailer; later work goes on a branch).`;
-  if (guarded && !switches)
+  if (guarded && !switches())
     return `workit: raw ${quote("git commit")} on ${repo.branch}, a protected branch. Branch first: ${quote("workit git branch --kind feature --slug <slug>")} (uncommitted changes come along), then ${quote("workit git commit -m '<msg>' -- <paths>")}.`;
   const call =
     action.amend || dialect !== "posix" || typeof invocation.dir !== "string"
@@ -2989,8 +3038,15 @@ export function rawGitPre(
       const refused = grantRefusal(action, repo, invocation, cache, advice);
       if (refused) return deny(refused);
     }
+    let moves: boolean | null = null;
+    const switches = () =>
+      (moves ??=
+        workitInvocations(command, dialect).length > 0 ||
+        rawInvocations(command, dialect).some((raw) =>
+          ["switch", "checkout", "worktree"].includes(raw.args[0] ?? ""),
+        ));
     for (const found of located) {
-      const refused = commitRefusal(input, command, dialect, found);
+      const refused = commitRefusal(input, command, dialect, found, switches);
       if (refused) return deny(refused);
     }
     for (const { action, repo, invocation, workit } of located) {
@@ -3006,6 +3062,16 @@ export function rawGitPre(
         return deny(`${refusal(action, null)}${named}`);
       }
       if (action.kind === "ref-write") return deny(refWriteRefusal(action));
+      // `grantRefusal` leaves a checkout no workspace names; `workit release` refuses there too.
+      if (action.kind === "forge" && action.grant === "release" && action.makes) {
+        const grant = requireGrant(repo.dir, "release");
+        if (!grant.allowed && grant.reason === "grant_required")
+          return deny(
+            namedRepo(action)
+              ? `workit: raw ${quote(action.forge)} makes or deletes a release of ${action.repo} past the release grant. Run ${quote("workit release")} in a checkout of ${action.repo} (${quote("workit help release")}), or ask the user to do it.`
+              : `workit: raw ${quote(action.forge)} here needs the release grant: ${grant.error}. ${grant.unblock}.`,
+          );
+      }
       if (action.kind === "push") {
         const refused = pushRefusal(action, repo, gitConfig(repo.dir, invocation, cache), () =>
           withoutFollowTags(invocation, repo, advice),

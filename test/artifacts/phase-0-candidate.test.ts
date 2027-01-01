@@ -142,16 +142,20 @@ test(
       // install (the repository node_modules are not on the resolution path).
       // logic.ts re-exports the CLI-only setup module, whose import graph (doctor,
       // uninstall, upgrade helpers) grows with every row: copy the whole CLI source
-      // tree rather than a hand-kept file list.
-      cpSync(path.join(REPO_ROOT, "packages/workit-cli/src"), install, { recursive: true });
-      writeFileSync(path.join(install, "runner.ts"), SCAFFOLD_RUNNER, "utf8");
+      // tree rather than a hand-kept file list, and the hooks that doctor reads, as they lie here.
+      const source = path.join(install, "packages/workit-cli/src");
+      for (const part of ["workit-cli/src", "workit-antigravity/hooks.json"])
+        cpSync(path.join(REPO_ROOT, "packages", part), path.join(install, "packages", part), {
+          recursive: true,
+        });
+      writeFileSync(path.join(source, "runner.ts"), SCAFFOLD_RUNNER, "utf8");
 
       const cfg = path.join(home, ".config", "workit");
       mkdirSync(cfg, { recursive: true });
       writeFileSync(path.join(cfg, "youtrack.token"), "perm_abcdef123456\n", { mode: 0o600 });
       writeFileSync(path.join(cfg, "gitlab.token"), "glpat-secret\n", { mode: 0o600 });
 
-      const res = runInIsolation(install, "bun", ["runner.ts"], isolatedEnv(home));
+      const res = runInIsolation(source, "bun", ["runner.ts"], isolatedEnv(home));
       expect(res.status, res.stderr).toBe(0);
       const out = JSON.parse(res.stdout);
       expect(out.ytStatus).toBe("preserved");

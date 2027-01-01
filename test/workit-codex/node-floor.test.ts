@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { bareNodeEnv, fakeNode } from "../shared/helpers/hook-node";
+import { asInCheckout, bareNodeEnv, fakeNode } from "../shared/helpers/hook-node";
 
 // Never the shared /tmp itself: a hook resolving the store there would move a
 // stray /tmp/.workit into this run's throwaway state dir (#892).
@@ -27,8 +27,11 @@ const payload = JSON.stringify({
 });
 
 const builtDist = () => {
-  const pkg = mkdtempSync(path.join(tmpdir(), "wk-codex-floor-"));
-  dirs.push(pkg);
+  const dir = mkdtempSync(path.join(tmpdir(), "wk-codex-floor-"));
+  dirs.push(dir);
+  const pkg = path.join(dir, "plugin");
+  mkdirSync(pkg);
+  asInCheckout(pkg);
   writeFileSync(
     path.join(pkg, "package.json"),
     JSON.stringify({ type: "module", engines: { node: ">=24" } }),
@@ -84,23 +87,24 @@ test("Given Node 20 and a start.sh that has another to ask, Then the hook ends w
 });
 
 const SESSION_START = JSON.stringify({ hook_event_name: "SessionStart", session_id: "s1" });
-const runSource = (env: Record<string, string>, input = payload) =>
-  spawnSync(process.execPath, [LAUNCHER], {
+const runSource = (env: Record<string, string>, input = payload, args: string[] = []) =>
+  spawnSync(process.execPath, [LAUNCHER, ...args], {
     input,
     encoding: "utf8",
     env: bareNodeEnv({ WORKIT_HOOK_NODE_VERSION: "20.11.1", ...env }),
   });
 
 test("Given Node 20 on PATH and a Node 24 resolved, When the Codex hook fires, Then it re-runs on it with stdin, stdout, stderr and the exit code passed through", () => {
-  const child = runSource({ WORKIT_NODE: fakeNode() });
+  // The variable stops no re-run.
+  const child = runSource({ WORKIT_NODE: fakeNode(), WORKIT_HOOK_REEXEC: "1" });
   expect(child.status).toBe(3);
   expect(child.stdout).toContain(`ARGV ${LAUNCHER}`);
   expect(child.stdout).toContain(payload);
   expect(child.stderr).toContain("guard=1 version=unset");
 });
 
-test("Given the re-exec guard is set, When the PATH node is still too old, Then the Codex hook fails open instead of looping", () => {
-  const child = runSource({ WORKIT_NODE: fakeNode(), WORKIT_HOOK_REEXEC: "1" });
+test("Given a launcher that was re-run already, When the PATH node is still too old, Then the Codex hook fails open instead of looping", () => {
+  const child = runSource({ WORKIT_NODE: fakeNode() }, payload, ["--again"]);
   expect(child.status).toBe(0);
   expect(JSON.parse(child.stdout)).toEqual({});
 });

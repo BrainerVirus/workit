@@ -68,6 +68,7 @@ const hasTaskStore = (cwd: string): boolean => {
  */
 const STATE_STORES = [
   "issued*",
+  "issued-install",
   "approvals",
   "verdicts",
   "agent-stamps",
@@ -206,6 +207,8 @@ const reachTests = (dirs: ReachDirs) => {
   // rest; a dangling symlink on the way is followed to the file a write creates,
   // a relative one from its directory's real path.
   const canon = (file: string): string => {
+    // No system opens a longer path, and each of its folders would be looked up.
+    if (file.length > 4096) return fold(path.resolve(file));
     let dir = path.resolve(file);
     let rest = "";
     for (let hops = 0; ;) {
@@ -292,12 +295,18 @@ const reachTests = (dirs: ReachDirs) => {
 /** A `..` after a named step: from a symlink it climbs to another place than the text says. */
 const climbs = (file: string) => /\/\.\.(?:\/|$)/.test(file.replace(/^(?:\.{1,2}\/+)+/, ""));
 
-/** Whether an edit of `file` reaches a guarded path, by name or through a symlink. */
+/** A host's settings by its name: what steers the hooks is the person's (hooks/settings-env.ts). */
+const HOST_SETTINGS = /(?:^|[\\/])settings(?:\.local)?\.json$/i;
+
+/** Whether an edit of `file` reaches a guarded path or a host's settings, by name or through a symlink. */
 const fileReaches = (file: string, cwd: string, dirs: ReachDirs): boolean => {
   const { canon, at } = reachTests(dirs);
-  return climbs(file) || at(canon(path.resolve(cwd, file)));
+  const real = canon(path.resolve(cwd, file));
+  return climbs(file) || HOST_SETTINGS.test(file) || HOST_SETTINGS.test(real) || at(real);
 };
 
+/** A command that deletes, moves or writes over what is in a folder, as write-gate.ts editsOf reads it. */
+const TAKES = /\b(?:rm|mv|unlink|shred|rsync|tar|sort)\b|\s-delete\b/;
 /** Whether shell `text` run in `cwd` may write a guarded path: one of its words names one. */
 const mayReachWith = (text: string, cwd: string, dirs: ReachDirs): boolean => {
   const { canon, at, covers } = reachTests(dirs);
@@ -309,22 +318,32 @@ const mayReachWith = (text: string, cwd: string, dirs: ReachDirs): boolean => {
   const BREAKS = /[\s;&|()<>=:,]/;
   if (
     /\$['"]/.test(text) ||
-    /(?<!\$)\{[^\s{}]*,[^\s{}]*\}/.test(bare) ||
+    /(?<!\$)\{[^\s{},]*,[^\s{}]*\}/.test(bare) ||
     [dirs.state, ...dirs.configs].some((dir) =>
       /^(?:[a-z]:|\\)/i.test(dir) ? /[\\/~]/.test(joined) : BREAKS.test(dir) && /[/~]/.test(bare),
     )
   )
     return true;
   const expanded = expandPath(bare, valueIn(dirs));
-  // A folder counts too where it goes with a delete or a move.
-  const takes = /\b(?:rm|mv)\b/.test(bare);
+  // A folder counts too where it goes with a delete or a move, or the files named are below it.
+  const takes = TAKES.test(bare);
+  const finds = takes && /\bfind\b/.test(bare);
   const words = new Set(expanded.split(/[\s;&|()<>=:,]+/).filter(Boolean));
+  // The folder of a `find` after a `cd` is the judge's to resolve.
+  if (finds && /\b(?:cd|chdir|pushd)\b/.test(bare)) return true;
   if (words.size > 64) return true;
   const home = dirs.env.HOME || dirs.home;
   const reaches = (word: string) => {
     if (climbs(word) || unknownReach(word)) return true;
     const file = path.resolve(cwd, fromTilde(word, home));
-    return at(canon(file)) || covers(file, takes) !== null;
+    const real = canon(file);
+    return (
+      HOST_SETTINGS.test(word) ||
+      HOST_SETTINGS.test(real) ||
+      at(real) ||
+      covers(file, takes) !== null ||
+      (finds && existsSync(path.join(file, ".git", "workit")))
+    );
   };
   // `-t<dir>`, `-o<file>`: a path glued to its option is read too.
   return [...words].some(
@@ -403,7 +422,9 @@ export {
   inStateStore,
   mayReachWith,
   reachTests,
+  standsFor,
   STATE_STORES,
+  TAKES,
   unknownReach,
   type ValueOf,
   valueIn,

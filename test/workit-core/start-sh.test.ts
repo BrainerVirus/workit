@@ -28,8 +28,10 @@ import {
   INSTALL_MARK,
   PROGRAM_TARGETS,
   programLimitMs,
+  TEST_VARIABLES,
 } from "@/packages/workit-core/src/core/program-bin.mjs";
 import { readHookRuns } from "@/packages/workit-core/src/hooks/hook-runs";
+import { asInCheckout } from "../shared/helpers/hook-node";
 import { REMOVE_HOOK_MS } from "../shared/timeouts";
 
 const ROOT = path.resolve(import.meta.dir, "../..");
@@ -59,6 +61,7 @@ test("Given the three plugins, Then start.sh is one file and holds what the code
   expect(text).toContain(`\nwk_floor=${HOOK_NODE_FLOOR[0]}\n`);
   expect(text).toContain(`\nwk_limit=${programLimitMs("codex_cli", {}) / 1000}\n`);
   expect(text).toContain(` wk_limit=${programLimitMs("claude_code", {}) / 1000} `);
+  expect(text).toContain(`\n  unset ${TEST_VARIABLES.join(" ")}\n`);
 });
 
 test("Given each hooks file, Then all its hooks run one command", () => {
@@ -87,14 +90,18 @@ const TOOLS = ["sh", "cat", "sleep", "sed", "head", "sort", "tail", "uname", "mk
 type Ran = { status: number | null; stdout: string; stderr: string; ms: number };
 
 let n = 0;
-/** A home with one plugin in it, the shell's tools, and no Node that a hook could find. */
-const machine = (host: Host) => {
+/**
+ * A home with one plugin in it, the shell's tools, and no Node that a hook could find. `released`: a
+ * plugin as a person has it, which does not read what the other cases steer it with.
+ */
+const machine = (host: Host, released = false) => {
   const home = path.join(scratch, `home-${++n}`);
   const plugin = path.join(home, "plugin");
   const tools = path.join(home, "tools");
   const state = path.join(home, "state");
   for (const dir of [plugin, tools, state]) mkdirSync(dir, { recursive: true });
   cpSync(path.dirname(startSh(host)), path.join(plugin, "bin"), { recursive: true });
+  if (!released) asInCheckout(plugin);
   writeFileSync(path.join(plugin, "package.json"), '{\n  "version": "5.2.0"\n}\n');
   for (const tool of TOOLS) symlinkSync(Bun.which(tool)!, path.join(tools, tool));
 
@@ -272,9 +279,15 @@ for (const host of HOSTS) {
       // Bun reads these before the program does, and some of their values end it.
       const bun = at.script(
         path.join(at.home, "bun"),
-        ANSWERS.replace("\n", '\n[ "$BUN_OPTIONS$BUN_BE_BUN" ] && exit 9\n'),
+        ANSWERS.replace("\n", "\nenv | grep -E '^(BUN|JSC)_' && exit 9\n"),
       );
-      const theirs = { BUN_OPTIONS: "--preload ./theirs.js", BUN_BE_BUN: "1" };
+      const theirs = {
+        BUN_OPTIONS: "--preload ./theirs.js",
+        BUN_BE_BUN: "1",
+        BUN_JSC_nope: "a b\nJSC_x=1",
+        JSC_useJIT: "x",
+        BUN_JSC_: "1",
+      };
       expect((await at.run({ ...on, ...theirs, WORKIT_PROGRAM_BIN: bun })).stdout).toBe(
         `${ANSWER}\n`,
       );
@@ -737,7 +750,7 @@ test.if(posix)("Given Antigravity on Windows, Then Node goes first and alone", a
 const VARIABLES = [
   ...new Set([
     ...[...text.matchAll(/\$\{?([A-Z][A-Z0-9_]+)|\bunset ([A-Zw].*)/g)].flatMap(
-      ([, read, taken]) => (read ? [read] : taken.split(" ")),
+      ([, read, taken]) => (read ? [read] : taken.split(" ").filter((one) => /^\w+$/.test(one))),
     ),
     ..."OPTIND SHELLOPTS BASHOPTS ENV BASH_ENV CDPATH PWD PS4 POSIXLY_CORRECT GLOBIGNORE".split(
       " ",
@@ -763,7 +776,7 @@ test.if(posix)(
       host !== "claude-code" &&
       (/^OPTIND: (?!one)/.test(what) || ("SHELLOPTS" in env && !existsSync("/bin/dash")));
     for (const host of HOSTS) {
-      const at = machine(host);
+      const at = machine(host, true);
       // Of two ways to a Node a case can take one away.
       const judge = '#!/bin/sh\necho "judged $*"\nexec /bin/cat\n';
       at.script(path.join(at.tools, "node"), judge);

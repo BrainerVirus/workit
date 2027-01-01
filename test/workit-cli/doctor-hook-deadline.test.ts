@@ -30,7 +30,7 @@ const row = (
   elapsedMs: 8_400,
 });
 
-const deadlineRow = (stateDir: string): DoctorCheck =>
+const deadlineRow = (stateDir: string, env: Record<string, string> = {}): DoctorCheck =>
   runDoctor({
     host: "cli",
     home: scratch,
@@ -38,7 +38,7 @@ const deadlineRow = (stateDir: string): DoctorCheck =>
     configDir: path.join(scratch, "config"),
     stateDir,
     dev: path.join(scratch, "no-dev"),
-    env: { HOME: scratch, PATH: emptyBin },
+    env: { HOME: scratch, PATH: emptyBin, ...env },
     scopeProbe: () => ({ effective: false, supported: false, reason: "test", delegate: null }),
   }).checks.find((check) => check.id === "hook_deadline")!;
 
@@ -75,7 +75,6 @@ test("Given tool calls denied unjudged past the hard limit, When doctor runs, Th
   );
   expect(check.detail).toContain("1 tool call judged after a late start");
   expect(check.fix).toContain("workit pr merge");
-  expect(check.fix).toContain("WORKIT_HOOK_DEADLINE_MS");
 });
 
 test("Given only late answers in the last day, When doctor runs, Then hook_deadline is information", () => {
@@ -110,6 +109,16 @@ test("Given no recorded skips, When doctor runs, Then hook_deadline passes", () 
     status: "pass",
     detail: "no hook passed its deadline in the last day",
   });
+});
+
+test("Given the old setting for the deadline, When doctor runs, Then hook_deadline says that nothing reads it", () => {
+  const says = "WORKIT_HOOK_DEADLINE_MS is set but no longer used";
+  const state = path.join(scratch, "old-setting");
+  const check = deadlineRow(state, { WORKIT_HOOK_DEADLINE_MS: "9000" });
+  expect(check.status).toBe("info");
+  expect(check.detail).toContain(says);
+  recordHookSkip(row(HOUR, "skip"), state);
+  expect(deadlineRow(state, { WORKIT_HOOK_DEADLINE_MS: "9000" }).detail).toContain(says);
 });
 
 test("Given skips written by the hook, When doctor counts them since a time, Then older rows and torn lines are left out", () => {

@@ -25,11 +25,15 @@ import {
 } from "@/packages/workit-core/src/core/program-bin.mjs";
 import { readHookRuns } from "@/packages/workit-core/src/hooks/hook-runs";
 import { isolatedEnv } from "@/test/shared/helpers/packages";
-import { installedPlugin } from "@/test/workit-claude-code/plugin-helpers";
+import { steerablePlugin } from "@/test/workit-claude-code/plugin-helpers";
 
 const ROOT = path.resolve(import.meta.dir, "../..");
 const scratch = realpathSync(mkdtempSync(path.join(tmpdir(), "wk-program-bin-")));
-afterAll(() => rmSync(scratch, { recursive: true, force: true }));
+afterAll(() => {
+  rmSync(scratch, { recursive: true, force: true });
+  // Left set, every later test file of this process refuses what it may skip (core/compiled.ts).
+  delete (globalThis as { workitProgramFailed?: boolean }).workitProgramFailed;
+});
 
 test("Given the switch as it is committed, Then Linux and macOS get the program, Windows only when a person asks for it", () => {
   // Turning a system on or off is a decision of its own (docs/agents/compiled.md#turning-a-system-on).
@@ -82,7 +86,7 @@ const BROKEN: Record<string, { body: string | null; says: RegExp; mode?: number 
 type Host = "claude-code" | "codex" | "antigravity";
 const launcher = (host: Host): [string, string] =>
   host === "claude-code"
-    ? ["node", path.join(installedPlugin(), "bin/workit-hook.mjs")]
+    ? ["node", path.join(steerablePlugin(), "bin/workit-hook.mjs")]
     : [process.execPath, path.join(ROOT, `packages/workit-${host}/hooks/launcher.ts`)];
 
 const ask = (

@@ -127,6 +127,8 @@ pub enum RawAction {
         forge: Forge,
         grant: ForgeGrant,
         repo: Option<String>,
+        /// It makes or deletes the release itself.
+        makes: bool,
     },
     PrRead {
         forge: Forge,
@@ -1478,20 +1480,13 @@ pub fn raw_action(invocation: &RawInvocation) -> Option<RawAction> {
         RawTool::Glab => Forge::Glab,
         RawTool::Git => return None,
     };
-    let noun = match forge {
-        Forge::Gh => "pr",
-        Forge::Glab => "mr",
-    };
-    if first != noun && first != "release" {
-        return None;
-    }
     let values = match forge {
         Forge::Gh => GH_HELP_VALUES,
         Forge::Glab => GLAB_HELP_VALUES,
     };
-    let mut second: Option<&str> = None;
+    let mut words: Vec<&str> = Vec::new();
     let mut repo: Option<String> = None;
-    let mut index = 1usize;
+    let mut index = 0usize;
     while let Some(arg) = args.get(index) {
         if arg == "-R" || arg == "--repo" {
             index += 1;
@@ -1502,13 +1497,14 @@ pub fn raw_action(invocation: &RawInvocation) -> Option<RawAction> {
             repo = Some(val.strip_prefix('=').unwrap_or(val).to_owned());
         } else if values.contains(&arg.as_str()) {
             index += 1;
-        } else if !arg.starts_with('-') && second.is_none() {
-            second = Some(arg.as_str());
+        } else if !arg.starts_with('-') {
+            words.push(arg);
         }
         index += 1;
     }
 
-    if first == "release" {
+    let (noun, second) = (words.first().copied(), words.get(1).copied());
+    if noun == Some("release") {
         let is_write = match forge {
             Forge::Gh => matches!(second, Some("create" | "edit" | "delete")),
             Forge::Glab => matches!(second, Some("create")),
@@ -1517,7 +1513,15 @@ pub fn raw_action(invocation: &RawInvocation) -> Option<RawAction> {
             forge,
             grant: ForgeGrant::Release,
             repo,
+            makes: second != Some("edit"),
         });
+    }
+    let change = match forge {
+        Forge::Gh => "pr",
+        Forge::Glab => "mr",
+    };
+    if noun != Some(change) {
+        return None;
     }
     match second {
         Some("merge") => Some(RawAction::Merge {
@@ -1530,11 +1534,13 @@ pub fn raw_action(invocation: &RawInvocation) -> Option<RawAction> {
             forge,
             grant: ForgeGrant::Pr,
             repo,
+            makes: false,
         }),
         Some("update") if forge == Forge::Glab => Some(RawAction::Forge {
             forge,
             grant: ForgeGrant::Pr,
             repo,
+            makes: false,
         }),
         Some("view" | "checks" | "status" | "ci" | "list") => Some(RawAction::PrRead { forge }),
         _ => None,
@@ -2762,10 +2768,23 @@ fn api_action(
             None
         }
     };
+    // `/releases`, `/releases/<id>`.
+    let (_, below) = lower_route.rsplit_once("/releases").unwrap_or_default();
+    let below = below.strip_suffix('/').unwrap_or(below);
+    let one = below
+        .strip_prefix('/')
+        .is_some_and(|id| !id.is_empty() && !id.contains('/'));
+    let makes = grant == Some(ForgeGrant::Release)
+        && match verb {
+            "POST" => below.is_empty(),
+            "DELETE" => one,
+            _ => false,
+        };
     grant.map(|g| RawAction::Forge {
         forge,
         grant: g,
         repo,
+        makes,
     })
 }
 

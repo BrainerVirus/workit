@@ -74,6 +74,7 @@ const DENY_RULES: readonly (readonly [name: string, pattern: RegExp])[] = [
   ["named call", /^(?:Run `|workit: no `cd|workit (?:npx|cwd|heavy|dev-server):)/u],
   ["parked question", /^Workit: the user is away since/u],
   ["worker launch", /^recovery_required:/u],
+  ["settings guard", /^workit settings guard:/u],
 ];
 
 /** Closed count of deny rule ids (0..DENY_RULE_COUNT - 1). */

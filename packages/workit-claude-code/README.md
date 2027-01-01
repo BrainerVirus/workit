@@ -39,7 +39,7 @@ claude --plugin-dir "$PWD/packages/workit-claude-code"
 export CLAUDE_CODE_PLUGIN_DIRS="$HOME/path/to/workit/packages/workit-claude-code"
 ```
 
-`WORKIT_CLAUDE_RUNTIME=source|dist` forces one runtime;
+`WORKIT_CLAUDE_RUNTIME=dist` runs the built plugin in place of the sources;
 `WORKIT_SHIM_TRACE=1 workit …` prints which `workit` entry ran.
 
 ## Layout

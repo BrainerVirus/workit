@@ -19,23 +19,28 @@
 # takes an apostrophe of a comment in there for a quote.
 
 # This file works alike in every environment: with no function, and none of its own names, from
-# outside, with the tools of the system first; Node and the program get the PATH as it came. A new
-# variable here belongs in the lists below (a test compares them).
-unset -f cat command date echo head id kill mkdir node printf read sed set sleep sort tail test
+# outside, with the tools of the system first. A new variable here belongs in the lists below (a test
+# compares them). What no hook needs is taken away before a hook asks anyone ("A hook").
+unset -f cat command date echo env head id kill mkdir node printf read sed set sleep sort tail test
 unset -f uname unset wait
 case ${BASH_VERSION:-} in
   # These take a name like this one away only while they do not keep to POSIX.
   3.* | 4.*) if (set +o posix) 2>/dev/null; then set +o posix && unset -f [ && set -o posix; fi ;;
   *) unset -f [ ;;
 esac
-unset FUNCNEST IFS TMOUT WORKIT_HOOK_ASKED WORKIT_PROGRAM_ASKED WORKIT_PROGRAM_STARTED
+unset FUNCNEST IFS TMOUT WORKIT_HOOK_ASKED WORKIT_HOOK_REEXEC WORKIT_PROGRAM_ASKED
+unset WORKIT_PROGRAM_STARTED
 unset wk_again wk_answered wk_asked wk_began wk_both wk_cause wk_child wk_count wk_dir wk_end wk_event
 unset wk_failed wk_file wk_flag wk_floor wk_found wk_given wk_home wk_host wk_host_path wk_id
 unset wk_install wk_key wk_label wk_left wk_limit wk_line wk_major wk_name wk_native wk_newest
 unset wk_other wk_out wk_own wk_packages wk_path wk_payload wk_program wk_record wk_rest wk_root wk_script
 unset wk_secs wk_sleep wk_spec wk_spent wk_state wk_target wk_targets wk_text wk_user wk_v
-unset wk_watch wk_what
-wk_host_path=${PATH:-}
+unset wk_tools_path wk_watch wk_what
+# The time zone by its name, not by a file, which may never end: before any command reads it.
+case ${TZ:-} in :* | /* | *..*) unset TZ ;; esac
+wk_host_path=${PATH:-/usr/bin:/bin}
+# For what is started here: the PATH as it came, and then the system's own tools, for a `git`.
+wk_tools_path=$wk_host_path:/usr/bin:/bin
 PATH=/usr/bin:/bin${PATH:+:$PATH}
 
 # wk_which <name>: where the PATH of the host has it.
@@ -44,6 +49,10 @@ wk_which() { (PATH=$wk_host_path && command -v "$1") 2>/dev/null; }
 wk_host=$1
 wk_what=${2:-hook}
 case $0 in */bin/*) wk_root=${0%/bin/*} ;; *) wk_root=. ;; esac
+# What only Workit's own tests set counts only in its checkout: TEST_VARIABLES of program-bin.mjs.
+if [ ! -f "$wk_root/../workit-core/src/hooks/index.ts" ]; then
+  unset WORKIT_HOOK_DEADLINE_MS WORKIT_HOOK_NODE_VERSION WORKIT_NATIVE_BIN WORKIT_PROGRAM_BIN
+fi
 # The seconds after which the program gives way to Node, within the time the host waits.
 wk_limit=16
 case $wk_host in
@@ -120,7 +129,7 @@ wk_ask() {
     exec 5>&2 2>/dev/null
     {
       {
-        printf '%s' "$wk_payload" | PATH=$wk_host_path "$@" 2>&4 3>&- 4>&- &
+        printf '%s' "$wk_payload" | PATH=$wk_tools_path "$@" 2>&4 3>&- 4>&- &
         wk_wait "$wk_secs"
         wk_end=$?
         printf '\nwk-ended %s\n' "$wk_end" >&4
@@ -171,8 +180,15 @@ wk_compacts() { wk_says '"PreCompact"' || wk_says '"PostCompact"'; }
 wk_targets="linux-x64 linux-arm64 darwin-arm64 darwin-x64"
 wk_answered=90
 wk_program=
-# Bun reads these two before any code of the program.
+# Bun reads these before any code of the program, the options of its engine by any name that starts so.
 unset BUN_OPTIONS BUN_BE_BUN
+case $(export -p) in
+  *JSC_*)
+    for wk_v in $(env | sed -n -e 's/^\(BUN_JSC_[A-Za-z0-9_]*\)=.*/\1/p' -e 's/^\(JSC_[A-Za-z0-9_]*\)=.*/\1/p'); do
+      unset "$wk_v"
+    done
+    ;;
+esac
 
 # Whether the program is on for <system>: programOn() of core/program-bin.mjs.
 wk_on() {
@@ -293,15 +309,15 @@ if [ "$wk_what" = mcp ]; then
     wk_version "$wk_root/package.json"
     # One of another version refuses this plugin's files, and nothing could follow it.
     if [ "$wk_out" = "workit-program $wk_found" ]; then
-      PATH=$wk_host_path
+      PATH=$wk_tools_path
       exec "$wk_program" "$wk_root/dist/launch-mcp.js"
     fi
     printf '[workit] the compiled program %s does not start, or is not of version %s; Node runs the MCP server\n' \
       "$wk_program" "$wk_found" >&2
   fi
   wk_serve() {
-    if [ -x "$1" ] && PATH=$wk_host_path "$1" -v >/dev/null 2>&1 </dev/null; then
-      PATH=$wk_host_path
+    if [ -x "$1" ] && PATH=$wk_tools_path "$1" -v >/dev/null 2>&1 </dev/null; then
+      PATH=$wk_tools_path
       exec "$1" "$wk_root/bin/launch-mcp.mjs"
     fi
   }
@@ -311,7 +327,7 @@ if [ "$wk_what" = mcp ]; then
     if [ "$wk_out" = "workit-program $wk_other" ]; then
       printf '[workit] this plugin is %s, the installed Workit is %s: run workit upgrade\n' \
         "$wk_own" "$wk_other" >&2
-      PATH=$wk_host_path
+      PATH=$wk_tools_path
       exec "$wk_program" --for-plugin "$wk_host" mcp "$wk_root"
     fi
   fi
@@ -322,6 +338,11 @@ if [ "$wk_what" = mcp ]; then
 fi
 
 # --- A hook ----------------------------------------------------------------------------------------
+# No hook needs these: its texts are in no language of LANG, and it asks no network through Node.
+# What a person set for the network (proxies, NODE_EXTRA_CA_CERTS) goes on to git and gh.
+unset GLIBC_TUNABLES LANG LC_ALL LC_MESSAGES MALLOC_TOP_PAD_ NODE_CHANNEL_FD NODE_OPTIONS NODE_PATH
+unset NODE_COMPILE_CACHE NODE_USE_ENV_PROXY NODE_V8_COVERAGE OPENSSL_CONF TZDIR
+
 # The hook's own deadline, in whole seconds, where it is a shorter one than this.
 case ${WORKIT_HOOK_DEADLINE_MS:-} in
   '' | 0* | *[!0-9]* | ??????*) ;;
@@ -493,7 +514,7 @@ fi
 # A Claude Code plugin in a checkout runs its sources, which no program holds.
 wk_from_source() {
   if [ "$wk_host" != claude-code ]; then return 1; fi
-  case ${WORKIT_CLAUDE_RUNTIME:-} in source) return 0 ;; dist) return 1 ;; esac
+  if [ "${WORKIT_CLAUDE_RUNTIME:-}" = dist ]; then return 1; fi
   [ -f "$wk_root/src/run.ts" ] && [ -f "$wk_root/../workit-core/src/hooks/index.ts" ]
 }
 
@@ -548,7 +569,7 @@ wk_node() {
   else
     set -- "$1" "$wk_script"
   fi
-  if [ -n "$wk_both" ]; then wk_ask "$wk_left" "$@"; else printf '%s' "$wk_payload" | PATH=$wk_host_path "$@"; fi
+  if [ -n "$wk_both" ]; then wk_ask "$wk_left" "$@"; else printf '%s' "$wk_payload" | PATH=$wk_tools_path "$@"; fi
 }
 # After a program that gave no answer Node has a limit too: when the host ends a hook that is late,
 # the call goes on, judged by nobody. These seconds are for both, and less than the host waits.
@@ -590,7 +611,7 @@ wk_run() {
     wk_end=$?
     if [ "$wk_end" = 0 ]; then exit 0; fi
   fi
-  wk_v=$(PATH=$wk_host_path "$1" -v 2>/dev/null </dev/null) || return 0
+  wk_v=$(PATH=$wk_tools_path "$1" -v 2>/dev/null </dev/null) || return 0
   wk_v=${wk_v#v}
   if wk_old; then return 0; fi
   if [ "$wk_name" != Antigravity ] && { [ "$wk_end" = 2 ] || ! wk_refuses; }; then exit "$wk_end"; fi
@@ -598,6 +619,11 @@ wk_run() {
     "Run workit upgrade in a terminal, then start a new session; workit doctor shows it."
 }
 wk_nodes wk_run
+# A folder of libraries with which no Node starts.
+if [ -n "${LD_LIBRARY_PATH:-}" ]; then
+  unset LD_LIBRARY_PATH
+  wk_nodes wk_run
+fi
 
 # Without a program and a Node the command does not run either.
 wk_again="Install Workit again in a terminal (curl -fsSL https://raw.githubusercontent.com/BrainerVirus/workit/main/scripts/install.sh | sh), or remove the Workit plugin from this app."

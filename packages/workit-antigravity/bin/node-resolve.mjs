@@ -17,8 +17,10 @@ import { stateDir } from "./workit-paths.mjs";
 /** The Node major the hooks need; a test holds it equal to every package's engines.node. */
 export const HOOK_NODE_FLOOR = [24, 0, 0];
 
-/** Set on the re-executed child so a launcher never re-executes twice. */
+/** Set on the re-executed child so an MCP launcher never re-executes twice. */
 export const HOOK_NODE_REEXEC_ENV = "WORKIT_HOOK_REEXEC";
+/** The same for a hook, as its last argument. */
+export const HOOK_NODE_REEXEC_FLAG = "--again";
 
 const MAX_ENTRIES_PER_ROOT = 200;
 
@@ -274,9 +276,10 @@ export const reexecOnNode = (nodePath, script, args, env, timeoutMs) => {
  *   notice: (text: string) => unknown }} options
  */
 export const handleBelowFloor = async (options) => {
-  if (!options.env[HOOK_NODE_REEXEC_ENV]) {
+  if (!options.argv.includes(HOOK_NODE_REEXEC_FLAG)) {
     const hit = resolveHookNode({ env: options.env, floor: options.floor });
-    const code = hit ? reexecOnNode(hit.path, options.script, options.argv, options.env) : null;
+    const args = options.argv.concat(HOOK_NODE_REEXEC_FLAG);
+    const code = hit ? reexecOnNode(hit.path, options.script, args, options.env) : null;
     if (code !== null) return code;
   }
   // bin/start.sh refuses what nobody judged, and has others to ask (`next`): no answer, no row.

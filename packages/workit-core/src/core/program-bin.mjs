@@ -4,7 +4,7 @@
 // Plain JavaScript without dependencies: the Claude Code launcher runs a copy, its
 // bin/program-bin.mjs (test/workit-core/program-bin.test.ts holds them equal).
 import { spawnSync } from "node:child_process";
-import { readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { dataDir } from "./workit-paths.mjs";
 
@@ -37,6 +37,25 @@ export const FOR_PLUGIN = "--for-plugin";
  * since when.
  */
 export const ASKED_FLAG = "--asked";
+
+/**
+ * What only Workit's own tests set; a released package reads none of them. bin/start.sh has the
+ * same list.
+ */
+export const TEST_VARIABLES = [
+  "WORKIT_HOOK_DEADLINE_MS",
+  "WORKIT_HOOK_NODE_VERSION",
+  "WORKIT_NATIVE_BIN",
+  PROGRAM_BIN_ENV,
+];
+/**
+ * A hook launcher calls it before it reads anything: outside Workit's checkout they go.
+ * @param {string} root the plugin's own folder
+ */
+export const dropTestVariables = (root, env = process.env) => {
+  if (existsSync(path.join(root, "..", "workit-core", "src", "hooks", "index.ts"))) return;
+  for (const name of TEST_VARIABLES) delete env[name];
+};
 
 /**
  * In the state dir: Workit's own install once had the program here. Where nobody can judge a tool

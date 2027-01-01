@@ -5,6 +5,7 @@
 // ssh, scp-like and https forms of one host/owner/repo are equal, the host
 // and a forge path compare case-insensitively, a trailing `.git` is ignored,
 // and a pattern ending in `/*` claims everything under that owner or group.
+import { lookup } from "./lookups";
 import { lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { readSshConfig, redactRemote, resolveSshHost, type SshConfig } from "../git/rev";
@@ -40,7 +41,12 @@ export const sshSeam: { read: () => SshConfig } = {
  */
 const forgeKey = (rawHost: string, repo: string, ssh: boolean): string | null => {
   let host = rawHost.toLowerCase().replace(/\.$/u, "");
-  if (ssh && host) host = resolveSshHost(host, sshSeam.read()).hostname.toLowerCase();
+  if (ssh && host) {
+    const alias = host;
+    host = lookup(`ssh ${alias}`, () =>
+      resolveSshHost(alias, sshSeam.read()).hostname.toLowerCase(),
+    );
+  }
   host = host.replace(/\.$/u, "");
   // deriveForge's SSH-over-443 endpoints are the same forge.
   host = SSH_443[host] ?? host;
