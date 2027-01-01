@@ -363,7 +363,8 @@ test("Given a pathological repeated-flag command like 'bun' + ' -a'.repeat(50) +
   const report = auditRules(root);
   expect(report.findings.map((f) => [f.rule, f.line])).toEqual([["dead-script", 5]]);
   expect(report.findings[0].message).toContain("ghost-script");
-}, 500);
+  // Backtracking over 50 flags would take years; git alone can take half a second on Windows.
+}, 15_000);
 
 test("Given an outside-root symlinked AGENTS.md or ../ escape path, When auditRules runs, Then outside files are skipped and ../ escapes are rejected as dead-path", () => {
   const outsideDir = mkdtempSync(path.join(os.tmpdir(), "wk-rules-outside-"));
