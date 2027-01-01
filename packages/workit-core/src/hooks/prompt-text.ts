@@ -44,6 +44,18 @@ const joined = (prompt: string): string | null => {
   return at < 0 ? null : prompt.slice(at + T3_THEIRS.length);
 };
 
+/**
+ * How T3 Code sends the first message of an Antigravity thread, and one after its guidance changed
+ * (`t3AcpPromptWithInstructions`): up to 0.1.18 the guidance stands before the message, later behind it.
+ */
+const T3_GUIDED = [
+  /^\s*<t3_code_instructions>\n[^]*?\n<\/t3_code_instructions>\n\n<user_request>\n([^]*)\n<\/user_request>\s*$/,
+  /^\s*<user_request>\n([^]*)\n<\/user_request>\n\n<t3_code_instructions>\n[^]*\n<\/t3_code_instructions>\s*$/,
+];
+/** The message without T3 Code's guidance; any other text as it is. */
+export const withoutT3Guidance = (prompt: string): string =>
+  T3_GUIDED.map((form) => form.exec(prompt)?.[1]).find((found) => found !== undefined) ?? prompt;
+
 /** How Claude Code begins what it relays itself. */
 const CLAUDE_RELAY =
   /^\s*(Another Claude session sent a message\b|<agent-message\s+from=|\[SYSTEM NOTIFICATION\b|<task-notification>)/;

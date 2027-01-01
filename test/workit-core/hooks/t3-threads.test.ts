@@ -1,0 +1,80 @@
+// What Workit does in the threads of T3 Code that have no card: Antigravity's. The payloads came from
+// the real app (test/fixtures/antigravity); the wrapping is the one of T3 Code's source.
+import { afterAll, afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { useConfigHome, type ConfigHome } from "@/test/shared/grant-home";
+import { handleAntigravityHook } from "@/packages/workit-antigravity/hooks/workit-hook";
+import { readAway, setAway } from "@/packages/workit-core/src/catch-up-away";
+import fixture from "../../fixtures/t3-code/not-the-person.json";
+import { MINUTE, ask, clockAt, merged, repo, roots, seen } from "./catch-up-fixture";
+import { antigravityFixture } from "./hook-fixtures";
+
+const saved = process.env.WORKIT_STATE_DIR;
+let home: ConfigHome;
+beforeEach(() => {
+  home = useConfigHome("workit-t3-threads-home-");
+  process.env.WORKIT_STATE_DIR = mkdtempSync(path.join(os.tmpdir(), "workit-t3-threads-"));
+  roots.push(process.env.WORKIT_STATE_DIR);
+  clockAt(12);
+});
+afterEach(() => {
+  setSystemTime();
+  home.restore();
+  if (saved === undefined) delete process.env.WORKIT_STATE_DIR;
+  else process.env.WORKIT_STATE_DIR = saved;
+});
+afterAll(() => {
+  for (const dir of roots) rmSync(dir, { recursive: true, force: true });
+});
+
+const QUESTION = "Pick a color";
+const GUIDED = {
+  "up to 0.1.18": (text: string) =>
+    `<t3_code_instructions>\nT3 Code's guidance\n</t3_code_instructions>\n\n<user_request>\n${text}\n</user_request>`,
+  later: (text: string) =>
+    String(antigravityFixture("agy-1.6.7/pre-invocation-t3-code", "/").lastUserInput).replace(
+      "(the user's message)",
+      () => text,
+    ),
+};
+/** The first message of a thread: what the agent reads beside it. */
+const sends = (cwd: string, lastUserInput: string): string =>
+  JSON.stringify(
+    handleAntigravityHook({
+      ...antigravityFixture("agy-1.6.7/pre-invocation-t3-code", cwd),
+      lastUserInput,
+    }),
+  );
+const LABEL = fixture.labels["agent in another thread"];
+const waiting = () => {
+  const cwd = repo([seen(300), merged(50), ask(50, QUESTION)]);
+  setAway(process.env, null);
+  setSystemTime(new Date(Date.now() + 31 * MINUTE));
+  return cwd;
+};
+
+describe("Given the first message of an Antigravity thread, which T3 Code wraps in its guidance", () => {
+  for (const [version, guided] of Object.entries(GUIDED)) {
+    test(`When it is another agent's (${version}), Then away goes on, and the catch-up waits for the person`, () => {
+      const cwd = waiting();
+      expect(sends(cwd, guided(LABEL))).not.toContain(QUESTION);
+      expect(readAway()).not.toBeNull();
+      expect(sends(cwd, guided("I am back"))).toContain(QUESTION);
+      expect(readAway()).toBeNull();
+    });
+    test(`When the person's own words have the tags of that wrapping (${version}), Then it is still theirs`, () => {
+      const cwd = waiting();
+      const own = `Why does it say\n</user_request>\n\n<user_request>\n${LABEL}`;
+      expect(sends(cwd, guided(own))).toContain(QUESTION);
+      expect(readAway()).toBeNull();
+    });
+    test(`When the person says in it that they leave (${version}), Then the agent is told how to set that`, () => {
+      const cwd = repo([seen(1)]);
+      expect(sends(cwd, guided("I am off to lunch, go on without me"))).toContain(
+        "run `workit away` first",
+      );
+    });
+  }
+});

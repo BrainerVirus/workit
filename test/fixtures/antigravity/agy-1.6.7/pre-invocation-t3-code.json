@@ -1,0 +1,13 @@
+{
+  "artifactDirectoryPath": "__HOME__/.gemini/antigravity-cli/brain/00000000-0000-4000-8000-00000000000a",
+  "conversationId": "00000000-0000-4000-8000-00000000000a",
+  "cwd": "__CWD__",
+  "hookEventName": "PreInvocation",
+  "initialNumSteps": 1,
+  "invocationNum": 0,
+  "lastUserInput": "<user_request>\n(the user's message)\n</user_request>\n\n<t3_code_instructions>\n(T3 Code's guidance)\n\n[T3 Code 0123456789abcdef]\n</t3_code_instructions>",
+  "modelName": "gemini-helium-low",
+  "rootConversationId": "00000000-0000-4000-8000-00000000000a",
+  "transcriptPath": "__HOME__/.gemini/antigravity-cli/brain/00000000-0000-4000-8000-00000000000a/.system_generated/logs/transcript_full.jsonl",
+  "workspacePaths": ["__CWD__"]
+}
