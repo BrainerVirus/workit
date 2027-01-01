@@ -40,6 +40,7 @@ import { leftLines, migrateCopies, migrationCopies } from "../install/migrate";
 import { NPM_STAND_IN, resolveInstallNode } from "../install/node";
 import { holdsFolder, planPath, type PathPlan, type Removal } from "../install/path-plan";
 import { installOwned, isRegistryNotFound, writeLaunchers } from "../install/owned";
+import { programTrouble } from "../install/program";
 import { pathResolvedWorkit } from "../install/verify";
 import { createProgress, type StepStatus } from "../progress";
 import { CODEX_INVENTORY_ARGS, codexInventory } from "./codex-inventory";
@@ -856,6 +857,11 @@ const applyCli = async (
         : []),
     ];
   };
+  // npm goes on without an optional package that it cannot get.
+  const trouble = cli.install ? programTrouble(cli.latest, env) : null;
+  const without = trouble
+    ? `; its compiled program ${trouble}, so Node runs Workit (the next \`workit upgrade\` tries again)`
+    : "";
   // The proof: `workit --version` here (no npx cache dir), then in a new terminal.
   const here = (deps.pathWorkit ?? (() => pathResolvedWorkit(env)))();
   const loginEnv = loginDirs && withPath(env, loginDirs);
@@ -889,7 +895,7 @@ const applyCli = async (
   return {
     host: "cli",
     status: "updated",
-    reason: cli.install ? `${cli.installed} -> ${cli.latest}` : `owned install ${cli.latest}`,
+    reason: `${cli.program ? `${cli.latest} again` : cli.install ? `${cli.installed} -> ${cli.latest}` : `owned install ${cli.latest}`}${without}`,
     details: [
       `PATH runs ${seen.path} (workit ${seen.version})`,
       ...done,

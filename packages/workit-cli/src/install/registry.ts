@@ -58,6 +58,9 @@ const lookup = async (spec: string, env: NodeJS.ProcessEnv) => {
 };
 
 const view = async (spec: string, fields: string[], env: NodeJS.ProcessEnv): Promise<string> => {
+  const { name, version } = parseSpec(spec);
+  // It would be installed from here, whatever the registry has.
+  if (fields[0] === "version" && ownPackage(name, version)) return version;
   const { doc, manifest } = await lookup(spec, env);
   if (fields.includes("--json"))
     return JSON.stringify({ versions: Object.keys(doc.versions), time: doc.time ?? {} });

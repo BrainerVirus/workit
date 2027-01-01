@@ -5,6 +5,7 @@
 import { STATE_DIR_SH } from "@workit-dev/core/src/core/workit-paths.mjs";
 import { PROGRAM_ENV, STARTED_SUFFIX } from "@workit-dev/core/src/core/program-bin.mjs";
 import { LAUNCHER_MARKER, entryOf } from "./paths";
+import { INSTALL_SH } from "./program";
 
 const FLOOR_MAJOR = 24;
 
@@ -30,6 +31,7 @@ export const programLine = (program: string, platform: NodeJS.Platform): string 
  */
 const programSh = (program: string): string => `${programLine(program, "linux")}
 started=$program${STARTED_SUFFIX}
+lost=
 case \${${PROGRAM_ENV}:-} in 0|false|off|no) ;; *)
   if [ -s "$started" ] && [ "$started" -nt "$program" ] && [ -x "$program" ] && { true >"$started"; } 2>/dev/null; then
     exec "$program" "$entry" "$@"
@@ -38,8 +40,17 @@ case \${${PROGRAM_ENV}:-} in 0|false|off|no) ;; *)
   case $({ "$program" --program-version; } 2>/dev/null) in
     "workit-program "*) { true >"$started"; } 2>/dev/null; exec "$program" "$entry" "$@";;
   esac
-  echo "workit: the compiled program $program does not start; Node runs Workit instead (workit doctor says more)" >&2;;
+  lost="the compiled program $program does not start";;
 esac
+`;
+/** What is then left: a Node, or nothing. */
+const withoutProgramSh = `if [ -n "$lost" ]; then
+  if [ -z "$pick" ]; then
+    echo "workit: $lost and there is no Node ${FLOOR_MAJOR}+; install Workit again: ${INSTALL_SH}" >&2
+    exit 127
+  fi
+  echo "workit: $lost; Node runs Workit instead (workit upgrade installs it again)" >&2
+fi
 `;
 
 /**
@@ -77,7 +88,7 @@ export const launcherScript = (
 root=${shSingle(options.root)}
 entry=${shSingle(entryOf(`${options.root}/current`))}
 if [ ! -f "$entry" ]; then
-  echo "workit: no current install under $root; reinstall with: npx -y @workit-dev/cli@latest upgrade --cli --hosts=none --yes" >&2
+  echo "workit: no current install under $root; reinstall with: npx -y @workit-dev/cli@latest upgrade --cli --hosts=none --yes (without Node: ${INSTALL_SH})" >&2
   exit 127
 fi
 ${options.program ? programSh(options.program) : ""}vnum() {
@@ -120,7 +131,7 @@ if [ -z "$pick" ]; then
   done
 fi
 if [ -z "$pick" ] && [ -x ${shSingle(options.installNode)} ]; then pick=${shSingle(options.installNode)}; fi
-if [ -z "$pick" ]; then
+${options.program ? withoutProgramSh : ""}if [ -z "$pick" ]; then
   echo "workit: needs Node ${FLOOR_MAJOR}+ and found none (install one: fnm install ${FLOOR_MAJOR}), or set WORKIT_NODE" >&2
   exit 127
 fi

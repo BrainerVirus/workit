@@ -182,6 +182,17 @@ test.if(process.platform !== "win32")(
       expect(next).toMatchObject({ out: "node\n", starts: [check] });
       expect(next.said).toMatch(/^workit: the compiled program .* does not start; Node runs .*\n$/);
     }
+    // And with no Node either: one line, with the command that installs it again.
+    rmSync(node);
+    const last = spawnSync(launcher, ["list"], {
+      env: { HOME: root, PATH: "/usr/bin:/bin" },
+      encoding: "utf8",
+      timeout: 30_000,
+    });
+    expect([last.status, last.stdout]).toEqual([127, ""]);
+    expect(last.stderr).toMatch(
+      /^workit: .* does not start and .* no Node 24\+; .*install\.sh \| sh\n$/,
+    );
   },
   60_000,
 );
@@ -229,6 +240,71 @@ test("Given an install whose launcher does not name its program, When an upgrade
     expect(existsSync(mark)).toBe(false);
   }
 });
+
+test.if(process.platform !== "win32")(
+  "Given an install that is current and whose program is missing or does not start, When an upgrade is planned, Then it is installed again if the registry has it, else one line says so",
+  () => {
+    const home = path.join(scratch, "trouble");
+    const root = path.join(home, "install");
+    const on: NodeJS.ProcessEnv = {
+      HOME: home,
+      PATH: process.env.PATH,
+      WORKIT_INSTALL_ROOT: root,
+      WORKIT_STATE_DIR: path.join(home, "state"),
+      WORKIT_PROGRAM: "1",
+    };
+    const modules = path.join(root, "versions/9.0.0/node_modules");
+    const put = (file: string, text: string) => {
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, text, { mode: 0o755 });
+    };
+    const release = (optionalDependencies?: object) =>
+      put(
+        path.join(modules, "@workit-dev/cli/package.json"),
+        JSON.stringify({ name: "@workit-dev/cli", version: "9.0.0", optionalDependencies }),
+      );
+    release({ [PROGRAM]: "9.0.0" });
+    put(path.join(modules, "@workit-dev/cli/dist/index.js"), "");
+    symlinkSync(path.join(root, "versions/9.0.0"), path.join(root, "current"), "junction");
+    const program = path.join(modules, PROGRAM, "bin", programFile());
+    const starts = "#!/bin/sh\necho workit-program 9.0.0\n";
+    put(program, starts);
+    writeLaunchers({ env: on, installNode: "" });
+    /** The plan, and how often the registry was asked for the program. */
+    const planned = (has: boolean, given = on) => {
+      const plan = { skipped: [], failed: [] } as unknown as UpgradePlan;
+      let asked = 0;
+      const npm = (_command: string, args: string[]) => {
+        if (args[1] !== `${PROGRAM}@9.0.0`) return { status: 0, stdout: "9.0.0\n" };
+        asked += 1;
+        return has ? { status: 0, stdout: "9.0.0\n" } : { status: 1, stdout: "" };
+      };
+      planCli(plan, npm, { env: given, home });
+      const { install, program: why, latest } = plan.cli ?? {};
+      return { install, why, latest, said: plan.skipped[0]?.reason, asked };
+    };
+    const current = { said: "already current (9.0.0)", asked: 0 };
+    expect(planned(true)).toMatchObject(current);
+    for (const [body, why] of [
+      ["#!/bin/sh\nexit 1\n", "does not start"],
+      ["#!/bin/sh\necho workit-program 8.0.0\n", "does not start"],
+      [null, "is missing"],
+    ] as const) {
+      if (body === null) rmSync(program);
+      else put(program, body);
+      expect(planned(true), why).toMatchObject({ install: true, why, latest: "9.0.0", asked: 1 });
+      const lacking = planned(false);
+      expect(lacking.install, why).toBeUndefined();
+      expect(lacking.said).toBe(
+        `already current (9.0.0); its compiled program ${why} and the registry does not have ${PROGRAM}@9.0.0, so Node runs Workit`,
+      );
+    }
+    // Turned off, or a release that came without one: nothing is missing.
+    expect(planned(true, { ...on, WORKIT_PROGRAM: "0" })).toMatchObject(current);
+    release();
+    expect(planned(true)).toMatchObject(current);
+  },
+);
 
 let homes = 0;
 const row = (extra: Record<string, string>, stateDir?: string) => {

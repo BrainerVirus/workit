@@ -15,13 +15,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from "../admin/guarded-fs";
-import {
-  INSTALL_MARK,
-  programFile,
-  programOn,
-  programPackage,
-  programTarget,
-} from "@workit-dev/core/src/core/program-bin.mjs";
+import { INSTALL_MARK, programOn, programTarget } from "@workit-dev/core/src/core/program-bin.mjs";
 import { stateDir } from "@workit-dev/core/src/core/workit-paths.mjs";
 import { retryTransient } from "@workit-dev/core/src/store/event-log";
 import { takeMoveLock } from "@workit-dev/core/src/store/folder-store";
@@ -36,6 +30,8 @@ import {
   realpathOr,
   versionDir,
 } from "./paths";
+
+import { programPlace } from "./program";
 
 export type InstallRun = (
   command: string,
@@ -94,15 +90,8 @@ const installedProgram = (
   env: NodeJS.ProcessEnv,
   platform: NodeJS.Platform = process.platform,
 ): string | null => {
-  const target = programTarget(platform);
-  const file = path.join(
-    ownedPaths(env, platform).current,
-    "node_modules",
-    ...programPackage(target).split("/"),
-    "bin",
-    programFile(platform),
-  );
-  return programOn(env, target) && existsSync(file) ? file : null;
+  const file = programPlace(env, platform);
+  return programOn(env, programTarget(platform)) && existsSync(file) ? file : null;
 };
 
 /** Leaves INSTALL_MARK. Without it bin/start.sh goes by the install alone. */

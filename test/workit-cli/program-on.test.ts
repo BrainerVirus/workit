@@ -113,12 +113,12 @@ test("Given an upgrade, Then npm keeps no copy of the program in its cache, and 
 });
 
 /** scripts/install.sh with a `curl` that gives the program's package as `pack` makes it. */
-const installSh = (name: string, pack: (file: string) => string): string[] => {
+const installSh = (name: string, pack: (file: string) => string, body = "exit 3"): string[] => {
   const dir = path.join(scratch, `sh ${name}`);
   const files = path.join(dir, "files");
   const program = put(
     path.join(files, "good/package/bin/workit-program"),
-    "#!/bin/sh\nexit 3\n",
+    `#!/bin/sh\n${body}\n`,
     0o755,
   );
   spawnSync(
@@ -164,5 +164,9 @@ test.if(process.platform !== "win32" && !new Bun.Glob("ld-musl-*").scanSync("/li
       expect(lines[0], name).toMatch(says);
       expect(lines[0], name).toContain("Install Node 24 or newer and run: npx");
     }
+    // It installs itself, and the command that it leaves does not start.
+    const lines = installSh("no command", (file) => `cp '${file}' "$o"`, "exit 0");
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatch(/it is installed, and .*\.local\/bin\/workit does not start/);
   },
 );

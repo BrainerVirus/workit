@@ -44,6 +44,9 @@ main() {
   "$program" --program-version >/dev/null 2>&1 ||
     fail "the compiled program does not start in $temp: this system blocks it, or no file may start there (TMPDIR names another folder). $with_node"
   "$program" "$temp/node_modules/@workit-dev/cli/dist/index.js" upgrade --cli --hosts=none --yes
+  workit=${WORKIT_BIN_DIR:-${XDG_BIN_HOME:-$HOME/.local/bin}}/workit
+  "$workit" --version >/dev/null 2>&1 ||
+    fail "it is installed, and $workit does not start: this system blocks it, or no file may start there. $with_node"
 }
 
 # Last, so that a download cut short runs nothing.

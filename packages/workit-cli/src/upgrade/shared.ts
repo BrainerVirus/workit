@@ -201,6 +201,8 @@ export type UpgradePlan = {
     entry: string;
     /** False when the owned version is current and only migration or the launcher is left. */
     install: boolean;
+    /** What is wrong with the compiled program of an install that is current: the same version again. */
+    program?: string;
     /** Other installs found (`which -a` style), each migrated after a y/N at a terminal. */
     copies: string[];
   };
