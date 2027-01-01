@@ -736,7 +736,7 @@ test("fanout worktree: given a planned slice, when created, released while dirty
   expect(existsSync(attemptScratch)).toBe(false);
 });
 
-test("fanout worktree: given a created slice, then its scratch is a 0700 dir outside the worktree; release keeps a symlink put in its place (never followed) and still removes a judge's in-tree .workit-scratch with the worktree", async () => {
+test("fanout worktree: given a created slice, then its scratch is a 0700 dir outside the worktree; release keeps a symlink put in its place (never followed) and hands over a judge's in-tree .workit-scratch before the worktree goes", async () => {
   const { root, cwd } = localRepo();
   await plan(cwd, root, [slice("a", ["a.ts"]), slice("b", ["b.ts"])]);
   const wt = managedWt("a");
@@ -754,7 +754,11 @@ test("fanout worktree: given a created slice, then its scratch is a 0700 dir out
   symlinkSync(outside, scratch, "junction");
   const released = await run(cwd, ["fanout", "worktree", "release", "a", "--json"]);
   expect(released.code, released.stderr + released.stdout).toBe(0);
-  expect(released.json().data).toMatchObject({ removed: true, dirty: [], scratch: [] });
+  expect(released.json().data).toMatchObject({
+    removed: true,
+    dirty: [],
+    scratch: [path.join(wt, ".workit-scratch")],
+  });
   expect(existsSync(wt)).toBe(false);
   expect(readFileSync(path.join(outside, "keep.txt"), "utf8")).toBe("keep\n");
   expect(lstatSync(scratch).isSymbolicLink()).toBe(true);

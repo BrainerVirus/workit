@@ -349,34 +349,36 @@ const ended = (name: string, file: string | null) => {
   return dir;
 };
 
-test("Given scratch dirs whose session ended, When the automatic cleanup runs, Then one with content stays and is counted, and an empty one goes; by hand both go", () => {
+test("Given scratch dirs whose session ended, When a cleanup runs, Then an empty one goes, and one with content stays until nobody used it for 7 days, also by hand", () => {
   const [full, empty] = [ended("full", "deep/1.md"), ended("empty", null)];
   const auto = sweepScratch(world.main, { apply: true, automatic: true, env: world.env });
   expect(auto.removed).toEqual([empty]);
-  expect(auto.left).toBe(1);
-  expect(auto.leftBytes).toBeGreaterThan(0);
+  expect(auto.toPack).toEqual([]);
   expect(auto.entries.find((entry) => entry.path === full)).toMatchObject({
     action: "keep",
-    reason: expect.stringContaining("workit gc --scratch --apply"),
+    reason: expect.stringContaining("used in the last 7 days"),
   });
-  expect(readFileSync(path.join(full, "deep", "1.md"), "utf8")).toBe("text\n");
 
   const again = ended("empty", null);
   const byHand = sweepScratch(world.main, { apply: true, env: world.env });
-  expect(byHand.removed.toSorted()).toEqual([again, full]);
-  expect(byHand.left).toBe(0);
-  expect([full, again].some((dir) => existsSync(dir))).toBe(false);
+  expect(byHand.removed).toEqual([again]);
+  const now = Date.now() + 8 * 24 * 60 * 60 * 1000;
+  expect(sweepScratch(world.main, { apply: true, env: world.env, now }).toPack).toEqual([full]);
+  expect(readFileSync(path.join(full, "deep", "1.md"), "utf8")).toBe("text\n");
 });
 
 // Windows has no such mode, and root may delete there.
 test.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
-  "Given a scratch dir with a folder nothing can be deleted from, Then it is named and the next one still goes",
+  "Given an empty scratch dir that can go only in part, Then it is named, keeps its owner file, and the next one still goes",
   () => {
-    const [stuck, next] = [ended("a-stuck", "locked/1.md"), ended("b-next", "2.md")];
+    const [stuck, next] = [ended("a-stuck", null), ended("b-next", null)];
+    mkdirSync(path.join(stuck, "locked", "inner"), { recursive: true });
     chmodSync(path.join(stuck, "locked"), 0o500);
     try {
-      const swept = sweepScratch(world.main, { apply: true, env: world.env });
+      const now = Date.now() + 60 * 60 * 1000;
+      const swept = sweepScratch(world.main, { apply: true, env: world.env, now });
       expect(swept.removed).toEqual([next]);
+      expect(existsSync(path.join(stuck, ".workit-owner.json"))).toBe(true);
       expect(swept.entries.find((entry) => entry.path === stuck)).toMatchObject({
         action: "keep",
         reason: expect.stringContaining("could not remove"),

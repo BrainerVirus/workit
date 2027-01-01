@@ -12,16 +12,13 @@
 //   (Linux `/proc`, plus this process's cwd everywhere) or a heavy lease holds.
 // - Never deletes a folder whose owner session is active (or is the caller's
 //   own session family) or whose managed worktree still exists on disk.
-// - Unknown-owner folders are reported ONLY and NEVER deleted automatically.
+// - Nothing with a file in it is deleted here. It is packed (old-notes.ts) once
+//   its work is over and nobody used it for 7 days; an unknown owner's too.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import {
-  SCRATCH_DIR,
-  SCRATCH_OWNER_FILE,
-  scratchRoot,
-  writeScratchOwner,
-} from "../fanout-worktree";
+import { scratchRoot, writeScratchOwner } from "../fanout-worktree";
+import { mainCheckout, worktreeRoot } from "../fanout";
 import { gitDirs } from "../git/facts";
 import { cwdProbe, type ProcessCwd } from "./cleanup";
 import { sliceFacts, type SliceFacts } from "./cleanup-new-work";
@@ -32,16 +29,29 @@ import {
   liveProbe,
   type LiveMarker,
 } from "./live-session";
+import {
+  DAY_MS,
+  dropWaiting,
+  oldNotesRoot,
+  readOldNotes,
+  waitingFolders,
+  type Origin,
+} from "./old-notes-store";
 import { leaseDir, parseLease, staleReason } from "./resources";
+import { SCRATCH_DIR, SCRATCH_MARK, SCRATCH_OWNER_FILE } from "./scratch-names";
 import { stateDir, worktreesDir } from "./workit-paths.mjs";
+import { lastActiveAt } from "./session-activity";
+import { hostFamily, workspaceCleanup } from "./workspaces";
 
 export { writeScratchOwner };
 
 /** Default idle window after which an owned scratch folder without a live marker is considered idle/ended. */
 const SCRATCH_IDLE_MS = LIVE_SESSION_TTL_MS;
 
-/** Minimum total size of unknown-owner scratch folders before `--auto` mentions them to the user. */
-export const SCRATCH_ATTENTION_BYTES = 100 * 1024 * 1024;
+/** A folder that nobody used for this long is packed. */
+export const PACK_AFTER_MS = 7 * DAY_MS;
+/** Reading puts that off until this long after the last write: one search over the disk reads every folder. */
+const READS_COUNT_MS = 30 * DAY_MS;
 
 const KEEP_FILE = "KEEP";
 const SAFE_SESSION_DIR = /^[A-Za-z0-9_.@+][A-Za-z0-9_.:@/+-]{0,127}$/u;
@@ -66,15 +76,16 @@ export type ScratchEntry = {
   scope: "state" | "checkout";
   bytes: number;
   ageMs: number;
+  /** Since a file in it was last written, or read in the first 30 days after that. */
+  unusedMs: number;
   ownerSession: string | null;
   ownerState: ScratchOwnerState;
   /** True if a process has its cwd inside it; false if none; null when the OS cannot probe other processes. */
   inUse: boolean | null;
   processHold: string | null;
   hasKeep: boolean;
-  action: "remove" | "keep";
-  /** Only what is in it keeps it from an automatic cleanup. */
-  isLeft?: true;
+  /** `remove`: it is empty. `pack`: old-notes.ts takes it. */
+  action: "remove" | "pack" | "keep";
   reason: string;
 };
 
@@ -82,9 +93,8 @@ export type ScratchSweep = {
   apply: boolean;
   entries: ScratchEntry[];
   removed: string[];
-  /** With `automatic`: how many stayed only for what is in them, and their size. */
-  left: number;
-  leftBytes: number;
+  /** The folders to pack. */
+  toPack: string[];
   reclaimedBytes: number;
   /** True on macOS/Windows where Workit cannot probe other processes' working directories via `/proc`. */
   processProbeLimited: boolean;
@@ -93,7 +103,7 @@ export type ScratchSweep = {
 
 export type ScratchSweepOptions = {
   apply: boolean;
-  /** Nobody asked for it (`gc --auto`): only empty folders go. */
+  /** Nobody asked for it (`gc --auto`): a checkout's own folders stay. */
   automatic?: boolean;
   env?: NodeJS.ProcessEnv;
   callerSession?: string | null;
@@ -151,7 +161,7 @@ const safeDirUnder = (target: string, root: string): boolean => {
 };
 
 /** Lenient reader for `.workit-owner.json` (coding standard D17). */
-const readScratchOwner = (dir: string): ScratchOwnerMarker | null => {
+export const readScratchOwner = (dir: string): ScratchOwnerMarker | null => {
   const file = path.join(dir, SCRATCH_OWNER_FILE);
   try {
     const stat = fs.lstatSync(file);
@@ -290,20 +300,26 @@ const activeLeaseCwds = (env: NodeJS.ProcessEnv): { cwds: string[]; unreadable: 
 type DirStats = {
   bytes: number;
   newestMtimeMs: number;
+  /** The newest time a file was written or read, Workit's own marks left out: it reads them itself. */
+  newestUseMs: number;
   hasKeep: boolean;
   unreadable: boolean;
 };
+
+/** Workit's own marks at the top of a scratch folder: no use of it, and no content. */
+const OWN_FILES = [SCRATCH_OWNER_FILE, SCRATCH_MARK];
 
 /** Single-pass measurement of bytes, newest mtime, and KEEP presence (never follows symlinks). */
 const measureDir = (dir: string): DirStats => {
   let bytes = 0;
   let newestMtimeMs = 0;
+  let newestUseMs = 0;
   let hasKeep = false;
   let unreadable = false;
   try {
     newestMtimeMs = fs.lstatSync(dir).mtimeMs;
   } catch {
-    return { bytes: 0, newestMtimeMs: 0, hasKeep: false, unreadable: true };
+    return { bytes: 0, newestMtimeMs: 0, newestUseMs: 0, hasKeep: false, unreadable: true };
   }
   const pending: { current: string; checkKeep: boolean }[] = [{ current: dir, checkKeep: true }];
   while (pending.length) {
@@ -326,6 +342,9 @@ const measureDir = (dir: string): DirStats => {
         continue;
       }
       if (stat.mtimeMs > newestMtimeMs) newestMtimeMs = stat.mtimeMs;
+      // This very look reads the directories.
+      if (stat.isFile() && !(item.current === dir && OWN_FILES.includes(entry.name)))
+        newestUseMs = Math.max(newestUseMs, stat.atimeMs);
       if (stat.isDirectory() && !stat.isSymbolicLink()) {
         const skipKeep = entry.name === "node_modules" || entry.name === ".git";
         pending.push({ current: full, checkKeep: item.checkKeep && !skipKeep });
@@ -334,7 +353,13 @@ const measureDir = (dir: string): DirStats => {
       }
     }
   }
-  return { bytes, newestMtimeMs, hasKeep, unreadable };
+  return {
+    bytes,
+    newestMtimeMs,
+    newestUseMs: Math.max(newestUseMs, newestMtimeMs),
+    hasKeep,
+    unreadable,
+  };
 };
 
 /** A file or a link somebody put into `dir`, at any depth; what cannot be read counts as one. */
@@ -350,10 +375,14 @@ const hasContent = (dir: string, own: readonly string[] = []): boolean => {
   }
 };
 
-type CandidateDir = {
+export type ScratchDir = {
   path: string;
   root: string;
   scope: "state" | "checkout";
+  /** `<repo>/<slice>`, as its packed file is called. */
+  name: string;
+  /** Of a folder that a trash entry or a released slice handed over. */
+  origin: Origin | null;
   /** Session name implied by `<state>/scratch/sessions/<name>`, if any. */
   impliedSession: string | null;
   /** Corresponding managed worktree path for `<state>/scratch/<repo>/<slice>`, if any. */
@@ -368,12 +397,48 @@ const safeChildren = (dir: string): fs.Dirent[] => {
   }
 };
 
+/** The main checkout that the linked worktree `worktree` belongs to, or null. */
+export const mainRepoOfWorktree = (worktree: string): string | null => {
+  try {
+    const dotGit = path.join(worktree, ".git");
+    if (!fs.lstatSync(dotGit).isFile()) return null;
+    const match = /^gitdir:\s*(.+)$/mu.exec(fs.readFileSync(dotGit, "utf8"));
+    if (!match) return null;
+    const admin = path.resolve(worktree, match[1].trim());
+    // `<main>/.git/worktrees/<name>` -> `<main>`
+    if (path.basename(path.dirname(admin)) !== "worktrees") return null;
+    const commonGit = path.dirname(path.dirname(admin));
+    if (path.basename(commonGit) !== ".git") return null;
+    const main = path.dirname(commonGit);
+    return fs.existsSync(main) ? main : null;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * A folder somebody made right under the scratch root, with files of its own:
+ * one folder of notes, not a repository's. Any sign of a slice says otherwise.
+ */
+const isLooseFolder = (dir: string, worktrees: string): boolean => {
+  const children = safeChildren(dir);
+  return (
+    children.some((child) => child.isFile()) &&
+    !fs.existsSync(worktrees) &&
+    !children.some(
+      (child) =>
+        child.name === ".trash" ||
+        (child.isDirectory() && readScratchOwner(path.join(dir, child.name)) !== null),
+    )
+  );
+};
+
 const discoverCandidates = (
   cwd: string,
   env: NodeJS.ProcessEnv,
   skipCheckout: boolean,
-): CandidateDir[] => {
-  const out: CandidateDir[] = [];
+): ScratchDir[] => {
+  const out: ScratchDir[] = [];
   const root = scratchRoot(env);
   if (isOwnedRealDir(root)) {
     const wtRoot = worktreesDir(env);
@@ -390,6 +455,8 @@ const discoverCandidates = (
             path: full,
             root,
             scope: "state",
+            name: `sessions/${sess.name}`,
+            origin: null,
             impliedSession: SAFE_SESSION_DIR.test(sess.name) ? sess.name : null,
             worktreePath: null,
           });
@@ -397,11 +464,16 @@ const discoverCandidates = (
         continue;
       }
       // If the top-level directory itself has a valid owner marker, treat it directly as a scratch folder.
-      if (readScratchOwner(topPath) !== null) {
+      if (
+        readScratchOwner(topPath) !== null ||
+        isLooseFolder(topPath, path.join(wtRoot, top.name))
+      ) {
         out.push({
           path: topPath,
           root,
           scope: "state",
+          name: top.name,
+          origin: null,
           impliedSession: null,
           worktreePath: null,
         });
@@ -418,12 +490,25 @@ const discoverCandidates = (
           path: full,
           root,
           scope: "state",
+          name: `${top.name}/${child.name}`,
+          origin: null,
           impliedSession: null,
           worktreePath: path.join(wtRoot, top.name, sliceName),
         });
       }
     }
   }
+  for (const waiting of waitingFolders(env))
+    if (isOwnedRealDir(waiting.path))
+      out.push({
+        path: waiting.path,
+        root: oldNotesRoot(env),
+        scope: "state",
+        name: `${waiting.repoDir}/${path.basename(waiting.path)}`,
+        origin: waiting.origin,
+        impliedSession: null,
+        worktreePath: null,
+      });
   if (!skipCheckout) {
     const top = gitDirs(cwd)?.top;
     if (top) {
@@ -437,6 +522,8 @@ const discoverCandidates = (
             path: full,
             root: checkoutScratch,
             scope: "checkout",
+            name: `${path.basename(worktreeRoot(top, env))}/${child.name}`,
+            origin: null,
             impliedSession: null,
             worktreePath: null,
           });
@@ -467,8 +554,47 @@ const markerPidVerifiedDead = (
   return current !== null && current !== marker.pidStart;
 };
 
+/** The process that `marker` names runs on this machine; one that only may be another by now counts as well. */
+const stillRuns = (
+  marker: { pid?: number | null; pidStart?: string | null; machine?: string },
+  { alive, machine }: { alive: (pid: number) => boolean; machine: string },
+): boolean =>
+  typeof marker.pid === "number" &&
+  (!marker.machine || marker.machine === machine) &&
+  !markerPidVerifiedDead(marker, alive, machine);
+
+/** Without work for this long a session that shares its process counts as over. */
+const SHARED_SESSION_MS = 14 * DAY_MS;
+
+/** The host of a session whose process runs others as well, so that it proves nothing for this one; else null. */
+const sharedHost = (
+  session: string,
+  marker: ScratchOwnerMarker | null,
+  liveMarkers: readonly LiveMarker[],
+  live: LiveIndex,
+): string | null => {
+  const host = marker?.host ?? liveMarkers[0]?.host ?? (session.startsWith("ses_") && "opencode");
+  if (!host) return null;
+  const family = hostFamily(host);
+  if (family === "opencode") return host;
+  // One at a time there: another session of that process is the one before a /clear.
+  if (family === "claude_code") return null;
+  const isShared = liveMarkers.some(
+    (one) =>
+      one.pid !== null &&
+      [...live.byCheckout.values()].some(
+        (other) =>
+          other.pid === one.pid &&
+          other.pidStart === one.pidStart &&
+          other.machine === one.machine &&
+          !sameSessionFamily(other.session, session),
+      ),
+  );
+  return isShared ? host : null;
+};
+
 const judgeOwner = (
-  candidate: CandidateDir,
+  candidate: ScratchDir,
   ageMs: number,
   newestMtimeMs: number,
   live: LiveIndex,
@@ -478,6 +604,7 @@ const judgeOwner = (
     idleMs: number;
     alive: (pid: number) => boolean;
     machine: string;
+    env: NodeJS.ProcessEnv;
   },
 ): { ownerSession: string | null; ownerState: ScratchOwnerState; detail: string } => {
   const marker = readScratchOwner(candidate.path);
@@ -490,7 +617,7 @@ const judgeOwner = (
     return {
       ownerSession: null,
       ownerState: "unknown",
-      detail: "unknown owner (reported only; never deleted automatically)",
+      detail: "unknown owner",
     };
 
   if (options.callerSession && sameSessionFamily(ownerSession, options.callerSession))
@@ -504,6 +631,32 @@ const judgeOwner = (
     ...(live.bySession.get(ownerSession) ?? []),
     ...(live.bySession.get(leadOf(ownerSession)) ?? []),
   ];
+  const shared = sharedHost(ownerSession, marker, liveMarkers, live);
+  if (shared) {
+    const last = lastActiveAt(options.env, ownerSession, shared, liveMarkers);
+    const days = last === null ? null : Math.floor((options.now - last) / DAY_MS);
+    if (last !== null && options.now - last >= SHARED_SESSION_MS)
+      return {
+        ownerSession,
+        ownerState: "ended",
+        detail: `owner session ${ownerSession} did nothing for ${days} days`,
+      };
+    return {
+      ownerSession,
+      ownerState: "active",
+      detail:
+        days === null
+          ? `nothing says when owner session ${ownerSession} was last at work`
+          : `owner session ${ownerSession} was at work in the last 14 days`,
+    };
+  }
+  // However idle: a session may stay open for weeks.
+  if ([...liveMarkers, ...(marker ? [marker] : [])].some((one) => stillRuns(one, options)))
+    return {
+      ownerSession,
+      ownerState: "active",
+      detail: `the process of owner session ${ownerSession} still runs`,
+    };
   if (liveMarkers.length > 0) {
     const anyLive = liveMarkers.some((m) =>
       markerIsLive(m, options.now, options.alive, options.machine),
@@ -605,164 +758,210 @@ const processHoldFrom = (
   return { inUse: procs === null ? null : false, hold: null };
 };
 
-/**
- * List (and with `apply`, safely remove) scratch subfolders whose owner
- * session has ended or gone idle. Unknown-owner folders, active-owner folders,
- * in-use folders, and `KEEP`-marked folders are always preserved.
- */
-export function sweepScratch(cwd: string, options: ScratchSweepOptions): ScratchSweep {
+type Snapshot = {
+  procs: ProcessCwd[] | null;
+  live: LiveIndex;
+  leases: { cwds: string[]; unreadable: boolean };
+  now: number;
+};
+
+/** Repositories by the name of their dir under `<state>/worktrees` and `<state>/scratch`. */
+const repoFinder = (cwd: string, env: NodeJS.ProcessEnv) => {
+  const known = new Map<string, string | null>();
+  const trees = worktreesDir(env);
+  const find = (name: string): string | null => {
+    if (gitDirs(cwd) && path.basename(worktreeRoot(cwd, env)) === name) return mainCheckout(cwd);
+    for (const dir of [path.join(trees, name), path.join(trees, name, ".trash")])
+      for (const child of safeChildren(dir)) {
+        const main = child.isDirectory() && mainRepoOfWorktree(path.join(dir, child.name));
+        if (main) return main;
+      }
+    return null;
+  };
+  return (name: string): string | null => {
+    const found = known.get(name) ?? find(name);
+    known.set(name, found);
+    return found;
+  };
+};
+
+/** Finds the scratch folders, and says of each whether it is empty, to pack, or to keep and why. */
+export const scratchJudge = (cwd: string, options: Omit<ScratchSweepOptions, "apply">) => {
   const env = options.env ?? process.env;
   const idleMs = options.idleMs ?? SCRATCH_IDLE_MS;
-  const alive = options.alive ?? processAlive;
-  const machine = options.machine ?? os.hostname();
-  const callerSession = options.callerSession ?? null;
-
-  type EvalSnapshot = {
-    procs: ProcessCwd[] | null;
-    live: LiveIndex;
-    leases: { cwds: string[]; unreadable: boolean };
-    now: number;
-  };
-  const takeSnapshot = (): EvalSnapshot => ({
+  const snapshot = (): Snapshot => ({
     procs: cwdProbe.list(),
     live: readLiveIndex(stateDir(env)),
     leases: activeLeaseCwds(env),
     now: options.now ?? Date.now(),
   });
-  const initialSnapshot = takeSnapshot();
-  const processProbeLimited = initialSnapshot.procs === null;
-  const ownCwd = process.cwd();
-  const candidates = discoverCandidates(cwd, env, options.skipCheckout ?? false);
-
-  const out: ScratchSweep = {
-    apply: options.apply,
-    entries: [],
-    removed: [],
-    left: 0,
-    leftBytes: 0,
-    reclaimedBytes: 0,
-    processProbeLimited,
-    notes: [],
-  };
-  if (processProbeLimited)
-    out.notes.push(
-      `process-cwd probe unavailable on ${process.platform}; relies on live-session markers, heavy leases, KEEP files and idle age`,
-    );
-
   // One read of the plans for each repository that has scratch dirs here.
-  const repos = new Map<string, SliceFacts>();
+  const facts = new Map<string, SliceFacts>();
   const factsOf = (repo: string): SliceFacts => {
-    const facts = repos.get(repo) ?? sliceFacts(repo);
-    repos.set(repo, facts);
-    return facts;
+    const known = facts.get(repo) ?? sliceFacts(repo);
+    facts.set(repo, known);
+    return known;
   };
-  const evaluate = (candidate: CandidateDir, snap: EvalSnapshot): ScratchEntry => {
-    const stats = measureDir(candidate.path);
+  const repoNamed = repoFinder(cwd, env);
+  const repoOf = (dir: ScratchDir): string | null =>
+    dir.origin?.repo ?? readScratchOwner(dir.path)?.repo ?? repoNamed(dir.name.split("/")[0]);
+  // A packed file has all of these: a cleanup was cut short while it took them away.
+  const clearing = new Set(
+    readOldNotes(env).notes.flatMap(({ clearing: is, from }) => (is ? [from] : [])),
+  );
+
+  const judge = (
+    dir: ScratchDir,
+    snap: Snapshot = snapshot(),
+    /** Its use does not count: packing it reads every file. */
+    isPacked = false,
+  ): ScratchEntry => {
+    const stats = measureDir(dir.path);
     const ageMs = stats.newestMtimeMs > 0 ? Math.max(0, snap.now - stats.newestMtimeMs) : 0;
-    const proc = processHoldFrom(candidate.path, snap.procs, ownCwd);
-    const owner = judgeOwner(candidate, ageMs, stats.newestMtimeMs, snap.live, {
-      callerSession,
-      now: snap.now,
-      idleMs,
-      alive,
-      machine,
-    });
-    const base = {
-      path: candidate.path,
-      scope: candidate.scope,
+    const proc = processHoldFrom(dir.path, snap.procs, process.cwd());
+    const owner = dir.origin
+      ? { ownerSession: null, ownerState: "ended" as const, detail: "its slice has ended" }
+      : judgeOwner(dir, ageMs, stats.newestMtimeMs, snap.live, {
+          callerSession: options.callerSession ?? null,
+          now: snap.now,
+          idleMs,
+          alive: options.alive ?? processAlive,
+          machine: options.machine ?? os.hostname(),
+          env,
+        });
+    const unusedMs = ageMs >= READS_COUNT_MS ? ageMs : Math.max(0, snap.now - stats.newestUseMs);
+    const as = (action: ScratchEntry["action"], reason: string): ScratchEntry => ({
+      path: dir.path,
+      scope: dir.scope,
       bytes: stats.bytes,
       ageMs,
+      unusedMs,
       ownerSession: owner.ownerSession,
       ownerState: owner.ownerState,
       inUse: proc.inUse,
       processHold: proc.hold,
       hasKeep: stats.hasKeep || stats.unreadable,
-    };
-    if (stats.unreadable)
-      return { ...base, action: "keep", reason: "cannot read a file or directory inside it" };
-    if (stats.hasKeep) return { ...base, action: "keep", reason: `holds a ${KEEP_FILE} file` };
-    if (proc.hold) return { ...base, action: "keep", reason: proc.hold };
-    if (snap.leases.unreadable)
-      return { ...base, action: "keep", reason: "heavy leases cannot be read" };
-    if (snap.leases.cwds.some((leaseCwd) => inside(leaseCwd, candidate.path)))
-      return { ...base, action: "keep", reason: "a heavy lease holder runs in it" };
-    if (candidate.worktreePath && fs.existsSync(candidate.worktreePath))
-      return {
-        ...base,
-        action: "keep",
-        reason: "worktree still exists (managed by gc --worktrees)",
-      };
-    if (owner.ownerState !== "ended") return { ...base, action: "keep", reason: owner.detail };
+      action,
+      reason,
+    });
+    if (stats.unreadable) return as("keep", "cannot read a file or directory inside it");
+    if (stats.hasKeep) return as("keep", `holds a ${KEEP_FILE} file`);
+    if (proc.hold) return as("keep", proc.hold);
+    if (snap.leases.unreadable) return as("keep", "heavy leases cannot be read");
+    if (snap.leases.cwds.some((leaseCwd) => inside(leaseCwd, dir.path)))
+      return as("keep", "a heavy lease holder runs in it");
+    if (dir.worktreePath && fs.existsSync(dir.worktreePath))
+      return as("keep", "worktree still exists (managed by gc --worktrees)");
+    if (owner.ownerState === "active") return as("keep", owner.detail);
     // Its worktree is gone, but the notes in it are the slice's until that landed.
     const open =
-      candidate.worktreePath &&
-      factsOf(readScratchOwner(candidate.path)?.repo ?? cwd).hold({
-        branch: null,
-        worktree: candidate.worktreePath,
-        isGone: true,
-      });
-    if (open) return { ...base, action: "keep", reason: open };
-    if (options.automatic && hasContent(candidate.path, [SCRATCH_OWNER_FILE]))
-      return {
-        ...base,
-        action: "keep",
-        isLeft: true,
-        reason: `${owner.detail}, but it holds files; workit gc --scratch --apply removes it`,
-      };
-    return { ...base, action: "remove", reason: owner.detail };
+      dir.worktreePath &&
+      factsOf(repoOf(dir) ?? cwd).hold({ branch: null, worktree: dir.worktreePath, isGone: true });
+    if (open) return as("keep", open);
+    const isKnown = owner.ownerState === "ended";
+    const repo = options.automatic ? repoOf(dir) : null;
+    if (repo && fs.existsSync(repo) && workspaceCleanup(repo).mode === "keep")
+      return as("keep", "kept: workspace cleanup keep");
+    const isClearing = clearing.has(dir.origin?.from ?? dir.path);
+    if (!hasContent(dir.path, OWN_FILES) && !isClearing)
+      return as(isKnown ? "remove" : "keep", owner.detail);
+    if (dir.scope === "checkout") {
+      if (!isKnown) return as("keep", `${owner.detail}, in a checkout`);
+      if (options.automatic)
+        return as("keep", `${owner.detail}, in a checkout; workit gc --scratch --apply packs it`);
+    }
+    if (!isPacked && !isClearing && unusedMs < PACK_AFTER_MS)
+      return as("keep", `${owner.detail}; used in the last 7 days, and packed after that`);
+    return as("pack", owner.detail);
   };
+  return {
+    dirs: discoverCandidates(cwd, env, options.skipCheckout ?? false),
+    snapshot,
+    judge,
+    repoOf,
+    factsOf,
+  };
+};
+export type ScratchJudge = ReturnType<typeof scratchJudge>;
 
-  for (const candidate of candidates) {
-    const entry = evaluate(candidate, initialSnapshot);
+/** Remove a folder that holds nothing: its owner file goes last, so one that stays in part is still known. */
+const removeEmpty = (dir: string): void => {
+  const dropDirs = (at: string) => {
+    for (const entry of fs.readdirSync(at, { withFileTypes: true }))
+      if (entry.isDirectory()) {
+        dropDirs(path.join(at, entry.name));
+        fs.rmdirSync(path.join(at, entry.name));
+      }
+  };
+  dropDirs(dir);
+  for (const file of OWN_FILES.toReversed()) fs.rmSync(path.join(dir, file), { force: true });
+  fs.rmdirSync(dir);
+};
+
+/** Remove the empty repo or sessions dir that `dir` was in, never the scratch root itself. */
+export const tidyScratchParent = (dir: ScratchDir): void => {
+  const parent = path.dirname(path.resolve(dir.path));
+  if (dir.origin) dropWaiting(dir.path);
+  else if (
+    dir.scope === "state" &&
+    parent !== path.resolve(dir.root) &&
+    safeDirUnder(parent, dir.root)
+  )
+    try {
+      fs.rmdirSync(parent);
+    } catch {
+      // Another folder is in it.
+    }
+};
+
+/** `dir` is still a real directory of this user, reached through no link. */
+export const isSafeScratch = (dir: ScratchDir): boolean => safeDirUnder(dir.path, dir.root);
+
+/**
+ * List the scratch folders and, with `apply`, remove the empty ones whose
+ * session ended. Those to pack are only named: that takes longer (old-notes.ts).
+ */
+export function sweepScratch(cwd: string, options: ScratchSweepOptions): ScratchSweep {
+  const { dirs, judge, snapshot } = scratchJudge(cwd, options);
+  const first = snapshot();
+  const out: ScratchSweep = {
+    apply: options.apply,
+    entries: [],
+    removed: [],
+    toPack: [],
+    reclaimedBytes: 0,
+    processProbeLimited: first.procs === null,
+    notes: [],
+  };
+  if (out.processProbeLimited)
+    out.notes.push(
+      `process-cwd probe unavailable on ${process.platform}; relies on live-session markers, heavy leases, KEEP files and idle age`,
+    );
+  for (const dir of dirs) {
+    const entry = judge(dir, first);
     if (!options.apply || entry.action !== "remove") {
       out.entries.push(entry);
-      if (entry.action === "remove") out.reclaimedBytes += entry.bytes;
       continue;
     }
-    // Re-check right before deletion with fresh process, live-session, and lease snapshots to prevent TOCTOU races.
-    if (!safeDirUnder(candidate.path, candidate.root)) {
-      out.entries.push({
-        ...entry,
-        action: "keep",
-        reason: "path is no longer a safe scratch dir",
-      });
-      continue;
-    }
-    const freshCheck = evaluate(candidate, takeSnapshot());
-    if (freshCheck.action !== "remove") {
-      out.entries.push(freshCheck);
-      continue;
-    }
+    // Look again right before: a process or a file may have come meanwhile.
+    const fresh: ScratchEntry = isSafeScratch(dir)
+      ? judge(dir)
+      : { ...entry, action: "keep", reason: "path is no longer a safe scratch dir" };
+    out.entries.push(fresh);
+    if (fresh.action !== "remove") continue;
     try {
-      fs.rmSync(candidate.path, { recursive: true, force: true });
-      out.entries.push(freshCheck);
-      out.removed.push(candidate.path);
-      out.reclaimedBytes += freshCheck.bytes;
-      // Tidy empty repo or sessions parent dir under `<state>/scratch`, never the root itself.
-      const parent = path.dirname(path.resolve(candidate.path));
-      if (
-        candidate.scope === "state" &&
-        parent !== path.resolve(candidate.root) &&
-        safeDirUnder(parent, candidate.root)
-      ) {
-        try {
-          if (fs.readdirSync(parent).length === 0) fs.rmdirSync(parent);
-        } catch {
-          // Non-empty or raced: leave it.
-        }
-      }
+      removeEmpty(dir.path);
+      out.removed.push(dir.path);
+      tidyScratchParent(dir);
     } catch (error) {
-      out.entries.push({
-        ...freshCheck,
-        action: "keep",
-        reason: `could not remove: ${(error as Error).message}`,
-      });
+      fresh.action = "keep";
+      fresh.reason = `could not remove: ${(error as Error).message}`;
     }
   }
-  for (const entry of out.entries)
-    if (entry.isLeft) {
-      out.left += 1;
-      out.leftBytes += entry.bytes;
-    }
+  for (const entry of out.entries) {
+    if (entry.action === "pack") out.toPack.push(entry.path);
+    if (entry.action === "remove") out.reclaimedBytes += entry.bytes;
+  }
+  out.entries.sort((a, b) => b.bytes - a.bytes);
   return out;
 }

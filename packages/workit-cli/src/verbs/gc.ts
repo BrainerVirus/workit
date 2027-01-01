@@ -41,9 +41,17 @@
 // store.db blobs no ledger row names that are older than 30 days and the task
 // rows whose task dir is gone; --apply then VACUUMs and reports bytes reclaimed.
 //
+// `workit gc --scratch [--apply]` lists scratch folders, the biggest first; with
+// --apply the empty ones of ended sessions go, and those nobody used for 7 days
+// are packed (core/old-notes.ts). `--end <name>`: a person says that the work of
+// one is over, so it is packed now. `workit gc --packed` lists what is packed,
+// `--find <word>` searches it, and `workit gc --restore <name>` brings one back.
+//
 // Every form refuses an argument it does not know (exit 2), so a caller built
 // for an older or newer CLI never falls through to the task-store gc.
 import os from "node:os";
+import path from "node:path";
+import { agentMarker } from "../upgrade/agent-marker";
 import { progressFor } from "../progress";
 import { LOG_RETENTION, pruneCaptures, pruneCheckLogs } from "@workit-dev/core/src/checks";
 import { TaskStore } from "@workit-dev/core/src/core/task-store";
@@ -103,9 +111,21 @@ import { reapOrphans, type OrphanReport } from "@workit-dev/core/src/core/procs"
 import { pruneMarkers, type MarkerPrune } from "@workit-dev/core/src/core/markers";
 import { stateDir } from "@workit-dev/core/src/core/workit-paths.mjs";
 import { sweepScratch, type ScratchSweep } from "@workit-dev/core/src/core/cleanup-scratch";
+import {
+  findOldNotes,
+  listOldNotes,
+  packOldNotes,
+  restoreOldNotes,
+  type Found,
+  type PackReport,
+} from "@workit-dev/core/src/core/old-notes";
+import { expireOldNotes, keptUntil, mayExpire } from "@workit-dev/core/src/core/old-notes-expire";
+import type { OldNote } from "@workit-dev/core/src/core/old-notes-store";
+import { personLine } from "@workit-dev/core/src/core/person-command";
 import { runAutoGc, type AutoGcReport } from "@workit-dev/core/src/core/cleanup-auto";
 import { samePath } from "@workit-dev/core/src/fanout-worktree";
 import { gcStateDir, writeAutoGcNotice } from "@workit-dev/core/src/hooks/auto-gc";
+import { leaveOldNotesLine, oldNotesToldAt } from "@workit-dev/core/src/hooks/old-notes-told";
 import { collectWords } from "@workit-dev/core/src/store/index-db/collect";
 import {
   sweepUnstagedBackups,
@@ -114,7 +134,7 @@ import {
 
 /** The usage line (the registry's gc entry carries the same text). */
 const GC_USAGE =
-  "workit gc [--dry-run | --apply] [--prune-recovery --yes] | --worktrees [--apply] | --trash [--purge-now] | --restore <name> | --branches [--apply] [--continue] | --remote [--apply | --dry-run] [--include-others] [--remote-name <name>] | --procs [--apply] | --unstaged [--apply] | --store [--apply] | --scratch [--apply | --dry-run] | --auto [--force]";
+  "workit gc [--dry-run | --apply] [--prune-recovery --yes] | --worktrees [--apply] | --trash [--purge-now] | --restore <name> | --branches [--apply] [--continue] | --remote [--apply | --dry-run] [--include-others] [--remote-name <name>] | --procs [--apply] | --unstaged [--apply] | --store [--apply] | --scratch [--apply | --dry-run | --end <name>] | --packed [--find <word> [--all]] | --auto [--force]";
 
 /** Bound on reaching the forge for the merged-PR check. */
 const FORGE_BUDGET_MS = 15_000;
@@ -306,13 +326,15 @@ type Form =
   | "unstaged"
   | "storeDb"
   | "scratch"
+  | "packed"
   | "auto"
   | "store";
 
 const ALLOWED: Record<Form, ReadonlySet<string>> = {
   unstaged: new Set(["--unstaged", "--apply", "--dry-run", "--json"]),
   storeDb: new Set(["--store", "--apply", "--dry-run", "--json"]),
-  scratch: new Set(["--scratch", "--apply", "--dry-run", "--json"]),
+  scratch: new Set(["--scratch", "--apply", "--dry-run", "--end", "--json"]),
+  packed: new Set(["--packed", "--find", "--all", "--json"]),
   auto: new Set(["--auto", "--force", "--json"]),
   procs: new Set(["--procs", "--apply", "--dry-run", "--json"]),
   worktrees: new Set(["--worktrees", "--apply", "--dry-run", "--json"]),
@@ -423,17 +445,21 @@ const ageLabel = (ms: number): string =>
 const scratchLines = (data: ScratchSweep): string[] => {
   const removed = new Set(data.removed);
   return [
-    `workit gc --scratch${data.apply ? "" : " (dry run; --apply removes ended-session folders)"}`,
+    `workit gc --scratch${data.apply ? "" : " (dry run; --apply packs old notes and removes empty folders)"}`,
     ...(data.entries.length ? [] : ["no scratch folders found"]),
     ...data.entries.map((entry) => {
       const verb =
-        entry.action === "keep"
-          ? "kept"
-          : !data.apply
-            ? "would remove"
-            : removed.has(entry.path)
-              ? "removed"
-              : "not removed";
+        entry.action === "pack"
+          ? data.apply
+            ? "due"
+            : "would pack"
+          : entry.action === "keep"
+            ? "kept"
+            : !data.apply
+              ? "would remove"
+              : removed.has(entry.path)
+                ? "removed"
+                : "not removed";
       const owner = entry.ownerSession ? `owner ${entry.ownerSession}` : "owner unknown";
       const use =
         entry.inUse === true ? "in use" : entry.inUse === false ? "not in use" : "use unknown";
@@ -557,15 +583,224 @@ const storeDbLines = (data: StoreDbGc): string[] => {
 };
 
 /** The words of sessions (docs/specs/session-words.md): what is new, slowly. Never the reason that the cleanup fails. */
-const keepWords = async (io: Io, cleaned: string | null): Promise<void> => {
+const keepWords = async (io: Io, [cleaned, packing]: (string | null)[]): Promise<void> => {
+  let words: string | null = null;
   try {
-    // Only the process that a hook started for this: it does nothing else after it.
-    if (io.env.WORKIT_AUTO_GC_CWD) os.setPriority(os.constants.priority.PRIORITY_LOW);
-    const notice = await collectWords(io.env);
-    if (notice) writeAutoGcNotice([cleaned, notice].filter(Boolean).join(" "), io.env);
+    words = await collectWords(io.env);
   } catch {
     // index.db cannot be opened: `workit sessions` says why.
   }
+  // The sweep wrote its own line already.
+  if (packing || words)
+    writeAutoGcNotice([cleaned, packing, words].filter(Boolean).join(" "), io.env);
+};
+
+const lowestPriority = (): void => {
+  try {
+    os.setPriority(os.constants.priority.PRIORITY_LOW);
+  } catch {
+    // It runs all the same.
+  }
+};
+
+/** Pack what the sweep found due; the line for the person, or null. Never the reason that the cleanup fails. */
+const packDue = async (io: Io, cwd: string, toPack: readonly string[]): Promise<string | null> => {
+  if (!toPack.length) return null;
+  try {
+    const report = await packOldNotes(cwd, {
+      env: io.env,
+      callerSession: actorFromEnv(io.env).session,
+      automatic: true,
+      only: toPack,
+    });
+    const kept = report.packed.filter((entry) => entry.name !== null);
+    const sum = (key: "bytes" | "packed" | "freed") =>
+      megabytes(report.packed.reduce((total, entry) => total + entry[key], 0));
+    return (
+      [
+        kept.length &&
+          `Workit packed ${kept.length} old scratch folder(s): ${sum("bytes")} MB are ${sum("packed")} MB now, and ${sum("freed")} MB came free (workit gc --packed names all, workit gc --restore <name> brings one back).`,
+        report.left.length &&
+          `Workit could not pack ${report.left.map((entry) => `${entry.path}: ${entry.reason}`).join("; ")}.`,
+      ]
+        .filter(Boolean)
+        .join(" ") || null
+    );
+  } catch {
+    return null;
+  }
+};
+
+/** Old notes that reached their end (core/old-notes-expire.ts). Never the reason that the cleanup fails. */
+const expire = async (io: Io): Promise<void> => {
+  try {
+    await expireOldNotes({
+      env: io.env,
+      actor: actorFromEnv(io.env),
+      toldAt: oldNotesToldAt(io.env),
+      tell: (line) => leaveOldNotesLine(line, io.env),
+    });
+  } catch {
+    // They stay, and the next cleanup looks again.
+  }
+};
+
+const packLines = (report: PackReport): string[] => [
+  ...report.packed.flatMap((entry) =>
+    entry.name === null
+      ? [`removed ${entry.path}: it was empty`]
+      : [
+          `packed ${entry.path} as ${entry.name}: ${megabytes(entry.bytes)} MB, ${megabytes(entry.packed)} MB now; ${megabytes(entry.freed)} MB came free`,
+        ],
+  ),
+  ...report.left.map((entry) => `not packed ${entry.path}: ${entry.reason}`),
+  ...(report.busy ? [`nothing packed: ${report.busy}`] : []),
+  ...(report.packed.some((entry) => entry.name !== null)
+    ? ["workit gc --packed lists what is packed, workit gc --restore <name> brings one back"]
+    : []),
+];
+
+const scratch = async (io: Io, argv: readonly string[]): Promise<number> => {
+  const session = actorFromEnv(io.env).session;
+  const apply = argv.includes("--apply");
+  const sweep = sweepScratch(io.cwd, { apply, env: io.env, callerSession: session });
+  const packing =
+    apply && sweep.toPack.length
+      ? await packOldNotes(io.cwd, { env: io.env, callerSession: session, only: sweep.toPack })
+      : null;
+  return emit(io, ok({ ...sweep, packing }), (data) => [
+    ...scratchLines(data),
+    ...(data.packing ? packLines(data.packing) : []),
+  ]);
+};
+
+/** `--scratch --end <name>`: only a person knows that work nobody has a record of is over. */
+const endScratch = async (io: Io, name: string, argv: readonly string[]): Promise<number> => {
+  const agent = agentMarker(io.env);
+  const command = personLine(["workit", "gc", "--scratch", "--end", name]);
+  if (agent)
+    return emit(
+      io,
+      fail("blocked", `an agent cannot say that work is over (${agent} is set)`, {
+        unblock: `ask the user to run, in their own terminal: ${command}`,
+      }),
+    );
+  if (argv.includes("--apply") || argv.includes("--dry-run"))
+    return emit(io, fail("invalid_input", "--end takes no --apply or --dry-run: it packs now"));
+  const session = actorFromEnv(io.env).session;
+  const all = sweepScratch(io.cwd, { apply: false, env: io.env, callerSession: session }).entries;
+  const found = all.filter(
+    ({ path: dir }) =>
+      dir === path.resolve(io.cwd, name) ||
+      dir.endsWith(`${path.sep}${name.split("/").join(path.sep)}`),
+  );
+  if (found.length !== 1)
+    return emit(
+      io,
+      fail(
+        "not_found",
+        found.length
+          ? `${found.length} scratch folders are called ${name}: ${found.map((entry) => entry.path).join(", ")}`
+          : `no scratch folder is called ${name}`,
+        { unblock: "workit gc --scratch" },
+      ),
+    );
+  const report = await packOldNotes(io.cwd, {
+    env: io.env,
+    callerSession: session,
+    only: [found[0].path],
+    isEnded: true,
+  });
+  return report.packed.length
+    ? emit(io, ok(report), packLines)
+    : emit(io, fail("blocked", report.busy ?? report.left[0]?.reason ?? "nothing to pack"));
+};
+
+const isInTrash = (cwd: string, name: string): boolean =>
+  [...trashEntries(cwd), ...trashedBranches(cwd)].some((entry) => entry.name === name);
+
+/** Folders of tools named under one in a list; `--json` has more. */
+const TOOLS_SHOWN = 3;
+const toolLines = ({ tools }: OldNote): string[] =>
+  tools
+    ? [
+        ...tools.first
+          .slice(0, TOOLS_SHOWN)
+          .map((one) => `  ${one.path}: ${one.files} files, ${megabytes(one.bytes)} MB`),
+        ...(tools.count > TOOLS_SHOWN ? [`  ${tools.count - TOOLS_SHOWN} more like these`] : []),
+      ]
+    : [];
+
+const goneGitLines = ({ goneGit }: OldNote): string[] =>
+  goneGit
+    ? [
+        `  git in ${goneGit.first[0].path} pointed to ${goneGit.first[0].target}, which was gone${goneGit.count > 1 ? `; ${goneGit.count - 1} more like it` : ""}`,
+      ]
+    : [];
+
+/** `--restore` of a packed folder; null when none is called `name`. */
+const restoreNote = async (io: Io, name: string): Promise<number | null> => {
+  const back = await restoreOldNotes(name, { env: io.env });
+  if (!back) return null;
+  if ("error" in back)
+    return emit(io, fail("blocked", back.error, { unblock: "workit gc --packed" }));
+  return emit(io, ok(back), ({ path: dir, note }) => [
+    note
+      ? `restored ${dir} (packed ${note.packedAt.slice(0, 10)}); the packed file stays`
+      : `restored ${dir}; it was not packed yet`,
+    ...(note ? goneGitLines(note) : []),
+  ]);
+};
+
+const packedTotal = (note: OldNote): number => note.parts.reduce((total, part) => total + part, 0);
+
+const noteLine = (note: OldNote): string =>
+  `${note.name}: packed ${note.packedAt.slice(0, 10)}${note.pr === null ? "" : `, PR #${note.pr}`}, ${note.files} files, ${megabytes(note.bytes)} MB, ${megabytes(packedTotal(note))} MB packed${note.format === "gzip" ? " (gzip)" : ""}, ${mayExpire(note) ? `kept until ${keptUntil(note)}` : "kept: not known to be on the trunk"}${note.dropped ? `; its ${note.dropped.files} scripts and logs were deleted on ${note.dropped.at.slice(0, 10)}` : ""}`;
+
+/** Notes named under one folder in the list; `--json` has all. */
+const HEADS_SHOWN = 3;
+
+const packedLines = ({ notes, strays, waiting }: ReturnType<typeof listOldNotes>): string[] => [
+  "workit gc --packed (--find <word> searches; workit gc --restore <name> brings one back)",
+  ...(notes.length || strays.length || waiting.length ? [] : ["nothing is packed"]),
+  ...notes.flatMap((note) => [
+    noteLine(note),
+    ...note.notes
+      .slice(0, HEADS_SHOWN)
+      .map((head) => `  ${head.path}${head.lines[0] ? `: ${head.lines[0]}` : ""}`),
+    ...toolLines(note),
+    ...goneGitLines(note),
+  ]),
+  ...waiting.map((one) => `${one.name}: waits to be packed, readable at ${one.path}`),
+  ...strays.map((file) => `${file}: its index is missing; tar -xf opens it`),
+];
+
+const foundLines =
+  (word: string) =>
+  ({ looked, hits, broken }: Found): string[] => [
+    `workit gc --packed --find ${word}: ${hits.length ? `${hits.length} folder(s)` : "nothing found"}${looked === "index" ? ", by names and first lines; --all searches every file" : ""}`,
+    ...hits.flatMap(({ note, hits: lines }) => [
+      noteLine(note),
+      ...lines.map(
+        (hit) =>
+          `  ${hit.path ? `${hit.path}${hit.line === null ? "" : `:${hit.line}`}: ` : ""}${hit.text}`,
+      ),
+    ]),
+    ...[...new Set(broken.map((entry) => entry.reason))].map(
+      (reason) =>
+        `cannot read ${broken
+          .filter((entry) => entry.reason === reason)
+          .map((entry) => entry.name)
+          .join(", ")}: ${reason}`,
+    ),
+  ];
+
+const packed = async (io: Io, word: string | null, isAll: boolean): Promise<number> => {
+  if (word === null)
+    return isAll
+      ? emit(io, fail("invalid_input", "--all goes with --find <word>"))
+      : emit(io, ok(listOldNotes(io.env)), packedLines);
+  return emit(io, ok(await findOldNotes(word, { all: isAll, env: io.env })), foundLines(word));
 };
 
 /** `gc --store`: a ledger it cannot read drops nothing, since a blob may be named there. */
@@ -622,9 +857,11 @@ export async function run(argv: string[], io: Io): Promise<number> {
                   ? "storeDb"
                   : argv.includes("--scratch")
                     ? "scratch"
-                    : argv.includes("--auto")
-                      ? "auto"
-                      : "store";
+                    : argv.includes("--packed")
+                      ? "packed"
+                      : argv.includes("--auto")
+                        ? "auto"
+                        : "store";
   const name = form === "restore" ? argv[argv.indexOf("--restore") + 1] : undefined;
   if (form === "restore" && (!name || name.startsWith("-")))
     return emit(io, fail("invalid_input", `--restore needs a name (workit gc --trash lists them)`));
@@ -652,10 +889,24 @@ export async function run(argv: string[], io: Io): Promise<number> {
       }
     }
   }
+  /** The word after `flag`; null when it is missing. */
+  const valueOf = (flag: string): string | null | undefined => {
+    const at = argv.indexOf(flag);
+    if (at < 0) return undefined;
+    const value = argv[at + 1];
+    return !value || value.startsWith("-") ? null : value;
+  };
+  const end = form === "scratch" ? valueOf("--end") : undefined;
+  const word = form === "packed" ? valueOf("--find") : undefined;
+  if (end === null)
+    return emit(io, fail("invalid_input", "--end needs a name (workit gc --scratch lists them)"));
+  if (word === null) return emit(io, fail("invalid_input", "--find needs a word"));
   const unknown = argv.find(
     (arg, at) =>
       !ALLOWED[form].has(arg) &&
       !(name && argv[at - 1] === "--restore") &&
+      !(end && argv[at - 1] === "--end") &&
+      !(word && argv[at - 1] === "--find") &&
       !(form === "remote" && (at === remoteNameIndex || arg.startsWith("--remote-name="))),
   );
   if (unknown) return emit(io, fail("invalid_input", `unknown argument ${unknown}: ${GC_USAGE}`));
@@ -671,20 +922,16 @@ export async function run(argv: string[], io: Io): Promise<number> {
     return emit(io, ok({ worktrees, branches: trashedBranches(io.cwd) }), trashLines);
   }
   if (name) {
+    const code = isInTrash(io.cwd, name) ? null : await restoreNote(io, name);
+    if (code !== null) return code;
     const restored = restoreTrash(io.cwd, name);
     return "error" in restored
       ? emit(io, fail("blocked", restored.error, { unblock: "workit gc --trash" }))
       : emit(io, ok(restored), restoreLines);
   }
   if (form === "storeDb") return storeDbGc(io, argv.includes("--apply"));
-  if (form === "scratch") {
-    const report = sweepScratch(io.cwd, {
-      apply: argv.includes("--apply"),
-      env: io.env,
-      callerSession: actorFromEnv(io.env).session,
-    });
-    return emit(io, ok(report), scratchLines);
-  }
+  if (form === "scratch") return end ? endScratch(io, end, argv) : scratch(io, argv);
+  if (form === "packed") return packed(io, word ?? null, argv.includes("--all"));
   if (form === "auto") {
     const envCwd = io.env.WORKIT_AUTO_GC_CWD?.trim();
     const targetCwd = envCwd && samePath(io.cwd, gcStateDir(io.env)) ? envCwd : io.cwd;
@@ -693,7 +940,12 @@ export async function run(argv: string[], io: Io): Promise<number> {
       env: io.env,
       force: argv.includes("--force"),
     });
-    if (report.ran) await keepWords(io, report.summary);
+    if (report.ran) {
+      // Only the process that a hook started for this: it does nothing else after it.
+      if (io.env.WORKIT_AUTO_GC_CWD) lowestPriority();
+      await expire(io);
+      await keepWords(io, [report.summary, await packDue(io, targetCwd, report.toPack)]);
+    }
     return emit(io, ok(report), autoGcLines);
   }
   if (form === "unstaged")

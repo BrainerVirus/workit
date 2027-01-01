@@ -34,6 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - In Claude Code and Codex threads of T3 Code the catch-up is a card with each open question, its recommendation and a comment box that answers in the chat
 - Where Workit cannot tell you from an agent, as in T3 Code's terminal, it asks you in a small window of your system instead of refusing; an agent can ask you there too
+- Folders with the notes of finished work are packed small after 7 days without use, every file compared before it goes, and stay readable for 400 days; `workit gc --packed` lists, searches and brings them back
 
 ### Changed
 

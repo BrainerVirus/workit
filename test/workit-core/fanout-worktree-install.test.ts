@@ -24,12 +24,14 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
+import { stateDir } from "@/packages/workit-core/src/core/workit-paths.mjs";
 import { parseDuration } from "@/packages/workit-core/src/duration";
 import { frozenInstall, installCommand } from "@/packages/workit-core/src/worktree-deps";
 import { useConfigHome, type ConfigHome } from "../shared/grant-home";
@@ -512,4 +514,58 @@ test("given each lockfile, then the frozen install is the one its package manage
   expect(frozenInstall(berry)?.args).toEqual(["install", "--immutable"]);
   expect(frozenInstall(dir({ "bun.lockb": "" }))?.bin).toBe("bun");
   expect(frozenInstall(dir({ "README.md": "no lockfile" }))).toBeNull();
+});
+
+test("Given a slice that is made again after its scratch folder left, Then the output names the one that is kept, and the command brings it back into the new one", async () => {
+  const cwd = await repo();
+  const make = async () => {
+    const made = await run(cwd, ["fanout", "worktree", "create", "a", "--deps", "link", "--json"]);
+    expect(made.code, made.stderr + made.stdout).toBe(0);
+    return made.json().data as Made & { scratch: string };
+  };
+  const first = await make();
+  expect(first.notes.join("\n")).not.toContain("--restore");
+  writeFileSync(path.join(first.scratch, "findings.md"), "what the worker found\n");
+  const released = await run(cwd, ["fanout", "worktree", "release", "a", "--json"]);
+  expect(released.code, released.stderr + released.stdout).toBe(0);
+
+  const again = await make();
+  expect(again.scratch).toBe(first.scratch);
+  expect(existsSync(path.join(again.scratch, "findings.md"))).toBe(false);
+  const name = /workit gc --restore (\S+)$/mu.exec(again.notes.join("\n"))?.[1] ?? "";
+  const back = await run(cwd, ["gc", "--restore", name]);
+  expect(back.code, back.stderr + back.stdout).toBe(0);
+  expect(readFileSync(path.join(again.scratch, "findings.md"), "utf8")).toBe(
+    "what the worker found\n",
+  );
+});
+
+test("Given notes in a slice's own .workit-scratch, When the slice is released, Then the worktree goes only once they are kept", async () => {
+  const cwd = await repo();
+  const made = await run(cwd, ["fanout", "worktree", "create", "a", "--deps", "link", "--json"]);
+  expect(made.code, made.stderr + made.stdout).toBe(0);
+  const { path: tree } = made.json().data as Made;
+  const notes = path.join(tree, ".workit-scratch", "rev", "findings.md");
+  mkdirSync(path.dirname(notes), { recursive: true });
+  writeFileSync(notes, "by hand\n");
+  const store = path.join(stateDir(process.env), "old-notes");
+  const aside = `${store}-aside`;
+  if (existsSync(store)) renameSync(store, aside);
+  writeFileSync(store, "a file in the way");
+  const release = () => run(cwd, ["fanout", "worktree", "release", "a", "--json"]);
+  expect((await release()).code).not.toBe(0);
+  expect(readFileSync(notes, "utf8")).toBe("by hand\n");
+  rmSync(store);
+  if (existsSync(aside)) renameSync(aside, store);
+
+  const released = await release();
+  expect(released.code, released.stderr + released.stdout).toBe(0);
+  expect(existsSync(tree)).toBe(false);
+  const { scratch } = released.json().data as { scratch: string[] };
+  expect(scratch).toContain(path.join(tree, ".workit-scratch"));
+  const name = `${path.basename(path.dirname(tree))}/${path.basename(tree)}-tree`;
+  const back = await run(cwd, ["gc", "--restore", name]);
+  expect(back.code, back.stderr + back.stdout).toBe(0);
+  const place = path.join(stateDir(process.env), "scratch", name, "rev", "findings.md");
+  expect(readFileSync(place, "utf8")).toBe("by hand\n");
 });

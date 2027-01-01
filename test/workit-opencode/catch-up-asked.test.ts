@@ -1,7 +1,15 @@
 // `/wk-catch-up` in OpenCode Desktop and the terminal: the registered command puts the text of
 // `workit catch-up` on the screen, starts no model turn, and what it told does not come by itself.
 import { afterEach, beforeEach, expect, setDefaultTimeout, setSystemTime, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
@@ -12,6 +20,7 @@ import {
   recordPersonSeen,
   type HookInput,
 } from "@/packages/workit-core/src/hooks/index";
+import { leaveOldNotesLine, oldNotesToldAt } from "@/packages/workit-core/src/hooks/old-notes-told";
 import { waitingForPerson } from "@/packages/workit-core/src/needs-you";
 import { MODEL, awayHost } from "./away-host";
 import { fakeHost, user } from "./fake-host";
@@ -336,4 +345,54 @@ test("Given a catch-up that waits too long behind a run three times, Then one li
       description.includes("The catch-up could not be shown: /wk-catch-up shows it."),
     ),
   ).toHaveLength(1);
+});
+
+const NOTES = "Workit: the old notes of proj/a are deleted for good in a week.";
+
+test("Given old notes that are deleted in a week, When the person writes, Then a line on the screen says it once, and one that the server refuses is still owed", async () => {
+  const { host } = await setup(undefined, MODEL);
+  await host.prompt("I am back", "msg_1");
+  leaveOldNotesLine(NOTES);
+  host.state.refuses = 1;
+  await host.prompt("go on", "msg_2");
+  expect(oldNotesToldAt()).toBeNull();
+  await host.prompt("go on", "msg_3");
+  expect(oldNotesToldAt()).not.toBeNull();
+  await host.prompt("and now", "msg_4");
+  expect(host.state.sent.filter(({ description }) => description.includes(NOTES))).toHaveLength(1);
+});
+
+test("Given a thread of T3 Code, which shows only what the agent writes, Then the old notes count as told once the answer has the line", async () => {
+  const { host } = await setup(undefined, MODEL);
+  await host.prompt("I am back", "msg_1");
+  leaveOldNotesLine(NOTES);
+  await host.prompt("go on", "msg_t3_turn_1");
+  expect(host.state.sent.at(-1)!.text).toContain(NOTES);
+  await answers(host, "Done.");
+  expect(oldNotesToldAt()).toBeNull();
+  await host.prompt("go on", "msg_t3_turn_2");
+  await answers(host, `Hello.\n\n${NOTES}\n\nDone.`);
+  expect(oldNotesToldAt()).not.toBeNull();
+});
+
+test("Given a session whose folder was packed, When the person goes on in it, Then the agent hears how to have it back, once, and again after a compaction", async () => {
+  const { host } = await setup(undefined, MODEL);
+  const store = path.join(process.env.WORKIT_STATE_DIR!, "old-notes", "proj");
+  const at = new Date().toISOString();
+  mkdirSync(store, { recursive: true });
+  writeFileSync(path.join(store, "x.tar.zst"), "x");
+  const note = { name: "proj/x", from: path.join(dir, "x"), session: LEAD, packedAt: at, used: at };
+  writeFileSync(
+    path.join(store, "x.json"),
+    JSON.stringify({ ...note, format: "zstd", file: "x.tar.zst", parts: [1, 0, 0] }),
+  );
+  const told = () =>
+    host.state.sent.filter(({ text }) => text.includes("workit gc --restore proj/x")).length;
+  await host.prompt("go on", "msg_1");
+  await host.prompt("and now", "msg_2");
+  expect(told()).toBe(1);
+  await host.emit("session.compaction.ended", { sessionID: LEAD, text: "a summary" });
+  await Bun.sleep(100);
+  await host.prompt("go on", "msg_3");
+  expect(told()).toBe(2);
 });

@@ -5,6 +5,7 @@ import {
   sessionContextText,
   turnContextText,
 } from "./context";
+import fs from "node:fs";
 import path from "node:path";
 import type { ShellDialect } from "./shell-words";
 import type { HostDescriptor, Support } from "./descriptor";
@@ -82,6 +83,7 @@ import { seedStanding, standingDelta } from "./standing";
 import { takeProcNotice } from "./server-gate";
 import { endSession, isHostEnd, reapAtStart } from "./teardown";
 import { takeAutoGcNotice, triggerAutoGc } from "./auto-gc";
+import { settleOldNotes, showOldNotes } from "./old-notes-told";
 import { modelSwitchedOnDisk, trackJudge } from "./session-marker";
 import { observeClaudeAnswer, parseUsageLimit, recordUsageLimit } from "./model-limit";
 import { firstSighting } from "../core/model-fallback";
@@ -91,6 +93,8 @@ import { HOOK_GIT_MS, judgeWithGit } from "./git-stopped";
 import { withinCall } from "../git/facts";
 import { whenAnswered, withGitBudget } from "../git/run";
 import { stopDecision } from "./stop";
+import { packedOfSession } from "../core/old-notes-back";
+import { activityFile } from "../core/procs-stamp";
 import { endLiveSession, hostPid, liveOwner } from "../core/live-session";
 import { forgetActivity, stampActivity } from "../core/procs-activity";
 import { canonical, liveNote, liveTargets, shellGate, writeGate } from "./write-gate";
@@ -429,6 +433,16 @@ const noteActivity = ({ event, session }: HookInput, decision: HookDecision): vo
   });
 };
 
+/** Nothing happened in the session for 7 days, so its folder may have been packed: its last stamp is `noteActivity`'s. */
+const sleptLong = (session: string): boolean => {
+  try {
+    const { mtimeMs } = fs.statSync(activityFile(process.env, session, null));
+    return Date.now() - mtimeMs >= 7 * 24 * 60 * 60 * 1000;
+  } catch {
+    return false;
+  }
+};
+
 /** The session in which the person said it hears no prompt after: its answer's end shows the line. */
 const withAwayShown = (input: HookInput, decision: HookDecision): HookDecision => {
   if (decision.kind !== "none" && decision.kind !== "continue") return decision;
@@ -470,6 +484,7 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
       const text = [
         sessionContextText(input, descriptor, { offer, addendum }),
         ...(recap ? [`<workit-recap>\n${recap}\n</workit-recap>`] : []),
+        whenAnswered(() => packedOfSession(input.session.id)),
         takeAutoGcNotice(),
         awayNote(input, { again: true }),
       ]
@@ -507,14 +522,22 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
               .filter(Boolean)
               .join("\n")
           : turn;
+      const old = typed ? showOldNotes(input, typed) : {};
       const decision = [
+        old.note ?? null,
+        // A host that runs on for weeks names no start when somebody goes on in an old session.
+        typed && sleptLong(input.session.id)
+          ? whenAnswered(() => packedOfSession(input.session.id))
+          : null,
         asks,
         comments && quotedAsksNote(input, comments),
         overview?.note ?? null,
         whenAnswered(() => awayNote(input)),
         whenAnswered(() => leavingNote(input, typed && withoutQuotes(typed, comments))),
       ].reduce(withContextLine, text ? { kind: "context", text } : NONE);
-      const shown = overview?.text ?? (typed ? awayShown(input) : null);
+      const shown = [overview?.text ?? (typed ? awayShown(input) : null), old.shown]
+        .filter(Boolean)
+        .join("\n");
       if (!shown) return decision;
       return decision.kind === "context"
         ? { ...decision, userMessage: shown }
@@ -836,6 +859,7 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
       if (input.host === "claude_code") observeClaudeAnswer(input.transcriptPath);
       recordAnswerAsks(input, event.lastMessage);
       settleSaid(input);
+      settleOldNotes(input);
       if (event.backgroundIds) agentsLeft(input, event.backgroundIds);
       const stopDec = usable(descriptor.events.stop.support)
         ? withAwayShown(input, stopDecision(input, descriptor))

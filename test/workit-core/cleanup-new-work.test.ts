@@ -288,7 +288,7 @@ test("Given a branch with only a merge of the trunk, When gc --branches runs, Th
   expect(run(Date.now() + 2 * DAY)).toEqual(["feature/alone"]);
 });
 
-test("Given an open slice whose worktree is gone and whose lead ended, When the scratch sweep runs in another repository, Then its notes stay; without the slice they go", () => {
+test("Given an open slice whose worktree is gone and whose lead ended, When the scratch sweep runs in another repository, Then its notes stay; without the slice they may be packed", () => {
   const world = setup();
   const other = setup();
   const hours = Date.now() - 5 * 60 * 60 * 1000;
@@ -304,8 +304,10 @@ test("Given an open slice whose worktree is gone and whose lead ended, When the 
       utimesSync(path.join(scratch, file), new Date(hours), new Date(hours));
     return scratch;
   });
-  const swept = sweepScratch(other.main, { apply: true, env: world.env });
-  expect(swept.removed).toEqual([scratches[1]]);
+  const now = Date.now() + 8 * DAY;
+  const swept = sweepScratch(other.main, { apply: true, env: world.env, now });
+  expect(swept.removed).toEqual([]);
+  expect(swept.toPack).toEqual([scratches[1]]);
   expect(swept.entries.find((entry) => entry.path === scratches[0])?.reason).toBe(
     openReason("open"),
   );

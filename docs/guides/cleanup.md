@@ -110,8 +110,9 @@ Some things are always kept, and the merge output says why:
   scratch dir stays, and the output names it. Put a `KEEP` file there when a
   handoff needs those files, and delete the dir yourself afterwards. On Linux a
   scratch dir some process has as its working directory stays too. This holds
-  for merges and `workit gc --worktrees`; `workit fanout worktree release`
-  still deletes the scratch dir at once.
+  for merges and `workit gc --worktrees`. What a scratch dir held is not deleted
+  with the worktree, nor by `workit fanout worktree release`: it is
+  [packed and kept](#old-notes).
 - A worktree that runs a registered process this session may not stop:
   another session's, one started from a plain terminal, or one kept by a
   decision or by workspace `cleanup: keep`. The output names the process and
@@ -169,7 +170,10 @@ worktree's own refs, also when `git gc --prune=now` ran meanwhile.
   directory you deleted by hand has no entry, so its scratch dir stays where it
   is when the stale registration goes, and the output names it: see
   [Scratch folders](#sweeping-scratch-folders-workit-gc---scratch).
-- An old in-tree `.workit-scratch` stays in the worktree and comes back with it.
+- The worktree's own `.workit-scratch`, where reviewers and verifiers write, stays
+  in it and comes back with it. When the entry is deleted for good, what it holds
+  is [packed and kept](#old-notes), as `<repo>/<name>-tree`; when it cannot be
+  handed over, the entry stays.
 - Every branch cleanup deletes keeps its commit under `refs/workit/trash/`, so
   its name works with `--restore` too. Workit never pushes or fetches these
   refs.
@@ -197,6 +201,7 @@ worktree's own refs, also when `git gc --prune=now` ran meanwhile.
 
 After 14 days the next merge cleanup or `workit gc --worktrees --apply` deletes
 it for good, together with the branch's backup: `purged <name> from the trash`.
+Its scratch dirs are not deleted: they are [packed and kept](#old-notes).
 It first looks again, and keeps an entry that got a change or a commit, that is
 in use, or that a decision keeps (`kept <name>:` and the reason). A keep counts
 until the deletion of that very entry begins, also when the purge is already at
@@ -475,12 +480,13 @@ and `KEEP` files:
 - prunes expired hook and state markers;
 - prunes merged ledger `check` rows older than 30 days;
 - removes empty owned scratch folders whose session has ended (never touching
-  unknown-owner, active, in-use, or `KEEP` folders). One with content stays until
-  `workit gc --scratch --apply`.
+  active, in-use, or `KEEP` folders), and [packs](#old-notes) those with content
+  that nobody used for 7 days: at the lowest priority, the biggest first, and no
+  new folder after two minutes. The next sweep goes on.
 
 When nothing was cleaned up and nothing needs your attention, `--auto` is
 completely silent and writes no notice. When it cleaned something up or found
-items needing review (such as large scratch folders it leaves alone), it writes a
+items needing review (such as notes it had to leave), it writes a
 single summary line to `<state>/gc/pending-notice.json` that the next hook
 surfaces once and clears. For each worktree it moved to the
 trash, up to three, the line has the `workit gc --restore <name>` that brings
@@ -489,8 +495,9 @@ back its files, branch and scratch dir.
 ## Sweeping scratch folders: `workit gc --scratch`
 
 ```bash
-workit gc --scratch           # dry run: list scratch folders with size, age, owner and in-use state
-workit gc --scratch --apply   # remove folders whose owner session ended
+workit gc --scratch              # dry run: list scratch folders, the biggest first, with age, owner and use
+workit gc --scratch --apply      # pack what is over, and remove empty folders
+workit gc --scratch --end <name> # you say that this work is over: pack it now
 ```
 
 `workit gc --scratch` inspects subfolders under `<state>/scratch/` (worker
@@ -500,12 +507,18 @@ since last modification, owner session (from `.workit-owner.json`, the
 `sessions/<id>` directory name, or a live-session marker for a gone worktree),
 and whether a running process uses it.
 
-- Folders with a **known ended/idle owner session**, no `KEEP` file, no process
-  working inside them, no active heavy-check lease, and no remaining managed
-  worktree are removed with `--apply`, for good. `workit gc --auto` removes only
-  the empty ones.
-- Folders whose owner is **unknown** are reported only and **never** deleted
-  automatically.
+- A folder is [packed](#old-notes), not deleted, once nobody wrote or read a
+  file in it for 7 days (reading puts it off for at most 30 days after the last
+  write, since one search over the disk reads every folder), no `KEEP` file, process or heavy-check lease holds it,
+  its session has ended and its worktree is gone. `workit gc --auto` does the
+  same by itself, except in a checkout's own `.workit-scratch`.
+- One whose owner is **unknown** is packed after 7 days too. It is **never**
+  deleted, unless you end it with `--end`. An agent cannot do that: it gets the
+  command to hand to you.
+- A session whose process still runs keeps its folder however idle it is. Where
+  one process runs many sessions (OpenCode's server, a shared Codex process) that
+  proves nothing: there a session counts as over 14 days after it was last at
+  work, by the host's own record and Workit's. When neither says, it stays.
 - Folders owned by an active session (including the caller's session family),
   holding a `KEEP` file, or backed by a worktree that still exists on disk are
   always kept. So is the folder of an open slice whose worktree is gone.
@@ -514,6 +527,82 @@ and whether a running process uses it.
   not available, so Workit can only see its own working directory and relies on
   live-session markers, heavy leases, `KEEP` files, and the idle age window
   (reporting `use unknown` in dry-run output).
+
+## Old notes
+
+Finished work leaves notes, pictures, scripts and logs in its scratch folder.
+Workit packs such a folder into one small file and keeps it, so you can still
+look something up months later:
+
+```bash
+workit gc --packed                     # list the packed folders, with their first notes
+workit gc --packed --find <word>       # which one says something about it?
+workit gc --packed --find <word> --all # search every file, not only names and first lines
+workit gc --restore <name>             # put a folder back in its place
+```
+
+- Each is an ordinary `<state>/old-notes/<repo>/<slice>.tar.zst`, or `.tar.gz`
+  where the runtime has no zstd. `tar -xf` opens it without Workit. The
+  `<slice>.json` beside it says when it was packed, from which branch and pull
+  request, and how its notes begin.
+- Nothing is removed that was not compared with the packed file byte for byte. So
+  all of a folder is packed, also `node_modules`, a Python environment or a cache:
+  the packed file is written, read back and compared, then each file goes by
+  itself, and a directory only when it is empty. A kill or a full disk in the
+  middle loses nothing, and the next sweep finishes. A file that changed
+  meanwhile stays.
+- The list counts a `node_modules`, `.venv`, `venv`, `__pycache__` or `.cache` in
+  one line with its files and size, without the first lines of what is in it. A
+  search of the files (`--all`) looks there too and shows those hits last.
+- `came free` can be less than the size of the files. Bun and pnpm give a package
+  in `node_modules` a second name in their cache, and then it frees nothing.
+- A folder with 150,000 files (1.9 GB) took half a minute and 200 MB of memory. A
+  run that is stopped in the middle (a shutdown, a kill) begins that folder anew a
+  day later, after the others. After three such stops the cleanup says so once and
+  leaves the folder as it is; `workit gc --scratch --apply` still packs it.
+- Links are kept as links and never followed.
+- Files come back with their content, mode and time. Folders get the time of the
+  restore, and two names of one file (hard links) come back as two files.
+- First lines and what a search finds are shown with secrets masked. The packed
+  file has them as they were, readable only by you.
+- A folder stays, with the reason, when it holds a git worktree of a repository
+  outside it (or a repository with a worktree outside), a file of another user, a
+  socket or a pipe, or a name or link target that is not UTF-8. When the other
+  side of a worktree is gone, the folder is packed if that lay in your home or a
+  temp folder, and the index says so. Elsewhere it stays: the disk may only not be
+  connected.
+- When a session goes on whose folder was packed meanwhile, its agent gets one
+  line with the folder and the `workit gc --restore` command: when the session
+  starts or is resumed, after a compaction, and with your first message after a
+  week. `workit fanout worktree create` names the earlier folder of a slice the
+  same way. Nothing is unpacked unasked, since that can take gigabytes. The
+  command also works when an empty folder was made in that place since; it never
+  writes over one that holds anything.
+- `--find` looks at names and first lines, and opens the packed files only when
+  these say nothing or with `--all`.
+- A restore keeps the packed file. It changes nothing when something else has
+  the place.
+- A folder of a released slice, or of a worktree that left the trash, waits
+  there until nobody used it for 7 days. `--packed` lists it with its path, and
+  `--restore` brings it back as well.
+- Packed notes and pictures are kept for 400 days after their last use, or after
+  they were packed when that was later, and no size limit takes them earlier.
+  Scripts and logs have the same 400 days; when all of them together are over 5 GB
+  packed, the oldest go first.
+- Anything is deleted only when its work is on the trunk or you ended it with
+  `--end`, no question about it waits for you, nothing [keeps](#keeping-things)
+  it, and a week has gone since you saw a notice. `--packed` says until when each
+  one is kept. Work nobody has a record of stays.
+- The notice comes with a message that you type. Where the app draws no line of a
+  hook (Antigravity's terminal, an OpenCode or Antigravity thread of T3 Code) the
+  agent is asked to say it, and it counts only once its answer has it. A Claude
+  Code or Codex thread of T3 Code does not show it, and Codex Desktop and Codex in
+  an editor were not tried: there it waits until you write in another window, and
+  nothing is deleted before.
+- Listing with `--packed`, a search that finds a folder, and a restore count as
+  use: the 400 days begin again.
+- A folder that cannot be packed stays as it is, is named with the reason, and
+  is tried again a day later.
 
 ## Sweeping remote branches: `workit gc --remote`
 

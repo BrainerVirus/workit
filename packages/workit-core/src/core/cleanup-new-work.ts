@@ -49,6 +49,9 @@ const rowsOf = (cwd: string): StoredRow[] | null => {
 /** A place that may be a slice's: a worktree, its branch, or both. `isGone`: only its scratch dir is left. */
 type Place = { branch: string | null; worktree: string | null; isGone?: boolean };
 
+/** The work that a worktree was made for. */
+type Work = { branch: string | null; pr: number | null; landed: boolean };
+
 const releaseLine = (plan: string, slice: string): string =>
   personLine(["workit", "fanout", "worktree", "release", slice, "--name", plan]);
 
@@ -154,9 +157,50 @@ export const sliceFacts = (cwd: string) => {
     return `${unreadable[0]} is not a valid plan, so this may be an open slice's; write that plan again (workit fanout plan <plan.json> --name ${name}) or delete the file`;
   };
 
+  /**
+   * What is known of the work that was done in `worktree`, for its notes (old-notes.ts).
+   * `landed` only by a merge after the newest slice there began, or by what git proves.
+   */
+  const workOf = (worktree: string, known: string | null): Work => {
+    const all = rows() ?? [];
+    const made = all.findLast(
+      (row) =>
+        row.type === "fanout.worktree.created" &&
+        typeof row.path === "string" &&
+        samePath(row.path, worktree) &&
+        // A later slice may have had the same place.
+        (known === null || row.branch === known),
+    );
+    const branch = made?.branch ?? known;
+    if (!made || branch === null) return { branch, pr: null, landed: false };
+    const since = Date.parse(made.at);
+    const of = (...types: string[]) =>
+      all.findLast(
+        (row) => types.includes(row.type) && row.branch === branch && Date.parse(row.at) >= since,
+      );
+    const merge = of("pr.merged", "pr.merge.verified");
+    const pr = (merge ?? of("pr.created"))?.pr;
+    const landed =
+      merge !== undefined ||
+      plans().plans.some((plan) =>
+        plan.slices.some(
+          (slice) =>
+            slice.branch === branch &&
+            tip(branch) !== null &&
+            sliceStates(cwd, plan, all, {
+              tip,
+              isNew: (name) =>
+                mergedInto(plan.trunk).has(name) && !hasOwnWork(name, tip(name) ?? ""),
+            }).stateOf(slice) === "landed",
+        ),
+      );
+    return { branch, pr: typeof pr === "number" ? pr : null, landed };
+  };
+
   return {
     hasOwnWork,
     hold,
+    workOf,
     /** When `branch` last moved (epoch ms), or null without a reflog. */
     movedAt: (branch: string): number | null => moves()(branch)[0]?.at ?? null,
   };
