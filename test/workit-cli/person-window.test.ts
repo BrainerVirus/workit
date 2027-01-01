@@ -338,6 +338,16 @@ linuxOnly(
   },
 );
 
+test.each(["", "[]", "null", "5", '{"nos":5,"unanswered":null,"open":{}}'])(
+  "Given a kept file that says `%s`, Then the window opens as the first time",
+  async (text) => {
+    const dir = process.env.WORKIT_STATE_DIR!;
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "person-window.json"), text);
+    expect((await ask()).yes).toBe(true);
+  },
+);
+
 test("Given a state folder that cannot be written, Then nothing opens and the caller refuses as before", async () => {
   const blocked = path.join(root, `blocked-${run}`);
   fs.writeFileSync(blocked, "");
@@ -802,6 +812,11 @@ test("Given a screen with a window program, When the hosts' hooks see the call, 
     for (const name of ["WORKIT_TEST_RUN", "SSH_CONNECTION", "SSH_CLIENT", "SSH_TTY"])
       delete process.env[name];
     process.env.DISPLAY = ":no-such-display";
+    // Every shell call comes by here: one without Workit looks for nothing.
+    spy.mockClear();
+    expect(asksInWindow("npm test && git status")).toBe(false);
+    expect(spy).not.toHaveBeenCalled();
+    expect(asksInWindow(call)).toBe(true);
     expect(decisions(call)).toEqual([undefined, undefined]);
     expect(decisions(`env -u CLAUDECODE ${call}`)).toEqual(["ask", "deny"]);
   } finally {

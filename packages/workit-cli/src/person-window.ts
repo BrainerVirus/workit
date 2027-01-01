@@ -261,8 +261,12 @@ type Kept = {
 };
 const readKept = (file: string): Kept => {
   try {
-    const kept = JSON.parse(fs.readFileSync(file, "utf8")) as Partial<Kept> | null;
-    return { nos: [], unanswered: {}, ...kept };
+    const { nos, unanswered, open } = JSON.parse(fs.readFileSync(file, "utf8")) as Partial<Kept>;
+    return {
+      nos: Array.isArray(nos) ? nos : [],
+      unanswered: unanswered && typeof unanswered === "object" ? unanswered : {},
+      ...(typeof open?.pid === "number" ? { open } : {}),
+    };
   } catch {
     return { nos: [], unanswered: {} };
   }
