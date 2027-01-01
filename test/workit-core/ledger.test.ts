@@ -1086,3 +1086,41 @@ test("Given a branch authored directly by <lead>, When a depth-2 grandchild <lea
   );
   expect(checkVerdicts(root, "feature/x", read(root).rows).accepted.accepted).toBe(true);
 });
+
+test("Given Windows, When the name of a lock is refused while its holder releases it, Then the taker tries again; a folder that takes none is still an error", () => {
+  const lock = path.join(mkdtempSync(path.join(os.tmpdir(), "wk-lock-")), "x.lock");
+  const saved = Object.getOwnPropertyDescriptor(process, "platform")!;
+  const real = fs.mkdirSync;
+  let refusals = 2;
+  const mkdir = spyOn(fs, "mkdirSync").mockImplementation((...args: Parameters<typeof real>) => {
+    if (refusals-- > 0) throw Object.assign(new Error("refused"), { code: "EPERM" });
+    return real(...args);
+  });
+  Object.defineProperty(process, "platform", { value: "win32" });
+  try {
+    const token = ledgerLock.acquire(lock);
+    expect(token).toBeString();
+    expect(ledgerLock.release(lock, String(token))).toBe(true);
+    refusals = Number.POSITIVE_INFINITY;
+    expect(() => ledgerLock.acquire(lock)).toThrow("refused");
+  } finally {
+    Object.defineProperty(process, "platform", saved);
+    mkdir.mockRestore();
+    rmSync(path.dirname(lock), { recursive: true, force: true });
+  }
+});
+
+test("Given a lock that is released, When its folder cannot be removed for a moment, Then what ran under it keeps its answer and the next taker gets the lock", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "wk-lock-"));
+  const file = path.join(dir, "x");
+  const rm = spyOn(fs, "rmSync").mockImplementation(() => {
+    throw Object.assign(new Error("refused"), { code: "EPERM" });
+  });
+  try {
+    expect(withLedgerLock(file, () => "ran")).toBe("ran");
+    expect(withLedgerLock(file, () => "ran again", 0)).toBe("ran again");
+  } finally {
+    rm.mockRestore();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

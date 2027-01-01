@@ -233,8 +233,8 @@ const claim = (kind: ClaimKind, id: string, now: Date, stateDir?: string): boole
       if (Date.now() >= deadline) return false;
     }
   } catch {
-    // Read-only state dir: fail open like append.
-    return true;
+    // Read-only state dir: fail open like append, unless another process has the claim.
+    return !holder();
   }
 };
 

@@ -1,5 +1,5 @@
 import { LIMIT_TEXTS, PLAN_TEXTS } from "../shared/host-limits";
-import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, spyOn, test } from "bun:test";
 import { spawn } from "node:child_process";
 import {
   appendFileSync,
@@ -16,6 +16,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
+import { ledgerLock } from "@/packages/workit-core/src/ledger";
 import {
   claimRedispatch,
   claimTry,
@@ -1044,4 +1045,19 @@ test("G thousands of exhausted and answered lines in model-limits.jsonl, W exhau
   writeFileSync(file, `${lines.join("\n")}\n`);
   const left = exhaustedProviders(new Date(base));
   expect(left.map((mark) => mark.provider)).toEqual(["prov-199"]);
+});
+
+test("G a claim whose lock fails, W another process has it meanwhile, T it is not given twice; in a folder that takes no files it is given", () => {
+  let other = true;
+  const take = spyOn(ledgerLock, "acquire").mockImplementation(() => {
+    take.mockRestore();
+    if (other) expect(claimRedispatch("prompt-both")).toBe(true);
+    throw Object.assign(new Error("refused"), { code: "EPERM" });
+  });
+  expect(claimRedispatch("prompt-both")).toBe(false);
+  other = false;
+  spyOn(ledgerLock, "acquire").mockImplementationOnce(() => {
+    throw Object.assign(new Error("refused"), { code: "EACCES" });
+  });
+  expect(claimRedispatch("prompt-alone")).toBe(true);
 });
