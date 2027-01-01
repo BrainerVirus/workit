@@ -17,7 +17,7 @@ import { cardOf, ownCard, type CatchUpCard } from "../catch-up-card";
 import { askedLines, briefLines, ownLines, returnLine, tellsMore } from "../catch-up-person";
 import { configuredLocale, timeOf, wordsFor } from "../catch-up-words";
 import { catchUpMode } from "../core/config";
-import { answersCard, askForCard, type CardOwed } from "./catch-up-thread";
+import { answersCard, askForCard, mayStillCome, type CardOwed } from "./catch-up-thread";
 import {
   giveUp,
   holdReturn,
@@ -283,6 +283,8 @@ export function overviewOnReturn(
   options: ShowOptions = {},
 ): Overview | null {
   try {
+    // Before it counts as a try: there are only three.
+    if (at && mayStillCome(input, at)) return null;
     const owed = overviewOwed(input, at, options);
     // In T3 Code the page of a card says later that it was told (catch-up-thread.ts).
     if (at && owed?.owed && answersCard(input, at, owed.owed)) {

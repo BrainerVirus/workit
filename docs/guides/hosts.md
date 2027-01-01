@@ -628,8 +628,10 @@ What works in its threads:
   0.1.18): the agent draws it first when you write after an absence. Write a comment under any
   question; Enter or **Send** puts all of them into the chat as your message, after T3 Code
   asked you. The agent closes what you answered. When it did not draw the card, the same comes
-  as a notice with your next message. In a **Supervised** thread of Claude Code, T3 Code asks
-  you to approve the card first.
+  as a notice with your next message, from half a minute later on. In a **Supervised** thread
+  of Claude Code, T3 Code asks you to approve the card first.
+  What you wrote and did not send is still there when you open the thread again, unless the
+  thread's agent has stopped since.
   In OpenCode threads the agent begins its answer with it, and `/wk-catch-up` brings all of it.
 - [Away](concepts.md#i-am-away) stays on when another agent, a scheduled task or a tool
   writes into a thread, also when a delegated task ends or a watched pull request changes.

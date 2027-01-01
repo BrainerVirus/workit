@@ -809,8 +809,7 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
       return NONE;
     case "stop": {
       if (input.host === "claude_code") observeClaudeAnswer(input.transcriptPath);
-      recordAnswerAsks(input, event.lastMessage);
-      keepWhole(input, event.lastMessage);
+      keepWhole(input, recordAnswerAsks(input, event.lastMessage));
       if (event.backgroundIds) agentsLeft(input, event.backgroundIds);
       const stopDec = usable(descriptor.events.stop.support)
         ? withAwayShown(input, stopDecision(input, descriptor))

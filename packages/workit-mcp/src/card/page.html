@@ -152,6 +152,10 @@
   const fields = new Map();
   /** By item: what was sent from here. */
   const sent = new Map();
+  /** The items whose words the server does not have yet. */
+  const unkept = new Set();
+  let pause;
+  let keeping = Promise.resolve();
 
   const post = (message) => parent.postMessage({ jsonrpc: "2.0", ...message }, "*");
   const ask = (method, params) =>
@@ -199,12 +203,47 @@
     measure();
   };
 
-  const field = (at, words) => {
+  /** This page has no storage, and the app loads it anew when the thread is opened: its server keeps their words. */
+  const keep = () => {
+    clearTimeout(pause);
+    pause = undefined;
+    if (!shown || unkept.size === 0) return;
+    const items = [...unkept];
+    unkept.clear();
+    const said = Object.fromEntries(
+      items.map((item) => [
+        item,
+        sent.has(item) ? { sent: sent.get(item) } : { draft: fields.get(item)?.box.value ?? "" },
+      ]),
+    );
+    // One after the other, so that an older one is never the last. Where the server ended they go with the page.
+    keeping = keeping
+      .then(() =>
+        ask("tools/call", { name: "workit_card_data", arguments: { card: shown.id, said } }),
+      )
+      .catch(() => items.forEach((item) => unkept.add(item)));
+  };
+  /** What they wrote before the page was loaded anew. */
+  const bringBack = (said = {}) => {
+    for (const [item, { sent: words, draft }] of Object.entries(said)) {
+      if (words) sent.set(item, words);
+      const box = fields.get(item)?.box;
+      if (draft && box && !box.value) box.value = draft;
+    }
+  };
+
+  const field = (at, words, item) => {
     const box = make("textarea", "");
     box.rows = 1;
+    box.maxLength = 10_000;
     box.placeholder = words.comment;
     box.setAttribute("aria-label", `${words.add} ${at + 1}`);
-    box.oninput = update;
+    box.oninput = () => {
+      unkept.add(item);
+      // Also while they go on: the app lets no call of a page through that it is about to drop.
+      pause ??= setTimeout(keep, 400);
+      update();
+    };
     box.onkeydown = (event) => {
       if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
       event.preventDefault();
@@ -218,11 +257,12 @@
     const item = items[at] ?? String(at);
     const body = make("div", "", make("div", "", ...rich(text)));
     if (advice) body.append(make("div", "weak", ...rich(advice)));
+    const isOver = over.includes(item);
+    if (isOver && !sent.has(item)) body.append(make("div", "weak small", words.over));
     if (sent.has(item)) body.append(make("div", "said", sent.get(item)));
-    else if (over.includes(item)) body.append(make("div", "weak small", words.over));
-    else {
+    else if (!isOver || fields.get(item)?.box.value) {
       // What they are writing stays under their hands when the newest state comes.
-      const box = fields.get(item)?.box ?? field(at, words);
+      const box = fields.get(item)?.box ?? field(at, words, item);
       fields.set(item, { box, quote });
       body.append(box);
       return make("li", "", make("span", "weak", `${at + 1}.`), body);
@@ -254,7 +294,10 @@
     update();
   };
 
-  /** One message for all that they wrote: each question as a quote, and their words below it. */
+  /**
+   * One message for all that they wrote: each question as a quote, and their words below it. A line of
+   * theirs that begins like a quote is none of ours: Markdown shows it as they wrote it.
+   */
   async function send() {
     const parts = written();
     if (isBusy || parts.length === 0) return;
@@ -266,13 +309,17 @@
           `${quote
             .split("\n")
             .map((line) => `> ${line}`)
-            .join("\n")}\n\n${box.value.trim()}`,
+            .join("\n")}\n\n${box.value.trim().replace(/^>/gm, "\\>")}`,
       )
       .join("\n\n");
     const { words } = shown;
     try {
       await ask("ui/message", { role: "user", content: [{ type: "text", text }] });
-      for (const [item, { box }] of parts) sent.set(item, box.value.trim());
+      for (const [item, { box }] of parts) {
+        sent.set(item, box.value.trim());
+        unkept.add(item);
+      }
+      keep();
       $("status").textContent = words.sent;
     } catch (error) {
       $("status").textContent = `${words.notSent} ${error.message}`;
@@ -298,19 +345,25 @@
     const text = reply?.content?.[0]?.text;
     const next = text && !reply.isError ? JSON.parse(text) : null;
     if (next?.card) shown = next;
+    bringBack(next?.said);
   };
 
   addEventListener("message", ({ source, data }) => {
     if (source !== parent || data?.jsonrpc !== "2.0") return;
     if (data.method === "ui/notifications/host-context-changed") context(data.params);
-    else if (data.method && data.id !== undefined) post({ id: data.id, result: {} });
-    else if (waits.has(data.id)) {
+    else if (data.method && data.id !== undefined) {
+      if (data.method === "ui/resource-teardown") keep();
+      post({ id: data.id, result: {} });
+    } else if (waits.has(data.id)) {
       const { resolve, reject } = waits.get(data.id);
       waits.delete(data.id);
       if (data.error) reject(new Error(data.error.message));
       else resolve(data.result);
     }
   });
+  // A press on another thread takes the keyboard from here before the app drops this page.
+  addEventListener("blur", keep);
+  addEventListener("pagehide", keep);
   new ResizeObserver(measure).observe(document.body);
   context({ theme: new URLSearchParams(location.search).get("t3-color-scheme") });
   draw();

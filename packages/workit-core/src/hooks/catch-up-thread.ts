@@ -9,9 +9,7 @@ import type { CatchUp } from "../catch-up";
 import { noPictures, type CatchUpCard } from "../catch-up-card";
 import { configuredLocale, timeOf, wordsFor } from "../catch-up-words";
 import { stateDir } from "../core/workit-paths.mjs";
-import { redactProse } from "../forge/redact";
-import { readList } from "./needs-reader";
-import { RECOMMEND_MAX, TEXT_MAX, cut } from "./needs-you";
+import { RECOMMEND_MAX, TEXT_MAX, cut, type Listed } from "./needs-you";
 import type { PersonHere } from "./person-seen";
 import type { HookInput } from "./protocol";
 
@@ -43,6 +41,8 @@ export type ThreadCard = {
   cwd: string;
   /** What to settle when the page has it, or that the person asked for it; not there once it was told. */
   owed?: (CardOwed & { at: PersonHere }) | "asked";
+  /** When the agent was asked for it (epoch ms). */
+  askedAt?: number;
 };
 
 /**
@@ -54,13 +54,16 @@ const folder = (): string => path.join(stateDir(process.env), "thread-cards");
 const keyOf = (host: string, session: string): string =>
   createHash("sha256").update(`${host}\0${session}`).digest("hex").slice(0, 32);
 
-const read = (key: string): ThreadCard | null => {
+export const isCardId = (id: string): boolean => ID.test(id);
+/** One of the files there; null when it is not there or broken. */
+export const readKept = (name: string): unknown => {
   try {
-    return JSON.parse(fs.readFileSync(path.join(folder(), `${key}.json`), "utf8")) as ThreadCard;
+    return JSON.parse(fs.readFileSync(path.join(folder(), name), "utf8"));
   } catch {
     return null;
   }
 };
+const read = (key: string) => readKept(`${key}.json`) as ThreadCard | null;
 /** The newest card of the session. */
 export const cardFor = (host: string, session: string): ThreadCard | null =>
   session ? read(keyOf(host, session)) : null;
@@ -86,7 +89,7 @@ export const noteDraws = (host: HookInput["host"]): void => {
 };
 
 /** In one step, only for the person: it has the words of their questions. */
-const put = (name: string, value: unknown): void => {
+export const putKept = (name: string, value: unknown): void => {
   const dir = folder();
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const temp = path.join(dir, `${name}.${randomUUID()}.tmp`);
@@ -100,79 +103,81 @@ export const keepCard = (
   const key = keyOf(card.host, card.session);
   const kept = {
     ...card,
-    card: withWhole(card.card, wholeOf(card.host, card.session)),
+    card: withWhole(card, wholeOf(keyOf(card.host, card.session))),
     id: card.id ?? `${key}-${randomUUID().slice(0, 8)}`,
     words: card.words ?? wordsFor(configuredLocale()).card,
   };
-  put(`${key}.json`, kept);
+  putKept(`${key}.json`, kept);
   return kept;
 };
 
-/** The questions of a list that the ledger cuts, whole: by the words that it keeps. */
-type Whole = Record<string, string>;
+/** What the ledger cuts of a question, whole, by its item: two may begin with the same 300 letters. */
+type Whole = Record<string, { text: string; recommend: string }>;
 /** So many of them; a list has a few. */
 const WHOLE_MOST = 40;
-const wholeOf = (host: string, session: string): Whole => {
-  try {
-    return JSON.parse(
-      fs.readFileSync(path.join(folder(), `${keyOf(host, session)}.whole`), "utf8"),
-    ) as Whole;
-  } catch {
-    return {};
-  }
-};
+const wholeOf = (key: string): Whole => (readKept(`${key}.whole`) as Whole | null) ?? {};
 /** The ledger and every other screen have the first 300 letters of a question; who answers it on the card reads all. */
-export const keepWhole = (input: HookInput, answer: string | null): void => {
-  const { id } = input.session;
-  if (!answer || !id || !inThread(input.host, process.env)) return;
+export const keepWhole = ({ host, session }: HookInput, asks: readonly Listed[]): void => {
+  if (!session.id || !inThread(host, process.env)) return;
+  const long = asks.filter(
+    ({ text, recommend = "" }) =>
+      cut(text, TEXT_MAX) !== text || cut(recommend, RECOMMEND_MAX) !== recommend,
+  );
+  if (!long.length) return;
+  const key = keyOf(host, session.id);
+  const now = long.map(({ item, text, recommend = "" }) => [item, { text, recommend }]);
   try {
-    const long = (readList(answer, redactProse) ?? []).flatMap(({ text, recommend = "" }) =>
-      [
-        [cut(text, TEXT_MAX), text],
-        [cut(recommend, RECOMMEND_MAX), recommend],
-      ].filter(([short, all]) => short !== all),
-    );
-    if (!long.length) return;
-    const all = { ...wholeOf(input.host, id), ...Object.fromEntries(long) };
-    put(
-      `${keyOf(input.host, id)}.whole`,
-      Object.fromEntries(Object.entries(all).slice(-WHOLE_MOST)),
-    );
+    const all = Object.entries({ ...wholeOf(key), ...Object.fromEntries(now) });
+    putKept(`${key}.whole`, Object.fromEntries(all.slice(-WHOLE_MOST)));
   } catch {
     // The card shows what the ledger has.
   }
 };
-/** What a comment quotes stays as the ledger has it: by that the question is found. */
-const withWhole = (card: CatchUpCard, whole: Whole): CatchUpCard => {
-  const long = Object.entries(whole).map((pair) => pair.map(noPictures));
-  const filled = (text: string): string => long.find(([short]) => short === text)?.[1] ?? text;
-  /** More may stand around the recommendation: what it blocks, or when it is due. */
-  const advised = (advice: string): string => {
-    const [short, all] = long.find(([each]) => advice.includes(each)) ?? ["", ""];
-    return advice.replace(short, () => all);
-  };
-  return {
-    ...card,
-    asks: card.asks.map((ask) => ({
-      ...ask,
-      text: filled(ask.text),
-      advice: advised(ask.advice),
-    })),
-  };
-};
+/** Also in what a comment quotes, so that the agent reads which one it was. */
+const withWhole = (
+  { card, items }: Pick<ThreadCard, "card" | "items">,
+  whole: Whole,
+): CatchUpCard => ({
+  ...card,
+  asks: card.asks.map((ask, at) => {
+    const { text, recommend } = whole[items[at]] ?? { text: "", recommend: "" };
+    const pairs = [
+      [cut(text, TEXT_MAX), text],
+      [cut(recommend, RECOMMEND_MAX), recommend],
+    ].filter(([short, all]) => short !== all);
+    /** One that has other words by now keeps those. */
+    const filled = (words: string, change = (each: string) => each): string =>
+      pairs.reduce((rest, [short, all]) => rest.replace(change(short), () => change(all)), words);
+    return {
+      text: filled(ask.text, noPictures),
+      advice: filled(ask.advice, noPictures),
+      quote: filled(ask.quote),
+    };
+  }),
+});
 
+/** The message has a comment on a question of the session's newest card. */
+const isOnCard = (input: HookInput): boolean =>
+  input.event.kind === "context.turn" &&
+  commentsIn(input, input.event.prompt ?? "")?.comments.some(({ item }) => item) === true;
+
+/** They answer the card that was asked for, so they had it before them, also when its page could not say so. */
+export const answersCard = (input: HookInput, at: PersonHere, owed: CardOwed): boolean =>
+  isOnCard(input) && isSame(cardFor(input.host, at.session), at, owed);
+
+/** So long the page of a card that was asked for may take: the agent's call, and the app that loads it. */
+const DRAWN_MS = 30_000;
 /**
- * The message quotes a question from the card that was asked for, so the person had it before them,
- * also when its page could not say so.
+ * The card was asked for with a message just before, so it may still come: nothing is said twice, and
+ * nothing is told, so the next message brings the notice when no page had it.
  */
-export const answersCard = (input: HookInput, at: PersonHere, owed: CardOwed): boolean => {
-  const { event, host } = input;
-  const card = cardFor(host, at.session);
-  if (event.kind !== "context.turn" || !event.prompt || !card || !isSame(card, at, owed))
-    return false;
-  const quotes = new Set(card.card.asks.map(({ quote }) => quote.trim()));
+export const mayStillCome = (input: HookInput, { session, came }: PersonHere): boolean => {
+  const card = inThread(input.host, process.env) ? cardFor(input.host, session) : null;
   return (
-    commentsIn(input, event.prompt)?.comments.some(({ text }) => quotes.has(text.trim())) === true
+    typeof card?.owed === "object" &&
+    card.owed.at.came === came &&
+    Math.abs(Date.now() - (card.askedAt ?? 0)) < DRAWN_MS &&
+    !isOnCard(input)
   );
 };
 
@@ -211,6 +216,7 @@ export const askForCard = (
       host: input.host,
       cwd: input.cwd,
       owed: { ...owed, at },
+      askedAt: Date.now(),
     });
   } catch {
     return null;
@@ -229,7 +235,7 @@ export const askForCard = (
  */
 export const commentsIn = (input: HookInput, prompt: string) => {
   if (!inThread(input.host, process.env)) return null;
-  const comments: { type: "quote"; text: string; comment: string }[] = [];
+  const comments: { type: "quote"; text: string; comment: string; item?: string }[] = [];
   const body: string[] = [];
   let isQuote = false;
   for (const line of prompt.split("\n")) {
@@ -242,5 +248,10 @@ export const commentsIn = (input: HookInput, prompt: string) => {
     else comments.push({ type: "quote", text: quote, comment: "" });
     isQuote = quote !== undefined;
   }
-  return comments.length ? { comments, displayText: body.join("\n") } : null;
+  if (!comments.length) return null;
+  const card = cardFor(input.host, input.session.id);
+  // The card knows which question it was, also of two that begin alike.
+  for (const each of comments)
+    each.item = card?.items[card.card.asks.findIndex(({ quote }) => quote === each.text)];
+  return { comments, displayText: body.join("\n") };
 };

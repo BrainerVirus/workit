@@ -4,19 +4,25 @@
 // sees, and that is what counts as told. Its first content comes in the page, of which the app keeps a
 // copy for each call: so a card still draws after the process of its thread ended.
 import type { CallToolResult, ClientCapabilities, Tool } from "@modelcontextprotocol/sdk/types.js";
-import { cardFetched, cardToShow } from "@workit-dev/core/src/hooks/catch-up-thread-page";
+import {
+  cardFetched,
+  cardToShow,
+  keepSaid,
+  type Said,
+} from "@workit-dev/core/src/hooks/catch-up-thread-page";
 import {
   CARD_TOOL,
   inThread,
   noteDraws,
   type ThreadCard,
 } from "@workit-dev/core/src/hooks/catch-up-thread";
-import html from "./page.html" with { type: "text" };
+import { pageHtml } from "./page" with { type: "macro" };
 
 const UI = "io.modelcontextprotocol/ui";
 const MIME = "text/html;profile=mcp-app";
 const URI = "ui://workit/catch-up";
 const DATA_TOOL = "workit_card_data";
+const HTML = pageHtml();
 /** Where the page has its first content. */
 const EMPTY = /(<script id="data" type="application\/json">)\s*null\s*(<\/script>)/u;
 
@@ -30,11 +36,16 @@ const CARD_TOOLS: Tool[] = [
     annotations: { title: "Show the catch-up", readOnlyHint: true, openWorldHint: false },
     _meta: { "anthropic/alwaysLoad": true, ui: { resourceUri: URI }, "ui/resourceUri": URI },
   },
+  // Marked as one that only reads, or T3 Code would ask the person at each pause in their typing. All
+  // that it writes is Workit's own record of this card: that they have it, and their own words on it.
   {
     name: DATA_TOOL,
     title: "Read the catch-up",
     description: "Only for the page of the card.",
-    inputSchema: { type: "object", properties: { card: { type: "string" } } },
+    inputSchema: {
+      type: "object",
+      properties: { card: { type: "string" }, said: { type: "object" } },
+    },
     annotations: { title: "Read the catch-up", readOnlyHint: true, openWorldHint: false },
     _meta: { ui: { visibility: ["app"] } },
   },
@@ -45,8 +56,10 @@ const say = (text: string, isError = false): CallToolResult => ({
   ...(isError ? { isError } : {}),
 });
 /** What the page needs; no folder and no session. */
-const forPage = ({ id, card, items, words }: ThreadCard, over: string[] = []) =>
-  JSON.stringify({ id, card, items, over, words });
+const forPage = (
+  { id, card, items, words }: ThreadCard,
+  { over = [], said = {} }: { over?: string[]; said?: Said } = {},
+) => JSON.stringify({ id, card, items, over, words, said });
 
 type CardHost = Parameters<typeof inThread>[0];
 export type Cards = ReturnType<typeof cardsFor>;
@@ -69,8 +82,11 @@ export const cardsFor = (host: CardHost, env: NodeJS.ProcessEnv) => {
       root: string | null,
     ): CallToolResult => {
       if (name === DATA_TOOL) {
-        const found = cardFetched(String(args?.card ?? ""));
-        return say(found ? forPage(found.card, found.over) : "null");
+        const id = String(args?.card ?? "");
+        if (args?.said !== undefined)
+          return say(JSON.stringify({ isKept: keepSaid(id, args.said) }));
+        const { card, ...rest } = cardFetched(id);
+        return say(card ? forPage(card, rest) : JSON.stringify(rest));
       }
       last = cardToShow(host, session, root);
       return last
@@ -83,7 +99,7 @@ export const cardsFor = (host: CardHost, env: NodeJS.ProcessEnv) => {
       if (uri !== URI) return null;
       // No text may end the element that it stands in.
       const data = last ? forPage(last).replaceAll("<", "\\u003c") : "null";
-      const text = String(html).replace(EMPTY, (_all, open, close) => `${open}${data}${close}`);
+      const text = HTML.replace(EMPTY, (_all, open, close) => `${open}${data}${close}`);
       return { contents: [{ uri, mimeType: MIME, text, _meta: { ui: { prefersBorder: true } } }] };
     },
   };

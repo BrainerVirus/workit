@@ -143,6 +143,11 @@ const app = async (
     /** What the page asks once it is on the screen. */
     fetch: async (card: string) =>
       JSON.parse(textOf(await client.callTool({ name: "workit_card_data", arguments: { card } }))),
+    /** What the page hands over while they write. */
+    keep: async (card: string, said: unknown) =>
+      JSON.parse(
+        textOf(await client.callTool({ name: "workit_card_data", arguments: { card, said } })),
+      ).isKept as boolean,
   };
 };
 
@@ -200,6 +205,7 @@ for (const host of [CLAUDE, CODEX]) {
     const root = away();
     types(root, "s-a", {}, host);
     await (await app(host, root)).show();
+    clockAt(15, 1);
     expect(types(root, "s-a", { prompt: commentOn("Which door?") }, host).screen).toContain(
       PUBLISH,
     );
@@ -227,6 +233,90 @@ for (const host of [CLAUDE, CODEX]) {
     );
   });
 
+  test(`${host.host}: Given the card was asked for a moment ago, When the person writes three more times, Then nothing is said twice, and without a page the notice still comes`, () => {
+    inT3(host);
+    const root = away();
+    types(root, "s-a", {}, host);
+    for (const _ of [1, 2, 3]) {
+      const soon = types(root, "s-a", {}, host);
+      expect(soon.screen).toBeUndefined();
+      expect(asked(host, soon)).toBe(false);
+    }
+    clockAt(15, 1);
+    expect(types(root, "s-a", {}, host).screen).toContain(PUBLISH);
+  });
+
+  test(`${host.host}: Given a page fetched the card, When the agent shows it again, Then it is the catch-up as of now`, async () => {
+    inT3(host);
+    const root = away();
+    types(root, "s-a", {}, host);
+    const { show, fetch } = await app(host, root);
+    const { data } = await show();
+    await fetch(data.id);
+    recordAnswerAsks({ ...input(root), host: host.host }, `**Needs you**\n1. Which door?`);
+    const again = (await show()).data;
+    expect(again.id).not.toBe(data.id);
+    expect(again.card.asks.map(({ text }: { text: string }) => text)).toEqual(["Which door?"]);
+  });
+
+  test(`${host.host}: Given two questions with the same first 300 letters, also listed again by their ids, Then each has its own words on the card, and a comment names only its own`, async () => {
+    inT3(host);
+    const begins = `Should the harbor page ${"show the tide and the wind and ".repeat(12)}`;
+    const [one, two] = [`${begins}the moon?`, `${begins}the ferries?`];
+    const root = repo([seen(300), ...work(295, 200)]);
+    const stops = (...list: string[]) => {
+      const said = `**Needs you**\n${list.map((text, at) => `${at + 1}. ${text}`).join("\n")}`;
+      const extra = { session_id: "s-a", last_assistant_message: said };
+      dispatchHook(host.adapter, fixture(host.file, "stop", root, extra), {});
+      const read = asksInSession(root, "s-a");
+      return read.ok ? read.value.open : [];
+    };
+    const [first, second] = stops(one, two).map(({ item }) => item.slice(0, 6));
+    const longer = one.replace("the moon?", "the moon, or the moon and the stars?");
+    stops(`[${second}] ${two}`, `[${first}] ${longer}`);
+    wasHere(root, 300);
+    types(root, "s-a", {}, host);
+    const { data } = await (await app(host, root)).show();
+    const asks = Object.fromEntries(
+      data.items.map((item: string, at: number) => [item.slice(0, 6), data.card.asks[at]]),
+    );
+    expect(asks[first].text).toBe(longer);
+    expect(asks[second].text).toBe(two);
+    const { model } = types(root, "s-a", { prompt: commentOn(asks[first].quote) }, host);
+    expect(model).toContain(`on a quote of what you asked: [${first}]`);
+    expect(model.split("wrote on a quote")[1].split("Where their words")[0]).not.toContain(second);
+  });
+
+  test(`${host.host}: Given what the person wrote on a card, Then only that card's page gets it back, also once a newer one came`, async () => {
+    inT3(host);
+    const root = away();
+    types(root, "s-a", {}, host);
+    const { show, fetch, keep } = await app(host, root);
+    const { data, said } = await show();
+    const [item] = data.items;
+    expect(await keep(data.id, { [item]: { draft: "too early" } })).toBe(false);
+    await fetch(data.id);
+    expect(await keep(data.id, { [item]: { draft: "yes, <b>but" }, other: { draft: "x" } })).toBe(
+      true,
+    );
+    expect((await fetch(data.id)).said).toEqual({ [item]: { draft: "yes, <b>but" } });
+    expect(await keep(data.id, { [item]: { draft: "a".repeat(20_000) } })).toBe(true);
+    expect((await fetch(data.id)).said[item].draft).toHaveLength(10_000);
+    // It answers nothing, and no agent reads it.
+    const read = asksInSession(root, "s-a");
+    expect(read.ok && read.value.open).toHaveLength(1);
+    expect(`${said}${types(root, "s-a", {}, host).model}`).not.toContain("aaa");
+
+    const newer = (await show()).data;
+    expect(newer.id).not.toBe(data.id);
+    await keep(data.id, { [item]: { sent: "yes" } });
+    await keep(data.id, { [item]: { draft: "of another window" } });
+    expect(await fetch(data.id)).toEqual({ said: { [item]: { sent: "yes" } } });
+    expect((await fetch(newer.id)).said).toEqual({});
+    for (const wrong of ["", "../person.seen", `${data.id.slice(0, -8)}00000000`])
+      expect(await keep(wrong, { [item]: { draft: "x" } })).toBe(false);
+  });
+
   for (const [what, calls] of [
     ["the agent left the tool out", false],
     ["the tool ran but no page fetched the card", true],
@@ -236,6 +326,7 @@ for (const host of [CLAUDE, CODEX]) {
       const root = away();
       types(root, "s-a", {}, host);
       if (calls) await (await app(host, root)).show();
+      clockAt(15, 1);
       const next = types(root, "s-a", {}, host);
       expect(next.screen).toContain(PUBLISH);
       expect(asked(host, next)).toBe(false);
