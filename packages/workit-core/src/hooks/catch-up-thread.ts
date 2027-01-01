@@ -51,7 +51,7 @@ export type ThreadCard = {
  */
 const ID = /^([0-9a-f]{32})-[0-9a-f]{8}$/u;
 const folder = (): string => path.join(stateDir(process.env), "thread-cards");
-const keyOf = (host: string, session: string): string =>
+export const keyOf = (host: string, session: string): string =>
   createHash("sha256").update(`${host}\0${session}`).digest("hex").slice(0, 32);
 
 export const isCardId = (id: string): boolean => ID.test(id);
@@ -73,6 +73,9 @@ export const cardById = (id: string): ThreadCard | null => {
   const card = key ? read(key) : null;
   return card?.id === id ? card : null;
 };
+
+export const dropKept = (name: string): void =>
+  fs.rmSync(path.join(folder(), name), { force: true });
 
 /**
  * Both hosts tell only the server of the tool whether the app draws pages, and not the hook (tried in

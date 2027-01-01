@@ -17,6 +17,7 @@ import { cardOf, ownCard, type CatchUpCard } from "../catch-up-card";
 import { askedLines, briefLines, ownLines, returnLine, tellsMore } from "../catch-up-person";
 import { configuredLocale, timeOf, wordsFor } from "../catch-up-words";
 import { catchUpMode } from "../core/config";
+import { drawsNothing, keepSaying, takeSaid } from "./catch-up-say";
 import { answersCard, askForCard, mayStillCome, type CardOwed } from "./catch-up-thread";
 import {
   giveUp,
@@ -276,6 +277,23 @@ export function overviewOwed(
   }
 }
 
+/** A run is over, or the next message came without the end of it: what the agent said of it is told. */
+export const settleSaid = (input: HookInput): void => {
+  const said = takeSaid(input);
+  if (said) settleTold(input, said.at, said.owed);
+};
+
+/** In an app that draws nothing of a hook the agent says it, and until it did, it is owed. */
+const askToSay = (input: HookInput, at: PersonHere, options: ShowOptions): Overview | null => {
+  settleSaid(input);
+  const overview = isUntold(input, at) ? overviewOwed(input, at, options) : null;
+  if (!overview) return null;
+  const { text, owed, take } = overview;
+  if (owed) keepSaying(input, { text, at, owed });
+  else if (!take()) return null;
+  return { text: "", note: toSay(text) };
+};
+
 /** The same for a host whose hook puts it on the screen with its answer: it counts as told. */
 export function overviewOnReturn(
   input: HookInput,
@@ -283,6 +301,7 @@ export function overviewOnReturn(
   options: ShowOptions = {},
 ): Overview | null {
   try {
+    if (at && drawsNothing(input)) return askToSay(input, at, options);
     // Before it counts as a try: there are only three.
     if (at && mayStillCome(input, at)) return null;
     const owed = overviewOwed(input, at, options);

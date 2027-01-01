@@ -253,7 +253,7 @@ something, or left a question out of its list, also in another repository, shows
 
 It costs no model turn: the agent only gets one line that says what is on your screen. In
 Codex and the OpenCode terminal you see its lines in the conversation. The terminal of Antigravity (`agy` 1.6.7) does not
-show them: run `workit catch-up` there. Claude Code 2.1.326 and newer shows one line and
+show them, nor do its threads in T3 Code: there the agent begins its answer with them, which costs the tokens of those lines. Claude Code 2.1.326 and newer shows one line and
 the rest [above the prompt](claude-code.md#the-catch-up-above-the-prompt); an older one shows the lines in the conversation. OpenCode Desktop shows it
 [above the message box](hosts.md#the-catch-up-in-opencode), as soon as you are back at its window, once you let Workit bring its part for it. In T3 Code it is [a card in the thread](hosts.md#t3-code) for Claude Code and Codex, which costs one more step of the agent. In the conversation, while the agent works, it comes after the agent's next tool call. When it cannot be
 ready in one second it comes at your next message; after three tries one line says that it could not be shown. Its Running part has no background commands; those

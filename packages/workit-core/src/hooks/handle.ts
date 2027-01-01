@@ -51,7 +51,7 @@ import {
 import { withContextLine } from "./prompt-text";
 import { recordSkillLoad, skillReadIn } from "./skill-load";
 import { compactionRequest, recapAfterCompaction, recordCompaction } from "./compaction";
-import { overviewOnReturn } from "./catch-up-show";
+import { overviewOnReturn, settleSaid } from "./catch-up-show";
 import { commentsIn, keepWhole } from "./catch-up-thread";
 import { awayNote, awayShown, leavingNote, parkQuestions } from "./away";
 import { recordPersonSeen } from "./person-seen";
@@ -826,6 +826,7 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
     case "stop": {
       if (input.host === "claude_code") observeClaudeAnswer(input.transcriptPath);
       keepWhole(input, recordAnswerAsks(input, event.lastMessage));
+      settleSaid(input);
       if (event.backgroundIds) agentsLeft(input, event.backgroundIds);
       const stopDec = usable(descriptor.events.stop.support)
         ? withAwayShown(input, stopDecision(input, descriptor))

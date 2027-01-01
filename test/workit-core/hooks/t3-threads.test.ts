@@ -1,7 +1,7 @@
-// What Workit does in the threads of T3 Code that have no card: Antigravity's. The payloads came from
+// What Workit does in the threads of T3 Code that have no card, and in the terminal of the same app. The payloads came from
 // the real app (test/fixtures/antigravity); the wrapping is the one of T3 Code's source.
 import { afterAll, afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { useConfigHome, type ConfigHome } from "@/test/shared/grant-home";
@@ -77,4 +77,68 @@ describe("Given the first message of an Antigravity thread, which T3 Code wraps 
       );
     });
   }
+});
+
+/** A conversation of `agy`, whose transcript is in `app`. */
+const talk = (cwd: string, app = "antigravity-cli") => {
+  const transcriptPath = path.join(process.env.WORKIT_STATE_DIR!, app, "transcript_full.jsonl");
+  mkdirSync(path.dirname(transcriptPath), { recursive: true });
+  const wrote = (type: string, content: string) => {
+    // As the app has it, in whole seconds.
+    const created_at = `${new Date().toISOString().slice(0, 19)}Z`;
+    appendFileSync(transcriptPath, `${JSON.stringify({ type, created_at, content })}\n`);
+  };
+  const send = (name: string, extra: object) =>
+    handleAntigravityHook({
+      ...antigravityFixture(`agy-1.6.7/${name}`, cwd),
+      transcriptPath,
+      ...extra,
+    });
+  return {
+    wrote,
+    /** What the agent is asked to say, if anything. */
+    types: (lastUserInput: string) => {
+      wrote("USER_INPUT", lastUserInput);
+      const answer = JSON.stringify(send("pre-invocation", { lastUserInput }));
+      return { answer, block: /```\\n(.*?)\\n```/u.exec(answer)?.[1].replaceAll("\\n", "\n") };
+    },
+    stops: () => void send("stop", {}),
+  };
+};
+const back = () => repo([seen(300), merged(50), ask(50, QUESTION)]);
+
+describe("Given the person is back in an app that draws nothing of a hook", () => {
+  for (const app of ["antigravity-cli", "antigravity-acp"])
+    test(`When the agent has said the catch-up (${app}), Then it is told, and not before`, () => {
+      const { types, wrote, stops } = talk(back(), app);
+      const { answer, block } = types("I am back");
+      expect(block).toContain(QUESTION);
+      expect(answer).not.toContain("user_markdown");
+      wrote("PLANNER_RESPONSE", `**Hello**\n\n${block}\n\nNow to your message.`);
+      stops();
+      expect(types("go on").block).toBeUndefined();
+    });
+  test("When the agent leaves it out, Then the next message asks for it again", () => {
+    const { types, wrote, stops } = talk(back());
+    const { block = "nothing was asked" } = types("I am back");
+    wrote("PLANNER_RESPONSE", "Hello.");
+    stops();
+    expect(types("go on").block).toBe(block);
+  });
+  test("When only the person's own message has those words, Then it is still owed", () => {
+    const { types, stops } = talk(back());
+    const { block = "nothing was asked" } = types("I am back");
+    stops();
+    expect(types(`What is this?\n${block}`).block).toBe(block);
+  });
+  test("When the run was stopped after the agent had said it, Then it is not said twice", () => {
+    const { types, wrote } = talk(back());
+    wrote("PLANNER_RESPONSE", types("I am back").block!);
+    expect(types("go on").block).toBeUndefined();
+  });
+  test("When it is an app that was not tried, Then it is shown as before", () => {
+    const { answer, block } = talk(back(), "antigravity").types("I am back");
+    expect(block).toBeUndefined();
+    expect(answer).toContain(`"user_markdown":"`);
+  });
 });
