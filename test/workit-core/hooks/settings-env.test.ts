@@ -35,6 +35,9 @@ test("Given commands that give a hook variable a new value in the settings, When
     ...["FNM_DIR", "NVM_DIR", "VOLTA_HOME", "MISE_DATA_DIR", "ASDF_DATA_DIR"].map(
       (name) => `jq '.env.${name} = "/x"' a.json ${TO}`,
     ),
+    // A file in place of a time zone's name.
+    `jq '.env.TZ = ":/tmp/pipe"' a.json ${TO}`,
+    `echo '{"env":{"TZ":"/tmp/pipe"}}' ${TO}`,
     `jq '.env.BUN_BE_BUN = "1"' a.json ${TO}`,
     `jq '.env += {BUN_JSC_useAOT: "0"}' a.json ${TO}`,
     `jq '.env["JSC_SIGNAL_FOR_GC"] = "0"' a.json ${TO}`,
@@ -65,6 +68,8 @@ test("Given commands that only name one, take it out or write the value that is 
     `bash -c "export PATH=/x HOME=/y; jq .model=1 a.json" ${TO}`,
     `(PATH=/x; jq .model=1 a.json) ${TO}`,
     `docker run -e NODE_OPTIONS=x a ${TO}`,
+    `jq '.env.TZ = "America/Santiago"' a.json ${TO}`,
+    `echo '{"env":{"TZ":"UTC"}}' ${TO}`,
     `jq '.env.BUN_INSTALL = "/opt/bun"' a.json ${TO}`,
   ];
   expect(refused(free)).toEqual([]);

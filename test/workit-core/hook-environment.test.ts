@@ -478,7 +478,7 @@ test("Given the settings file of Claude Code, When an agent sets a variable ther
             const ran = await ask(host, {}, "node", call[host]);
             // It says in which file, and where there, the person writes the line.
             expect(
-              /settings guard: .* writes \w+ under `env` in \S+\/\.claude\/settings/.test(
+              /settings guard: .* writes \w+ under `env` in \S+[\\/]\.claude[\\/]+settings/.test(
                 ran.stdout,
               ),
               `${host} ${JSON.stringify(call[host])}: ${ran.stdout}${ran.stderr}`,

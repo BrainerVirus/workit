@@ -1301,8 +1301,10 @@ mod tests {
                 configs_canon: vec![canon(&dir("config"))],
             };
             let command = case["command"].as_str().unwrap();
+            // A path without a drive is on this folder's one, in the command and in the dirs.
+            let cwd = env::current_dir().unwrap();
             assert_eq!(
-                Some(may_reach_shell(command, &env::temp_dir(), &dirs)),
+                Some(may_reach_shell(command, &cwd, &dirs)),
                 case["expected"].as_bool(),
                 "{}",
                 case["name"]
@@ -1314,7 +1316,9 @@ mod tests {
     fn given_a_checkout_workit_works_in_when_find_deletes_there_then_it_may_reach_the_ledger() {
         let root = env::temp_dir().join(format!("workit-find-takes-{}", std::process::id()));
         fs::create_dir_all(root.join("app/.git/workit")).unwrap();
-        let dir = |name: &str| Path::new("/home/jo").join(name);
+        fs::create_dir_all(root.join("elsewhere")).unwrap();
+        // With a drive on Windows, as a person's folders are.
+        let dir = |name: &str| root.join("jo").join(name);
         let dirs = HookDirs {
             state: dir("state"),
             config: dir("config"),
@@ -1328,12 +1332,14 @@ mod tests {
         let reads = [
             ("find -type f -delete", &app),
             ("find . -type f -delete", &app),
-            (named.as_str(), &root),
+            (named.as_str(), &root.join("elsewhere")),
+            ("find -type f -delete", &root.join("jo")),
+            ("find -type f -delete", &root.join("elsewhere")),
             ("find . -type f", &app),
         ]
         .map(|(command, cwd)| may_reach_shell(command, cwd, &dirs));
         fs::remove_dir_all(&root).unwrap();
-        assert_eq!(reads, [true, true, true, false]);
+        assert_eq!(reads, [true, true, true, true, false, false]);
     }
 
     #[test]

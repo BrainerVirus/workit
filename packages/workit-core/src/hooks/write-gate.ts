@@ -566,7 +566,11 @@ export const gitBashPaths = (
   platform: NodeJS.Platform = process.platform,
 ): string =>
   platform === "win32" && dialect === "posix"
-    ? command.replace(/[^\s'"|;&<>()]*\\[^\s'"|;&<>()]+/g, (word) => word.replaceAll("\\", "/"))
+    ? // Each word once: a pattern that looks for the backslash itself reads a long one again and again.
+      command.replace(/[^\s'"|;&<>()]+/g, (word) => {
+        const at = word.indexOf("\\");
+        return at < 0 || at === word.length - 1 ? word : word.replaceAll("\\", "/");
+      })
     : command;
 
 /** The operands a simple command deletes or moves away, folders with all they hold. */
@@ -633,7 +637,11 @@ const shortDir = (dir: string): string | null => {
 const trialLedger = (file: string): boolean => {
   const real = canonical(file);
   const git = /^.*[\\/]\.git(?=[\\/]workit(?:[\\/]|$)|$)/s.exec(real)?.[0];
-  const under = (dir: string) => !path.relative(canonical(dir), real).startsWith("..");
+  const under = (dir: string) => {
+    const below = path.relative(canonical(dir), real);
+    // From another drive it is a whole path.
+    return !below.startsWith("..") && !path.isAbsolute(below);
+  };
   return !!git && !(existsSync(git) && under(homeExpanded("~")) && !under(resolveStateDir()));
 };
 
@@ -642,6 +650,7 @@ const trialLedger = (file: string): boolean => {
  * every one a `cd` or `pushd` before it names, whether or not that move runs:
  * a registry is guarded wherever the command may stand. `wide` gathers the
  * writes that name more than one file, read only where the command stands (`here`).
+ * `names` are the words with a known value of the command around it.
  */
 export const literalWrites = (
   command: string,
@@ -651,6 +660,7 @@ export const literalWrites = (
   depth = 0,
   wide: WideWrite[] = [],
   outer: ValueOf = valueIn(reachDirs()),
+  names: readonly string[] = [],
 ): string[] => {
   const win = platform === "win32";
   const p = win ? path.win32 : path.posix;
@@ -668,11 +678,13 @@ export const literalWrites = (
   };
   // Agents name the folder of a repository they try something in: its ledger is free to them.
   let named = new Set<string>();
-  const kept = (files: string[], word?: string) =>
-    files.filter((file) => {
-      const by = word ?? file;
-      return !(named.has(by) || named.has(path.dirname(by))) || !trialLedger(file);
-    });
+  // A wrapped command is read again, with the other slash on Windows.
+  const slashed = (file: string) => (win ? file.replaceAll("\\", "/") : file);
+  const kept = (files: string[], word: string) => {
+    const by = slashed(word);
+    const free = named.has(by) || named.has(path.dirname(by));
+    return free ? files.filter((file) => !trialLedger(file)) : files;
+  };
   const under = (file: string, from: string[], collapse = false, whole = false): string[] => {
     const text = spelled(file, whole);
     if (/[$`]/.test(text)) return [];
@@ -686,7 +698,8 @@ export const literalWrites = (
     const groups: Array<string | null> = [];
     const segments = withKnown(segmentsOf(reading, dialect), reading, value);
     return withPiped(segments).flatMap((segment) => {
-      named = new Set(segment.named);
+      const own = [...names, ...(segment.named ?? [])];
+      named = new Set(own.map(slashed));
       if (segment.group === "open") groups.push(here);
       else if (segment.group === "close") here = groups.pop() ?? null;
       const words = commandWords(segment.words);
@@ -727,8 +740,17 @@ export const literalWrites = (
       const nested =
         inner === null
           ? []
-          : literalWrites(inner, "posix", from.flatMap(runs), platform, depth + 1, wide, value);
-      return [...kept(nested), ...files.flatMap((file) => literal(file))];
+          : literalWrites(
+              inner,
+              "posix",
+              from.flatMap(runs),
+              platform,
+              depth + 1,
+              wide,
+              value,
+              own,
+            );
+      return [...nested, ...files.flatMap((file) => literal(file))];
     });
   });
 };

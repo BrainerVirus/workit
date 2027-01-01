@@ -36,6 +36,8 @@ unset wk_install wk_key wk_label wk_left wk_limit wk_line wk_major wk_name wk_na
 unset wk_other wk_out wk_own wk_packages wk_path wk_payload wk_program wk_record wk_rest wk_root wk_script
 unset wk_secs wk_sleep wk_spec wk_spent wk_state wk_target wk_targets wk_text wk_user wk_v
 unset wk_tools_path wk_watch wk_what
+# The time zone by its name, not by a file, which may never end: before any command reads it.
+case ${TZ:-} in :* | /* | *..*) unset TZ ;; esac
 wk_host_path=${PATH:-/usr/bin:/bin}
 # For what is started here: the PATH as it came, and then the system's own tools, for a `git`.
 wk_tools_path=$wk_host_path:/usr/bin:/bin
@@ -340,8 +342,6 @@ fi
 # What a person set for the network (proxies, NODE_EXTRA_CA_CERTS) goes on to git and gh.
 unset GLIBC_TUNABLES LANG LC_ALL LC_MESSAGES MALLOC_TOP_PAD_ NODE_CHANNEL_FD NODE_OPTIONS NODE_PATH
 unset NODE_COMPILE_CACHE NODE_USE_ENV_PROXY NODE_V8_COVERAGE OPENSSL_CONF TZDIR
-# The time zone by its name, not by a file.
-case ${TZ:-} in :* | /* | *..*) unset TZ ;; esac
 
 # The hook's own deadline, in whole seconds, where it is a shorter one than this.
 case ${WORKIT_HOOK_DEADLINE_MS:-} in

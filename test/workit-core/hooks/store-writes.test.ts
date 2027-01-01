@@ -8,7 +8,11 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync }
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { rawGitPre, rawInvocations } from "@/packages/workit-core/src/hooks/raw-git";
-import { shellGate, shellMutationTargets } from "@/packages/workit-core/src/hooks/write-gate";
+import {
+  literalWrites,
+  shellGate,
+  shellMutationTargets,
+} from "@/packages/workit-core/src/hooks/write-gate";
 import { segmentsOf } from "@/packages/workit-core/src/hooks/shell-words";
 import { useConfigHome } from "../../shared/grant-home";
 
@@ -158,10 +162,12 @@ const REFUSED: Record<string, string[]> = {
 };
 
 const LINK = "here".repeat(20);
-// Linux opens a path of up to 4,096 characters, and a shell walks to a longer one in steps.
+// Linux opens a path of up to 4,096 characters, macOS one of 1,024, and a shell walks to a longer
+// one in steps.
+const LINKS = process.platform === "darwin" ? 8 : 20;
 test.skipIf(process.platform === "win32").each([
   ["folders and back", `cd -P ${S}/${"approvals/../".repeat(110)} && rm threads.db`],
-  ["links to the same folder", `cd ${S}/${`${LINK}/`.repeat(20)} && rm threads.db`],
+  ["links to the same folder", `cd ${S}/${`${LINK}/`.repeat(LINKS)} && rm threads.db`],
   ["steps through a link", `cd ${S}; ${`cd ${LINK}; `.repeat(50)}rm threads.db`],
 ])(
   "Given a move to a store spelled long by %s, When the guard reads a delete there, Then it is refused",
@@ -254,6 +260,17 @@ test("Given daily commands with the same verbs, When the guard reads them, Then 
     `sort ${S}/threads.db`,
   ];
   expect(answers(free).filter(([kind]) => kind !== "none")).toEqual([]);
+});
+
+test("Given Windows, When a command names a try-out folder with a backslash and another runs the delete, Then its ledger is free there too", () => {
+  const sets = "S=C:\\x\\try";
+  for (const command of [
+    `${sets}; rm -rf $S/a/.git/workit`,
+    `${sets}; workit check --name x -- rm -rf $S/a/.git/workit`,
+    "S=try; workit check --name x -- rm -rf $S/a/.git/workit",
+  ])
+    expect(literalWrites(command, "posix", [repo], "win32"), command).toEqual([]);
+  expect(literalWrites("rm -rf C:/x/try/a/.git/workit", "posix", [repo], "win32")).not.toEqual([]);
 });
 
 /** The same store behind a name that is not surely known, each by another way. */
@@ -350,7 +367,10 @@ test("Given another session's checkout, When a command writes there by the same 
   expect(into("unlink ../other/a.ts")).toContain(path.join("other", "a.ts"));
   expect(into("rsync -a src/ ../other/src")).toContain(path.join("other", "src"));
   expect(into("tar -xf a.tar -C ../other")).toContain(path.join("other", "*"));
-  expect(into("env -C ../other rm a.ts > log")).toEqual(["repo/log", "other/a.ts"]);
+  expect(into("env -C ../other rm a.ts > log")).toEqual([
+    path.join("repo", "log"),
+    path.join("other", "a.ts"),
+  ]);
   expect(into("sort -o ../other/a.txt a.txt")).toContain(path.join("other", "a.txt"));
 });
 

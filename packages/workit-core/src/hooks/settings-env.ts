@@ -1,12 +1,21 @@
 // Claude Code gives its hooks the variables under `env` in its settings files. How the hooks start is
 // the person's to set, so an agent's write that gives one of these names a new value is refused.
-import { readFileSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import type { HookDecision } from "./protocol";
 
 const SETTINGS = /^settings(?:\.local)?\.json$/i;
 const STEERS =
-  "(?:WORKIT_\\w+|XDG_\\w+|(?:DY)?LD_\\w+|MALLOC_\\w+|GLIBC_TUNABLES|NODE_(?:OPTIONS|PATH|CHANNEL_FD)|BUN_(?:OPTIONS|BE_BUN)|(?:BUN_)?JSC_\\w*|OPENSSL_CONF|BASH_ENV|BASH_FUNC_[\\w%()-]+|ENV|SHELLOPTS|BASHOPTS|OPTIND|POSIXLY_CORRECT|FNM_DIR|NVM_(?:DIR|HOME)|VOLTA_HOME|(?:MISE|ASDF)_DATA_DIR|PATH|HOME)";
+  "(?:WORKIT_\\w+|XDG_\\w+|(?:DY)?LD_\\w+|MALLOC_\\w+|GLIBC_TUNABLES|NODE_(?:OPTIONS|PATH|CHANNEL_FD)|BUN_(?:OPTIONS|BE_BUN)|(?:BUN_)?JSC_\\w*|OPENSSL_CONF|BASH_ENV|BASH_FUNC_[\\w%()-]+|ENV|SHELLOPTS|BASHOPTS|OPTIND|POSIXLY_CORRECT|FNM_DIR|NVM_(?:DIR|HOME)|VOLTA_HOME|(?:MISE|ASDF)_DATA_DIR|TZ|PATH|HOME)";
+
+/** A folder as the files are given: where it really is. */
+const real = (dir: string): string => {
+  try {
+    return realpathSync.native(dir);
+  } catch {
+    return path.resolve(dir);
+  }
+};
 
 /** A file of the project's settings, or of the person's. */
 const isSettings = (file: string): boolean => {
@@ -14,7 +23,7 @@ const isSettings = (file: string): boolean => {
   const dir = path.dirname(file);
   return (
     SETTINGS.test(path.basename(file)) &&
-    (/^\.claude/i.test(path.basename(dir)) || (!!own && path.resolve(own) === dir))
+    (/^\.claude/i.test(path.basename(dir)) || (!!own && real(own) === real(dir)))
   );
 };
 
@@ -28,11 +37,15 @@ const GIVEN = new RegExp(
   "g",
 );
 
-/** The steering variables that `text`, JSON or a command, gives a value, each with it. */
+/**
+ * The steering variables that `text`, JSON or a command, gives a value, each with it. A time zone
+ * by its name steers nothing; one that is a file can keep a hook waiting.
+ */
 const given = (text: string): string[] =>
-  [...text.replace(/(?<!\\)\\+"/g, '"').matchAll(GIVEN)].map((found) => {
+  [...text.replace(/(?<!\\)\\+"/g, '"').matchAll(GIVEN)].flatMap((found) => {
     const [name, value] = found.slice(1).filter((part) => part !== undefined);
-    return `${name} ${value?.replaceAll("\\", "")}`;
+    if (name === "TZ" && value !== undefined && !/^[:/]|\.\./.test(value)) return [];
+    return [`${name} ${value?.replaceAll("\\", "")}`];
   });
 
 const read = (file: string): string => {

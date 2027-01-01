@@ -10,7 +10,11 @@ import { shellMayMatter } from "@/packages/workit-core/src/hooks/prefilter";
 import { rawInvocations } from "@/packages/workit-core/src/hooks/raw-git";
 import { segmentsOf } from "@/packages/workit-core/src/hooks/shell-words";
 import { mayRunWorkit } from "@/packages/workit-core/src/hooks/stamp-hint";
-import { shellWrites } from "@/packages/workit-core/src/hooks/write-gate";
+import {
+  gitBashPaths,
+  literalWrites,
+  shellWrites,
+} from "@/packages/workit-core/src/hooks/write-gate";
 import { spawnHeavyTimeout } from "@/test/shared/timeouts";
 
 const cwd = mkdtempSync(path.join(tmpdir(), "wk-linear-"));
@@ -75,6 +79,16 @@ const READERS: Array<[string, (command: string) => unknown, Record<string, strin
     { assignments: "|A=1 ", "words after a variable": "X=y; echo |a " },
   ],
   ["the reader of writes", (command) => shellWrites(command), { assignments: "|A=1 " }],
+  [
+    "the reader of Windows paths",
+    (command) => gitBashPaths(command, "posix", "win32"),
+    { "folders in one path": "rm |a/", "folders by a backslash": "rm |a\\" },
+  ],
+  [
+    "the reader of writes on Windows",
+    (command) => literalWrites(command, "posix", [cwd], "win32"),
+    { "folders in one path": "rm |a/" },
+  ],
 ];
 
 test.each(
