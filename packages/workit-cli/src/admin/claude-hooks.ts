@@ -1,11 +1,12 @@
 // How the hooks of the plugin copies that Claude Code has on record start: on Linux and macOS
 // without Node (core/hook-start.mjs). Claude Code can put a new copy there by itself, and as shipped
 // that one starts `node`; so each start of `workit` and of the compiled program looks.
-// It loads little on purpose: it runs in every one of them (docs/agents/compiled.md has the time).
+// It loads little on purpose, so not ./guarded-fs: it runs in every one of them
+// (docs/agents/compiled.md has the time).
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { testRunWriteRefusal } from "@workit-dev/core/src/core/account-home";
 import { startWithoutNode } from "@workit-dev/core/src/core/hook-start.mjs";
-import { writeRefusal } from "./guarded-fs";
 
 /** Claude Code's config dir, as Claude Code itself finds it. */
 export const claudeConfigDir = (home: string, env: NodeJS.ProcessEnv = process.env): string =>
@@ -50,7 +51,7 @@ export const startClaudeHooksWithoutNode = (
           typeof root === "string" &&
           CLAUDE_SCOPES.has(String(scope)) &&
           isCanonicalClaudePlugin(root) &&
-          !writeRefusal(root)
+          !testRunWriteRefusal(root)
         )
           startWithoutNode(root, platform);
     }
