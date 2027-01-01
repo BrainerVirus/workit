@@ -31,6 +31,7 @@ import { packNativePackage } from "../crates/workit-native/scripts/pack-native-p
 import { AGENT_SESSION_VARS } from "../packages/workit-cli/src/admin/host-permissions";
 import { ownedPaths } from "../packages/workit-cli/src/install/paths";
 import { startWithoutNode } from "../packages/workit-core/src/core/hook-start.mjs";
+import { serveWithoutNode } from "../packages/workit-core/src/core/mcp-start.mjs";
 import {
   programFile,
   programPackage,
@@ -363,6 +364,8 @@ const registered = (env: Env, host: Host, plugin: string): Promise<Ran> => {
 /** Starts a packed plugin's MCP server as its config says, and counts the tools it lists. */
 const mcpTools = async (env: Env, host: "codex" | "antigravity", plugin: string) => {
   const file = path.join(plugin, host === "codex" ? ".mcp.json" : "mcp_config.json");
+  // As the installers leave it.
+  if (host === "antigravity") serveWithoutNode(plugin);
   const { command, args } = JSON.parse(readFileSync(file, "utf8")).mcpServers.workit;
   const initialize = {
     protocolVersion: "2025-06-18",
@@ -378,7 +381,7 @@ const mcpTools = async (env: Env, host: "codex" | "antigravity", plugin: string)
     `the MCP server of ${host}`,
     run(
       env,
-      path.join(plugin, command) + (WINDOWS ? ".cmd" : ""),
+      host === "codex" ? path.join(plugin, command) + (WINDOWS ? ".cmd" : "") : command,
       args,
       calls.map((call) => `${JSON.stringify(call)}\n`).join(""),
       plugin,
@@ -458,7 +461,7 @@ const main = async (): Promise<void> => {
   ) as Record<Host, string>;
   if (!WINDOWS) {
     // As an install has it (core/hook-start.mjs), in a folder like the one Claude Code makes.
-    const installed = path.join(base, "cache", "workit", "workit", candidate);
+    const installed = path.join(base, "plugins", "cache", "workit", "workit", candidate);
     cpSync(plugins["claude-code"], installed, { recursive: true });
     need(startWithoutNode(installed), "the hooks of Claude Code go on starting with node");
     plugins["claude-code"] = installed;

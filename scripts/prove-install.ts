@@ -304,7 +304,8 @@ const hook = async (home: Home, host: "claude-code" | "codex"): Promise<string> 
   };
   const command = (WINDOWS && entry.commandWindows) || entry.command;
   // `workit setup` has installed it: on Linux and macOS no hook starts `node` itself.
-  need(command.includes("start.sh") === !WINDOWS, `${host} starts its hooks with ${command}`);
+  const line = [command, ...(entry.args ?? [])].join(" ");
+  need(line.includes("start.sh") === !WINDOWS, `${host} starts its hooks with ${line}`);
   const filled = (value: string) => value.replace(/\$\{(?:CLAUDE_)?PLUGIN_ROOT\}/g, root);
   const input = JSON.stringify({
     session_id: "prove-install",
