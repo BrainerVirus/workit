@@ -5,7 +5,7 @@ import { stripVTControlCharacters } from "node:util";
 import { hostCommandRefusal, writeFileSync } from "./admin/guarded-fs";
 import pkg from "../package.json" with { type: "json" };
 import { type HostId } from "./admin/detect-hosts";
-import { runDoctor } from "./admin/doctor";
+import { CODEX_HOOKS_WAIT, runDoctor } from "./admin/doctor";
 import {
   applyHostPermissions,
   permissionDiff,
@@ -289,8 +289,14 @@ async function upgradeOnce(
   );
   // version_mix names the same commands when PATH runs an older copy.
   const installsFix = report.checks.find(({ id }) => id === "cli_installs")?.fix;
+  const codexWaits =
+    result.hosts.some(
+      ({ host, status }) => host === "codex" && /^(?:updated|failed)$/.test(status),
+    ) && report.checks.some((c) => c.id === "codex_hooks" && c.detail.startsWith(CODEX_HOOKS_WAIT));
   const left = report.checks
     .filter((check) => check.status === "warn" || check.status === "fail")
+    // Said as the last line, and only where this run touched the plugin.
+    .filter((check) => check.id !== "codex_hooks" || (json && codexWaits))
     .map((check) =>
       cliSpoke && installsFix !== undefined && check.fix === installsFix
         ? { ...check, fix: undefined, detail: `${check.detail}; see the cli row above` }
@@ -338,8 +344,13 @@ async function upgradeOnce(
           )
           .join("\n")}\n`,
   );
+  if (codexWaits) out.write(`${CODEX_TRUST_STEP}\n`);
   return failed ? 1 : 0;
 }
+
+/** The last line of an upgrade that changed the Codex plugin: Codex asks for trust again. */
+const CODEX_TRUST_STEP =
+  "One step is left in Codex: start `codex`, run `/hooks` and trust the Workit hooks, because until then Codex skips them and no Workit check runs there.";
 
 /** Ask y/N only at a person's terminal (not --json, not an agent host's shell); anywhere else, no. */
 const defaultRemoveCopies =

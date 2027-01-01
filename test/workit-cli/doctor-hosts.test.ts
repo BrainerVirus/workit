@@ -1,7 +1,9 @@
 // workit doctor host checks on scratch homes: Codex plugin hook trust and
 // agents (codex-cli 0.160.1).
 import { afterAll, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import {
+  appendFileSync,
   cpSync,
   mkdirSync,
   mkdtempSync,
@@ -12,6 +14,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { codexContentHash } from "@/packages/workit-cli/src/admin/codex-trust";
 import { runDoctor, type DoctorCheck } from "@/packages/workit-cli/src/admin/doctor";
 import { installCodexAgents } from "@/packages/workit-codex/scripts/agents";
 import cliPkg from "@/packages/workit-cli/package.json" with { type: "json" };
@@ -150,6 +153,68 @@ test("Given a hook trusted under an older definition or disabled, When doctor ru
   expect(disabled.detail).toContain("hooks disabled (session_start)");
   expect(disabled.fix).toContain("enable and trust");
   expectReviewFix(disabled.fix);
+});
+
+/** A plugin of a few files, whose second trust value codex 0.180.0-alpha.5.1 gave through `hooks/list`. */
+const CONTENT = "sha256:2e6f6183fcbbc587b6c6e4565bd85adebae1b2a80e091adb958382f67cffad26";
+const contentInstall = (more: string) => {
+  const at = codexInstall({ agents: false, trust: { pre_tool_use: OBSERVED.pre_tool_use } });
+  const files: Record<string, string> = {
+    ".codex-plugin/plugin.json": '{"name":"workit","version":"8.5.2"}',
+    "package.json": '{"version":"8.5.2"}',
+    "hooks/hooks.json": JSON.stringify({ hooks: { PreToolUse: HOOKS.hooks.PreToolUse } }),
+    "dist/workit-hook.js": "// 1\n",
+    "bin/\u00e9.txt": "",
+    "bin-2": "b",
+    Z: "z",
+    "__pycache__/x.pyc": "x",
+  };
+  for (const [name, text] of Object.entries(files)) {
+    mkdirSync(path.dirname(path.join(at.root, name)), { recursive: true });
+    writeFileSync(path.join(at.root, name), text);
+  }
+  appendFileSync(path.join(at.codexHome, "config.toml"), more);
+  const row = () => check(doctor(at.home, at.cwd), "codex_hooks");
+  /** An upgrade that leaves every hook's command as it was. */
+  const upgrade = () => writeFileSync(path.join(at.root, "dist/workit-hook.js"), "// 2\n");
+  return { ...at, row, upgrade };
+};
+const expectWaits = (row: DoctorCheck) => {
+  expect(row.status).toBe("warn");
+  expect(row.detail).toStartWith(
+    "Codex skips Workit's hooks until you trust them, so no Workit check runs there",
+  );
+  expect(row.detail).toContain("1 of 1 hooks changed since trusted (pre_tool_use)");
+  expectReviewFix(row.fix);
+};
+
+// Windows joins a file's name with `\`, so Codex has another value there.
+test.skipIf(process.platform === "win32")(
+  "Given a trust with Codex's hash of the plugin's files, When another file than hooks.json changes, Then doctor says the hooks wait for trust",
+  () => {
+    const at = contentInstall(`trusted_content_hash = "${CONTENT}"\n`);
+    expect(at.row()).toMatchObject({ status: "pass" });
+    at.upgrade();
+    expectWaits(at.row());
+  },
+);
+
+test("Given a trust from an older Codex, When the plugin is not the one that Codex kept as its baseline, Then doctor says the hooks wait for trust", () => {
+  const at = contentInstall("");
+  expect(at.row()).toMatchObject({ status: "pass" });
+  // The name of Codex's own file: the lengths and bytes of config.toml's path and the plugin's id.
+  const identity = createHash("sha256");
+  for (const part of [path.join(at.codexHome, "config.toml"), ID]) {
+    const size = Buffer.alloc(8);
+    size.writeBigUInt64LE(BigInt(Buffer.byteLength(part)));
+    identity.update(size).update(part);
+  }
+  const kept = path.join(at.codexHome, ".hook-trust", identity.digest("hex"));
+  mkdirSync(path.dirname(kept));
+  writeFileSync(kept, codexContentHash(at.root)!);
+  expect(at.row()).toMatchObject({ status: "pass" });
+  at.upgrade();
+  expectWaits(at.row());
 });
 
 test("Given the plugin's agents not yet in the Codex home, When doctor runs, Then it warns with the install command; installed copies pass", () => {

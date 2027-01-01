@@ -12,6 +12,7 @@ import {
   missingT3AntigravityLinks,
   t3AntigravityPluginDirs,
 } from "./antigravity-install";
+import { codexContentHash, codexTrustBaseline } from "./codex-trust";
 import { findHostExecutable } from "./host-install";
 import {
   personSteps,
@@ -1191,6 +1192,13 @@ const codexHookTrust = (
     ? readJson(path.join(install.root, "hooks", "hooks.json"))?.hooks
     : null;
   if (!hooks || typeof hooks !== "object") return null;
+  const content = codexContentHash(install.root!);
+  const baseline = codexTrustBaseline(install.configFile, install.id);
+  /** Whether Codex compares another plugin than this one: any of its files changed. */
+  const otherFiles = (state: Record<string, string | boolean> | undefined): boolean => {
+    const expected = state?.trusted_content_hash ?? baseline;
+    return content !== null && typeof expected === "string" && expected !== content;
+  };
   const result: CodexHookTrust[] = [];
   for (const [event, groups] of Object.entries(hooks as Record<string, unknown>)) {
     if (!Array.isArray(groups)) continue;
@@ -1213,7 +1221,7 @@ const codexHookTrust = (
               ? "disabled"
               : trusted === null
                 ? "untrusted"
-                : hash !== null && trusted !== hash
+                : (hash !== null && trusted !== hash) || otherFiles(state)
                   ? "modified"
                   : "trusted",
         });
@@ -1223,12 +1231,17 @@ const codexHookTrust = (
   return result;
 };
 
+/** How `codex_hooks` begins while hooks wait for the person; `workit upgrade` reads it. */
+export const CODEX_HOOKS_WAIT =
+  "Codex skips Workit's hooks until you trust them, so no Workit check runs there";
+
 /**
  * Codex skips plugin hooks until the user trusts the current definition
  * (developers.openai.com/codex/plugins/build). codex-cli 0.160.1 records trust
  * in config.toml as `[hooks.state."<plugin>:hooks/hooks.json:<event>:<group>:<handler>"]
  * trusted_hash = "sha256:…"`; `/hooks` in the TUI and the startup "Hooks need
- * review" prompt write it. An untrusted, changed or disabled workit hook warns.
+ * review" prompt write it. Since October 2026 a `trusted_content_hash` stands beside it
+ * (codex-trust.ts). An untrusted, changed or disabled workit hook warns.
  */
 const checkCodexHooks = (res: Resolved): DoctorCheck => {
   const installs = codexWorkitInstalls(res);
@@ -1275,7 +1288,7 @@ const checkCodexHooks = (res: Resolved): DoctorCheck => {
   return {
     id: "codex_hooks",
     status: "warn",
-    detail: `Codex skips untrusted plugin hooks — ${problems.join("; ")}`,
+    detail: `${toTrust.some((t) => t.state !== "disabled") ? CODEX_HOOKS_WAIT : "Codex does not run Workit's hooks"} — ${problems.join("; ")}`,
     fix,
   };
 };
@@ -4715,6 +4728,7 @@ const UPGRADE_CHECKS = new Set<(res: Resolved) => DoctorCheck | null>([
   // An upgrade refreshes the native deny rules with the permission block (#820).
   checkNativeDeny,
   ...RUN_CHECKS.slice(-4),
+  checkCodexHooks,
 ]);
 
 // AR-11/CA-40: the installer guarantees the selected host itself — runtime,
