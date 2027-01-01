@@ -41,6 +41,7 @@ export const MODELS: readonly Model[] = [
   {
     file: "test/models/worktree-trash.tla.ts",
     sources: [
+      "packages/workit-core/src/core/claim.ts",
       "packages/workit-core/src/core/cleanup.ts",
       "packages/workit-core/src/core/store-lock.ts",
       "packages/workit-core/src/fanout-worktree.ts",
