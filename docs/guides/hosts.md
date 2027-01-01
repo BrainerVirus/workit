@@ -156,9 +156,9 @@ install, apart from these:
 - Claude Code keeps empty `enabledPlugins` and `extraKnownMarketplaces` objects
   in its `settings.json` and its own cached copy of the plugin.
 
-Workit's Codex rules file is kept and named when it differs from what this
-Workit version writes: `workit upgrade` rewrites an older
-Workit's file, and rules you added are yours to move out before you delete it.
+In Codex's `workit.rules` only Workit's rules go: a rule you added or changed
+stays, in a file that then holds nothing else. A file with no rule as this
+Workit version writes it is kept and named.
 A host whose file cannot be read, or whose `claude` or `codex` command is needed
 and not on PATH, is left untouched and the preview lists that row alone, as apply
 reports it. For Codex the row says what is still there and the commands that

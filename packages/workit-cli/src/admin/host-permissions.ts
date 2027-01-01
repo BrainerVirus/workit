@@ -1514,13 +1514,26 @@ const forgetDropped = (owned: OwnedEntries, change: PermissionChange): OwnedEntr
   return { ...owned, lists, created };
 };
 
-/** Remove Workit's Codex rules file (exact path only). */
+/** `text` without the header and the rules that are still as Workit writes them; the user's lines stay. */
+export const withoutCodexRules = (text: string): string =>
+  [CODEX_HEADER, ...[...codexRuleBlocks(), ...RETIRED_CODEX].map(({ block }) => block)].reduce(
+    (rest, part) =>
+      [`${part}\n`, `\n${part}`, part].reduce(
+        (now, spaced) => (now === rest ? rest.replace(spaced, "") : now),
+        rest,
+      ),
+    text,
+  );
+
+/** Take Workit's rules out of its Codex rules file (exact path only), and the file with them when no other line is left. */
 export const removeCodexRules = (file: string, options: PermissionPaths = {}): boolean => {
   const expected = permissionTarget("codex", options).file;
   if (path.resolve(file) !== path.resolve(expected) || !existsSync(expected)) return false;
   const refusal = testRunWriteRefusal(expected, accountHomeOf(options));
   if (refusal) throw new Error(refusal);
-  rmSync(expected);
+  const rest = withoutCodexRules(readFileSync(expected, "utf8"));
+  if (rest.trim()) writeFileAtomic(realpathSync(expected), rest);
+  else rmSync(expected);
   return true;
 };
 

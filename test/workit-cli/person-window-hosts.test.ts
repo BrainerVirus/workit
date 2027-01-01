@@ -74,6 +74,14 @@ test("Given an agent runs uninstall --yes, Then only the person's Allow removes 
   expect(fs.existsSync(cursor())).toBe(false);
 });
 
+test("Given a rule of the person's in Codex's rules file, Then the window of uninstall says that only Workit's go", async () => {
+  await call(setup, ["--hosts=codex", "--yes"], ALLOW);
+  fs.appendFileSync(rules(), "# mine\n");
+  await call(uninstall, ["--hosts=codex", "--yes"], ALLOW);
+  expect(window()).toContain("entries out of ~/.codex/rules/workit.rules\n");
+  expect(fs.readFileSync(rules(), "utf8")).toBe("# mine\n");
+});
+
 test("Given an agent runs either without --yes, Then no window opens", async () => {
   expect((await call(setup, ["--hosts=codex"], ALLOW)).code).toBe(3);
   expect((await call(uninstall, ["--hosts=cursor"], ALLOW)).code).toBe(3);

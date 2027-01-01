@@ -221,6 +221,12 @@ const FREE: Row = [
 test.each<[string, string | (() => string | Promise<string>), Row, Row]>([
   ["a raise", "workit grant set shop merge=true", CLAUDE, CODEX],
   ["a raise after a cd", "cd sub && workit grant set shop merge=true", CLAUDE, REFUSED],
+  [
+    "a raise after a cd to the folder it names",
+    () => `cd ${repo}/sub && workit --cwd ${repo}/sub grant set shop merge=true`,
+    CLAUDE,
+    REFUSED,
+  ],
   ["a raise, the folder first", "workit --cwd sub grant set shop merge=true", CLAUDE, REFUSED],
   ["the seal after a cd", "cd sub && workit workspace seal", CLAUDE, REFUSED],
   // No user-only call for the hook, which so says nothing where no window can open.
@@ -342,6 +348,10 @@ test.each([
       `cd ${dir} && workit grant set shop merge=true`,
       `cd ${dir} && workit grant  set shop merge=true`,
       `workit --cwd ${dir} grant set shop merge=true`,
+      // A relative `--cwd` after a `cd` is another folder, so that form stays as it is.
+      ...(dir.startsWith("/")
+        ? [`cd ${dir} && workit --cwd ${dir} grant set shop merge=true`]
+        : []),
     ]) {
       expect(hookSays(written, "claude-code", true).updatedInput?.command).toBe(call);
       expect(hookSays(written, "codex", true).permissionDecisionReason).toContain(`\`${call}\``);

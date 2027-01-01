@@ -189,6 +189,15 @@ const stdinOnly = (words: readonly string[]): boolean => {
   return operands.every((w) => /^\d+$/u.test(w)) && !args.some((w) => w.startsWith("--output"));
 };
 
+/** `command` with its first verb before the `--cwd` globals, or null where no host rule lists that verb. */
+const verbLed = (command: string): string | null => {
+  const match = GLOBALS_FIRST.exec(command);
+  const [whole, lead, globals] = match ?? [];
+  const verb = listed(match?.[3]);
+  if (!whole || !verb || !globals?.includes("--cwd")) return null;
+  return `${lead} ${verb}${globals}${command.slice(whole.length)}`;
+};
+
 /**
  * The command rewritten to `workit <verb> --cwd <dir> …` (`workit --cwd <dir>
  * …` for a verb no host rule lists), or null when it is not exactly
@@ -215,7 +224,7 @@ export const cwdRewrite = (command: string): string | null => {
   const at = head.words.indexOf("--cwd");
   if (at >= 0) {
     const bare = dir.replace(/^(['"])(.*)\1$/u, "$2");
-    return bare[0] === "/" && head.words[at + 1] === bare ? rest : null;
+    return bare[0] === "/" && head.words[at + 1] === bare ? (verbLed(rest) ?? rest) : null;
   }
   if (head.words.some((w) => w.startsWith("--cwd="))) return null;
   const args = rest.slice("workit".length).trimStart();
@@ -233,13 +242,10 @@ export const cwdRewrite = (command: string): string | null => {
  * (no `;`, `&&`, `|`, newline, substitution or redirect).
  */
 export const verbFirst = (command: string): string | null => {
-  const match = GLOBALS_FIRST.exec(command);
-  const [whole, lead, globals] = match ?? [];
-  const verb = listed(match?.[3]);
-  if (!whole || !verb || !globals?.includes("--cwd")) return null;
+  const call = verbLed(command);
+  if (!call) return null;
   const segments = segmentsOf(command);
-  if (segments.length !== 1 || !segments.every(clean)) return null;
-  return `${lead} ${verb}${globals}${command.slice(whole.length)}`;
+  return segments.length === 1 && segments.every(clean) ? call : null;
 };
 
 // `[cd <dir> && ]npx [-y|--yes] @workit-dev/cli[@ver]` at the head of the command.
