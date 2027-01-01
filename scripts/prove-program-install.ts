@@ -319,8 +319,8 @@ const hook = (home: Home, plugin: string, command: string): Promise<Ran> =>
 
 const HOSTS = ["claude-code", "codex", "antigravity"] as const;
 type Host = (typeof HOSTS)[number];
-/** Refused in any repository, whatever a person has granted. */
-const GUARDED = "workit setup --yes";
+/** Refused in any repository, whatever a person has granted, and never asked in a window. */
+const GUARDED = "workit install --yes";
 const REFUSED = /"(?:permissionDecision|decision)":\s*"(?:deny|ask)"/;
 
 /** A PreToolUse of a packed plugin, by the command of its hooks file, as the host starts it. */

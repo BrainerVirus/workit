@@ -14,8 +14,10 @@
 // lets the review lane ask for less). Unset means proportional.
 //
 // Raising a grant (anything that lets an agent deliver more) needs the user at
-// an interactive terminal who answers y to confirm; a headless
-// or agent-run call is refused with the command to hand to the user. Lowering
+// an interactive terminal who answers y to confirm; an agent's shell, and T3
+// Code's terminal, which looks like one, asks them in a window of the system
+// (person-window.ts); a headless call, or one without a screen, is refused with
+// the command to hand to the user. Lowering
 // is always allowed, so an agent can tighten its own ceiling. Grants are never
 // read from a repository file, and no MCP or host tool can set them.
 //
@@ -29,7 +31,7 @@
 // seal matched before, and anywhere when it only lowers the sealed values;
 // otherwise the terminal shows the change and offers to seal, and the output
 // names `workit workspace seal` (autonomy.ts sealAfterWrite).
-import { personLine } from "@workit-dev/core/src/core/person-command";
+import { WINDOW_STEP, personLine } from "@workit-dev/core/src/core/person-command";
 import { isDeepStrictEqual } from "node:util";
 import {
   DEFAULT_ENDPOINT,
@@ -51,6 +53,7 @@ import {
   remotesClaimed,
   targetClaims,
   resolveAutonomy,
+  planGrants,
   sealAccount,
   sealStatus,
   writeGrants,
@@ -71,7 +74,7 @@ import {
   describeReleasePackages,
   releasePackagesReport,
 } from "@workit-dev/core/src/core/release-packages";
-import { SEAL_COMMAND } from "@workit-dev/core/src/core/grant-seal";
+import { SEAL_COMMAND, type SealChange } from "@workit-dev/core/src/core/grant-seal";
 import { pushTarget } from "@workit-dev/core/src/core/remotes";
 import { roleModelIssues } from "@workit-dev/core/src/core/role-models";
 import { withinCall } from "@workit-dev/core/src/git/facts";
@@ -94,6 +97,8 @@ import {
 import { resolvePrTemplate } from "@workit-dev/core/src/core/pr-template";
 import { isChangelogGlob, resolveChangelogPaths } from "@workit-dev/core/src/core/changelog-gate";
 import { emit, fail, ok, type Io } from "../output";
+import { askInWindow } from "../person-window";
+import { GRANT_WORDS, sealWords } from "../person-window-words";
 import { askLine, askOrCancel, cancelled, confirmKey } from "../prompt";
 import { createStyle, type Style } from "../style";
 import { agentMarker } from "../upgrade/agent-marker";
@@ -111,6 +116,8 @@ export type GrantDeps = {
   ask: (question: string) => Promise<string>;
   /** A scoped y/N on the terminal: true only for y (Enter declines). */
   confirm?: (question: string) => Promise<boolean>;
+  /** The window for a shell that is no person's terminal (test seam). */
+  window?: typeof askInWindow;
 };
 
 /** The y/N through `confirm`; a deps without it (a caller that only reads lines) answers by typing y. */
@@ -134,6 +141,71 @@ export const atTerminal = (io: Io, deps: GrantDeps): boolean =>
 export const byPerson = (io: Io, actor: { session: string | null }): boolean =>
   !actor.session && atTerminal(io, terminalDeps);
 
+/**
+ * What the window says of a write of authority. The caller gives the changes of
+ * the whole write (core/grant-seal.ts writeChanges) and no lines of its own for
+ * them, so none can be left out: one yes writes and seals all of them.
+ */
+export type AuthorityWindow = {
+  title: string;
+  holds: string;
+  changes: readonly SealChange[];
+  /** The workspace that `title` names. */
+  subject?: string;
+  /** What the changes mean, where their lines do not say it. */
+  notes?: readonly string[];
+};
+
+/**
+ * The person's yes to what only they decide: at their own terminal, else in a
+ * window (`window`, left out where none may open). Returns where they said it,
+ * or the exit code of the refusal.
+ */
+export async function personAllows(
+  io: Io,
+  deps: GrantDeps,
+  ask: {
+    /** The refusal, given what it says of an agent's shell. */
+    refused: (agentShell: string) => string;
+    /** The whole call, as it runs. */
+    command: string;
+    question: string;
+    declined: string;
+    window?: AuthorityWindow;
+  },
+): Promise<"terminal" | "window" | number> {
+  if (atTerminal(io, deps)) {
+    const answer = await askOrCancel(io, () => confirmWith(deps, ask.question));
+    // Ctrl+C at the confirmation: a cancellation, not a failure; nothing written.
+    if (answer === null) return cancelled(io);
+    return answer ? "terminal" : emit(io, fail("blocked", ask.declined));
+  }
+  const { window } = ask;
+  const answer = window
+    ? await (deps.window ?? askInWindow)(
+        io,
+        {
+          title: window.title,
+          change: [...sealWords(window.changes, window.subject), ...(window.notes ?? [])],
+          command: ask.command,
+          holds: window.holds,
+        },
+        { interactive: deps.interactive() },
+      )
+    : ({ yes: false, why: null } as const);
+  if (answer.yes) return "window";
+  const agent = agentMarker(io.env);
+  const refused = ask.refused(agent ? ` (this shell belongs to an agent: ${agent} is set)` : "");
+  return emit(
+    io,
+    answer.why === null
+      ? fail("blocked", refused, {
+          unblock: `ask the user to run, in a terminal outside the agent host (not Claude Code's \`!\` prefix or an agent shell): ${ask.command}`,
+        })
+      : fail("blocked", `${refused}; ${answer.why}`, { unblock: answer.unblock }),
+  );
+}
+
 /** workspaces.json is no longer what a verb judged: it wrote nothing and starts over (startOver). */
 export class FileChanged extends Error {}
 
@@ -150,7 +222,7 @@ export const startOver = async (
   let rounds = 0;
   for (let attempt = 1; ; attempt += 1) {
     let asked = false;
-    const { ask, confirm } = deps;
+    const { ask, confirm, window = askInWindow } = deps;
     const noting =
       <T>(question: (text: string) => Promise<T>) =>
       (text: string): Promise<T> => {
@@ -162,6 +234,10 @@ export const startOver = async (
         ...deps,
         ask: noting(ask),
         ...(confirm ? { confirm: noting(confirm) } : {}),
+        window: (...args) => {
+          asked = true;
+          return window(...args);
+        },
       });
     } catch (error) {
       if (!(error instanceof FileChanged)) throw error;
@@ -218,9 +294,26 @@ export const sealLines = (seal: SealAfter): string[] =>
     ? ["  sealed: the authority fields above apply"]
     : seal === "mismatch"
       ? [
-          `  not sealed: a raise here applies only after the user runs, in their own terminal: ${SEAL_COMMAND}`,
+          `  not sealed: a raise here applies only once the user seals it; if they want that, ${WINDOW_STEP}: ${SEAL_COMMAND}`,
         ]
       : [];
+
+/** What the window says of a raise. */
+type Raised = { kind: string; from: string; value: string };
+const windowOf = (
+  workspace: string,
+  raised: readonly Raised[],
+  changes: readonly SealChange[],
+): AuthorityWindow => {
+  const [only] = raised;
+  const named = raised.length === 1 && only && isGrantKind(only.kind) ? only.kind : null;
+  return {
+    title: `allow ${named ? GRANT_WORDS[named][0] : "more"} in ${workspace}?`,
+    changes,
+    subject: workspace,
+    holds: "This stays allowed until you turn it off.",
+  };
+};
 
 const parseValue = (raw: string): GrantValue | null =>
   raw === "true" || raw === "yes" || raw === "on"
@@ -581,7 +674,7 @@ async function change(
   const strictness = (mode: VerificationMode) => VERIFICATION_STRICTNESS.indexOf(mode);
   const target = verification === null ? DEFAULT_VERIFICATION : verification;
   /** What this change raises above `row`, and from which value. */
-  const raisedAbove = (row: GrantRow): { kind: string; from: string; value: string }[] => [
+  const raisedAbove = (row: GrantRow): Raised[] => [
     ...changes
       .filter(({ kind, value }) => raises(kind, row.grants[kind], value ?? DEFAULT_GRANTS[kind]))
       .map(({ kind, value }) => ({
@@ -597,30 +690,25 @@ async function change(
       : []),
   ];
   const raised = raisedAbove(entry);
+  let person = atTerminal(io, deps);
+  let shown: SealChange[] | null = null;
   if (raised.length > 0) {
-    const command = personLine(["workit", "grant", verb, workspace, ...specs]);
-    const agent = agentMarker(io.env);
-    if (!deps.interactive() || agent)
-      return emit(
-        io,
-        fail(
-          "blocked",
-          `grant_raise_refused: raising ${raised.map(({ kind }) => kind).join(", ")} needs the user at an interactive terminal${agent ? ` (this shell belongs to an agent: ${agent} is set)` : ""}; grants are never raised headless`,
-          {
-            unblock: `ask the user to run, in a terminal outside the agent host (not Claude Code's \`!\` prefix or an agent shell): ${command}`,
-          },
-        ),
-      );
-    const answer = await askOrCancel(io, () =>
-      confirmWith(
-        deps,
-        `Raise ${raised.map(({ kind, value }) => `${kind}=${value}`).join(", ")} for workspace "${workspace}"? An agent there may then do this without asking.`,
-      ),
-    );
-    // Ctrl+C at the confirmation: a cancellation, not a failure; nothing written.
-    if (answer === null) return cancelled(io);
-    if (!answer)
-      return emit(io, fail("blocked", "grant change not confirmed; nothing was written"));
+    const planned = planGrants(workspace, changes, undefined, endpoint, verification);
+    if (!planned.ok) {
+      if (planned.code === "changed") throw new FileChanged(listed.path);
+      return emit(io, fail(planned.code, planned.error));
+    }
+    const said = await personAllows(io, deps, {
+      refused: (agentShell) =>
+        `grant_raise_refused: raising ${raised.map(({ kind }) => kind).join(", ")} needs the user at an interactive terminal${agentShell}; grants are never raised headless`,
+      command: personLine(["workit", "grant", verb, workspace, ...specs]),
+      question: `Raise ${raised.map(({ kind, value }) => `${kind}=${value}`).join(", ")} for workspace "${workspace}"? An agent there may then do this without asking.`,
+      declined: "grant change not confirmed; nothing was written",
+      window: windowOf(workspace, raised, planned.writes),
+    });
+    if (typeof said === "number") return said;
+    if (said === "window") shown = planned.writes;
+    person = true;
   }
   const written = writeGrants(
     workspace,
@@ -628,10 +716,12 @@ async function change(
     undefined,
     endpoint,
     verification,
-    atTerminal(io, deps),
-    // Under the lock, on the row that is replaced: no raise but the ones the user just accepted.
-    (row) => {
+    person,
+    // Under the lock, on the row that is replaced: no raise but the ones the
+    // user just accepted, and after a window nothing at all but what it showed.
+    (row, writes) => {
       entry = row;
+      if (shown) return isDeepStrictEqual(writes, shown);
       const now = raisedAbove(row);
       return now.length === 0 || isDeepStrictEqual(now, raised);
     },

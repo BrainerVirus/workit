@@ -56,6 +56,37 @@ const WINDOWS_PRINT = [
   `[Console]::Write('${OPEN}' + [Environment]::GetEnvironmentVariable('Path','Machine') + ';' + [Environment]::GetEnvironmentVariable('Path','User') + '${CLOSE}')`,
 ].join("; ");
 
+const WINDOWS_KEYS = [
+  "HKLM\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment",
+  "HKCU\\Environment",
+];
+const NOT_ASCII = /[^\t -~]/u;
+
+/**
+ * The machine's and the user's Path as `reg.exe` prints them, or null where it is not sure. PowerShell
+ * gives the same, but on a busy machine its start alone can take longer than the timeout. `reg.exe`
+ * writes in the console's code page, which can lose a letter outside ASCII or turn it into a plain one.
+ */
+const registryPath = (env: NodeJS.ProcessEnv, root: string, run: ShellRun): string | null => {
+  const named = new Map(Object.entries(env).map(([name, value]) => [name.toUpperCase(), value]));
+  if (NOT_ASCII.test(`${named.get("PATH")}${named.get("USERPROFILE")}`)) return null;
+  const values: string[] = [];
+  for (const key of WINDOWS_KEYS) {
+    const found = run(`${root}\\System32\\reg.exe`, ["query", key, "/v", "Path"], env);
+    const [, type, value] = /^ +Path +REG_(SZ|EXPAND_SZ) +(.*?)\r?$/imu.exec(found.stdout) ?? [];
+    // An account may have no Path of its own; the machine always has one.
+    if (found.status === 1 && values.length) continue;
+    if (found.status !== 0 || value === undefined) return null;
+    values.push(
+      type === "SZ"
+        ? value
+        : value.replaceAll(/%([^%]+)%/gu, (all, name) => named.get(name.toUpperCase()) ?? all),
+    );
+  }
+  const joined = values.join(";");
+  return NOT_ASCII.test(joined) || joined.includes("?") ? null : joined;
+};
+
 /** What stands between the marks; startup files may print around them. */
 const marked = (stdout: string): string | null => {
   const from = stdout.lastIndexOf(OPEN);
@@ -85,10 +116,13 @@ export const loginPath = (
 ): string[] | null => {
   if (platform === "win32") {
     const root = env.SystemRoot ?? env.SYSTEMROOT ?? "C:\\Windows";
-    const powershell = `${root}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
-    const args = ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_PRINT];
-    const found = run(powershell, args, env);
-    const value = found.status === 0 ? marked(found.stdout) : null;
+    const askPowershell = () => {
+      const powershell = `${root}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`;
+      const args = ["-NoProfile", "-NonInteractive", "-Command", WINDOWS_PRINT];
+      const found = run(powershell, args, env);
+      return found.status === 0 ? marked(found.stdout) : null;
+    };
+    const value = registryPath(env, root, run) ?? askPowershell();
     return value?.replaceAll(";", "").trim() ? persistentPath({ PATH: value }, platform) : null;
   }
   const shell = loginShell(env);

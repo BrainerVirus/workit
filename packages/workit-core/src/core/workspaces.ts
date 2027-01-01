@@ -1,3 +1,4 @@
+import { WINDOW_STEP } from "./person-command";
 import { createHash } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
@@ -1862,8 +1863,7 @@ const reviewTrackOfTag = (view: LineView, tag: string, resolved: string): string
 type Floor = { view: LineView | "review"; note: string };
 
 // A function: SEAL_COMMAND comes through the grant-seal cycle, unset while this module loads.
-const sealUnblock = (): string =>
-  `if the user made this change, ask them to run, in their own terminal: ${SEAL_COMMAND}`;
+const sealUnblock = (): string => `if the user made this change, ${WINDOW_STEP}: ${SEAL_COMMAND}`;
 
 /**
  * What the account's seal still vouches for at cwd (#1030), none when the

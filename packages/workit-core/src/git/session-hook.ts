@@ -2,7 +2,7 @@
 // `Workit-Session:` trailer `workit git commit` adds (D18), for agents that
 // cannot run `workit git` (a Claude Code worktree-isolated subagent).
 // `workit doctor` reports it; `workit doctor --fix` installs it, in a Workit
-// workspace only.
+// workspace only. `workit git commit` keeps one that is there up to date.
 //
 // - One source of truth: the trailer logic is SESSION_TRAILER_SCRIPT, written
 //   to `<git-common-dir>/workit/session-trailer.sh` (Workit-owned, never a hook
@@ -55,7 +55,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { HOST_SESSION_ID_VARS } from "../core/host-shell-vars";
-import { gitStep } from "./run";
+import { gitStep, unlessStopped } from "./run";
 
 export const SESSION_HOOK_NAME = "prepare-commit-msg";
 export const SESSION_HOOK_MARKER = "# workit-session-trailer-hook";
@@ -157,8 +157,10 @@ export const lefthookTrailerRun = (): string =>
 /** What marks a hook or config that already runs the helper. */
 const HELPER_REF = HELPER.join("/");
 
+/** Goes up with each change of the hook's own text, else `workit git commit` does not write the new one. */
+const HOOK_VERSION = 4;
 export const SESSION_HOOK_SCRIPT = `#!/bin/sh
-${SESSION_HOOK_MARKER} v4
+${SESSION_HOOK_MARKER} v${HOOK_VERSION}
 # Workit (https://github.com/BrainerVirus/workit) installed this hook with
 # \`workit doctor --fix\`: it runs Workit's session-trailer helper, which adds a
 # Workit-Session trailer to commits made in an agent session. To remove it,
@@ -471,7 +473,8 @@ export function inspectSessionHook(
  */
 const writeExecutable = (file: string, content: string) => {
   mkdirSync(path.dirname(file), { recursive: true });
-  const staged = `${file}.workit-new`;
+  // Two commits at once write their own.
+  const staged = `${file}.workit-new-${process.pid}`;
   try {
     writeFileSync(staged, content, { mode: 0o755 });
     chmodSync(staged, 0o755);
@@ -542,6 +545,27 @@ export function installSessionHook(
     status: inspectSessionHook(cwd, env),
     detail: `${verb} the Workit ${SESSION_HOOK_NAME} hook at ${status.hookPath}${helper}`,
   };
+}
+
+/**
+ * Before a commit: Workit's own hook and helper get this version's text where they are there in an older
+ * one. It makes neither, and leaves a hook of the same version with another text (the person changed it)
+ * and both where the hook is a newer Workit's. What cannot be written stays, and the commit goes on.
+ */
+export function refreshSessionHook(cwd: string, env: NodeJS.ProcessEnv): void {
+  try {
+    const status = inspectSessionHook(cwd, env);
+    const text = status.hookPath === null ? null : readText(status.hookPath);
+    const [, version] = text?.split(`\n${SESSION_HOOK_MARKER} v`) ?? [];
+    const there = version === undefined ? null : Number.parseInt(version, 10);
+    if (there !== null && there > HOOK_VERSION) return;
+    if (!status.helperCurrent && helperIn(status))
+      writeExecutable(status.helperPath!, SESSION_TRAILER_SCRIPT);
+    if (status.state === "outdated" && there !== null && there < HOOK_VERSION)
+      writeExecutable(status.hookPath!, SESSION_HOOK_SCRIPT);
+  } catch (error) {
+    unlessStopped(error);
+  }
 }
 
 export type SessionHookRemoval = {

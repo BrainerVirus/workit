@@ -24,7 +24,7 @@ publish and are hard to take back.
 | `merge` | needs a grant | `workit pr merge`, `stack land`. Both need the verdict the head's [review lane](verification.md#review-lanes) asks for (under the default `proportional`: none, the author's `--self` one, or a non-author one). `true` also allows `--unverified --reason "<why>"`, a bypass recorded in the ledger; `"verified"` never does (see [Merging](#merging)) |
 | `release` | needs a grant | `workit git push --release <ref>`: finishing a release or hotfix by pushing the git-flow main and develop branches and release tags (`v*`, or the prefix in `gitflow.prefix.versiontag`, which may be empty) whose commit already landed, which `workit git push` refuses; outside git-flow, tags only. Also `workit release finish`, `publish`, `tag`, `package` and `notes edit`. Fast-forward only, a tag never moves; the `push` grant and its account check apply too (see [Releasing](#releasing)) |
 | `defaultEndpoint` | `commit` | Where an unnamed delivery request stops, lowest to highest: `commit`, `pr`, `green`, `merged` (skills read it; see [Default endpoint](#default-endpoint)) |
-| `verification` | `proportional` | What a change needs: `proportional` (the diff's [review lane](verification.md#review-lanes) decides, merge included: `none` no verdict, `self` the author's `--self` verdict, `focused`/`full` a non-author one), `self` (observed `workit check test` plus the author's own `--self` verdict at normal risk, shown as self-reviewed; merge needs a non-author verdict) or `independent` (a verdict from a session that did not author it). High risk always needs an independent live `verified` verdict. Strictness runs `independent` > `proportional` > `self`: `self` is the loosest, because the author's own `--self` verdict then closes a full-lane task that `proportional` sends to a verifier (high risk still needs an independent verdict, and merge a non-author one). So setting `self` is a raise (your terminal only), and a workspace name or a worktree is capped to the stricter of its own value and the folder's or main checkout's |
+| `verification` | `proportional` | What a change needs: `proportional` (the diff's [review lane](verification.md#review-lanes) decides, merge included: `none` no verdict, `self` the author's `--self` verdict, `focused`/`full` a non-author one), `self` (observed `workit check test` plus the author's own `--self` verdict at normal risk, shown as self-reviewed; merge needs a non-author verdict) or `independent` (a verdict from a session that did not author it). High risk always needs an independent live `verified` verdict. Strictness runs `independent` > `proportional` > `self`: `self` is the loosest, because the author's own `--self` verdict then closes a full-lane task that `proportional` sends to a verifier (high risk still needs an independent verdict, and merge a non-author one). So setting `self` is a raise (only with your yes), and a workspace name or a worktree is capped to the stricter of its own value and the folder's or main checkout's |
 
 Without a merge grant the ceiling is: PR or stack opened, CI green, and the
 verdict its review lane asks for recorded. Explicit grants need `vcs.account` for forge effects.
@@ -55,6 +55,49 @@ broken `.git` file, a failing or timed-out command), nothing is granted
 there until it can. When a cap refuses a grant, the unblock names the entry
 that capped it (or the tied entries, or the git failure), not the one you
 would widen by mistake.
+
+## When a window asks you
+
+Raising a grant needs your yes. In your own terminal Workit asks there. In a
+shell where it cannot tell you from an agent, it asks in a small window of
+your system: when you type the command in T3 Code's terminal, and when an
+agent runs it because you asked for the change.
+
+The window says what changes and from what to what, who asks, the exact
+command and how long a yes holds. "Don't allow" is the default. Closing the
+window or not answering within 100 seconds is a no too, and the command is
+refused.
+
+| Call | Asks you | Does not ask, because it changes nothing or only makes things stricter |
+| --- | --- | --- |
+| `workit grant set`, `unset` | raises a grant, `defaultEndpoint` or `verification` | lowers them |
+| `workit workspace set` | changes `remotes`, `glob`, `externalRepos` or `additiveRiskPaths`; lowers `releaseNotes` from `review`; `youtrack.writes=auto`; `unreportedChecks=allow` | `youtrack.writes=ask`, `unreportedChecks=ask`, and settings that allow nothing more |
+| `workit workspace add` | takes your approval of release notes away from its folders | anything else: a new entry starts at the strictest level |
+| `workit workspace rm` | its folders could get more than they had | they could not |
+| `workit workspace seal` | always | |
+| `workit setup` | `--yes` with something to write | `--dry-run`, which only shows it |
+| `workit uninstall` | `--hosts=<h,…> --yes` | `--preview`, which only shows it |
+| `workit approve` ([approvals](approvals.md)), `ledger void`, `pr merge --unreported-ok` | where your host does not ask by itself | |
+
+- A yes is to the whole call: the window has a line for every setting it
+  changes that the [seal](#the-seal) holds.
+- Only one window opens at a time. After "Don't allow", the agent's session
+  is not asked for that same change again; type the command in your own
+  terminal if you change your mind. After three windows of one session
+  without a yes, no other opens for it until you write a message again.
+- While you are [away](concepts.md) no window opens: an agent's question
+  waits in your list.
+- No window opens over SSH, without a screen, or when the text is too long
+  for one. Then the command is refused with the line to run in your own
+  terminal.
+- Linux needs `zenity` or `kdialog`; macOS and Windows have what it takes. On
+  Windows the buttons say Yes and No.
+- An allowed answer is a row in the ledger (`person.allowed`) with who asked.
+
+Workit adds no question of its own before the window. An older `workit setup`
+wrote rules that made Claude Code and Codex ask first; `workit upgrade` removes
+the ones Workit wrote and leaves yours. A host that you set to ask about every
+command still asks about these.
 
 ## Remotes
 
@@ -198,11 +241,11 @@ push that a `pushurl`, `pushInsteadOf` or `pushRemote` sends to it, is capped
 at the claiming workspace. `workit grant show` prints the push target and the
 entry that caps it.
 
-`remotes` decides where an entry's grants reach, so only you change it, at
-your own terminal: `workit workspace set work remotes=git@github.com:acme/*`
+`remotes` decides where an entry's grants reach, so only you change it:
+`workit workspace set work remotes=git@github.com:acme/*`
 (a JSON array or a comma-separated list; `remotes=null` removes it) asks you
-a y/N and is refused from an agent or headless shell,
-adding or removing. `workit workspace add` at your terminal offers the
+at your own terminal or [in a window](#when-a-window-asks-you), adding or
+removing, and a headless shell is refused. `workit workspace add` at your terminal offers the
 folder's `origin` as the default, and `workit workspace rm` of an entry with
 `remotes` counts as a raise.
 
@@ -234,8 +277,8 @@ workit workspace set personal externalRepos='["BrainerVirus/workit", "acme/*"]'
 ```
 
 Like `remotes`, it widens what an agent may do, so only you change it, at
-your own terminal: `workspace set` asks a y/N and refuses an agent or
-headless shell. It is sealed with the grants, and Workit reads it only while
+your own terminal or [in a window](#when-a-window-asks-you): `workspace set`
+asks you, and refuses a shell where it cannot. It is sealed with the grants, and Workit reads it only while
 the [seal](#the-seal) is valid; under `WORKIT_WORKSPACE_NAME` only the
 repositories both the named and the folder's entry list count.
 `workit feedback --post` is not affected: it always posts to Workit's own
@@ -263,9 +306,9 @@ small deny-list is refused: `curl`, `wget`, `npx`, `bunx`, `… dlx`, `gh`, and
 any `push`, `publish` or `deploy` word). List only workflows whose appends you
 would accept unread; `workspace set` repeats this before it asks.
 
-It lowers a review gate, so only you change it, at your own terminal:
-`workspace set` asks a y/N and refuses an agent or headless shell. It is
-sealed with the grants and read only while the [seal](#the-seal) is valid;
+It lowers a review gate, so only you change it: `workspace set` asks you at
+your own terminal or [in a window](#when-a-window-asks-you), and refuses a
+headless shell. It is sealed with the grants and read only while the [seal](#the-seal) is valid;
 unsealed, `pr status` notes that it is ignored. Under
 `WORKIT_WORKSPACE_NAME` only the globs both the named and the folder's
 entry list count. An edit that is not purely additive (a `permissions:`,
@@ -299,9 +342,9 @@ judged per release line, the line a tag or release branch resolves to, not
 per track name, so remapping a review line's tags is lowering it too.
 
 Lowering it is yours, like a grant raise: a `workit workspace add`, `set` or
-`rm` that does either of these refuses an agent or headless shell
-(`grant_raise_refused`) and asks a y/N at your own terminal, where a yes
-writes and reseals:
+`rm` that does either of these asks a y/N at your own terminal, where a yes
+writes and reseals. A headless shell is refused (`grant_raise_refused`), and
+an agent's [asks you in a window](#when-a-window-asks-you):
 
 - takes `review` away from an entry or track: `releaseNotes=off|auto|null`,
   a track's own value, a whole-object `releaseTracks=…` that drops it, a
@@ -393,11 +436,12 @@ workit grant unset personal merge
 Raising a grant (including any step up `defaultEndpoint`'s
 `commit` < `pr` < `green` < `merged`, and
 any step down `verification`'s `independent` > `proportional` > `self`,
-including unsetting it) needs you
-at an interactive terminal, answering a y/N (one key, Enter declines). Headless and
-agent shells (no TTY, or an agent marker such as `CLAUDECODE`, `OPENCODE`,
-`CURSOR_AGENT`, `PI_CODING_AGENT`, `AI_AGENT`, `AGENT` or any `CODEX_*`) are
-refused with `blocked` and the command to run yourself. Lowering is always
+including unsetting it) needs you: a y/N at an interactive terminal (one key,
+Enter declines), or [a window](#when-a-window-asks-you) in an agent's shell
+(an agent marker such as `CLAUDECODE`, `OPENCODE`, `CURSOR_AGENT`,
+`PI_CODING_AGENT`, `AI_AGENT`, `AGENT` or any `CODEX_*`). A headless shell, and
+an agent's where no window can open, is refused with `blocked` and the command
+to run yourself. Lowering is always
 allowed. Each write keeps `workspaces.json.bak`. `grant set` prints each key
 it changed as `old -> new` (raise green, lower yellow, unchanged dim; plain
 under `NO_COLOR` and in pipes).
@@ -441,7 +485,7 @@ false, or when explicit grants have no `vcs.account`. `merged` acts as
 unblock:
 
 ```text
-  default endpoint: merged (effective: green, merge grant missing; ask the user to run, in their own terminal: workit grant set personal merge=verified) (...)
+  default endpoint: merged (effective: green, merge grant missing; if the user wants this, run this and a window asks them (where none opens, they run it in their own terminal): workit grant set personal merge=verified) (...)
 ```
 
 `grant show --json` carries `defaultEndpoint` (the endpoint as read),
@@ -454,18 +498,17 @@ When workspace globs overlap, the match with the most literal path components
 wins; equally specific matches need an explicit workspace name. A checkout no
 glob covers can still match by its origin ([remotes](#remotes)).
 After you move or rename a repository, `workit workspace set work
-glob=~/code/new/*` at your own terminal points the entry at the new folder and
-keeps its grants (a leading `~` is your home); like `remotes`, it asks
-a y/N and is refused from an agent or headless shell. A glob that is not an
+glob=~/code/new/*` points the entry at the new folder and
+keeps its grants (a leading `~` is your home); like `remotes`, it asks you at
+your own terminal or [in a window](#when-a-window-asks-you). A glob that is not an
 absolute path (`**`, `relative/*`), has a `..` part, or starts at the
 filesystem root or your home folder itself (`/**`, `~`, `~/*`) is refused:
 name the folder the checkouts live in.
 `workit workspace list` shows which entry applies to the current directory and
 why; `workit workspace add|set` adds or edits an entry without the wizard and
 never raises a grant. `workit workspace rm` removes one; when another entry or
-the defaults could give its folders more, it is a raise like `grant set`: refused
-in an agent or headless shell, confirmed with a y/N at your own
-terminal ([config files](configuration.md#config-files)). `workspace rm a b c`
+the defaults could give its folders more, it is a raise like `grant set`, with the
+same question ([config files](configuration.md#config-files)). `workspace rm a b c`
 asks once and lists only the entries whose globs can match the removed folders.
 `workit workspace set --global models.roles.verifier.claude_code=sonnet` edits
 the file's top-level `models` key (grant keys are refused, as in `workspace set`). The
@@ -506,10 +549,11 @@ while the seal matches seals at version 2 by itself. A write from anywhere
 else keeps the seal at its version, so an agent never vouches for a
 `releaseNotes` you did not seal.
 
-`workit workspace seal`, in your own terminal, shows what changed since the
+`workit workspace seal` shows what changed since the
 last seal (the first time, every authority field) and writes the seal when
-you answer y; n writes nothing. It is refused in an agent's shell and without
-a terminal, and the hooks deny an agent's writes to the seal on every host,
+you answer y at your own terminal; n writes nothing. In an agent's shell it
+[asks you in a window](#when-a-window-asks-you), and it is refused where none
+can open. The hooks deny an agent's writes to the seal on every host,
 the same as to `workspaces.json`. The writers keep it current where that is
 safe: `workit grant set|unset`, `workit workspace add|set|rm` and the setup
 wizard reseal by themselves at your terminal when the seal matched before the

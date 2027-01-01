@@ -495,7 +495,7 @@ export type MergeInput = {
    * reason is recorded. `consent` is the user's yes, asked only when the
    * override is what the merge needs, right before it is recorded.
    */
-  unreportedOk?: { reason: string; consent: () => UnreportedConsent };
+  unreportedOk?: { reason: string; consent: (pr: number) => Promise<UnreportedConsent> };
   /**
    * The user's yes for this one merge when the workspace does not grant merge
    * (#1149: OpenCode's own prompt, approvals/merge-grant-ask.ts), asked only
@@ -531,7 +531,7 @@ type MergeGrant =
   | GrantDecision
   | { allowed: true; source: "ask"; allowUnverified: false; workspace: string | null };
 
-/** The user's yes to `--unreported-ok`: the host's prompt (`ask`) or the user's own terminal. */
+/** The user's yes to `--unreported-ok`: the host's prompt or Workit's window (`ask`), or the user's own terminal. */
 export type UnreportedConsent =
   | { ok: true; via: "ask" | "terminal" }
   | { ok: false; reason: "not_approved" | "approval_not_bound"; error: string; unblock: string };
@@ -1471,7 +1471,8 @@ export async function mergePullRequest(
   let unreported: MergeOutcome["unreported"] = null;
   if (unreportedWait) {
     // The user's yes is used here, once nothing else refuses; a setting needs none.
-    const consent = setting === "allow" ? null : (input.unreportedOk?.consent() ?? null);
+    const consent =
+      setting === "allow" ? null : ((await input.unreportedOk?.consent(doc.number)) ?? null);
     if (consent && !consent.ok)
       return refuse(consent.error, consent.unblock, { reason: consent.reason });
     const via = consent?.via ?? "setting";

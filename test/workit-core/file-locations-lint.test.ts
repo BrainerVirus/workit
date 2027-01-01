@@ -86,6 +86,11 @@ const ALLOW: Allow[] = [
     why: "T3 Code's own local userdata store (~/.t3/userdata/statev2.sqlite), not a Workit location",
   },
   {
+    file: "packages/workit-cli/src/person-window.ts",
+    match: '"XDG_RUNTIME_DIR"',
+    why: "where the user's screen has its socket: handed on to the window program, no Workit path",
+  },
+  {
     file: "packages/workit-cli/src/admin/doctor.ts",
     match: '"opencode"',
     why: "OpenCode's config",

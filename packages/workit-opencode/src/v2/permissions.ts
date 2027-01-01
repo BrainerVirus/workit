@@ -20,7 +20,7 @@ import {
   type WasmJudgeResult,
   type WkWasm,
 } from "@workit-dev/core/src/core/wk-wasm-optin";
-import { userOnlyWorkitCall } from "@workit-dev/core/src/hooks/delivery-verbs";
+import { asksInWindow, userOnlyWorkitCall } from "@workit-dev/core/src/hooks/delivery-verbs";
 import { ytrackGate } from "@workit-dev/core/src/hooks/ytrack-guard";
 import { isYouTrackConfigured } from "@workit-dev/core/src/hooks/ytrack-loader";
 import { namesYtrack } from "@workit-dev/core/src/hooks/ytrack-word";
@@ -233,6 +233,8 @@ const judgePermission = (
   // an ask, so the user decides each one (a deny returned above already).
   const userOnly = resources
     .map((resource, index) => {
+      // It asks the person in a window itself: no second question here.
+      if (asksInWindow(resource)) return null;
       const judged = wasmJudgments[index];
       if (!judged) return userOnlyWorkitCall(resource, "posix");
       return judged.userOnly?.length ? judged.userOnly : null;

@@ -245,7 +245,7 @@ test("Given no seal, When grant set raises at a terminal and the user declines t
   expect(out.code).toBe(0);
   expect(asked).toHaveLength(2);
   expect(out.out).toContain(
-    `not sealed: a raise here applies only after the user runs, in their own terminal: ${SEAL}`,
+    `not sealed: a raise here applies only once the user seals it; if they want that, run this and a window asks them (where none opens, they run it in their own terminal): ${SEAL}`,
   );
   expect(existsSync(sealFile())).toBe(false);
   const decision = requireGrant(cwd(), "merge");
