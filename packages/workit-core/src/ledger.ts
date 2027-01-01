@@ -604,16 +604,19 @@ const TRANSIENT_LOCK_FS = new Set(["EPERM", "EBUSY", "EACCES"]);
 export const ledgerLock = {
   /** mkdir + token; null when the lock is held. */
   acquire(lock: string): string | null {
-    try {
-      fs.mkdirSync(lock);
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code ?? "";
-      if (
-        code === "EEXIST" ||
-        (process.platform === "win32" && TRANSIENT_LOCK_FS.has(code) && fs.existsSync(lock))
-      )
-        return null;
-      throw error;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        fs.mkdirSync(lock);
+        break;
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code ?? "";
+        if (code === "EEXIST") return null;
+        if (process.platform !== "win32" || !TRANSIENT_LOCK_FS.has(code)) throw error;
+        if (fs.existsSync(lock)) return null;
+        // Its holder is releasing it: Windows refuses the name until that is over.
+        if (attempt >= 20) throw error;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+      }
     }
     const token = `${process.pid}-${randomBytes(8).toString("hex")}`;
     fs.writeFileSync(path.join(lock, LOCK_OWNER), token);
