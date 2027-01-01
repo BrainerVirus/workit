@@ -67,12 +67,13 @@ export const oldNotesFor = (input: HookInput, prompt: string): string => {
 
 /**
  * Where nobody saw a hook's line on the screen yet, it waits for another window:
- * a thread of T3 Code, and Codex in an app or an editor (each names itself in
- * that variable). In Codex's terminal it was seen (docs/specs/catch-up.md).
+ * a thread of T3 Code, and Claude Code and Codex in an app or an editor (each
+ * names itself in that variable). In both terminals it was seen (docs/specs/catch-up.md).
  */
 const isUnseen = (host: HookInput["host"]): boolean =>
   inThread(host, process.env) ||
   host === "codex_desktop" ||
+  (host === "claude_code" && (process.env.CLAUDE_CODE_ENTRYPOINT || "cli") !== "cli") ||
   (host === "codex_cli" && Boolean(process.env.CODEX_INTERNAL_ORIGINATOR_OVERRIDE));
 
 const ASK_AGAIN_MS = 24 * 60 * 60 * 1000;
