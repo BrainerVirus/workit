@@ -6,7 +6,8 @@
 // - merged clean worktrees -> 14-day trash + expired trash purge + merged gone branches
 // - expired hook/state markers
 // - >30d merged ledger check rows
-// - empty ended-session owned scratch folders (never one with content, unknown-owner, active, in-use, or KEEP)
+// - empty ended-session owned scratch folders (never one with content, unknown-owner, active, in-use, or KEEP);
+//   those with content that nobody used for 7 days are named for packing (old-notes.ts)
 //
 // Writes a single concise pending-notice line to `<state>/gc/pending-notice.json`
 // ONLY when something was cleaned up or needs the user's attention; completely
@@ -26,7 +27,7 @@ import { type LedgerActor } from "../ledger";
 import { pruneLedgerChecks } from "../ledger-file";
 import { resolveStore } from "../store/paths";
 import { sweepWorktrees } from "./cleanup";
-import { SCRATCH_ATTENTION_BYTES, sweepScratch } from "./cleanup-scratch";
+import { mainRepoOfWorktree, sweepScratch } from "./cleanup-scratch";
 import { pruneMarkers } from "./markers";
 import { personStepsIn } from "./person-command";
 import { stateDir, worktreesDir } from "./workit-paths.mjs";
@@ -45,9 +46,6 @@ export type AutoGcCounts = {
   ledgerChecksPruned: number;
   scratchRemoved: number;
   scratchReclaimedBytes: number;
-  /** Scratch dirs of an unknown owner, and those of an ended session that hold files. */
-  unknownScratchCount: number;
-  unknownScratchBytes: number;
   attentionNotes: string[];
   /** For each trashed worktree, the command that brings it back with its scratch dir. */
   undo: string[];
@@ -59,6 +57,8 @@ export type AutoGcReport = {
   /** Concise one-line summary when something happened or needs attention; null when silent. */
   summary: string | null;
   counts: AutoGcCounts;
+  /** Scratch dirs to pack (core/old-notes.ts), which takes minutes and comes after this sweep. */
+  toPack: string[];
 };
 
 export type AutoGcOptions = {
@@ -78,8 +78,6 @@ const emptyCounts = (): AutoGcCounts => ({
   ledgerChecksPruned: 0,
   scratchRemoved: 0,
   scratchReclaimedBytes: 0,
-  unknownScratchCount: 0,
-  unknownScratchBytes: 0,
   attentionNotes: [],
   undo: [],
 });
@@ -89,25 +87,6 @@ const canonical = (dir: string): string => {
     return fs.realpathSync.native(dir);
   } catch {
     return path.resolve(dir);
-  }
-};
-
-/** Resolve the main repository checkout from a linked worktree's `.git` file, or null. */
-const mainRepoOfWorktree = (worktree: string): string | null => {
-  try {
-    const dotGit = path.join(worktree, ".git");
-    if (!fs.lstatSync(dotGit).isFile()) return null;
-    const match = /^gitdir:\s*(.+)$/mu.exec(fs.readFileSync(dotGit, "utf8"));
-    if (!match) return null;
-    const admin = path.resolve(worktree, match[1].trim());
-    // `<main>/.git/worktrees/<name>` -> `<main>`
-    if (path.basename(path.dirname(admin)) !== "worktrees") return null;
-    const commonGit = path.dirname(path.dirname(admin));
-    if (path.basename(commonGit) !== ".git") return null;
-    const main = path.dirname(commonGit);
-    return fs.existsSync(main) ? main : null;
-  } catch {
-    return null;
   }
 };
 
@@ -185,12 +164,7 @@ const formatAutoGcSummary = (counts: AutoGcCounts): string | null => {
   if (counts.ledgerChecksPruned > 0)
     cleaned.push(`pruned ${plural(counts.ledgerChecksPruned, "old ledger check")}`);
 
-  const attention: string[] = [...counts.attentionNotes];
-  if (counts.unknownScratchCount > 0 && counts.unknownScratchBytes >= SCRATCH_ATTENTION_BYTES) {
-    attention.push(
-      `${plural(counts.unknownScratchCount, "scratch dir")} that no cleanup removes unasked (${formatSize(counts.unknownScratchBytes)}) need review (\`workit gc --scratch\`)`,
-    );
-  }
+  const attention = counts.attentionNotes;
   if (cleaned.length === 0 && attention.length === 0) return null;
   const parts = [cleaned.join(", "), attention.join("; ")].filter(Boolean);
   return `Workit auto-cleanup: ${parts.join("; ")}.`;
@@ -207,21 +181,22 @@ export function runAutoGc(cwd: string, options: AutoGcOptions): AutoGcReport {
   const stamp = autoGcStamp(env);
   const lock = `${stamp}.claim`;
   const counts = emptyCounts();
+  const toPack: string[] = [];
 
   if (!options.force && isFreshStamp(stamp, now, intervalMs))
-    return { ran: false, skipped: "rate_limited", summary: null, counts };
+    return { ran: false, skipped: "rate_limited", summary: null, counts, toPack };
 
   try {
     fs.mkdirSync(path.dirname(stamp), { recursive: true });
   } catch {
-    return { ran: false, skipped: "busy", summary: null, counts };
+    return { ran: false, skipped: "busy", summary: null, counts, toPack };
   }
   if (!claimStampLock(lock, now, intervalMs))
-    return { ran: false, skipped: "busy", summary: null, counts };
+    return { ran: false, skipped: "busy", summary: null, counts, toPack };
 
   try {
     if (!options.force && isFreshStamp(stamp, now, intervalMs))
-      return { ran: false, skipped: "rate_limited", summary: null, counts };
+      return { ran: false, skipped: "rate_limited", summary: null, counts, toPack };
 
     const repos = discoverRepos(cwd, env);
     for (const repo of repos) {
@@ -243,7 +218,7 @@ export function runAutoGc(cwd: string, options: AutoGcOptions): AutoGcReport {
         counts.goneBranchesDeleted += wt.deletedBranches.length;
         counts.trashPurged += (wt.purge?.purged.length ?? 0) + (wt.purge?.branches.length ?? 0);
         for (const note of wt.notes) {
-          if (/trash.*over.*size limit|cannot read the ledger/iu.test(note))
+          if (/trash.*over.*size limit|cannot read the ledger|^kept worker scratch/iu.test(note))
             counts.attentionNotes.push(note);
         }
       } catch {
@@ -278,14 +253,7 @@ export function runAutoGc(cwd: string, options: AutoGcOptions): AutoGcReport {
       });
       counts.scratchRemoved += scratch.removed.length;
       counts.scratchReclaimedBytes += scratch.reclaimedBytes;
-      counts.unknownScratchCount += scratch.left;
-      counts.unknownScratchBytes += scratch.leftBytes;
-      for (const entry of scratch.entries) {
-        if (entry.ownerState === "unknown") {
-          counts.unknownScratchCount += 1;
-          counts.unknownScratchBytes += entry.bytes;
-        }
-      }
+      toPack.push(...scratch.toPack);
     } catch {
       // Fail open on scratch sweep.
     }
@@ -293,7 +261,7 @@ export function runAutoGc(cwd: string, options: AutoGcOptions): AutoGcReport {
     writeStamp(stamp, now);
     const summary = formatAutoGcSummary(counts);
     if (summary) writeAutoGcNotice(summary, env, now);
-    return { ran: true, skipped: null, summary, counts };
+    return { ran: true, skipped: null, summary, counts, toPack };
   } finally {
     try {
       fs.rmSync(lock, { force: true });

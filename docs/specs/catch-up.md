@@ -145,7 +145,7 @@ Over 25 lines Done shrinks first. Budget: 200 ms to build, 5 ms for a hook to wr
 | Claude Code | `systemMessage` of `UserPromptSubmit` and `SessionStart`: tried, shown at once; from 2.1.326 on [a band above the prompt](#the-band-in-claude-code), with one line left in the conversation |
 | OpenCode TUI | `session.synthetic` with `resume: false`: tried, all lines of the `description` show at once |
 | OpenCode Desktop (2.6.7) | [a card above the message box](#the-card-in-opencode-desktop): seen in the app. Without the person's yes to the window part the same message as in the terminal, of which **one line shows**, cut at its width: a click does nothing, pointing at it shows all lines in small text. So the first line is the first question with its recommendation, and "(3)" says how many wait. Two notices side by side, such as OpenCode's own "Instructions updated" after a restart, fold into "2 Notices" |
-| Codex | `systemMessage`: documented, not tried |
+| Codex | `systemMessage` of `UserPromptSubmit`: tried 2027-01-01 in the terminal (0.180 alpha, a scripted model), shown at once under the message as `↳ Hook · …`. Codex Desktop and Codex in an editor: not tried |
 | Claude Code and Codex in T3 Code (0.1.18) | [a card in the thread](#the-card-in-t3-code), which the agent's first call draws: seen in the app. Without it the `systemMessage` with the next message |
 | OpenCode in T3 Code (0.1.18) | [the agent says it](#in-t3-code): T3 Code draws what the agent writes and no message of a plugin. Seen in its page |
 | Antigravity: the terminal and, in T3 Code, its threads (`agy` 1.6.7) | [the agent says it](#antigravity): neither draws what a hook gives for the screen |

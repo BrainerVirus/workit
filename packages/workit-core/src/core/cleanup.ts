@@ -26,12 +26,12 @@ import path from "node:path";
 import { loadCheckConfig } from "../check-config";
 import { defaultTrunk, gitRun, nulList, trunkRef } from "../fanout";
 import {
-  SCRATCH_DIR,
   TRASH_REASON,
+  endWorkerScratch,
+  keepTreeScratch,
   isTrashed,
   listWorktrees,
   registeredWorktrees,
-  removeWorkerScratch,
   trashedScratchOf,
   workerScratchesOf,
   type WorktreeEntry,
@@ -64,19 +64,14 @@ import {
 } from "../ledger";
 import { resolveStore } from "../store/paths";
 import { gitFlowOf, isProtectedTarget, resolveBranchPolicyFor } from "./branch";
+import { claimIn, createWhole, GONE, missing, textOf, writeWhole } from "./claim";
 import { activeSession } from "./live-session";
 import { FRESH_MS, helperHold, sliceFacts, type SliceFacts } from "./cleanup-new-work";
 import { workspaceReleaseTracks, trackBranches } from "./release-tracks";
 import { heldWithin, stopProcesses } from "./procs";
 import { removeTree } from "./remove-tree";
+import { SCRATCH_DIR, SCRATCH_MARK } from "./scratch-names";
 import { leaseDir, parseLease, staleReason } from "./resources";
-import {
-  classifyLockOwner,
-  localLockHost,
-  parseMetadataLockOrNull,
-  processStartOf,
-  TASK_STORE_LOCK,
-} from "./store-lock";
 import { isWorkitMarkerPath } from "./task-store";
 import { legacyWorktreesDir, stateDir, worktreesDir } from "./workit-paths.mjs";
 import { matchWorkspace, workspaceCleanup } from "./workspaces";
@@ -128,24 +123,12 @@ const inside = (child: string, parent: string): boolean => {
   return to === from || to.startsWith(from.endsWith("/") ? from : `${from}/`);
 };
 
-const missing = (error: unknown): boolean =>
-  ["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "");
-
 /** The names in `dir`: none when it does not exist, null when it cannot be read. */
 const namesIn = (dir: string): string[] | null => {
   try {
     return fs.readdirSync(dir);
   } catch (error) {
     return missing(error) ? [] : null;
-  }
-};
-
-/** The text of `file`, or null when it cannot be read. */
-const textOf = (file: string): string | null => {
-  try {
-    return fs.readFileSync(file, "utf8");
-  } catch {
-    return null;
   }
 };
 
@@ -368,7 +351,7 @@ function statusOf(checkout: string, flags: readonly string[]): StatusEntry[] | n
  * scripts never is. User secrets (`.env*`), databases and custom ignored files
  * are never listed here.
  */
-const REGENERABLE = new Set([
+export const REGENERABLE = new Set([
   "node_modules",
   SCRATCH_DIR,
   "dist",
@@ -680,8 +663,6 @@ const unmarkLanded = (worktree: string): void => {
   if (file) fs.rmSync(file, { force: true });
 };
 
-const GONE = "another cleanup took it";
-
 /**
  * What only the moment of removal can tell, read last: the worktree is still
  * on `branch` (null: detached) at `head`, nothing is under way in it, it
@@ -733,7 +714,7 @@ const holdsKeep = (dir: string): boolean => {
 
 /** Why a worker's scratch dir stays where it is, as the end of a line that names it; or null. */
 const scratchHold = (dir: string): string | null => {
-  // A symlink in its place is never followed (removeWorkerScratch refuses it).
+  // A symlink in its place is never followed (endWorkerScratch refuses it).
   if (!fs.lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return null;
   if (holdsKeep(dir)) return ` holds a ${KEEP_FILE} file`;
   const busy = processHold(dir);
@@ -1016,100 +997,8 @@ const adminDirs = (cwd: string): Map<string, string> => {
   return out;
 };
 
-/** What linkSync says where the filesystem has no hard links. */
-const NO_LINKS = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EINVAL"]);
-
-/** A name beside `file` that no other process writes, on another machine or after this pid is used again either. */
-const draftOf = (file: string): string =>
-  path.join(path.dirname(file), `workit-draft-${process.pid}-${randomUUID().slice(0, 8)}`);
-
-/** Write `file` whole or not at all: who reads it, also after a kill, finds the old text or the new one. */
-const writeWhole = (file: string, text: string): void => {
-  const draft = draftOf(file);
-  try {
-    fs.writeFileSync(draft, text);
-    fs.renameSync(draft, file);
-  } finally {
-    fs.rmSync(draft, { force: true });
-  }
-};
-
-/**
- * Create `file` with its text in one step, so nobody sees it empty; throws
- * EEXIST when it is there, before it writes a draft: whoever only waits leaves
- * nothing in a directory that the owner may be deleting.
- */
-const createWhole = (file: string, text: string): void => {
-  if (fs.existsSync(file)) throw Object.assign(new Error(`${file} exists`), { code: "EEXIST" });
-  const draft = draftOf(file);
-  try {
-    fs.writeFileSync(draft, text);
-    fs.linkSync(draft, file);
-  } catch (error) {
-    if (!NO_LINKS.has((error as NodeJS.ErrnoException).code ?? "")) throw error;
-    fs.writeFileSync(file, text, { flag: "wx" });
-  } finally {
-    fs.rmSync(draft, { force: true });
-  }
-};
-
 /** In a worktree's git dir: who moves, purges or restores it now. */
 const CLAIM_FILE = "workit-claim";
-
-/** This process's start time, read once: macOS spawns `ps` for it, and a sweep claims every branch it deletes. */
-let ownStart: string | null = null;
-
-/**
- * Create the claim file `name` in `dir`: a function that releases it, or why
- * it cannot be had. A claim whose owner died is not removed but followed by
- * one named after it, which only one process can create; the last of that
- * chain holds. The first file goes first on release, so whoever still finds it
- * knows that the chain is whole.
- */
-const claimIn = (dir: string, name: string): (() => void) | string => {
-  const first = path.join(dir, name);
-  ownStart ??= processStartOf(process.pid);
-  const mine = JSON.stringify({
-    pid: process.pid,
-    processStart: ownStart,
-    host: localLockHost(),
-    nonce: randomUUID(),
-  });
-  for (;;) {
-    const dead: { file: string; text: string }[] = [];
-    let file = first;
-    try {
-      for (;;)
-        try {
-          createWhole(file, mine);
-          break;
-        } catch (error) {
-          if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-          const text = fs.readFileSync(file, "utf8");
-          const owner = parseMetadataLockOrNull(text);
-          const age = Date.now() - fs.statSync(file).mtimeMs;
-          if (classifyLockOwner(owner, age, localLockHost(), TASK_STORE_LOCK).state !== "stale")
-            return `another cleanup, purge or restore is working on it${owner ? ` (pid ${owner.pid})` : ""}; try again`;
-          dead.push({ file, text });
-          file = `${first}-${owner?.nonce ?? `torn-${dead.length}`}`;
-        }
-    } catch (error) {
-      if (!missing(error)) return (error as Error).message;
-      if (!fs.existsSync(dir)) return GONE;
-      // Released while it was read.
-      continue;
-    }
-    const expected = dead[0]?.text ?? mine;
-    if (textOf(first) === expected)
-      return () => {
-        // A purge removes the git dir, and a new worktree may have its name by now.
-        if (textOf(first) !== expected) return;
-        for (const old of [...dead.map((claim) => claim.file), file])
-          fs.rmSync(old, { force: true });
-      };
-    fs.rmSync(file, { force: true });
-  }
-};
 
 /** Claim a worktree, so that a cleanup, a purge and a restore of it never overlap. */
 const claimWorktree = (admin: string | undefined): (() => void) | string =>
@@ -1265,8 +1154,6 @@ const writeRecord = (admin: string, tree: string, bytes: number | null, purging:
 
 /** In the trashed worktree's git dir: its worker scratch dirs, each with its own place, its place in the trash and its mark. */
 const SCRATCH_FILE = "workit-scratch.json";
-/** In a scratch dir that is in the trash: the mark of the entry it belongs to. Its place alone proves nothing: a later slice of that name gets the same one. */
-const SCRATCH_MARK = ".workit-trashed";
 type TrashedScratch = { from: string; path: string; mark: string };
 const UNMARKED = "nothing in it says that it belongs to this entry";
 
@@ -1737,13 +1624,20 @@ const purgeEntry = (
       keepHold(cwd, [entry.path, entry.from], entry.branch, keeps);
     if (held) return held;
     if (fs.existsSync(entry.path)) {
+      // First: when that fails, the entry is whole and stays.
+      keepTreeScratch(
+        entry.path,
+        { cwd, from: entry.from, branch: entry.branch, landed: true },
+        env,
+      );
       writeRecord(admin, entry.path, record?.bytes ?? null, true);
       removeTree(entry.path);
     }
     // Before git's record of the entry, which says where they are.
-    for (const { path: at, ours } of scratchesIn(admin)) {
+    for (const { from, path: at, ours } of scratchesIn(admin)) {
       if (!ours) continue;
-      removeWorkerScratch(at, env);
+      // What is in it is kept for longer than the worktree (old-notes.ts). Only merged work gets here.
+      endWorkerScratch(at, { cwd, from, branch: entry.branch, landed: true }, env);
       tidyScratch(at);
     }
     const failed = gitError(cwd, ["worktree", "remove", "--force", "--force", entry.path], SLOW);
@@ -2169,7 +2063,7 @@ export function keepDecisions(cwd: string): KeepDecision[] {
 }
 
 /** keepDecisions for a removal: a ledger, row or keep that cannot be read may keep anything, so it is an error. */
-const readKeeps = (cwd: string): { keeps: KeepDecision[]; error: string | null } => {
+export const readKeeps = (cwd: string): { keeps: KeepDecision[]; error: string | null } => {
   const ledger = decisionRows(cwd);
   const unreadable = (why: string) => ({
     keeps: [],

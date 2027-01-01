@@ -1805,9 +1805,10 @@ fanout plan|worktree` (also behind `--json`, `--cwd`, `--session`). A
 - `worktree release` refuses while the worktree has uncommitted changes, unless
   `--force`, or is on a commit that no branch holds, even with it. It records
   the worktree's `git status` in the ledger (`fanout.worktree.releasing`),
-  locks the worktree in git, deletes it (an old in-tree `.workit-scratch` with
-  it) and then the worker's out-of-tree scratch dir: only a real directory this
-  user owns under `<state>/scratch`, never through a symlink. The branch is
+  locks the worktree in git, hands over its own `.workit-scratch` and deletes it,
+  and then ends the worker's out-of-tree scratch dir: only a real directory this
+  user owns under `<state>/scratch`, never through a symlink. What either held is
+  [packed and kept](cleanup.md#old-notes). The branch is
   kept. `fanout.worktree.released` comes last, so a release that stopped goes on
   when it runs again. When the worktree is gone already, it records that the
   slice is over and leaves the scratch dir in place. When the plan file is gone

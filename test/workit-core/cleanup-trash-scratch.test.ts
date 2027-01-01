@@ -13,8 +13,9 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { purgeTrash, restoreTrash } from "@/packages/workit-core/src/core/cleanup";
+import { packOldNotes, restoreOldNotes } from "@/packages/workit-core/src/core/old-notes";
 import { spawnHeavyTimeout } from "@/test/shared/timeouts";
-import { age, DAY, trashed } from "./cleanup-trash-world";
+import { age, DAY, trashDir, trashed } from "./cleanup-trash-world";
 import {
   commit,
   git,
@@ -22,6 +23,7 @@ import {
   land,
   merged,
   processes,
+  put,
   reset,
   setup,
   slice,
@@ -191,4 +193,33 @@ test("Given a trashed scratch without its mark, Then neither a purge nor a resto
   });
   expect(readFileSync(path.join(at, "mine.md"), "utf8")).toBe("mine\n");
   expect(existsSync(dir)).toBe(false);
+});
+
+test("Given notes in a worktree's own .workit-scratch, When its trash entry is purged, Then they are kept and a restore has a place for them", async () => {
+  const world = setup();
+  const item = slice(world, "x");
+  put(item.dir, ".workit-scratch/rev/findings.md", "by hand\n");
+  git(world.main, "fetch", "-q", "origin");
+  expect(sweep(world).removed).toEqual([item.dir]);
+  age(world, "x", 15);
+  const tree = path.join(trashDir(world), "x");
+  const notes = path.join(tree, ".workit-scratch", "rev", "findings.md");
+  // While they cannot be handed over the entry stays as it was.
+  put(world.state, "old-notes", "a file in the way");
+  const stopped = purgeTrash(world.main, 14, world.env);
+  expect(stopped.purged).toEqual([]);
+  expect(stopped.kept.map(({ name }) => name)).toContain("x");
+  expect(readFileSync(notes, "utf8")).toBe("by hand\n");
+  rmSync(path.join(world.state, "old-notes"));
+
+  expect(purgeTrash(world.main, 14, world.env).purged).toMatchObject([{ name: "x" }]);
+  expect(existsSync(tree)).toBe(false);
+  const { packed } = await packOldNotes(world.main, {
+    env: world.env,
+    now: Date.now() + 8 * DAY,
+  });
+  expect(packed.map(({ name }) => name)).toEqual(["proj/x-tree"]);
+  const place = path.join(world.state, "scratch", "proj", "x-tree");
+  expect(await restoreOldNotes("proj/x-tree", { env: world.env })).toMatchObject({ path: place });
+  expect(readFileSync(path.join(place, "rev", "findings.md"), "utf8")).toBe("by hand\n");
 });
