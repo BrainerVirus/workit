@@ -36,6 +36,7 @@ import {
 } from "./old-notes-store";
 import { removeTree } from "./remove-tree";
 import { SCRATCH_MARK, SCRATCH_OWNER_FILE } from "./scratch-names";
+import { userHome } from "./workit-paths.mjs";
 
 /** Level 19 halves what gzip makes of notes, at 3 MB a second; above this size a tenth of the time is worth 3%. */
 const SMALLEST_UP_TO = 512 * 1024 ** 2;
@@ -145,13 +146,15 @@ const isIn = (dir: string, target: string): boolean => {
 
 /** Whether what is missing at `place` is gone for good: elsewhere a disk may only not be connected now. */
 const isNearby = (place: string): boolean =>
-  [os.homedir(), os.tmpdir(), ...(process.platform === "win32" ? [] : ["/tmp", "/var/tmp"])].some(
-    (dir) => {
-      if (!fs.existsSync(dir)) return false;
-      const real = fs.realpathSync.native(dir);
-      return real !== path.parse(real).root && isIn(real, place);
-    },
-  );
+  [
+    userHome(process.env),
+    os.tmpdir(),
+    ...(process.platform === "win32" ? [] : ["/tmp", "/var/tmp"]),
+  ].some((dir) => {
+    if (!fs.existsSync(dir)) return false;
+    const real = fs.realpathSync.native(dir);
+    return real !== path.parse(real).root && isIn(real, place);
+  });
 
 /** What the `.git` at `at` names of git elsewhere: the repository that it belongs to, or the worktrees of its own. */
 const gitElsewhere = (at: string): string[] => {
