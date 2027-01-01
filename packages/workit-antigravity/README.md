@@ -5,9 +5,10 @@
 
 [Workit](https://github.com/BrainerVirus/workit) for Google Antigravity (`agy`): let the agent work for hours, and
 know what it really did. Checks and reviews are on record, each workspace says
-how far an agent may go, and when you are back the conversation shows
+how far an agent may go, and when you are back `workit catch-up` in a terminal shows
 [what needs you and what is new](https://github.com/BrainerVirus/workit/blob/main/docs/guides/concepts.md#catch-up). The plugin
-brings lifecycle hooks, skills, rules and the shared MCP server. Requires Node.js 24+.
+brings lifecycle hooks, skills, rules and the shared MCP server. Requires Node.js 24+; the hooks find
+the one that `workit setup` recorded when the app has no `node` on its PATH.
 
 ```bash
 workit install --hosts=antigravity --yes

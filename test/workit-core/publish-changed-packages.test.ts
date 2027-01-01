@@ -787,6 +787,11 @@ describe("native optional platform packages (@workit-dev/native-*)", () => {
         path.join(r.root, "packages/workit-claude-code/.claude-plugin/plugin.json"),
         `{"version":"0.8.10"}\n`,
       );
+      mkdirSync(path.join(r.root, "packages/workit-antigravity"), { recursive: true });
+      writeFileSync(
+        path.join(r.root, "packages/workit-antigravity/plugin.json"),
+        `{"version":"0.8.10"}\n`,
+      );
 
       const exactOptional = Object.fromEntries(NATIVE_NAMES.map((name) => [name, "0.8.10"]));
       writeFileSync(

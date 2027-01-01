@@ -27,6 +27,7 @@ test(
     for (const [dir, manifest] of [
       ["workit-codex", ".codex-plugin/plugin.json"],
       ["workit-claude-code", ".claude-plugin/plugin.json"],
+      ["workit-antigravity", "plugin.json"],
     ] as const) {
       const pkg = json<{ name: string; version: string }>(`packages/${dir}/package.json`);
       const committed = json<{ version?: string }>(`packages/${dir}/${manifest}`);

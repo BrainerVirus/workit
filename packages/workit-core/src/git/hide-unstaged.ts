@@ -578,8 +578,10 @@ export const onlyCopies = (dir: string, manifest: BackupManifest): string[] => [
 //
 // Each writes its marker (`<git dir>/workit/<kind>-<pid>-<ms>`) first and
 // looks for the other's second, so of two that start at the same moment at
-// least one sees the other. The restore always gives way; a commit waits for
-// the restore it sees, which takes milliseconds.
+// least one sees the other. The restore always gives way to a commit; a commit
+// waits for the restore it sees, which takes milliseconds. Of several restores
+// the oldest marker stays and waits, the newer ones go and come again when no
+// other is there: else slow looks (Windows) keep them meeting until they give up.
 
 const COMMITTING = /^committing-(\d+)-(\d+)$/u;
 const RESTORING = /^restoring-(\d+)-(\d+)$/u;
@@ -600,16 +602,21 @@ const names = (dir: string): string[] => {
   }
 };
 
-/** The pid of a live process that `kind` names in `store`, `own` aside; dead markers are removed. */
-const liveIn = (store: string, kind: RegExp, ttlMs: number, own?: string): number | null => {
+/** The live processes that `kind` names in `store`, `own` aside; dead markers are removed. */
+function* allLiveIn(store: string, kind: RegExp, ttlMs: number, own?: string) {
   for (const name of names(store)) {
     const match = kind.exec(name);
     if (!match || name === own) continue;
     const pid = Number(match[1]);
     const at = Number(match[2]);
-    if (Date.now() - at < ttlMs && stillRuns(pid, at)) return pid;
-    if (kind !== BACKUP_DIR) fs.rmSync(path.join(store, name), { force: true });
+    if (Date.now() - at < ttlMs && stillRuns(pid, at)) yield { pid, at };
+    else if (kind !== BACKUP_DIR) fs.rmSync(path.join(store, name), { force: true });
   }
+}
+
+/** The pid of the first of them, or null. */
+const liveIn = (store: string, kind: RegExp, ttlMs: number): number | null => {
+  for (const { pid } of allLiveIn(store, kind, ttlMs)) return pid;
   return null;
 };
 
@@ -672,11 +679,26 @@ export function restoreTurn(store: string): Turn | { busy: string } {
       return { busy: `cannot write to ${store}: ${(error as Error).message}` };
     }
     const leave = () => fs.rmSync(path.join(store, own), { force: true });
-    const pid = committing(store);
-    if (pid === null && liveIn(store, RESTORING, RESTORE_TTL_MS, own) === null) return { leave };
+    const since = Number(RESTORING.exec(own)?.[2]);
+    for (;;) {
+      const commit = committing(store);
+      if (commit !== null) {
+        leave();
+        return { busy: `commit in progress (pid ${commit})` };
+      }
+      const others = [...allLiveIn(store, RESTORING, RESTORE_TTL_MS, own)];
+      // Past its time (the machine slept) the others take the own marker for a dead one.
+      if (!others.length && Date.now() - since < RESTORE_TTL_MS) return { leave };
+      if (Date.now() >= deadline) {
+        leave();
+        return { busy: "another workit gc --unstaged is at work" };
+      }
+      if (others.some(({ at, pid }) => at < since || (at === since && pid < process.pid))) break;
+      pause(20);
+    }
     leave();
-    if (pid !== null) return { busy: `commit in progress (pid ${pid})` };
-    if (Date.now() >= deadline) return { busy: "another workit gc --unstaged is at work" };
-    pause(10 + Math.random() * 60);
+    // Back only when no other is there: a new marker at once would hold up the one that waits.
+    do pause(10 + Math.random() * 60);
+    while (Date.now() < deadline && liveIn(store, RESTORING, RESTORE_TTL_MS) !== null);
   }
 }

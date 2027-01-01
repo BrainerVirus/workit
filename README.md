@@ -49,7 +49,7 @@ Run `workit setup` in your own terminal: it shows the change and asks once.
 | [Claude Code](docs/guides/claude-code.md) | a plugin: hooks, skills, and agents that build, verify and review | a band [above the prompt](docs/guides/claude-code.md#the-catch-up-above-the-prompt) (2.1.326+; older: text in the conversation) |
 | [OpenCode](docs/guides/hosts.md#opencode) (2.0.18+) | a plugin: hooks, `workit_*` tools, skills, agents and approvals in its own prompt | a [card above the message box](docs/guides/hosts.md#the-catch-up-in-opencode) in Desktop, which opens by itself and has a box for your comments; text in the conversation in the terminal; `/wk-catch-up` any time |
 | [Codex](docs/guides/hosts.md#codex-cli--desktop) CLI and desktop | a plugin: hooks, skills and agents, plus the CLI | text in the conversation |
-| [Antigravity](docs/guides/hosts.md#antigravity--t3-code) (`agy`) | a plugin: hooks, skills and read-only tools, plus the CLI | text in the conversation |
+| [Antigravity](docs/guides/hosts.md#antigravity--t3-code) (`agy`) | a plugin: hooks, skills and read-only tools, plus the CLI | `workit catch-up` in a terminal |
 | [No host](docs/guides/install.md) | the `workit` CLI alone; every verb works without one | `workit catch-up` |
 
 T3 Code starts your own Claude Code, Codex and OpenCode, and the Workit you installed
