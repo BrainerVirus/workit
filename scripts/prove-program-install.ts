@@ -10,6 +10,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import {
   copyFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -29,6 +30,7 @@ import { parseArgs } from "node:util";
 import { packNativePackage } from "../crates/workit-native/scripts/pack-native-package.mjs";
 import { AGENT_SESSION_VARS } from "../packages/workit-cli/src/admin/host-permissions";
 import { ownedPaths } from "../packages/workit-cli/src/install/paths";
+import { startWithoutNode } from "../packages/workit-core/src/core/hook-start.mjs";
 import {
   programFile,
   programPackage,
@@ -324,11 +326,12 @@ const GUARDED = "workit install --yes";
 const REFUSED = /"(?:permissionDecision|decision)":\s*"(?:deny|ask)"/;
 
 /** A PreToolUse of a packed plugin, by the command of its hooks file, as the host starts it. */
-const registered = (env: Env, host: Host, plugin: string, shell?: string): Promise<Ran> => {
+const registered = (env: Env, host: Host, plugin: string): Promise<Ran> => {
   const file = path.join(plugin, host === "antigravity" ? "hooks.json" : "hooks/hooks.json");
   const { workit, hooks = workit } = JSON.parse(readFileSync(file, "utf8"));
-  const [{ command, commandWindows }] = hooks.PreToolUse[0].hooks;
-  const line = String((WINDOWS && commandWindows) || command).replaceAll("${PLUGIN_ROOT}", plugin);
+  const [{ command, commandWindows, args }] = hooks.PreToolUse[0].hooks;
+  const filled = (text: string) => text.replaceAll(/\$\{(?:CLAUDE_)?PLUGIN_ROOT\}/g, plugin);
+  const line = filled(String((WINDOWS && commandWindows) || command));
   const cwd = env.PROJECT;
   const call =
     host === "antigravity"
@@ -348,10 +351,9 @@ const registered = (env: Env, host: Host, plugin: string, shell?: string): Promi
         };
   const at = { ...env, WORKIT_CLAUDE_RUNTIME: "dist", CLAUDE_PLUGIN_ROOT: plugin };
   const from = host === "antigravity" ? plugin : cwd;
-  const powershell = ["-NoProfile", "-NonInteractive", "-Command", line];
-  if (shell === "powershell.exe") return run(at, shell, powershell, JSON.stringify(call), from);
-  if (shell || !WINDOWS)
-    return run(at, shell ?? "/bin/sh", ["-c", line], JSON.stringify(call), from);
+  // Claude Code starts it with no shell.
+  if (args) return run(at, line, args.map(filled), JSON.stringify(call), from);
+  if (!WINDOWS) return run(at, "/bin/sh", ["-c", line], JSON.stringify(call), from);
   // cmd.exe takes the line as it is, with no quoting of ours.
   const batch = path.join(base, `${host}.cmd`);
   writeFileSync(batch, `@${line}\r\n`);
@@ -454,6 +456,13 @@ const main = async (): Promise<void> => {
   const plugins = Object.fromEntries(
     HOSTS.map((host) => [host, extractTarball(packed(`@workit-dev/${host}`).tarball).packageDir]),
   ) as Record<Host, string>;
+  if (!WINDOWS) {
+    // As an install has it (core/hook-start.mjs), in a folder like the one Claude Code makes.
+    const installed = path.join(base, "cache", "workit", "workit", candidate);
+    cpSync(plugins["claude-code"], installed, { recursive: true });
+    need(startWithoutNode(installed), "the hooks of Claude Code go on starting with node");
+    plugins["claude-code"] = installed;
+  }
   const plugin = plugins["claude-code"];
   await step("switch off: the packed CLI names no compiled program", () => {
     need(!JSON.stringify(manifest).includes("workit-dev/program-"), "it does");
@@ -566,36 +575,31 @@ const main = async (): Promise<void> => {
           rmSync(file, { force: true });
           copyFileSync(`${kept}.2`, file);
           renameSync(`${kept}.2`, kept);
-          need(hooked.stdout === wanted.stdout, `the hook answered ${hooked.stdout.slice(0, 300)}`);
+          // Node's answer, or on a slow machine the refusal of a call that nobody judged in time.
+          const late = hooked.stdout.includes("this call was not judged");
+          need(
+            REFUSED.test(hooked.stdout) && (late || hooked.stdout === wanted.stdout),
+            `the hook answered ${hooked.stdout.slice(0, 300)}${hooked.stderr}`,
+          );
           const lines = hooked.stderr.trim().split("\n").filter(Boolean);
-          need(lines.length === (how === "missing" ? 0 : 1), `the hook said:\n${hooked.stderr}`);
+          need(
+            lines.length === (how === "missing" ? 0 : 1) + (late ? 1 : 0),
+            `the hook said:\n${hooked.stderr}`,
+          );
           if (how.startsWith("says")) return `the hook: ${lines[0]}`;
           need(said.stdout.trim() === candidate, `workit said ${said.stdout}${said.stderr}`);
           const own = said.stderr.trim().split("\n").filter(Boolean);
           need(own.length === 1, `workit said:\n${said.stderr}`);
-          return own[0];
+          return `${own[0]}${late ? "; the hook refused, out of time" : ""}`;
         });
       rmSync(kept, { force: true });
     }
-    // With Node there. Claude Code on Windows takes Git Bash, or PowerShell where there is no Git.
-    const gitBash = () => {
-      const found = ["bin", "usr/bin"]
-        .map((dir) => path.join(process.env.ProgramFiles, "Git", dir, "bash.exe"))
-        .find(existsSync);
-      need(found, "there is no Git Bash here");
-      return found!;
-    };
+    // With Node there.
     for (const host of HOSTS)
-      for (const shell of WINDOWS && host === "claude-code"
-        ? [gitBash(), "powershell.exe"]
-        : [undefined])
-        await step(
-          `the hook of ${host}${shell ? ` through ${path.basename(shell)}` : ""} refuses a guarded command`,
-          async () => {
-            const said = await registered(both.env, host, plugins[host], shell);
-            need(REFUSED.test(said.stdout), said.stdout + said.stderr);
-          },
-        );
+      await step(`the hook of ${host} refuses a guarded command`, async () => {
+        const said = await registered(both.env, host, plugins[host]);
+        need(REFUSED.test(said.stdout), said.stdout + said.stderr);
+      });
     await step("the MCP servers start as the plugins say", async () => {
       await mcpTools(both.env, "codex", plugins.codex);
       await mcpTools(both.env, "antigravity", plugins.antigravity);

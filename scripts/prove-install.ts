@@ -299,8 +299,12 @@ const hook = async (home: Home, host: "claude-code" | "codex"): Promise<string> 
       : String(json(at.claudePlugins).plugins["workit@workit"][0].installPath);
   const entry = json(path.join(root, "hooks", "hooks.json")).hooks.SessionStart[0].hooks[0] as {
     command: string;
+    commandWindows?: string;
     args?: string[];
   };
+  const command = (WINDOWS && entry.commandWindows) || entry.command;
+  // `workit setup` has installed it: on Linux and macOS no hook starts `node` itself.
+  need(command.includes("start.sh") === !WINDOWS, `${host} starts its hooks with ${command}`);
   const filled = (value: string) => value.replace(/\$\{(?:CLAUDE_)?PLUGIN_ROOT\}/g, root);
   const input = JSON.stringify({
     session_id: "prove-install",
@@ -314,7 +318,7 @@ const hook = async (home: Home, host: "claude-code" | "codex"): Promise<string> 
   const env = { ...home.env, PLUGIN_ROOT: root, CLAUDE_PLUGIN_ROOT: root };
   const result = await must(
     `${host} SessionStart hook`,
-    run(env, filled(entry.command), (entry.args ?? []).map(filled), {
+    run(env, filled(command), (entry.args ?? []).map(filled), {
       cwd: home.project,
       input,
       shell: !entry.args,
