@@ -29,6 +29,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- In Claude Code and Codex threads of T3 Code the catch-up is a card with each open question, its recommendation and a comment box that answers in the chat
 - Where Workit cannot tell you from an agent, as in T3 Code's terminal, it asks you in a small window of your system instead of refusing; an agent can ask you there too
 
 ### Changed
