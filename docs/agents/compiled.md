@@ -99,6 +99,39 @@ table test of `start-sh.test.ts` by itself.
 - Windows stays on `node`: nothing stands behind a program that is missing there, so the host would
   get no answer and the call would go on.
 
+## What can go wrong
+
+`scripts/prove-program-failures.ts` does each of these on Linux and macOS. "Node goes on" means that
+the command, the hooks and the MCP servers work as without the program.
+
+| What | How it ends |
+| --- | --- |
+| A mirror that lacks or forbids the package, or serves another file for it | npm installs the CLI without it and Node goes on; `doctor` says that it is not installed |
+| The same without Node | `install.sh` ends in one line that names the package and what to run; an upgrade fails and leaves the old version in place |
+| `npm install -g --omit=optional` | Node goes on |
+| Windows, and a Linux of musl (Alpine) | npm passes the package over by its `os`, `cpu` and `libc`; `doctor` says "none for this system" |
+| `current` put back by hand to a version without the program | each `workit` says in one line that Node runs it, until the next `workit upgrade` |
+| A home where no file may start (`noexec`) | the hooks go on with Node and say so in one line; `workit` itself cannot start there, as without the program |
+| No Node, and a program that does not start | each tool call is refused |
+
+- macOS: what npm or `curl` downloads carries no quarantine mark, and `bun compile` signs ad hoc, as arm64
+  asks. A CI machine starts the program also with the mark and without a signature, so it cannot show
+  what a person's Mac does with a marked file.
+- Behind a company's proxy the program reads `HTTP_PROXY`, `HTTPS_PROXY` and `NODE_EXTRA_CA_CERTS`. It reads
+  no `.npmrc`: without Node the mirror's address goes into `npm_config_registry`.
+- The program serves only plugins of its own version. So a release that changes the CLI or one of the three
+  plugins publishes all four (`PROGRAM_FAMILY` in `publish-changed-packages.ts`).
+- npm never empties its cache, so an upgrade gives npm a cache of its own and removes it. What `npx`
+  downloads stays in npm's cache.
+- **Open:** with the switch on, a plugin on a machine that has neither a Node nor the program refuses every
+  tool call, where it was off and said so before. Somebody who installed only the plugin is in that place.
+
+## What a person gets
+
+`scripts/measure-program.ts` installs the same candidate without and with the program and starts both in
+turn: `gh workflow run program.yml --ref <branch> -f measure=true` writes the table of each system into the
+run's summary.
+
 ## What it cannot do
 
 - It loads only what was compiled in. `import()` or `require()` of a computed path throws there, so
@@ -125,6 +158,8 @@ bun run build
 bun packages/workit-cli/scripts/build-program.ts /tmp/workit-program
 bun scripts/prove-program.ts /tmp/workit-program          # the same bytes as Node
 bun scripts/prove-program-install.ts /tmp/workit-program  # install, upgrade, break, remove
+bun scripts/prove-program-failures.ts /tmp/workit-program # a mirror without it, Alpine, and more
+bun scripts/measure-program.ts /tmp/workit-program        # Node against the program
 bun scripts/test-program.ts /tmp/workit-program           # the tests of shipped code
 ```
 

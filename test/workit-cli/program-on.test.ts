@@ -150,7 +150,7 @@ esac
   return run.stderr.trim().split("\n");
 };
 
-test.if(process.platform !== "win32" && spawnSync("sh", ["-c", "ls /lib/ld-musl-*"]).status !== 0)(
+test.if(process.platform !== "win32" && !new Bun.Glob("ld-musl-*").scanSync("/lib").next().value)(
   "Given install.sh and a package that is not there, is no package or does not start, Then one line says so and what to do",
   () => {
     const cases: Record<string, [(file: string) => string, RegExp]> = {

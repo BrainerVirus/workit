@@ -240,17 +240,18 @@ const main = async (): Promise<void> => {
             const mounted = sh("sudo", "-n", "mount", "-t", "tmpfs", "-o", options, "tmpfs", disk);
             need(mounted.status === 0, mounted.stderr);
             try {
-              if (node) await npxUpgrade(home);
-              else {
-                const said = await run(home.env, "sh", [script]);
-                // The command itself cannot start there either, as up to 5.1.0.
-                need(existsSync(programIn(home)), `${said.status}: ${said.stdout}${said.stderr}`);
-              }
+              // The command itself cannot start there either, as up to 5.1.0: the install says so.
+              const said = node
+                ? await npxUpgrade(home).catch((error: Error) => ({ stderr: error.message }))
+                : await run(home.env, "sh", [script]);
+              need(existsSync(programIn(home)), said.stderr);
               await guards(home, !node);
-              const said = await registered(home.env, "codex", plugins.codex);
-              const lines = said.stderr.trim().split("\n");
-              need(lines.length === 1, said.stderr);
-              return lines[0];
+              const hook = await registered(home.env, "codex", plugins.codex);
+              const lines = hook.stderr.trim().split("\n");
+              // The shell's own word on a file that may not start can come before it.
+              const own = lines.filter((line) => line.startsWith("[workit]"));
+              need(own.length === 1 && lines.length <= 2, hook.stderr);
+              return own[0];
             } finally {
               sh("sudo", "-n", "umount", disk);
             }
