@@ -287,8 +287,8 @@ const kept = () =>
   ) as { open?: { pid: number } };
 const isOpen = (pid: number): boolean => {
   try {
-    // A zombie has no command line any more.
-    return process.kill(pid, 0) && fs.readFileSync(`/proc/${pid}/cmdline`, "utf8") !== "";
+    // Not by its command line: that is empty for a moment while it turns into another program.
+    return !/\) [ZX] /u.test(fs.readFileSync(`/proc/${pid}/stat`, "utf8"));
   } catch {
     return false;
   }
