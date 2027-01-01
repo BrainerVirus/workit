@@ -53,8 +53,9 @@ import { forgetPersonSeen, personSession, typedByPerson, type PersonSession } fr
 import type { HookInput } from "./protocol";
 import { sessionMarkerFile } from "./session-marker";
 
-const TEXT_MAX = 300;
-const RECOMMEND_MAX = 160;
+/** So much of a question and of its recommendation the ledger keeps. */
+export const TEXT_MAX = 300;
+export const RECOMMEND_MAX = 160;
 
 export const cut = (text: string, max: number): string => {
   const letters = Array.from(text);

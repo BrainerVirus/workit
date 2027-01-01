@@ -241,7 +241,9 @@
     document.title = card.name;
     // Without a question the title is the absence, and its line says the rest.
     $("title").textContent = card.asks.length ? card.title : `${card.title} ${card.line}`.trim();
-    $("away").textContent = card.away;
+    // Once: its own row says more, where there is one.
+    const isBelow = card.rows.some(({ label }) => label && card.away.startsWith(`${label} `));
+    $("away").textContent = isBelow ? "" : card.away;
     $("asks").replaceChildren(...card.asks.map(question));
     $("rows").replaceChildren(...card.rows.flatMap(row));
     $("rows").hidden = card.rows.length === 0;

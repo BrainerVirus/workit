@@ -275,18 +275,20 @@ T3 Code takes no extension, but it draws the page of a tool (MCP Apps) in Claude
 | Any other app | the notice; no tool is offered |
 | Nothing is owed | nothing |
 
-- **Told is what a page fetched**, as in Desktop (`settleTold`). It is asked for once for each return.
+- **Told is what a page fetched**, as in Desktop (`settleTold`), or what the person answers from the card: a comment on it proves that they had it, also when the page could not say so. It is asked for once for each return.
+- **Whole questions.** The ledger keeps 300 letters of a question and 160 of its recommendation (`TEXT_MAX` in `hooks/needs-you.ts`), and every other screen shows that, Desktop's card too. Here the stop hook keeps the longer ones beside the card (`keepWhole`), so who answers reads all of it. What a comment quotes stays as in the ledger, by which the question is found.
 - **The sign.** T3 Code marks its threads in the environment (`CLAUDE_CODE_ENTRYPOINT=t3-code`, and for Codex `CODEX_INTERNAL_ORIGINATOR_OVERRIDE=T3 Code`). Whether the app draws pages is told only to the server of the tool, as the client's capability, so that server leaves a mark for the hook. The first thread ever may start before the mark is there and gets the notice.
 - **Answers.** Under each question is a comment box. Enter or Send puts all filled ones into the chat as one message of the person: the question and its recommendation as a quote, an empty line, the comment. The hook reads it like a comment from Desktop and names the id of the question; the agent closes it. T3 Code asks "Send this message?" before. A comment allows nothing: no gate reads it.
 - **An old card** still draws and sends, also after a restart of the app: T3 Code keeps a copy of the page for each call, and the page carries its data.
 - **The page** is one file without a library and loads nothing. It takes T3 Code's colours, light and dark. What agents wrote is set as text, never as HTML. It has no password field.
-- **Outside T3 Code** the plugin of Claude Code starts the server too, since a plugin cannot choose. It offers nothing and becomes `cat`, 1.5 MB, because Claude Code calls a server that ends failed. The request to the model is the same to the byte.
+- **Outside T3 Code** the plugin of Claude Code starts the server too, since a plugin cannot choose. It offers nothing and becomes `cat`: about 50 ms of Node beside the start of the session, then one idle process with 0.1 MB of its own (1.5 MB with what it shares); on Windows Node itself waits, about 45 MB. It does not end: Claude Code shows such a server as failed, and after a failed connection skips it for 15 minutes, also for the next thread of T3 Code. The request to the model is the same to the byte.
 
 Measured on the built plugin with real Haiku 5.5 in Claude Code 2.1.358 (2026-12-31): the card came first, and once, on 12 of 12 first messages in fresh sessions and on 4 of 4 after 26 turns and 150 kB of files it had read. 12 of 12 still allows a true rate of about 75%, hence the notice. A return costs one more round of the model; any other turn in a thread of T3 Code about 340 characters. Change the words of the line only with a new measurement.
 
 L: in a thread set to Supervised, T3 Code asks the person before Claude Code runs the tool. Declined, the notice comes with the next message. Codex does not ask.
 L: no real model of Codex was tried, only a scripted one.
 L: a card loaded again forgets that it was sent, and its box is empty.
+L: a question of the question tool, and one parked with `workit away`, are not kept whole.
 L: as on Desktop, a question of another session stands in the last line without a box.
 L: T3 Code has Codex guess the person's next message after each turn, in a session of its own. That prompt is not the person's (`T3_NOTICE`).
 

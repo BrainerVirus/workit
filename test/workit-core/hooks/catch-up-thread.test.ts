@@ -1,12 +1,15 @@
 // When the card of T3 Code, the notice or nothing comes (docs/specs/catch-up.md#the-card-in-t3-code).
-import { afterAll, afterEach, beforeEach, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
 import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import path from "node:path";
+import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
+import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { createMcpServer } from "@/packages/workit-mcp/src/index";
 import { serveCard } from "@/packages/workit-mcp/src/card/serve";
-import { recordAnswerAsks } from "@/packages/workit-core/src/hooks/index";
+import { dispatchHook, recordAnswerAsks } from "@/packages/workit-core/src/hooks/index";
+import { RECOMMEND_MAX, TEXT_MAX, cut } from "@/packages/workit-core/src/hooks/needs-you";
 import { noteDraws } from "@/packages/workit-core/src/hooks/catch-up-thread";
 import { asksInSession } from "@/packages/workit-core/src/needs-you";
 import {
@@ -22,7 +25,7 @@ import {
   work,
   type Host,
 } from "./catch-up-fixture";
-import { tempRoot } from "./hook-fixtures";
+import { fixture, tempRoot } from "./hook-fixtures";
 
 const [CLAUDE, CODEX] = HOSTS as readonly Host[];
 const MARKS = {
@@ -52,7 +55,10 @@ beforeEach(() => {
   mkdirSync(state, { recursive: true });
   put({ ...Object.fromEntries(NAMES.map((name) => [name, undefined])), WORKIT_STATE_DIR: state });
 });
-afterEach(() => put(before));
+afterEach(async () => {
+  put(before);
+  for (const server of running.splice(0)) await server.close();
+});
 afterAll(() => {
   for (const root of roots) rmSync(root, { recursive: true, force: true });
 });
@@ -63,14 +69,53 @@ const away = (session = "s-a") =>
 const asked = ({ host }: Host, shown: { screen?: string; model: string }) =>
   shown.model.includes(`is one call to ${TOOL[host]}.`);
 
+/** What the page sends. */
+const commentOn = (quote: string) =>
+  `${quote
+    .split("\n")
+    .map((line) => `> ${line}`)
+    .join("\n")}\n\nyes, tonight`;
 const CAN_DRAW = {
   extensions: { "io.modelcontextprotocol/ui": { mimeTypes: ["text/html;profile=mcp-app"] } },
 };
+const PACKAGES = path.join(import.meta.dir, "../../../packages");
+const running: Transport[] = [];
+/** The server as its host starts it: Codex hands over few variables beside those that its file names. */
+const ownProcess = (host: string, env: NodeJS.ProcessEnv): Transport => {
+  const isCodex = host === "codex_cli";
+  const home = tempRoot("workit-thread-home-");
+  roots.push(home);
+  mkdirSync(home, { recursive: true });
+  const file = path.join(PACKAGES, "workit-codex/.mcp.json");
+  const named: string[] = JSON.parse(readFileSync(file, "utf8")).mcpServers.workit.env_vars;
+  const given = Object.entries(env).filter(
+    (entry): entry is [string, string] =>
+      entry[1] !== undefined && (!isCodex || named.includes(entry[0])),
+  );
+  return new StdioClientTransport({
+    command: process.execPath,
+    args: [
+      path.join(
+        PACKAGES,
+        isCodex ? "workit-codex/scripts/launch-mcp.ts" : "workit-claude-code/src/card.ts",
+      ),
+    ],
+    env: { ...Object.fromEntries(given), PATH: process.env.PATH ?? "", HOME: home },
+    cwd: path.join(PACKAGES, "workit-codex"),
+    stderr: "ignore",
+  });
+};
 /** What the app does: it starts the plugin's server, and its page speaks with that. */
-const app = async ({ host }: Host, cwd: string, { draws = true, session = "s-a" } = {}) => {
-  const [mine, its] = InMemoryTransport.createLinkedPair();
+const app = async (
+  { host }: Host,
+  cwd: string,
+  { draws = true, session = "s-a", own = false } = {},
+) => {
+  const [inMemory, its] = InMemoryTransport.createLinkedPair();
   const env = { ...process.env, CLAUDE_CODE_SESSION_ID: session, CLAUDE_PROJECT_DIR: cwd };
-  if (host === "claude_code") await serveCard(env, its);
+  const mine = own ? ownProcess(host, env) : inMemory;
+  if (own) running.push(mine);
+  else if (host === "claude_code") await serveCard(env, its);
   else
     await createMcpServer(
       "codex_cli",
@@ -123,6 +168,63 @@ for (const host of [CLAUDE, CODEX]) {
     const next = types(root, "s-a", {}, host);
     expect(next.screen).toBeUndefined();
     expect(asked(host, next)).toBe(false);
+  });
+
+  test(`${host.host}: Given the host's own process of the server had the card fetched, When the person writes again, Then no notice comes`, async () => {
+    inT3(host);
+    // The other process has the real time.
+    setSystemTime();
+    const root = away();
+    types(root, "s-a", {}, host);
+    const { show, fetch } = await app(host, root, { own: true });
+    const { data } = await show();
+    expect((await fetch(data.id)).card).toEqual(data.card);
+    const next = types(root, "s-a", {}, host);
+    expect(next.screen).toBeUndefined();
+    expect(asked(host, next)).toBe(false);
+  });
+
+  test(`${host.host}: Given the page could not say that it was seen, When a comment from it arrives, Then no notice comes, nor with the next message`, async () => {
+    inT3(host);
+    const root = away();
+    types(root, "s-a", {}, host);
+    const { data } = await (await app(host, root)).show();
+    const next = types(root, "s-a", { prompt: commentOn(data.card.asks[0].quote) }, host);
+    expect(next.screen).toBeUndefined();
+    expect(next.model).toContain("wrote on a quote");
+    expect(types(root, "s-a", {}, host).screen).toBeUndefined();
+  });
+
+  test(`${host.host}: Given a quote of something else, When it arrives, Then the notice still comes`, async () => {
+    inT3(host);
+    const root = away();
+    types(root, "s-a", {}, host);
+    await (await app(host, root)).show();
+    expect(types(root, "s-a", { prompt: commentOn("Which door?") }, host).screen).toContain(
+      PUBLISH,
+    );
+  });
+
+  test(`${host.host}: Given a question longer than the ledger keeps, Then the card has all of it, and a comment on it finds it`, async () => {
+    inT3(host);
+    const long = `Should the report and \`the mail\` change together, ${"or one after the other, ".repeat(20)}now?`;
+    const advice = `the page first, ${"since the office prints on Monday, ".repeat(8)}then the rest`;
+    const said = `**Needs you**\n1. ${long} (I recommend: ${advice})`;
+    const row = { ...ask(190, cut(long, TEXT_MAX)), recommend: cut(advice, RECOMMEND_MAX) };
+    const root = repo([seen(300), ...work(295, 200), row]);
+    const payload = fixture(host.file, "stop", root, {
+      session_id: "s-a",
+      last_assistant_message: said,
+    });
+    expect(dispatchHook(host.adapter, payload, {}).error).toBeNull();
+    types(root, "s-a", {}, host);
+    const { data } = await (await app(host, root)).show();
+    const [{ text, advice: shown, quote }] = data.card.asks;
+    expect(text).toBe(long);
+    expect(shown).toContain(advice);
+    expect(types(root, "s-a", { prompt: commentOn(quote) }, host).model).toContain(
+      "wrote on a quote",
+    );
   });
 
   for (const [what, calls] of [

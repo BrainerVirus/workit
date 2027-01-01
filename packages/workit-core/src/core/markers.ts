@@ -26,6 +26,8 @@ export const MARKER_RETENTION_MS = {
   "stale-plugin": 7 * DAY_MS,
   "agent-stamps": 7 * DAY_MS,
   "drafts-shown": 30 * DAY_MS,
+  // The newest card of each thread of T3 Code; an older one draws itself (hooks/catch-up-thread.ts).
+  "thread-cards": 14 * DAY_MS,
   // Only versions up to 5.0.1 wrote these.
   "said-once": 30 * DAY_MS,
 } as const;
