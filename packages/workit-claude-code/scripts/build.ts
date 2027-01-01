@@ -92,7 +92,7 @@ if (!skillsOnly) {
     true,
   );
   bundle(path.join(packageDir, "src", "catch-up.ts"), path.join(dist, "catch-up.js"), true);
-  bundle(path.join(packageDir, "src", "card.ts"), path.join(dist, "card.js"), true);
+  bundle(fileURLToPath(import.meta.resolve("../src/card.ts")), path.join(dist, "card.js"), true);
   bundle(path.join(packagesDir, "workit-cli", "src", "main.ts"), path.join(dist, "workit.js"));
   const assets = path.join(target, "assets");
   rmSync(assets, { recursive: true, force: true });

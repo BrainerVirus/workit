@@ -57,7 +57,7 @@ const answerNothing = () => {
 const serve = async () => {
   // From a checkout, as the hooks.
   if (!existsSync(entry) && existsSync(source))
-    return spawnSync("bun", [source], { stdio: "inherit" });
+    return spawnSync("bun", [source], { stdio: "inherit", timeout: FOR_THE_SESSION });
   const { engines } = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
   const floor = floorOfRange(engines?.node);
   const tooOld = floor ? floorMessage(process.versions.node, floor, engines.node) : null;

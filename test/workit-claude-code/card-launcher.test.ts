@@ -44,7 +44,8 @@ test("Given T3 Code, When Claude Code starts the server, Then it loads the card"
   writeFileSync(path.join(root, "package.json"), JSON.stringify(pkg));
   writeFileSync(path.join(root, "dist", "card.js"), 'console.log("CARD-LOADED");\n');
   const { stdout, stderr } = spawnSync("node", [path.join(root, "bin", "card-mcp.mjs")], {
-    input: "",
+    stdio: ["ignore", "pipe", "pipe"],
+    timeout: 20_000,
     encoding: "utf8",
     env: bareNodeEnv({ CLAUDE_CODE_ENTRYPOINT: "t3-code" }),
   });
