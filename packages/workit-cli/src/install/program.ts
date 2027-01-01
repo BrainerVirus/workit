@@ -13,6 +13,7 @@ import { ownedPaths, packageDirOf } from "./paths";
 
 /** How to get `workit` back where neither its program nor a Node is left to run it. */
 export const INSTALL_SH =
+  // react-doctor-disable-next-line react-doctor/plugin-update-trust-risk -- display text only: it is printed for the person, never executed.
   "curl -fsSL https://raw.githubusercontent.com/BrainerVirus/workit/main/scripts/install.sh | sh";
 
 /** On a Linux of musl (Alpine) no compiled program starts: it needs glibc. */

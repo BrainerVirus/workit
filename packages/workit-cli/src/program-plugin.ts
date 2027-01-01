@@ -66,10 +66,21 @@ const withLine = (host: Host, answer: string, line: string): string => {
   });
 };
 
+/** The version of the package in `root`; a plugin whose file cannot be read is judged all the same. */
+const versionIn = (root: string): string => {
+  try {
+    const manifest: unknown = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
+    const version = manifest && typeof manifest === "object" && "version" in manifest;
+    return version ? String(manifest.version) : "of no known version";
+  } catch {
+    return "of no known version";
+  }
+};
+
 /** The CLI's package beside this program; without one of this version the install is not whole. */
 const ownPackage = (): string => {
   const root = path.resolve(path.dirname(realpathSync(process.execPath)), "../../cli");
-  const { version } = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8"));
+  const version = versionIn(root);
   if (version !== pkg.version) throw new Error(`${root} is ${version}, not ${pkg.version}`);
   return root;
 };
@@ -112,12 +123,11 @@ const judge = async (host: Host, plugin: string): Promise<void> => {
 export const servePlugin = async ([host = "", use, folder = "."]: string[]): Promise<boolean> => {
   if (!isHost(host)) return false;
   const plugin = path.resolve(folder);
-  const { version } = JSON.parse(readFileSync(path.join(plugin, "package.json"), "utf8"));
   // No such file is there: the code takes the folder above it for its package, and its name for a hook's.
   process.argv = [process.argv[0], path.join(ownPackage(), "dist", "workit-hook.js")];
   for (const own of ["CLAUDE_PLUGIN_ROOT", "WORKIT_PLUGIN_ROOT"]) delete process.env[own];
   const { mcp } = HOSTS[host];
-  if (use === "hook") await judge(host, String(version));
+  if (use === "hook") await judge(host, versionIn(plugin));
   else if (use === "mcp" && mcp) {
     // Antigravity starts it in the plugin's folder, which is no project.
     process.env.PLUGIN_ROOT = plugin;
