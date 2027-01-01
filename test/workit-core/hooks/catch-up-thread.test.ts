@@ -1,6 +1,6 @@
 // When the card of T3 Code, the notice or nothing comes (docs/specs/catch-up.md#the-card-in-t3-code).
 import { afterAll, afterEach, beforeEach, expect, setSystemTime, test } from "bun:test";
-import { mkdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import path from "node:path";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
@@ -10,6 +10,7 @@ import { createMcpServer } from "@/packages/workit-mcp/src/index";
 import { serveCard } from "@/packages/workit-mcp/src/card/serve";
 import { dispatchHook, recordAnswerAsks } from "@/packages/workit-core/src/hooks/index";
 import { RECOMMEND_MAX, TEXT_MAX, cut } from "@/packages/workit-core/src/hooks/needs-you";
+import { stateDir } from "@/packages/workit-core/src/core/workit-paths.mjs";
 import { noteDraws } from "@/packages/workit-core/src/hooks/catch-up-thread";
 import { asksInSession } from "@/packages/workit-core/src/needs-you";
 import {
@@ -294,14 +295,15 @@ for (const host of [CLAUDE, CODEX]) {
     const { show, fetch, keep } = await app(host, root);
     const { data, said } = await show();
     const [item] = data.items;
-    expect(await keep(data.id, { [item]: { draft: "too early" } })).toBe(false);
     await fetch(data.id);
     expect(await keep(data.id, { [item]: { draft: "yes, <b>but" }, other: { draft: "x" } })).toBe(
       true,
     );
     expect((await fetch(data.id)).said).toEqual({ [item]: { draft: "yes, <b>but" } });
-    expect(await keep(data.id, { [item]: { draft: "a".repeat(20_000) } })).toBe(true);
-    expect((await fetch(data.id)).said[item].draft).toHaveLength(10_000);
+    // Never cut without a word: the page says that it was not saved.
+    expect(await keep(data.id, { [item]: { draft: "a".repeat(10_001) } })).toBe(false);
+    expect((await fetch(data.id)).said[item].draft).toBe("yes, <b>but");
+    expect(await keep(data.id, { [item]: { draft: "a".repeat(10_000) } })).toBe(true);
     // It answers nothing, and no agent reads it.
     const read = asksInSession(root, "s-a");
     expect(read.ok && read.value.open).toHaveLength(1);
@@ -309,12 +311,28 @@ for (const host of [CLAUDE, CODEX]) {
 
     const newer = (await show()).data;
     expect(newer.id).not.toBe(data.id);
-    await keep(data.id, { [item]: { sent: "yes" } });
-    await keep(data.id, { [item]: { draft: "of another window" } });
+    await keep(data.id, { [item]: { sent: "yes", draft: "" } });
     expect(await fetch(data.id)).toEqual({ said: { [item]: { sent: "yes" } } });
+    // Of another window: it takes nothing back that was sent, and is not lost either.
+    await keep(data.id, { [item]: { draft: "but" } });
+    expect(await fetch(data.id)).toEqual({ said: { [item]: { sent: "yes", draft: "but" } } });
     expect((await fetch(newer.id)).said).toEqual({});
     for (const wrong of ["", "../person.seen", `${data.id.slice(0, -8)}00000000`])
       expect(await keep(wrong, { [item]: { draft: "x" } })).toBe(false);
+  });
+
+  test(`${host.host}: Given their words cannot be written, Then the page hears it, still gets its card, and nothing is left behind`, async () => {
+    inT3(host);
+    const root = away();
+    types(root, "s-a", {}, host);
+    const { show, fetch, keep } = await app(host, root);
+    const { data } = await show();
+    const folder = path.join(stateDir(process.env), "thread-cards");
+    // On every system a file cannot take the place of a folder.
+    mkdirSync(path.join(folder, `${data.id}.said`, "x"), { recursive: true });
+    expect((await fetch(data.id)).card.asks).toHaveLength(1);
+    expect(await keep(data.id, { [data.items[0]]: { draft: "yes" } })).toBe(false);
+    expect(readdirSync(folder).filter((name) => name.endsWith(".tmp"))).toEqual([]);
   });
 
   for (const [what, calls] of [

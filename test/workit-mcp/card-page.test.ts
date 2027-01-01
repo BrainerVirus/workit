@@ -3,6 +3,7 @@
 import { expect, test } from "bun:test";
 import { runInNewContext } from "node:vm";
 import { commentsIn } from "@/packages/workit-core/src/hooks/catch-up-thread";
+import { wordsFor } from "@/packages/workit-core/src/catch-up-words";
 import { pageHtml } from "@/packages/workit-mcp/src/card/page";
 import { input } from "../workit-core/hooks/catch-up-fixture";
 
@@ -51,7 +52,7 @@ const CARD = {
   id: "the-card",
   items: ["one", "two"],
   over: [],
-  words: { send: "Send", sent: "Sent", over: "Settled since then", comment: "", add: "" },
+  words: wordsFor("en").card,
   card: {
     name: "Catch-up",
     title: "Needs you (2)",
@@ -62,8 +63,18 @@ const CARD = {
   },
 };
 type Said = Record<string, { draft?: string; sent?: string }>;
-/** The server of the card, for as long as the thread has one. */
-type Server = { said: Said; over?: string[]; isGone?: boolean };
+/**
+ * The server of the card, for as long as the thread has one. `fails`: the app stopped the agent, the
+ * server answers with an error (Codex hands that on as a reply), or it could not write.
+ */
+type Server = { said: Said; over?: string[]; fails?: "stopped" | "error" | "write" };
+/** T3 Code's own words (packages/contracts/src/mcpApps.ts). */
+const STOPPED = `The app's thread is not running. Send a message in the thread that created it to use the app again.`;
+const WORDS = wordsFor("en").card;
+/** The timers of the page run ten times as fast here. */
+const PACE = 10;
+/** One more try of the page. */
+const nextTry = () => Bun.sleep(3000 / PACE + 50);
 const settle = () => Bun.sleep(1);
 
 /** The app loads the page. */
@@ -77,16 +88,18 @@ const load = async (server: Server) => {
     const { card, said } =
       (params as { arguments?: { card: string; said?: Said } }).arguments ?? {};
     const isCall = method === "tools/call";
-    if (isCall && said && !server.isGone) Object.assign(server.said, structuredClone(said));
+    if (isCall && said && !server.fails) Object.assign(server.said, structuredClone(said));
     if (method === "ui/message")
       messages.push((params as { content: { text: string }[] }).content[0].text);
-    const text = said
-      ? "{}"
+    const json = said
+      ? JSON.stringify({ isKept: !server.fails })
       : JSON.stringify({ ...CARD, id: card, over: server.over ?? [], said: server.said });
+    const isError = server.fails === "error";
+    const text = isError ? "EACCES: permission denied" : json;
     const reply =
-      isCall && server.isGone
-        ? { error: { message: "The thread has ended." } }
-        : { result: isCall ? { content: [{ type: "text", text }] } : {} };
+      isCall && server.fails === "stopped"
+        ? { error: { message: STOPPED } }
+        : { result: isCall ? { content: [{ type: "text", text }], isError } : {} };
     await Promise.resolve();
     on.get("message")?.({ source: parent, data: { jsonrpc: "2.0", id, ...reply } });
   };
@@ -113,13 +126,19 @@ const load = async (server: Server) => {
     },
     HTMLTextAreaElement: Fake,
   };
-  runInNewContext(script, { ...globals, setTimeout, clearTimeout, URLSearchParams });
+  runInNewContext(script, {
+    ...globals,
+    setTimeout: (run: () => void, ms: number) => setTimeout(run, ms / PACE),
+    clearTimeout,
+    URLSearchParams,
+  });
   await settle();
   const list = document.getElementById("asks");
   return {
     messages,
     boxes: () => list.all("textarea"),
     text: () => list.textContent,
+    unread: () => document.getElementById("unread").textContent,
     write: (at: number, words: string) => {
       const box = list.all("textarea")[at];
       box.value = words;
@@ -153,7 +172,7 @@ test("Given they type on without a pause, Then the server has what they wrote un
   for (const _ of Array.from({ length: 12 })) {
     words += "yes ";
     page.write(0, words);
-    await Bun.sleep(60);
+    await Bun.sleep(10);
   }
   expect(server.said.one?.draft).toStartWith("yes yes");
 });
@@ -182,12 +201,67 @@ test("Given the question was settled meanwhile, Then what they had begun to writ
   expect(back.text()).toContain("Settled since then");
 });
 
-test("Given the server has ended, Then the page still draws and sends", async () => {
-  const page = await load({ said: {}, isGone: true });
+for (const [fails, line] of [
+  ["stopped", WORDS.notKeptStopped],
+  ["error", WORDS.notKept],
+  ["write", WORDS.notKept],
+] as const)
+  test(`Given a save fails (${fails}), Then a line below that box says so, until the next try works`, async () => {
+    const server: Server = { said: {} };
+    const page = await load(server);
+    server.fails = fails;
+    page.write(1, "the left one");
+    await page.leave();
+    expect(page.text().split(line)).toHaveLength(2);
+    expect(page.unread()).toBe("");
+    page.write(1, "the left one, but");
+    expect(page.text()).toContain(line);
+    server.fails = undefined;
+    await nextTry();
+    expect(page.text()).not.toContain(line);
+    expect(server.said).toEqual({ two: { draft: "the left one, but" } });
+    page.write(1, "the left one, but not now");
+    expect(page.text()).not.toContain(line);
+  });
+
+test("Given the agent has stopped, When the thread is opened again, Then the page says that saved comments come later, and then they do", async () => {
+  const server: Server = {
+    said: { one: { sent: "yes" }, two: { draft: "the left one" } },
+    fails: "stopped",
+  };
+  const page = await load(server);
+  expect(page.unread()).toBe(WORDS.notRead);
+  expect(page.text()).not.toContain("Not saved");
+  server.fails = undefined;
+  await nextTry();
+  expect(page.unread()).toBe("");
+  expect(page.boxes().map(({ value }) => value)).toEqual(["the left one"]);
+  expect(page.text()).toContain("yes");
+});
+
+test("Given they write anew while the draft cannot be read, Then both stay, in the box and on the server", async () => {
+  const server: Server = { said: { one: { draft: "wait" } }, fails: "stopped" };
+  const page = await load(server);
   page.write(0, "yes");
   await page.leave();
+  expect(server.said).toEqual({ one: { draft: "wait" } });
+  server.fails = undefined;
+  await nextTry();
+  expect(page.boxes()[0].value).toBe("wait\nyes");
+  expect(server.said.one.draft).toBe("wait\nyes");
+});
+
+test("Given the agent has stopped, When they send, Then it goes out, and the server learns of it once it runs", async () => {
+  const server: Server = { said: { one: { draft: "ye" } } };
+  const page = await load(server);
+  server.fails = "stopped";
+  page.write(0, "yes");
   await page.send();
   expect(page.messages).toHaveLength(1);
+  expect(page.text()).not.toContain("Not saved");
+  server.fails = undefined;
+  await nextTry();
+  expect(server.said).toEqual({ one: { sent: "yes", draft: "" } });
 });
 
 test("Given a comment that quotes, also another question, When it is sent, Then only the card's own quote counts", async () => {

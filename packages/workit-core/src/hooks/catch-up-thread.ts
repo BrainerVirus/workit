@@ -93,8 +93,13 @@ export const putKept = (name: string, value: unknown): void => {
   const dir = folder();
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   const temp = path.join(dir, `${name}.${randomUUID()}.tmp`);
-  fs.writeFileSync(temp, JSON.stringify(value), { mode: 0o600 });
-  fs.renameSync(temp, path.join(dir, name));
+  try {
+    fs.writeFileSync(temp, JSON.stringify(value), { mode: 0o600 });
+    fs.renameSync(temp, path.join(dir, name));
+  } catch (error) {
+    fs.rmSync(temp, { force: true });
+    throw error;
+  }
 };
 
 export const keepCard = (

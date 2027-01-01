@@ -104,6 +104,9 @@
   dd.whole {
     grid-column: 1 / -1;
   }
+  #unread {
+    margin: 12px 0 0 20px;
+  }
   footer {
     display: flex;
     gap: 12px;
@@ -132,6 +135,7 @@
     <span id="away" class="weak small"></span>
   </header>
   <ol id="asks"></ol>
+  <p id="unread" class="weak small" role="status" hidden></p>
   <dl id="rows"></dl>
   <footer id="foot">
     <span id="status" class="weak small" role="status"></span>
@@ -156,6 +160,10 @@
   const unkept = new Set();
   let pause;
   let keeping = Promise.resolve();
+  /** The server gave what they wrote on this card before. */
+  let isRead = false;
+  /** Why the last try failed: one of the card's words, or none. */
+  let trouble = "";
 
   const post = (message) => parent.postMessage({ jsonrpc: "2.0", ...message }, "*");
   const ask = (method, params) =>
@@ -198,46 +206,88 @@
       params: { height: Math.ceil(document.body.getBoundingClientRect().height) },
     });
   const written = () => [...fields].filter(([, { box }]) => box.value.trim());
+  const say = (element, text) => {
+    if (element.textContent !== text) element.textContent = text;
+    element.hidden = !text;
+  };
   const update = () => {
+    for (const [item, { box, note }] of fields)
+      say(note, unkept.has(item) && box.value.trim() ? trouble : "");
+    say($("unread"), trouble && !isRead && fields.size ? shown.words.notRead : "");
     $("send").disabled = isBusy || written().length === 0;
     measure();
   };
 
-  /** This page has no storage, and the app loads it anew when the thread is opened: its server keeps their words. */
+  /** The app starts no agent for a page: in a thread whose agent stopped, each call fails. */
+  const call = async (args) => {
+    let timer;
+    const late = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error("No answer.")), 10_000);
+    });
+    const params = { name: "workit_card_data", arguments: { card: shown.id, ...args } };
+    try {
+      const reply = await Promise.race([ask("tools/call", params), late]);
+      // An error of the server may come as a reply too: its text is no JSON.
+      return JSON.parse(reply.content[0].text);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  /**
+   * This page has no storage, and the app loads it anew when the thread is opened: its server keeps
+   * their words. First it reads them: what it has must not be lost to what they write meanwhile.
+   */
+  const save = async () => {
+    const items = [];
+    try {
+      if (!isRead) {
+        bringBack(await call());
+        isRead = true;
+        draw();
+      }
+      items.push(...unkept);
+      unkept.clear();
+      const words = (item) => ({ sent: sent.get(item), draft: fields.get(item)?.box.value ?? "" });
+      const said = Object.fromEntries(items.map((item) => [item, words(item)]));
+      if (items.length && !(await call({ said })).isKept) throw new Error("It was not kept.");
+      trouble = "";
+    } catch (error) {
+      for (const item of items) unkept.add(item);
+      const { notKept, notKeptStopped } = shown.words;
+      // Only what the app says itself is given as the reason.
+      trouble = /not running/u.test(error.message) ? notKeptStopped : notKept;
+      pause ??= setTimeout(keep, 3000);
+    }
+    update();
+  };
   const keep = () => {
     clearTimeout(pause);
     pause = undefined;
-    if (!shown || unkept.size === 0) return;
-    const items = [...unkept];
-    unkept.clear();
-    const said = Object.fromEntries(
-      items.map((item) => [
-        item,
-        sent.has(item) ? { sent: sent.get(item) } : { draft: fields.get(item)?.box.value ?? "" },
-      ]),
-    );
-    // One after the other, so that an older one is never the last. Where the server ended they go with the page.
-    keeping = keeping
-      .then(() =>
-        ask("tools/call", { name: "workit_card_data", arguments: { card: shown.id, said } }),
-      )
-      .catch(() => items.forEach((item) => unkept.add(item)));
+    // One after the other, so that an older one is never the last.
+    if (shown && (!isRead || unkept.size)) keeping = keeping.then(save);
   };
-  /** What they wrote before the page was loaded anew. */
-  const bringBack = (said = {}) => {
+  /** The newest state: what was settled meanwhile, and what they wrote before the page was loaded anew. */
+  const bringBack = ({ said = {}, ...next }) => {
+    if (next.card) shown = next;
     for (const [item, { sent: words, draft }] of Object.entries(said)) {
-      if (words) sent.set(item, words);
-      const box = fields.get(item)?.box;
-      if (draft && box && !box.value) box.value = draft;
+      if (words && !sent.has(item)) sent.set(item, words);
+      if (!draft || !shown.items.includes(item)) continue;
+      const { box } = entry(item);
+      // They wrote anew while it could not be read: both stay.
+      if (!box.value.startsWith(draft)) box.value = [draft, box.value].filter(Boolean).join("\n");
     }
   };
 
-  const field = (at, words, item) => {
+  /** The box of a question and the line below it, as long as the page is there. */
+  const entry = (item) => {
+    const known = fields.get(item);
+    if (known) return known;
+    const { words, items } = shown;
     const box = make("textarea", "");
     box.rows = 1;
     box.maxLength = 10_000;
     box.placeholder = words.comment;
-    box.setAttribute("aria-label", `${words.add} ${at + 1}`);
+    box.setAttribute("aria-label", `${words.add} ${items.indexOf(item) + 1}`);
     box.oninput = () => {
       unkept.add(item);
       // Also while they go on: the app lets no call of a page through that it is about to drop.
@@ -249,25 +299,27 @@
       event.preventDefault();
       void send();
     };
-    return box;
+    const note = make("div", "weak small");
+    note.setAttribute("role", "status");
+    const made = { box, note, quote: "" };
+    fields.set(item, made);
+    return made;
   };
 
   const question = ({ text, advice, quote }, at) => {
     const { words, items, over = [] } = shown;
-    const item = items[at] ?? String(at);
+    const item = items[at];
     const body = make("div", "", make("div", "", ...rich(text)));
     if (advice) body.append(make("div", "weak", ...rich(advice)));
     const isOver = over.includes(item);
     if (isOver && !sent.has(item)) body.append(make("div", "weak small", words.over));
     if (sent.has(item)) body.append(make("div", "said", sent.get(item)));
-    else if (!isOver || fields.get(item)?.box.value) {
-      // What they are writing stays under their hands when the newest state comes.
-      const box = fields.get(item)?.box ?? field(at, words, item);
-      fields.set(item, { box, quote });
-      body.append(box);
-      return make("li", "", make("span", "weak", `${at + 1}.`), body);
-    }
-    fields.delete(item);
+    // What they are writing stays under their hands when the newest state comes.
+    if ((!isOver && !sent.has(item)) || fields.get(item)?.box.value) {
+      const made = entry(item);
+      made.quote = quote;
+      body.append(made.box, made.note);
+    } else fields.delete(item);
     return make("li", "", make("span", "weak", `${at + 1}.`), body);
   };
   const row = ({ label, text }) =>
@@ -299,34 +351,36 @@
    * theirs that begins like a quote is none of ours: Markdown shows it as they wrote it.
    */
   async function send() {
-    const parts = written();
+    const parts = written().map(([item, { box, quote }]) => [item, box, quote, box.value.trim()]);
     if (isBusy || parts.length === 0) return;
     isBusy = true;
     update();
     const text = parts
       .map(
-        ([, { box, quote }]) =>
+        ([, , quote, comment]) =>
           `${quote
             .split("\n")
             .map((line) => `> ${line}`)
-            .join("\n")}\n\n${box.value.trim().replace(/^>/gm, "\\>")}`,
+            .join("\n")}\n\n${comment.replace(/^>/gm, "\\>")}`,
       )
       .join("\n\n");
     const { words } = shown;
     try {
       await ask("ui/message", { role: "user", content: [{ type: "text", text }] });
-      for (const [item, { box }] of parts) {
-        sent.set(item, box.value.trim());
+      for (const [item, box, , comment] of parts) {
+        sent.set(item, comment);
+        // What they added while the app asked them was not sent.
+        if (box.value.trim() === comment) box.value = "";
         unkept.add(item);
       }
-      keep();
       $("status").textContent = words.sent;
     } catch (error) {
       $("status").textContent = `${words.notSent} ${error.message}`;
     }
     isBusy = false;
     draw();
-    parts[0][1].box.focus();
+    keep();
+    parts[0][1].focus();
   }
   $("send").onclick = send;
 
@@ -336,18 +390,6 @@
     for (const [name, value] of Object.entries(styles?.variables ?? {}))
       style.setProperty(name, value);
   };
-  /** The server reads the questions anew: what was settled meanwhile takes no comment any more. */
-  const fetchCard = async () => {
-    const reply = await ask("tools/call", {
-      name: "workit_card_data",
-      arguments: { card: shown?.id ?? "" },
-    });
-    const text = reply?.content?.[0]?.text;
-    const next = text && !reply.isError ? JSON.parse(text) : null;
-    if (next?.card) shown = next;
-    bringBack(next?.said);
-  };
-
   addEventListener("message", ({ source, data }) => {
     if (source !== parent || data?.jsonrpc !== "2.0") return;
     if (data.method === "ui/notifications/host-context-changed") context(data.params);
@@ -375,9 +417,8 @@
     .then(({ hostContext }) => {
       context(hostContext);
       post({ method: "ui/notifications/initialized", params: {} });
-      return fetchCard();
     })
-    // The thread of an old card may have ended: what came with the page stands.
     .catch(() => {})
-    .then(draw);
+    // Where it fails, what came with the page stands.
+    .then(keep);
 </script>
