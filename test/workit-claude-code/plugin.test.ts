@@ -111,6 +111,7 @@ test("hooks.json registers the designed events through the exec-form launcher, n
     for (const group of groups)
       for (const hook of group.hooks) {
         expect(hook.type, event).toBe("command");
+        // So it is on Windows; Linux and macOS: test/workit-core/hook-start.test.ts.
         expect(hook.command, event).toBe("node");
         expect(hook.args, event).toEqual(["${CLAUDE_PLUGIN_ROOT}/bin/workit-hook.mjs"]);
       }

@@ -1,9 +1,23 @@
 import { expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { OPERATION_FAMILIES } from "@/packages/workit-core/src/core";
 import { WORKIT_DIR_OVERRIDES } from "@/packages/workit-core/src/core/workit-paths.mjs";
 import { codexCapabilities, detectCodexSurface } from "@/packages/workit-codex/hooks/workit-hook";
+
+/**
+ * What a person trusts in Codex: a change of `command` asks them again on Linux and macOS, one of
+ * `commandWindows` on Windows. So neither names what answers: bin/start.sh decides that.
+ */
+const HOOK = {
+  type: "command",
+  command:
+    "/usr/bin/env -u SHELLOPTS -u BASHOPTS -u OPTIND /bin/sh -c 'unset -f echo test; " +
+    'if test -f "$0"; then . "$0"; fi; ' +
+    `echo "[workit] the hooks are off in this session: $0 is gone; start a new session" >&2; exit 1' ` +
+    '"${PLUGIN_ROOT}/bin/start.sh" codex',
+  commandWindows: "node ${PLUGIN_ROOT}/dist/workit-hook.js",
+};
 
 const packageRoot = path.resolve(import.meta.dir, "../../packages/workit-codex");
 
@@ -29,14 +43,14 @@ test("Codex plugin ships the current manifest layout and the canonical method sk
     expect(hooks.hooks[event]).toEqual([
       {
         matcher: "*",
-        hooks: [{ type: "command", command: "node ${PLUGIN_ROOT}/dist/workit-hook.js" }],
+        hooks: [HOOK],
       },
     ]);
   // PreToolUse matches mutating tools only (never "*", which would spawn Node on every read-only tool).
   expect(hooks.hooks.PreToolUse).toEqual([
     {
       matcher: "Bash|unified-exec|apply_patch|Edit|Write",
-      hooks: [{ type: "command", command: "node ${PLUGIN_ROOT}/dist/workit-hook.js" }],
+      hooks: [HOOK],
     },
   ]);
   expect(hooks.hooks.PreToolUse[0].matcher).not.toBe("*");
@@ -44,20 +58,32 @@ test("Codex plugin ships the current manifest layout and the canonical method sk
   // (20 s, above the hook's own 8 s deadline, #309).
   expect(hooks.hooks.Stop).toEqual([
     {
-      hooks: [{ type: "command", command: "node ${PLUGIN_ROOT}/dist/workit-hook.js", timeout: 20 }],
+      hooks: [{ ...HOOK, timeout: 20 }],
     },
   ]);
   const mcp = JSON.parse(readFileSync(path.join(packageRoot, ".mcp.json"), "utf8"));
-  expect(mcp.mcpServers.workit).toMatchObject({ args: ["bin/launch-mcp.mjs"], cwd: "." });
-  // Codex gives a server few variables of its own: without these the card of T3 Code is not offered,
-  // or the server looks in another folder than the hooks (tried in the app on 2026-12-31).
-  expect(mcp.mcpServers.workit.env_vars).toEqual([
-    "CODEX_INTERNAL_ORIGINATOR_OVERRIDE",
-    ...WORKIT_DIR_OVERRIDES.config,
-    ...WORKIT_DIR_OVERRIDES.state,
-    "XDG_CONFIG_HOME",
-    "XDG_STATE_HOME",
-  ]);
+  expect(mcp.mcpServers.workit).toEqual({
+    command: "./bin/launch-mcp",
+    args: [],
+    cwd: ".",
+    // Codex gives a server few variables of its own: without the first ones the card of T3 Code is
+    // not offered, or the server looks in another folder than the hooks (tried in the app on
+    // 2026-12-31). The last three are start.sh's.
+    env_vars: [
+      "CODEX_INTERNAL_ORIGINATOR_OVERRIDE",
+      ...WORKIT_DIR_OVERRIDES.config,
+      ...WORKIT_DIR_OVERRIDES.state,
+      "XDG_CONFIG_HOME",
+      "XDG_STATE_HOME",
+      "WORKIT_PROGRAM",
+      "WORKIT_PROGRAM_BIN",
+      "WORKIT_INSTALL_ROOT",
+    ],
+  });
+  // Windows finds the other by PATHEXT; without the bit no other system starts the first.
+  expect(existsSync(path.join(packageRoot, "bin/launch-mcp.cmd"))).toBe(true);
+  if (process.platform !== "win32")
+    expect(statSync(path.join(packageRoot, "bin/launch-mcp")).mode & 0o111).toBe(0o111);
 });
 
 test("Codex MCP capabilities are conservative and surface detection is diagnostic only", () => {

@@ -40,7 +40,12 @@ const refresh = async ($: EngineInterface): Promise<void> => {
 /** Asks the plugin's own process, with an event of our own. */
 const askHook = async ($: EngineInterface, event: string, payload: object): Promise<unknown> => {
   const env = await $.process.hookEnv();
-  const ran = await $.process.run(["node", `${env.CLAUDE_PLUGIN_ROOT}/bin/workit-hook.mjs`], {
+  const bin = `${env.CLAUDE_PLUGIN_ROOT}/bin`;
+  // As hooks.json starts it: where a path begins with a drive, that is Windows, with Node.
+  const command = bin.startsWith("/")
+    ? ["/bin/sh", `${bin}/start.sh`, "claude-code"]
+    : ["node", `${bin}/workit-hook.mjs`];
+  const ran = await $.process.run(command, {
     env,
     stdin: JSON.stringify({
       hook_event_name: event,

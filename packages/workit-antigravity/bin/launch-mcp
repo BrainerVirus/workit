@@ -1,0 +1,3 @@
+#!/bin/sh
+# Starts Workit's MCP server (start.sh); Windows takes launch-mcp.cmd beside it.
+exec /bin/sh "${0%/*}/start.sh" antigravity mcp

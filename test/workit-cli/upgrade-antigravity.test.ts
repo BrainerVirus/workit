@@ -20,7 +20,7 @@ import path from "node:path";
 import { runUpgradeCommand, type UpgradeDeps } from "@/packages/workit-cli/src/upgrade";
 
 const REPO_ROOT = path.resolve(import.meta.dir, "../..");
-const REAL_INSTALLER = path.join(REPO_ROOT, "packages/workit-antigravity/bin/install-plugin.mjs");
+const REAL_BIN = path.join(REPO_ROOT, "packages/workit-antigravity/bin");
 
 const homes: string[] = [];
 afterEach(() => {
@@ -264,7 +264,8 @@ test("Given WORKIT_ANTIGRAVITY_DIR points to a local built plugin, When workit u
   const localPkg = path.join(s.home, "local-antigravity");
   writeAntigravityBundle(localPkg, "4.4.0");
   mkdirSync(path.join(localPkg, "bin"), { recursive: true });
-  cpSync(REAL_INSTALLER, path.join(localPkg, "bin/install-plugin.mjs"));
+  for (const file of ["install-plugin.mjs", "mcp-start.mjs"])
+    cpSync(path.join(REAL_BIN, file), path.join(localPkg, "bin", file));
 
   const { run } = s.deps;
   const { code, text } = await s.upgrade(["--hosts=antigravity", "--yes"], {
@@ -328,7 +329,8 @@ test("Given GEMINI_HOME points to a T3 Code provider dir during upgrade, When wo
   const localPkg = path.join(s.home, "local-antigravity");
   writeAntigravityBundle(localPkg, "5.0.0");
   mkdirSync(path.join(localPkg, "bin"), { recursive: true });
-  cpSync(REAL_INSTALLER, path.join(localPkg, "bin/install-plugin.mjs"));
+  for (const file of ["install-plugin.mjs", "mcp-start.mjs"])
+    cpSync(path.join(REAL_BIN, file), path.join(localPkg, "bin", file));
 
   const t3GeminiHome = path.join(s.home, ".t3/userdata/providers/antigravity/hash-a");
   const { run } = s.deps;

@@ -11,13 +11,14 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { isCompiled } from "@workit-dev/core/src/core/compiled";
+import { startWithoutNode } from "@workit-dev/core/src/core/hook-start.mjs";
 import {
   HOOK_NODE_FLOOR,
   compareVersions as compareNodeVersions,
   parseNodeVersion,
 } from "@workit-dev/core/src/core/node-resolve.mjs";
 import { NPM_STAND_IN } from "../install/node";
-import { mkdirSync } from "./guarded-fs";
+import { mkdirSync, writeRefusal } from "./guarded-fs";
 import {
   CODEX_MARKETPLACE,
   CODEX_MARKETPLACE_URL,
@@ -573,6 +574,15 @@ export const claudeWorkitInstalls = (
     }
   }
   return found;
+};
+
+/**
+ * After an install or an update: on Linux and macOS the hooks of the installed plugin start
+ * without Node (core/hook-start.mjs). Each session start of the plugin does the same.
+ */
+export const startClaudeHooksWithoutNode = (home: string, env: NodeJS.ProcessEnv): void => {
+  for (const { installPath } of claudeWorkitInstalls(home, env))
+    if (!writeRefusal(installPath)) startWithoutNode(installPath);
 };
 
 export const claudeMarketplacesFile = (home: string, env: NodeJS.ProcessEnv): string =>

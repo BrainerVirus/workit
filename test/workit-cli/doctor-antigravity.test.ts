@@ -38,7 +38,7 @@ const installPlugin = (home: string): string => {
     path.join(dir, "package.json"),
     '{"name":"@workit-dev/antigravity","version":"5.1.0"}',
   );
-  for (const file of ["plugin.json", "hooks.json", "bin/run-node.sh"])
+  for (const file of ["plugin.json", "hooks.json", "bin/start.sh"])
     copyFileSync(path.join(PACKAGE, file), path.join(dir, file));
   writeFileSync(path.join(dir, "dist/workit-hook.js"), 'console.log("{}")');
   const node = path.join(home, "node");

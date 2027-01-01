@@ -20,7 +20,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { isCompiled, ownFile } from "@workit-dev/core/src/core/compiled";
-import { programOn } from "@workit-dev/core/src/core/program-bin.mjs";
+import { programOn, takeAsked } from "@workit-dev/core/src/core/program-bin.mjs";
 
 /** A Node below this package's own engines minimum cannot load the bundle. The
  * launcher then re-runs itself on a Node that can (core/node-resolve.mjs, loaded
@@ -81,6 +81,8 @@ if (tooOld) {
 // Loaded after the floor check: a static import would evaluate the runtime first.
 // The owned CLI first on this process's PATH, before anything probes for
 // `workit` (core/cli-locate: owned launcher, else owned current, else PATH).
+// What bin/start.sh has asked already, and when the call began.
+const asked = isCompiled() ? { native: false, program: false } : takeAsked();
 const { useOwnedWorkitCli } = await import("@workit-dev/core/src/core/cli-locate");
 try {
   useOwnedWorkitCli();
@@ -188,6 +190,7 @@ if (nativeHandled) {
   process.stdout.write("{}\n");
 } else if (
   !isCompiled() &&
+  !asked.native &&
   !/^(?:0|false|off|no)$/iu.test(hookFlag || (process.env.WORKIT_NATIVE?.trim() ?? ""))
 ) {
   const { runNativeHookFastPath } = await import("@workit-dev/core/src/core/native-bin");
@@ -200,7 +203,7 @@ if (nativeHandled) {
 }
 
 // Next the compiled program, where this system has one; else this Node goes on.
-if (!nativeHandled && !isCompiled() && programOn()) {
+if (!nativeHandled && !isCompiled() && !asked.program && programOn()) {
   const { programAnswers } = await import("@workit-dev/core/src/hooks/ask-program");
   nativeHandled = programAnswers(codexHost(), ownFile(import.meta.url), payload);
 }

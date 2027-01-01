@@ -66,6 +66,7 @@ import {
   makeCodexHome,
   planHostInstall,
   runHostInstall,
+  startClaudeHooksWithoutNode,
   type HostCommandRunner,
   type HostId,
   type HostInstallCommand,
@@ -1243,6 +1244,7 @@ export function applySetupPreview(
     }
     entries.push(applyOpenCode(root, res));
   }
+  if (preview.platforms.includes("claude-code")) startClaudeHooksWithoutNode(res.home, res.env);
   for (const preserved of preview.preserved) {
     entries.push({
       platform: "core",

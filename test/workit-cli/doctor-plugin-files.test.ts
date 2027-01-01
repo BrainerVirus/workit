@@ -106,6 +106,7 @@ test("G `workit upgrade` ends verified, W doctor runs with only: upgrade, T it r
       "codex_permissions",
       "claude_grant_rules",
       "codex_grant_rules",
+      "codex_hooks",
       "grant_seal",
       "native_deny",
     ].toSorted(),

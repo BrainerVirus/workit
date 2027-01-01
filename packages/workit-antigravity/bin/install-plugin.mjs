@@ -4,6 +4,7 @@
 import { cpSync, existsSync, mkdirSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { serveWithoutNode } from "./mcp-start.mjs";
 
 const PAYLOAD = [
   "plugin.json",
@@ -90,6 +91,7 @@ if (!isValidPluginTarget(target) || links.some((linkPath) => !isValidPluginTarge
     const from = path.join(source, entry);
     if (existsSync(from)) cpSync(from, path.join(resolvedTarget, entry), { recursive: true });
   }
+  serveWithoutNode(resolvedTarget);
   let linkedCount = 0;
   for (const rawLinkPath of links) {
     const linkPath = path.resolve(rawLinkPath);

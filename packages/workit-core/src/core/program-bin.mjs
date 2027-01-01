@@ -24,6 +24,58 @@ export const PROGRAM_BIN_ENV = "WORKIT_PROGRAM_BIN";
 export const STARTED_ENV = "WORKIT_PROGRAM_STARTED";
 /** How the program ends when it cannot judge: the launcher then does, on Node. */
 export const CANNOT_JUDGE_EXIT = 70;
+/** Set by bin/start.sh, which cannot read an answer as isHookAnswer does, when it asks the program. */
+export const ASKED_BY_SHELL_ENV = "WORKIT_PROGRAM_ASKED";
+/** How the program then ends when it judged the call: no damaged or other file ends like this. */
+export const ANSWERED_EXIT = 90;
+/**
+ * bin/start.sh gives it to this Node with what it asked before, `native`, `program` or both, and
+ * since when.
+ */
+export const ASKED_FLAG = "--asked";
+
+/** The longest that a host waits for a hook, in ms. */
+const HOST_WAITS_MS = 60_000;
+/**
+ * When the call began, as a launcher said it; undefined for a time that no hook call can have.
+ * @param {string | undefined} said
+ */
+export const startedAt = (said, now = Date.now()) => {
+  const at = Number(said);
+  return at > now - HOST_WAITS_MS && at <= now ? at : undefined;
+};
+
+/**
+ * How long the program may take. Less than the hook may (hooks/deadline.ts HOST_HARD_LIMITS), so
+ * that Node has time to judge the call after it. bin/start.sh has the same numbers.
+ * @param {string} host
+ */
+export const programLimitMs = (host, env = process.env) => {
+  const limit = host === "claude_code" ? 8_000 : 16_000;
+  const given = Number(env.WORKIT_HOOK_DEADLINE_MS);
+  return given > 0 ? Math.min(given, limit) : limit;
+};
+
+/** From here on a tool call that nobody judges in time is refused: programFailed() in core/compiled.ts reads it. */
+const noteFailed = () => {
+  /** @type {any} */ (globalThis).workitProgramFailed = true;
+};
+
+/**
+ * Reads, for a launcher, what bin/start.sh did before it. The time that a program which did not
+ * answer took counts for this hook's deadline.
+ */
+export const takeAsked = (argv = process.argv) => {
+  const [flag, what = "", since] = argv.slice(2);
+  const asked = flag === ASKED_FLAG ? what.split(" ") : [];
+  const started = flag === ASKED_FLAG ? startedAt(since) : undefined;
+  // processStart() in core/compiled.ts reads it.
+  if (started) /** @type {any} */ (globalThis).workitStartedAt = started;
+  // start.sh goes on to Node only when the program gave no answer.
+  const program = asked.includes("program");
+  if (program) noteFailed();
+  return { native: asked.includes("native"), program };
+};
 
 export const programTarget = (platform = process.platform, arch = process.arch) =>
   `${platform}-${arch}`;
@@ -139,14 +191,18 @@ export const askProgram = ({ script, version, payload, limitMs, env = process.en
     killSignal: "SIGKILL",
     maxBuffer: 64 * 1024 * 1024,
     windowsHide: true,
-    env: { ...env, [STARTED_ENV]: String(performance.timeOrigin) },
+    env: { ...env, [STARTED_ENV]: String(performance.timeOrigin), [ASKED_BY_SHELL_ENV]: undefined },
   });
+  const failed = (/** @type {string} */ how) => {
+    noteFailed();
+    return { failed: `${found.file}${how}` };
+  };
   // EPIPE: it ended before it had read everything, and how it ended says the rest.
   if (run.error && /** @type {any} */ (run.error).code !== "EPIPE")
-    return { failed: `${found.file}: ${run.error.message}` };
-  if (run.signal) return { failed: `${found.file} was stopped by ${run.signal}` };
-  if (run.status !== 0) return { failed: `${found.file} exited ${run.status}` };
-  if (!isHookAnswer(run.stdout, payload)) return { failed: `${found.file} gave no answer` };
+    return failed(`: ${run.error.message}`);
+  if (run.signal) return failed(` was stopped by ${run.signal}`);
+  if (run.status !== 0) return failed(` exited ${run.status}`);
+  if (!isHookAnswer(run.stdout, payload)) return failed(" gave no answer");
   return { stdout: run.stdout, stderr: run.stderr };
 };
 

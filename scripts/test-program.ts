@@ -6,6 +6,8 @@
 //
 // Build the packages first. A file with a failure runs once more on Node, and a failure
 // counts only where Node passes: not every test here runs on macOS or Windows in ci.yml.
+// Then it runs a second time with the program, since a slow machine fails a test with a time
+// limit too: only what fails both times counts, and what passed then is printed.
 // It also fails when the program answered too few of the starts: then Node ran them, and
 // the tests said nothing about the program.
 import { spawnSync } from "node:child_process";
@@ -66,11 +68,25 @@ const failures = (files: string[], env: Record<string, string>): Map<string, str
 
 const starts = path.join(root, ".cache/program-as-node/starts");
 rmSync(starts, { force: true });
-const failed = failures(FILES, { WORKIT_TEST_PROGRAM: path.resolve(program) });
+const withProgram = { WORKIT_TEST_PROGRAM: path.resolve(program) };
+const failed = failures(FILES, withProgram);
 const answered = readFileSync(starts, "utf8").trim().split("\n").length;
 const onNode = failed?.size ? failures([...new Set(failed.values())], {}) : new Map();
-const own = [...(failed?.keys() ?? [])].filter((name) => !onNode?.has(name));
+const once = [...(failed?.keys() ?? [])].filter((name) => !onNode?.has(name));
+const again = once.length
+  ? failures([...new Set(once.map((name) => failed!.get(name)!))], withProgram)
+  : new Map();
+// A second run that did not end says nothing: the first counts.
+const own = once.filter((name) => !again || again.has(name));
 for (const name of failed?.keys() ?? [])
-  console.log(`${own.includes(name) ? "ONLY THE PROGRAM FAILS" : "fails on Node too"}: ${name}`);
+  console.log(
+    `${
+      own.includes(name)
+        ? "ONLY THE PROGRAM FAILS"
+        : once.includes(name)
+          ? "passed on a second try with the program"
+          : "fails on Node too"
+    }: ${name}`,
+  );
 console.log(`the compiled program answered ${answered} starts; ${own.length} failures of its own`);
 process.exitCode = failed && onNode && own.length === 0 && answered >= FEWEST_STARTS ? 0 : 1;

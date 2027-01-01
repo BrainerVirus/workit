@@ -24,7 +24,7 @@ maps common symptoms to those ids.
 | A hook prints `[workit] <host> hook unavailable` | `hook_node`, `hook_runs` | The hook failed open: see [Workit hooks are off](#workit-hooks-are-off) (a Node 24+ for the hooks, or `workit upgrade` and a host restart) |
 | Claude Code plugin missing or not loaded | `claude_plugin`, `claude_session_plugin` | `workit upgrade` and restart Claude Code; a local pin needs Bun |
 | Antigravity does not load Workit, a T3 Code link is missing, `agy` is too old, or the hooks find no Node | `antigravity_plugin` | What the row names, in your own terminal, then a new session: `workit install --hosts=antigravity --yes`, `agy update` or `workit setup` |
-| Codex hooks do not run | `codex_hooks` | Trust them with `/hooks` in Codex |
+| Codex hooks do not run, also after an upgrade | `codex_hooks` | Trust them with `/hooks` in Codex |
 | Codex verifier or reviewer agents missing | `codex_agents` | `workit upgrade`, then a new Codex session |
 | A host row in `workit upgrade` reads `FAILED` | none | The row names the command, its exit code and its last output lines; see [A host step failed during upgrade](#a-host-step-failed-during-upgrade) |
 | Workit does nothing in some threads of T3 Code | `t3_code` | The row names the agents there without Workit, also an account with its own config folder; run the install that it gives. Codex also has to trust the hooks (`codex_hooks`) |
@@ -39,8 +39,8 @@ maps common symptoms to those ids.
 
 ## "Workit hooks are off"
 
-Claude Code, Codex and Antigravity start Workit's hooks with the `node` the repo
-resolves. When a hook cannot run (a Node below 24 with no Node 24+ to re-run
+In Claude Code, Codex and Antigravity, Workit's hooks run on the `node` the repo
+resolves, unless Workit's own binary answers the call before that. When a hook cannot run (a Node below 24 with no Node 24+ to re-run
 on, a bundle that throws on import, a missing runtime, a crash), it never
 blocks the host: it answers as if Workit were not installed. It does not stay
 quiet either:
