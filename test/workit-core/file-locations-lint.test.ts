@@ -58,6 +58,11 @@ const ALLOW: Allow[] = [
       match: "wk_install=",
       why: "installRoot() in the shell, without the process that DATA_DIR_SH starts at every hook (test/workit-core/start-sh.test.ts compares them)",
     },
+    ...['for wk_dir in "$wk_install" ', "XDG_STATE_HOME=''; workit_state_dir"].map((match) => ({
+      file,
+      match,
+      why: "the folder without the variables, so that none of them hides an install (wk_refuses)",
+    })),
   ]),
   { file: "packages/workit-cli/src/install/launcher.ts", match: "/fnm", why: NODE_SCAN },
   ...[

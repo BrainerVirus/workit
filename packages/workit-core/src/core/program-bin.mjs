@@ -14,12 +14,14 @@ import { dataDir } from "./workit-paths.mjs";
  * publishes, installs or starts it. A release reads it too, so one edit turns a system on.
  * @type {readonly string[]}
  */
-export const PROGRAM_TARGETS = [];
+export const PROGRAM_TARGETS = ["linux-x64", "linux-arm64", "darwin-arm64", "darwin-x64"];
 
 /** `1` starts the program where the switch is off, `0` never starts it. */
 export const PROGRAM_ENV = "WORKIT_PROGRAM";
 /** A program to start in place of the installed one (tests). */
 export const PROGRAM_BIN_ENV = "WORKIT_PROGRAM_BIN";
+/** Beside the program: the `workit` command empties it, and the program that it started fills it. */
+export const STARTED_SUFFIX = ".started";
 /** When the launcher that starts the program began: its time counts for the hook's deadline. */
 export const STARTED_ENV = "WORKIT_PROGRAM_STARTED";
 /** How the program ends when it cannot judge: the launcher then does, on Node. */
@@ -28,11 +30,20 @@ export const CANNOT_JUDGE_EXIT = 70;
 export const ASKED_BY_SHELL_ENV = "WORKIT_PROGRAM_ASKED";
 /** How the program then ends when it judged the call: no damaged or other file ends like this. */
 export const ANSWERED_EXIT = 90;
+/** How bin/start.sh starts the program for a plugin of another version (workit-cli program-plugin.ts). */
+export const FOR_PLUGIN = "--for-plugin";
 /**
  * bin/start.sh gives it to this Node with what it asked before, `native`, `program` or both, and
  * since when.
  */
 export const ASKED_FLAG = "--asked";
+
+/**
+ * In the state dir: Workit's own install once had the program here. Where nobody can judge a tool
+ * call, bin/start.sh then refuses it, whatever became of the install, until `workit uninstall`. The
+ * registry guard keeps it from agents, as all of `issued*` (hooks/write-reach.ts).
+ */
+export const INSTALL_MARK = "issued-install";
 
 /** The longest that a host waits for a hook, in ms. */
 const HOST_WAITS_MS = 60_000;
@@ -95,7 +106,8 @@ export const programOn = (env = process.env, target = programTarget()) => {
 
 /**
  * The installed program, or null. `version` is that of the code that would start it: a program
- * of another version holds other code, so it is passed over.
+ * of another version holds other code, so it is passed over. This Node can judge in its place; where
+ * there is none bin/start.sh looks further.
  * @param {string} version
  * @param {NodeJS.ProcessEnv} env
  * @returns {{ file: string, version: string } | null}

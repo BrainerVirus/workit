@@ -15,7 +15,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { startClaudeHooksWithoutNode } from "@/packages/workit-cli/src/admin/host-install";
+import { startClaudeHooksWithoutNode } from "@/packages/workit-cli/src/admin/claude-hooks";
 import { START, startWithoutNode } from "@/packages/workit-core/src/core/hook-start.mjs";
 import { installedPlugin, PLUGIN_DIR } from "@/test/workit-claude-code/plugin-helpers";
 import { isolatedEnv } from "@/test/shared/helpers/packages";
@@ -149,8 +149,42 @@ test("Given setup or upgrade, Then it is the plugins Claude Code has on record w
       plugins: { "workit@workit": [{ scope: "user", installPath: at.root, version: "5.2.0" }] },
     }),
   );
+  startClaudeHooksWithoutNode(at.home, { HOME: at.home }, "win32");
+  expect(at.text()).toBe(shipped);
   startClaudeHooksWithoutNode(at.home, { HOME: at.home });
   const wanted = process.platform === "win32" ? "node" : START.command;
   expect(hooksIn(at.text())[0].command).toBe(wanted);
   expect(readFileSync(hooksFile(other), "utf8")).toBe(shipped);
 });
+
+test.if(process.platform !== "win32")(
+  "Given a copy of the plugin that Claude Code put there by itself, When any workit command runs, Then its hooks start without Node, but a managed copy's stay",
+  () => {
+    const at = installed();
+    const managed = path.join(path.dirname(at.root), "9.0.0");
+    cpSync(at.root, managed, { recursive: true });
+    const record = (scope: string, installPath: string) => ({ scope, installPath });
+    writeFileSync(
+      path.join(at.home, ".claude/plugins/installed_plugins.json"),
+      JSON.stringify({
+        plugins: {
+          "workit@workit": [
+            // Of a project that this command does not run in.
+            { ...record("project", at.root), projectPath: "/elsewhere" },
+            record("managed", managed),
+          ],
+        },
+      }),
+    );
+    const main = path.join(ROOT, "packages/workit-cli/src/main.ts");
+    const ran = spawnSync(process.execPath, [main, "--version"], {
+      encoding: "utf8",
+      timeout: 30_000,
+      env: isolatedEnv(at.home),
+    });
+    expect(ran.status, ran.stderr).toBe(0);
+    expect(hooksIn(at.text())[0].command).toBe(START.command);
+    expect(readFileSync(hooksFile(managed), "utf8")).toBe(shipped);
+  },
+  60_000,
+);

@@ -14,7 +14,8 @@ cost context. To opt in anyway, add `workit-mcp` to your own Claude settings.
 
 **Published.** The repository root is a Claude Code marketplace
 (`.claude-plugin/marketplace.json`) whose entry installs the
-`@workit-dev/claude-code` npm package. Node.js 24+ is required. If the `node` on `PATH` is older (a repo pinned by
+`@workit-dev/claude-code` npm package. Node.js 24+ is required, or on Linux and macOS Workit's
+[compiled program](install.md#the-compiled-program). If the `node` on `PATH` is older (a repo pinned by
 fnm, nvm or volta), the hooks and the `workit` shim look for a Node 24+
 ([which Node runs Workit](install.md#which-node-runs-workit)). With none found the hooks are off
 (SessionStart says so once) and verdicts fail with `no_session`; `workit doctor`

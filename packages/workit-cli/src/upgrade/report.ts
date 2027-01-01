@@ -22,7 +22,7 @@ export const summary = (
   else if (release) lines.push(`${host("target")}${style.ok(release.version)}`);
   if (plan.cli) {
     lines.push(
-      `${host("cli")}${plan.cli.install ? version(plan.cli.installed, plan.cli.latest) : `owned install ${plan.cli.latest}`} under ${style.path(plan.cli.root)}`,
+      `${host("cli")}${plan.cli.program ? `install ${plan.cli.latest} again: its compiled program ${plan.cli.program},` : plan.cli.install ? version(plan.cli.installed, plan.cli.latest) : `owned install ${plan.cli.latest}`} under ${style.path(plan.cli.root)}`,
     );
     if (plan.cli.copies.length)
       lines.push(

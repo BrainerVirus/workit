@@ -17,9 +17,45 @@ your shell sees. Switching Node with fnm, nvm, volta, mise or asdf no longer cha
 replaces both. `$XDG_BIN_HOME` or `WORKIT_BIN_DIR` replaces `~/.local/bin`. On Windows the root
 is `%LOCALAPPDATA%\workit\install`, and the launcher is `workit.cmd` in its `bin` folder.
 
+### The compiled program
+
+After 5.1.0, on Linux and macOS (x64 and arm64), Workit also comes compiled into one program that needs no Node.
+
+- **What gets faster:** most commands, and the hooks that say something, answer about 3 to 8 times as fast on
+  Linux and 2 to 4 times as fast on a Mac. The MCP servers of Codex and Antigravity take
+  23 to 41 MB less memory each.
+- **What you download:** 37 to 46 MB more for each version, 13 to 16 seconds at 25 Mbit/s. npm fetches it
+  with the CLI, as the package `@workit-dev/program-<system>`.
+- **What it takes on the disk:** Workit keeps two versions, this one and the one before. Together they take
+  205 to 235 MB, where they took about 40.
+- **What stays on Node:** Windows, Alpine and other systems of musl, and OpenCode's plugin, which runs inside
+  OpenCode. There is nothing to do there.
+- **To switch it off:** `WORKIT_PROGRAM=0` in your shell profile; Node then runs everything, as before. An
+  app that you start from a menu may not read that file.
+- **When it is missing or does not start,** Node goes on and Workit says so in one line. The row
+  `compiled_program` of `workit doctor` says what runs Workit, and `workit upgrade` installs the program again.
+
+On a machine without Node:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/BrainerVirus/workit/main/scripts/install.sh | sh
+```
+
+There the hooks and the MCP servers run on the program too. Three things to know:
+
+- **An upgrade stops no session.** One that was open goes on with the version it started with. A plugin and a
+  `workit` of different versions work together, and a new session says which two they are.
+- **Claude Code's plugin needs `node` until Workit has seen it.** Any `workit` command changes that. So after you
+  install or update the plugin in Claude Code itself, run one (`workit doctor`) before the next session. The
+  same goes if you turned on automatic updates for the `workit` marketplace, which are off unless you did:
+  Workit then mostly does it by itself, in the session that fetched the update. A session that is too early
+  shows hook errors, and Workit checks nothing in it.
+- **If the program is gone or damaged,** Workit's hooks refuse each tool call, since nobody can check it. Run
+  the line above again. If you no longer want Workit, remove its plugin from the app.
+
 ### Which Node runs Workit
 
-The launcher runs `current` on a Node 24 or newer, in this order: `WORKIT_NODE`, the node
+Where the program does not, the launcher runs `current` on a Node 24 or newer, in this order: `WORKIT_NODE`, the node
 `workit setup` or `workit upgrade` recorded, the PATH `node` when it is 24+, the newest 24+
 under fnm, nvm, volta, mise or asdf, and last the node that installed the version. The hook
 launchers use the same order. The Windows `workit.cmd` launcher cannot scan version managers:

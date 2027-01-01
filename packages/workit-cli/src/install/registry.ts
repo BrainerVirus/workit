@@ -1,12 +1,13 @@
 // What Workit asks of npm, for a system without it: the compiled program (docs/agents/compiled.md)
 // answers `npm view` and `npm install --prefix` itself, in the few forms Workit uses. It installs
 // the CLI's package and this system's programs beside it, and none of the CLI's libraries: they
-// are compiled in, and only Node would need them.
+// are compiled in, and only Node would need them. Without the compiled program nothing could run
+// that install, so it fails then, and what was installed before stays.
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
-import { programTarget } from "@workit-dev/core/src/core/program-bin.mjs";
+import { programPackage, programTarget } from "@workit-dev/core/src/core/program-bin.mjs";
 import { cpSync, mkdirSync, rmSync } from "../admin/guarded-fs";
 
 type Manifest = {
@@ -57,6 +58,9 @@ const lookup = async (spec: string, env: NodeJS.ProcessEnv) => {
 };
 
 const view = async (spec: string, fields: string[], env: NodeJS.ProcessEnv): Promise<string> => {
+  const { name, version } = parseSpec(spec);
+  // It would be installed from here, whatever the registry has.
+  if (fields[0] === "version" && ownPackage(name, version)) return version;
   const { doc, manifest } = await lookup(spec, env);
   if (fields.includes("--json"))
     return JSON.stringify({ versions: Object.keys(doc.versions), time: doc.time ?? {} });
@@ -95,14 +99,10 @@ const ownPackage = (name: string, version: string): string | null => {
 };
 
 const install = async (prefix: string, spec: string, env: NodeJS.ProcessEnv): Promise<void> => {
+  const dirOf = (name: string) => path.join(prefix, "node_modules", ...name.split("/"));
   const place = async (one: string): Promise<Manifest> => {
     const { manifest } = await lookup(one, env);
-    const dir = path.join(prefix, "node_modules", ...manifest.name.split("/"));
-    const own = ownPackage(manifest.name, manifest.version);
-    if (own) {
-      cpSync(own, dir, { recursive: true });
-      return manifest;
-    }
+    const dir = dirOf(manifest.name);
     const file = await get(manifest.dist.tarball, DOWNLOAD_TIMEOUT_MS);
     const bytes = Buffer.from(await file.arrayBuffer());
     verify(bytes, manifest);
@@ -118,14 +118,26 @@ const install = async (prefix: string, spec: string, env: NodeJS.ProcessEnv): Pr
   const mine = Object.entries(main.optionalDependencies ?? {}).filter(([name]) =>
     name.endsWith(`-${programTarget()}`),
   );
-  for (const [name, version] of mine)
+  const program = programPackage(programTarget());
+  if (!mine.some(([name]) => name === program))
+    throw new Error(
+      `${main.name}@${main.version} has no compiled program for this system (${programTarget()}): install Node 24 or newer`,
+    );
+  for (const [name, version] of mine) {
+    const own = ownPackage(name, version);
+    if (own) {
+      cpSync(own, dirOf(name), { recursive: true });
+      continue;
+    }
     try {
       // react-doctor-disable-next-line react-doctor/async-await-in-loop -- two large files, one at a time in memory
       await place(`${name}@${version}`);
     } catch (error) {
+      if (name === program) throw error;
       // Optional, as in npm: the install stands without it.
       process.stderr.write(`${name}: ${error instanceof Error ? error.message : String(error)}\n`);
     }
+  }
 };
 
 /** `<program> --npm <args>`: npm's exit code, stdout and stderr for the calls Workit makes. */

@@ -4,7 +4,7 @@
 // leaves `current` (and so the launcher) on the previous version. Installers
 // may overlap: each stages under its own pid, and the move, the swap and the
 // cleanup run under one lock.
-import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, statSync } from "node:fs";
 import path from "node:path";
 import {
   chmodSync,
@@ -15,16 +15,12 @@ import {
   unlinkSync,
   writeFileSync,
 } from "../admin/guarded-fs";
-import {
-  programFile,
-  programOn,
-  programPackage,
-  programTarget,
-} from "@workit-dev/core/src/core/program-bin.mjs";
+import { INSTALL_MARK, programOn, programTarget } from "@workit-dev/core/src/core/program-bin.mjs";
+import { stateDir } from "@workit-dev/core/src/core/workit-paths.mjs";
 import { retryTransient } from "@workit-dev/core/src/store/event-log";
 import { takeMoveLock } from "@workit-dev/core/src/store/folder-store";
 import { CURRENT_OLD, launcherCmd, launcherScript, programLine } from "./launcher";
-import { type InstallNode } from "./node";
+import { NPM_STAND_IN, resolveInstallNode, type InstallNode } from "./node";
 import {
   CLI_PACKAGE_NAME,
   LAUNCHER_MARKER,
@@ -34,6 +30,8 @@ import {
   realpathOr,
   versionDir,
 } from "./paths";
+
+import { programPlace } from "./program";
 
 export type InstallRun = (
   command: string,
@@ -49,8 +47,6 @@ export type InstallContext = {
 
 /** Staging directories are `.staging-<version>-<pid>`; a dead installer's is removed next time. */
 const STAGING = ".staging-";
-/** Versions kept besides `current`: the previous one, for a hand rollback. */
-const KEEP_PREVIOUS = 1;
 /** How long an installer waits for another one's swap and cleanup. */
 const SWAP_LOCK = { waitMs: 60_000, staleMs: 10 * 60_000 };
 
@@ -92,16 +88,17 @@ const installedProgram = (
   env: NodeJS.ProcessEnv,
   platform: NodeJS.Platform = process.platform,
 ): string | null => {
-  const target = programTarget(platform);
-  const file = path.join(
-    ownedPaths(env, platform).current,
-    "node_modules",
-    ...programPackage(target).split("/"),
-    "bin",
-    programFile(platform),
-  );
-  return programOn(env, target) && existsSync(file) ? file : null;
+  const file = programPlace(env, platform);
+  return programOn(env, programTarget(platform)) && existsSync(file) ? file : null;
 };
+
+/** Leaves INSTALL_MARK. Without it bin/start.sh goes by the install alone. */
+const markInstall = (env: NodeJS.ProcessEnv): void =>
+  bestEffort(() => {
+    const dir = stateDir(env);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, INSTALL_MARK), "bin/start.sh of the plugins reads this\n");
+  });
 
 /** Whether the launcher at `file` was written before the compiled program was here. */
 export const lacksProgram = (file: string, env: NodeJS.ProcessEnv): boolean => {
@@ -160,6 +157,8 @@ export const writeLaunchers = (context: {
   const platform = context.platform ?? process.platform;
   const paths = ownedPaths(context.env, platform);
   const program = installedProgram(context.env, platform);
+  // On Windows no call comes to bin/start.sh.
+  if (program && platform !== "win32") markInstall(context.env);
   const options = {
     root: paths.root,
     installNode: context.installNode,
@@ -189,6 +188,17 @@ export const writeLaunchers = (context: {
     return { launcher: paths.launcher, linked: paths.linked, foreign: paths.linked };
   linkLauncher(paths.launcher, paths.linked);
   return { launcher: paths.launcher, linked: paths.linked, foreign: null };
+};
+
+/**
+ * After an older CLI installed this one: it wrote its own launcher, which knows of no compiled
+ * program, so the command would stay on Node until the next upgrade.
+ */
+export const nameProgram = (env: NodeJS.ProcessEnv): void => {
+  const { launcher } = ownedPaths(env);
+  if (!isOwnedLauncher(launcher) || !lacksProgram(launcher, env)) return;
+  const node = resolveInstallNode(env);
+  if (node) writeLaunchers({ env, installNode: node.npmCli === NPM_STAND_IN ? "" : node.node });
 };
 
 /** Replace `linked` with a link to `launcher` (a temp link renamed over it). */
@@ -236,6 +246,18 @@ const pruneVersions = (versions: string, keep: string[]): void => {
       bestEffort(() => rmSync(path.join(versions, name), { recursive: true, force: true }));
 };
 
+/** The last installed folder in `versions` of another version: the one before, for a hand rollback. */
+const previousOf = (versions: string, version: string): string[] =>
+  listOr(versions)
+    .filter((name) => {
+      const held = packageVersion(packageDirOf(path.join(versions, name)));
+      return /^\d/.test(name) && held !== null && held !== version;
+    })
+    .map((name) => ({ name, at: statSync(path.join(versions, name)).mtimeMs }))
+    .toSorted((a, b) => b.at - a.at)
+    .map(({ name }) => name)
+    .slice(0, 1);
+
 /**
  * Make the finished `staging` current, under the swap lock. The directory
  * `current` points to (`.current-old` after a Windows swap was killed) is never
@@ -257,7 +279,13 @@ const activate = (
   rmSync(dir, { recursive: true, force: true });
   retryTransient(() => renameSync(staging, dir));
   swapCurrent(env, dir, platform);
-  pruneVersions(paths.versions, [name, live].slice(0, 1 + KEEP_PREVIOUS));
+  // After a reinstall `live` is the same version: this very upgrade may still run from it.
+  const again = packageVersion(packageDirOf(path.join(paths.versions, live))) === version;
+  pruneVersions(paths.versions, [
+    name,
+    live,
+    ...(again ? previousOf(paths.versions, version) : []),
+  ]);
   return dir;
 };
 
@@ -286,6 +314,11 @@ export const installOwned = async (
   removeStaleStaging(paths.versions);
   const staging = path.join(paths.versions, `${STAGING}${version}-${process.pid}`);
   mkdirSync(staging, { recursive: true });
+  // npm never empties its cache, and each version's program would leave some 45 MB there. npx has
+  // just put this one in it.
+  const cache = path.join(staging, ".npm");
+  const ownCache =
+    programOn(context.env, programTarget(platform)) && context.env.npm_command !== "exec";
   const install = await context.run(context.node.node, [
     context.node.npmCli,
     "install",
@@ -294,8 +327,10 @@ export const installOwned = async (
     "--no-audit",
     "--no-fund",
     "--omit=dev",
+    ...(ownCache ? ["--cache", cache] : []),
     `${CLI_PACKAGE_NAME}@${version}`,
   ]);
+  rmSync(cache, { recursive: true, force: true });
   const staged = packageVersion(packageDirOf(staging));
   if (install.status !== 0 || staged !== version) {
     rmSync(staging, { recursive: true, force: true });

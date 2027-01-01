@@ -14,6 +14,7 @@ import path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { storeFileBlob } from "./core/blob-file";
 import { putStoreBlob } from "./core/blob-store";
+import { personEnv } from "./core/compiled";
 import { redactText } from "./forge/redact";
 
 export { tailLines, TAIL_LINES } from "./core/tail-lines";
@@ -349,7 +350,7 @@ export function runCheckCommand(argv: readonly string[], options: RunOptions): P
   const buffer = new TailBuffer(MAX_LOG_BYTES);
   const redactor = new StreamRedactor((text) => buffer.push(text));
   // The child's PWD names its own cwd, so a tool that reads $PWD (make's $(PWD)) sees the checkout the command runs in.
-  const baseEnv = options.env ?? process.env;
+  const baseEnv = personEnv(options.env ?? process.env);
   const env = options.cwd ? { ...baseEnv, PWD: path.resolve(options.cwd) } : baseEnv;
   const wrapped = Boolean(options.wrapper?.length) && platform !== "win32";
   const command = wrapped

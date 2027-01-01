@@ -11,14 +11,14 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { isCompiled } from "@workit-dev/core/src/core/compiled";
-import { startWithoutNode } from "@workit-dev/core/src/core/hook-start.mjs";
 import {
   HOOK_NODE_FLOOR,
   compareVersions as compareNodeVersions,
   parseNodeVersion,
 } from "@workit-dev/core/src/core/node-resolve.mjs";
 import { NPM_STAND_IN } from "../install/node";
-import { mkdirSync, writeRefusal } from "./guarded-fs";
+import { CLAUDE_SCOPES, claudeConfigDir, isCanonicalClaudePlugin } from "./claude-hooks";
+import { mkdirSync } from "./guarded-fs";
 import {
   CODEX_MARKETPLACE,
   CODEX_MARKETPLACE_URL,
@@ -480,9 +480,7 @@ export const isCodexWorkitInstalled = (
   return false;
 };
 
-/** Claude Code's config root (`CLAUDE_CONFIG_DIR`, default `~/.claude`). */
-export const claudeConfigDir = (home: string, env: NodeJS.ProcessEnv = process.env): string =>
-  env.CLAUDE_CONFIG_DIR ?? path.join(home, ".claude");
+export { claudeConfigDir };
 
 type ClaudeInstallScope = "user" | "project" | "local";
 
@@ -495,30 +493,12 @@ export type ClaudeWorkitInstall = {
   projectPath: string | null;
 };
 
-const CLAUDE_SCOPES = new Set<string>(["user", "project", "local"]);
-
 /** A project/local install applies to `cwd` when cwd is inside its project. */
 const appliesTo = (install: ClaudeWorkitInstall, cwd: string | null): boolean => {
   if (install.scope === "user") return true;
   if (cwd === null || install.projectPath === null) return false;
   const relative = path.relative(path.resolve(install.projectPath), path.resolve(cwd));
   return relative === "" || (!relative.startsWith("..") && !path.isAbsolute(relative));
-};
-
-const isCanonicalClaudePlugin = (root: string): boolean => {
-  try {
-    const manifest = JSON.parse(
-      readFileSync(path.join(root, ".claude-plugin", "plugin.json"), "utf8"),
-    ) as { name?: string; repository?: string | { url?: string } };
-    const repository =
-      typeof manifest.repository === "string" ? manifest.repository : manifest.repository?.url;
-    return (
-      manifest.name === "workit" &&
-      repository?.replace(/\.git$/, "").toLowerCase() === "https://github.com/brainervirus/workit"
-    );
-  } catch {
-    return false;
-  }
 };
 
 /**
@@ -574,15 +554,6 @@ export const claudeWorkitInstalls = (
     }
   }
   return found;
-};
-
-/**
- * After an install or an update: on Linux and macOS the hooks of the installed plugin start
- * without Node (core/hook-start.mjs). Each session start of the plugin does the same.
- */
-export const startClaudeHooksWithoutNode = (home: string, env: NodeJS.ProcessEnv): void => {
-  for (const { installPath } of claudeWorkitInstalls(home, env))
-    if (!writeRefusal(installPath)) startWithoutNode(installPath);
 };
 
 export const claudeMarketplacesFile = (home: string, env: NodeJS.ProcessEnv): string =>

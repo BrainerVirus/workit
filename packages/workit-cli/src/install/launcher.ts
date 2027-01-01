@@ -3,8 +3,10 @@
 // recorded, then the version-manager installs), never just whichever Node the
 // shell's version manager put first, and runs <install root>/current.
 import { STATE_DIR_SH } from "@workit-dev/core/src/core/workit-paths.mjs";
-import { PROGRAM_ENV } from "@workit-dev/core/src/core/program-bin.mjs";
+import { KEPT_BUN_OPTIONS } from "@workit-dev/core/src/core/compiled";
+import { PROGRAM_ENV, STARTED_SUFFIX } from "@workit-dev/core/src/core/program-bin.mjs";
 import { LAUNCHER_MARKER, entryOf } from "./paths";
+import { INSTALL_SH } from "./program";
 
 const FLOOR_MAJOR = 24;
 
@@ -23,17 +25,40 @@ export const programLine = (program: string, platform: NodeJS.Platform): string 
     : `program=${shSingle(program)}`;
 
 /**
- * A program that is missing, damaged or blocked cannot say so once the shell has become it, so it
- * first starts for its version (17 ms on Linux).
+ * A program that is missing, damaged or blocked cannot say so once the shell has become it, so the
+ * first time it starts for its version alone. After that, once: the shell empties `started` and the
+ * program, as soon as it runs, fills it (program.ts). Empty, or older than the program, it starts
+ * for its version again. So one that a system blocks later costs one command, and Node does the next.
  */
 const programSh = (program: string): string => `${programLine(program, "linux")}
+started=$program${STARTED_SUFFIX}
+lost=
+# Bun reads both variables before any code of the program. The commands that Workit starts get the
+# first one back (core/compiled.ts).
+become() {
+  if [ -n "\${BUN_OPTIONS:-}" ]; then ${KEPT_BUN_OPTIONS}=$BUN_OPTIONS; export ${KEPT_BUN_OPTIONS}; fi
+  unset BUN_OPTIONS BUN_BE_BUN
+  exec "$program" "$@"
+}
 case \${${PROGRAM_ENV}:-} in 0|false|off|no) ;; *)
-  # The braces keep the shell's own word on a crash off the screen too.
-  case $({ "$program" --program-version; } 2>/dev/null) in
-    "workit-program "*) exec "$program" "$entry" "$@";;
+  if [ -s "$started" ] && [ "$started" -nt "$program" ] && [ -x "$program" ] && { true >"$started"; } 2>/dev/null; then
+    become "$entry" "$@"
+  fi
+  # The braces, and a command after it in them, keep the shell's own word on a crash off the screen.
+  case $({ (become --program-version); true; } 2>/dev/null) in
+    "workit-program "*) { true >"$started"; } 2>/dev/null; become "$entry" "$@";;
   esac
-  echo "workit: the compiled program $program does not start; Node runs Workit instead (workit doctor says more)" >&2;;
+  lost="the compiled program $program does not start";;
 esac
+`;
+/** What is then left: a Node, or nothing. */
+const withoutProgramSh = `if [ -n "$lost" ]; then
+  if [ -z "$pick" ]; then
+    echo "workit: $lost and there is no Node ${FLOOR_MAJOR}+; install Workit again: ${INSTALL_SH}" >&2
+    exit 127
+  fi
+  echo "workit: $lost; Node runs Workit instead (workit upgrade installs it again)" >&2
+fi
 `;
 
 /**
@@ -48,6 +73,7 @@ const programCmd = (program: string): string[] => [
   'for %%F in ("%WORKIT_EXE%") do set "WORKIT_SIZE=%%~zF"',
   'if exist "%WORKIT_EXE%.size" set /p WORKIT_WANT=<"%WORKIT_EXE%.size"',
   'if not "%WORKIT_SIZE%"=="%WORKIT_WANT%" goto noprogram',
+  // With BUN_OPTIONS as the person has it: the last line ends this file, which would bring it back.
   '"%WORKIT_EXE%" --program-version >nul 2>&1',
   // Not `if errorlevel`: a crash ends in a negative code, which that takes for a good one.
   'if "%ERRORLEVEL%"=="0" (',
@@ -71,7 +97,7 @@ export const launcherScript = (
 root=${shSingle(options.root)}
 entry=${shSingle(entryOf(`${options.root}/current`))}
 if [ ! -f "$entry" ]; then
-  echo "workit: no current install under $root; reinstall with: npx -y @workit-dev/cli@latest upgrade --cli --hosts=none --yes" >&2
+  echo "workit: no current install under $root; reinstall with: npx -y @workit-dev/cli@latest upgrade --cli --hosts=none --yes (without Node: ${INSTALL_SH})" >&2
   exit 127
 fi
 ${options.program ? programSh(options.program) : ""}vnum() {
@@ -114,7 +140,7 @@ if [ -z "$pick" ]; then
   done
 fi
 if [ -z "$pick" ] && [ -x ${shSingle(options.installNode)} ]; then pick=${shSingle(options.installNode)}; fi
-if [ -z "$pick" ]; then
+${options.program ? withoutProgramSh : ""}if [ -z "$pick" ]; then
   echo "workit: needs Node ${FLOOR_MAJOR}+ and found none (install one: fnm install ${FLOOR_MAJOR}), or set WORKIT_NODE" >&2
   exit 127
 fi

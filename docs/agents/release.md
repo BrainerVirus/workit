@@ -333,6 +333,10 @@ downloads them into `.native-release/` and sets `WORKIT_NATIVE_RELEASE_DIR` and
   all six before `@workit-dev/cli` (reusing the same retry, `onRegistry`
   recovery, provenance, and visibility-wait path).
 
+With a system in `PROGRAM_TARGETS` ([compiled.md](compiled.md#turning-a-system-on)) the same holds for its
+`@workit-dev/program-<target>` package: a job of its own builds it, and it goes out after Rust's packages and
+before all others. One that fails holds the CLI back, as every package before it does.
+
 ### What each release publishes
 
 `publish-changed-packages.ts` diffs each package from the release the

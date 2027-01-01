@@ -21,7 +21,8 @@ Code, OpenCode, Codex and Antigravity**, in the terminal and on the desktop.
 - **You set the limit.** Push, open a PR, merge: each workspace says how far an
   agent may go without asking.
 
-You need Node.js 24 or newer:
+You need Node.js 24 or newer, or on Linux and macOS
+[no Node at all](docs/guides/install.md#the-compiled-program):
 
 ```bash
 npx @workit-dev/cli@latest init   # installs the CLI, and Workit into the coding agents you pick

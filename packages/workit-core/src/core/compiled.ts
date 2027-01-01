@@ -36,6 +36,14 @@ export const setCompiledParts = (all: Parts, startedAt: number): void => {
 /** The compiled copy of `dist/<name>`; undefined outside the program. */
 export const compiledPart = (name: PartName): unknown => holder.workitCompiledParts?.[name]();
 
+/** Where the launcher (workit-cli install/launcher.ts) keeps the person's BUN_OPTIONS from the program. */
+export const KEPT_BUN_OPTIONS = "WORKIT_BUN_OPTIONS";
+/** The environment for a command of the person's own, as they gave it. */
+export const personEnv = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv => {
+  const { [KEPT_BUN_OPTIONS]: kept, ...rest } = env;
+  return kept === undefined ? env : { ...rest, BUN_OPTIONS: kept };
+};
+
 /** When this hook call began: with the launcher, where one started the program. */
 export const processStart = (): number => holder.workitStartedAt ?? performance.timeOrigin;
 

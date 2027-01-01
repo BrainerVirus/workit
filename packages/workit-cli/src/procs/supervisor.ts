@@ -14,6 +14,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { personEnv } from "@workit-dev/core/src/core/compiled";
 import {
   admit,
   hostShape,
@@ -143,7 +144,7 @@ const CONTAINER_POLL_MS = 2_000;
 
 export async function supervise(spec: SupervisorSpec, env: NodeJS.ProcessEnv): Promise<number> {
   const store = openProcs(env);
-  const childEnv = { ...env };
+  const childEnv = { ...personEnv(env) };
   delete childEnv[SUPERVISE_ENV];
   const budget = checkoutBudget(spec.sources);
   const ceiling = spec.ceilingBytes ?? budget.defaultBytes;

@@ -223,6 +223,7 @@ import { removalCommand, type MigrationCopy } from "../install/migrate";
 import { isOwnedLauncher } from "../install/owned";
 import { CLI_FIX, planPath } from "../install/path-plan";
 import { ownedPaths, ownedVersion, realpathOr } from "../install/paths";
+import { onMusl } from "../install/program";
 import { readUpdateCache, readUpdatesMode } from "../update-settings";
 import {
   CODEX_AGENT_MARKER,
@@ -626,11 +627,13 @@ const resolveBun = (env: NodeJS.ProcessEnv): string | null => {
 const checkRuntime = (res: Resolved): DoctorCheck => {
   if (isCompiled()) {
     const node = versionOf("node", res.env);
+    // On Linux and macOS the hooks start without one too (bin/start.sh).
+    const missed = node === null && res.platform === "win32";
     return {
       id: "runtime",
-      status: node === null ? "warn" : "pass",
-      detail: `workit runs in its compiled program, without Node; ${node === null ? "no node is on PATH, and host hooks need one" : `node on PATH is ${node}`}`,
-      ...(node === null
+      status: missed ? "warn" : "pass",
+      detail: `workit runs in its compiled program, without Node; ${node === null ? `no node is on PATH${missed ? ", and host hooks need one" : ""}` : `node on PATH is ${node}`}`,
+      ...(missed
         ? { fix: `Put Node ${SUPPORT_MATRIX.node.minimum}+ on PATH (host hooks launch \`node\`)` }
         : {}),
     };
@@ -4569,16 +4572,6 @@ const checkNativeRuntime = (res: Resolved): DoctorCheck => {
 
 /** The hook-runs row a launcher leaves when the program did not answer and Node did. */
 const PROGRAM_FALLBACK = "program_fallback";
-
-/** On a Linux of musl (Alpine) no compiled program starts: it needs glibc. */
-const onMusl = (platform: NodeJS.Platform): boolean => {
-  if (platform !== "linux" || isCompiled()) return false;
-  try {
-    return readdirSync("/lib").some((name) => name.startsWith("ld-musl-"));
-  } catch {
-    return false;
-  }
-};
 
 /**
  * The compiled program (core/program-bin.mjs, docs/agents/compiled.md): no row while its switch

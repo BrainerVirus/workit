@@ -131,6 +131,21 @@ test("Given an install killed before the swap, Then current still points to the 
   expect(runLauncher(launcher, env).stdout.trim()).toBe("2.0.0");
 });
 
+test("Given an upgrade that installs its own version again and again, Then the version before stays for a rollback", async () => {
+  const home = tempHome();
+  const env = { HOME: home, PATH: "/usr/bin:/bin" };
+  const install = async (version: string) =>
+    expect((await installOwned(version, { env, node: installNode, run: fakeNpm() })).ok).toBe(true);
+  for (const version of ["0.9.0", "1.0.0", "2.0.0", "2.0.0", "2.0.0"]) await install(version);
+  const { versions, current } = ownedPaths(env);
+  const kept = readdirSync(versions).toSorted();
+  // Both are 2.0.0: the last one and the one that this upgrade ran from.
+  expect(kept).toEqual(["1.0.0", "2.0.0", `2.0.0-${process.pid}`]);
+  expect(readlinkSync(current)).toBe(path.join("versions", "2.0.0"));
+  await install("3.0.0");
+  expect(readdirSync(versions).toSorted()).toEqual(["2.0.0", "3.0.0"]);
+});
+
 test("Given no WORKIT_NODE and a PATH node below 24, When the launcher runs, Then it skips both and runs a version-manager Node 24+", () => {
   const home = tempHome();
   const env: NodeJS.ProcessEnv = { HOME: home, PATH: path.join(home, "old-node") };

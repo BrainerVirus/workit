@@ -14,9 +14,12 @@ import {
 import { npmName, RELEASE_PACKAGES } from "@/packages/workit-core/scripts/analyze-release-scope";
 import { REPO_ROOT } from "@/test/shared/helpers/packages";
 
-/** publishChanged that never sleeps: the default blocking pause would stall the run for minutes. */
+/**
+ * publishChanged that never sleeps: the default blocking pause would stall the run for minutes.
+ * No compiled program but where a test names one.
+ */
 const publishChanged = (opts: Parameters<typeof publishChangedFor>[0]) =>
-  publishChangedFor({ pause: () => {}, ...opts });
+  publishChangedFor({ pause: () => {}, programTargets: [], ...opts });
 
 // The fixture packages declare no internal dependencies, so the publish order
 // is the release list with workit-cli moved last (W2.38).
@@ -804,7 +807,10 @@ describe("native optional platform packages (@workit-dev/native-*)", () => {
         }),
       );
       expect(
-        releaseVersionProblems(r.root, "workit-dev-v0.8.10", { nativeReleaseDir: "/tmp/rel" }),
+        releaseVersionProblems(r.root, "workit-dev-v0.8.10", {
+          nativeReleaseDir: "/tmp/rel",
+          programTargets: [],
+        }),
       ).toEqual([]);
 
       // Caret range on @workit-dev/native-* must fail; non-native exact must also fail.
@@ -822,6 +828,7 @@ describe("native optional platform packages (@workit-dev/native-*)", () => {
       );
       const problems = releaseVersionProblems(r.root, "workit-dev-v0.8.10", {
         nativeReleaseDir: "/tmp/rel",
+        programTargets: [],
       });
       expect(problems).toContain(
         "packages/workit-cli/package.json devDependencies.@workit-dev/core is 0.8.10, not ^0.8.10",

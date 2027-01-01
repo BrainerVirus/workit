@@ -55,7 +55,14 @@ const withPage = (source: string): string => {
 const result = await Bun.build({
   entrypoints: [path.join(packages, "workit-cli/src/program.ts")],
   minify: false,
-  compile: { aot: true, outfile, trim: { remove: BUN_ONLY } },
+  // A project's .env and bunfig.toml are its own: they are not for Workit.
+  compile: {
+    aot: true,
+    outfile,
+    trim: { remove: BUN_ONLY },
+    autoloadDotenv: false,
+    autoloadBunfig: false,
+  },
   plugins: [
     {
       name: "workit-program",

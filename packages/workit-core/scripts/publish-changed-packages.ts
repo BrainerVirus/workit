@@ -85,6 +85,9 @@ const internalDependencies = (root: string, pkg: string): string[] => {
 /** The user entry point: published last, after every host package is visible. */
 const CLI = "workit-cli";
 
+/** The packages whose code the compiled program holds (packages/workit-cli/src/program.ts). */
+const PROGRAM_FAMILY = [CLI, "workit-claude-code", "workit-codex", "workit-antigravity"] as const;
+
 /**
  * The order packages reach the registry (W2.38): each one after every release
  * package it installs, and workit-cli last. `npx @workit-dev/cli@latest
@@ -442,6 +445,14 @@ export function publishChanged(opts: {
           }
     }
   }
+  // The program holds the code of the plugins that start it and serves no other version of them, so
+  // these go out together: else their hooks would be back on Node, or refuse every call without one.
+  if ((opts.programTargets ?? PROGRAM_TARGETS).length > 0)
+    if (PROGRAM_FAMILY.some((pkg) => changed.has(pkg)))
+      for (const pkg of PROGRAM_FAMILY) {
+        changed.add(pkg);
+        for (const dep of internalDependencies(root, pkg)) changed.add(dep);
+      }
   const published: string[] = [];
   const visibilityTargets: VisibilityTarget[] = [];
   const skipped: string[] = [];

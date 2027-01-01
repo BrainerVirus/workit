@@ -7,7 +7,8 @@
 Let a coding agent work for hours, and know what it really did. `workit` runs
 the checks, the push, the PR and the merge for Claude Code, OpenCode, Codex
 and Antigravity, and writes down what it saw. It also sets Workit up in each of them. Requires
-Node.js 24+.
+Node.js 24+, or on Linux and macOS [no Node at
+all](https://github.com/BrainerVirus/workit/blob/main/docs/guides/install.md#the-compiled-program).
 
 ```bash
 npx @workit-dev/cli@latest init   # installs the CLI and sets up your coding agents

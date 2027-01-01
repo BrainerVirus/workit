@@ -71,6 +71,18 @@ for (const entry of ["source", "dist"] as const)
     );
   }, 60_000);
 
+test("Given Node 20 and a start.sh that has another to ask, Then the hook ends with no answer, so that one is asked", () => {
+  const env = bareNodeEnv({ WORKIT_HOOK_NODE_VERSION: "20.11.1" });
+  const args = [LAUNCHER, "--asked", "native next", "0"];
+  const child = spawnSync(process.execPath, args, {
+    input: payload,
+    encoding: "utf8",
+    env,
+    timeout: 30_000,
+  });
+  expect([child.status, child.stdout, child.stderr]).toEqual([1, "", ""]);
+});
+
 const SESSION_START = JSON.stringify({ hook_event_name: "SessionStart", session_id: "s1" });
 const runSource = (env: Record<string, string>, input = payload) =>
   spawnSync(process.execPath, [LAUNCHER], {
