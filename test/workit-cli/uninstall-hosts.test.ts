@@ -12,6 +12,7 @@ import {
   realpathSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import os from "node:os";
@@ -191,3 +192,27 @@ test("Given no flags and no terminal, When uninstall runs, Then it keeps the int
   expect(await uninstall([], run.io)).not.toBe(0);
   expect(lastJson(run.text()).error).toContain("is interactive");
 });
+
+test.if(process.platform !== "win32")(
+  "Given an install that was deleted by hand, When uninstall --hosts runs, Then the mark it left goes too; one that is there keeps it",
+  async () => {
+    const home = path.join(scratch, "mark");
+    const mark = path.join(home, ".local/state/workit/issued-install");
+    const current = path.join(home, ".local/share/workit/current");
+    write(mark, "");
+    write(path.join(home, ".local/share/workit/versions/9.0.0/node_modules/.keep"), "");
+    symlinkSync("versions/9.0.0", current);
+    const uninstalled = async (flag: string) => {
+      const run = io(home);
+      expect(await uninstall(["--hosts=codex", flag], run.io), run.text()).toBe(0);
+      return run.text();
+    };
+    expect(await uninstalled("--yes")).not.toContain(mark);
+    expect(existsSync(mark)).toBe(true);
+    rmSync(path.join(home, ".local/share"), { recursive: true });
+    expect(await uninstalled("--preview")).toContain(mark);
+    expect(existsSync(mark)).toBe(true);
+    await uninstalled("--yes");
+    expect(existsSync(mark)).toBe(false);
+  },
+);

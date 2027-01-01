@@ -104,7 +104,16 @@ async function uninstallHosts(args: Args, io: Io): Promise<number> {
   };
   const full = planUninstall(paths);
   const named = new Set<string>(args.hosts);
-  const plan: UninstallPlan = { hosts: full.hosts.filter((h) => named.has(h.host)) };
+  // The mark of an install that is gone goes too; that of one that is there, with it (the picker).
+  const cli = full.hosts.find((h) => h.host === "cli");
+  const parts = cli?.actions.filter((action) => action.kind === "remove-owned-cli") ?? [];
+  const left = parts.every((action) => action.part === "mark") ? parts : [];
+  const plan: UninstallPlan = {
+    hosts: [
+      ...full.hosts.filter((h) => named.has(h.host)),
+      ...(cli && left.length > 0 ? [{ ...cli, actions: left }] : []),
+    ],
+  };
   const actions = plan.hosts.flatMap((h) =>
     h.actions.map((action) => ({
       host: h.host,
