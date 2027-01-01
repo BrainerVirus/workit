@@ -1027,3 +1027,76 @@ test("Given an existing clean worktree behind the remote PR head that hits a reb
   // Owner worktree must be cleanly restored back to previousLocalTip, not left at prHead.
   expect(runGit(ownerDir, "rev-parse", "HEAD")).toBe(previousLocalTip);
 });
+
+// 2026-12-31: with several `pr land` running, each merge made the CHANGELOG.md of the others conflict
+// while they waited for their CI, and they were skipped.
+const entries = (...lines: string[]) =>
+  `# Changelog\n\n## [Unreleased]\n\n### Added\n\n${lines.map((line) => `- ${line}\n`).join("")}\n## [1.0.0] - 2026-01-01\n\n### Added\n\n- init\n`;
+
+/** PR #12 waits for its CI in an idle worktree when another `pr land` merges #11; both change `file`. */
+const landWhileAnotherLands = async (
+  file: string,
+  text: (pr: number) => string,
+  ciOfOldHead: "passing" | "pending",
+) => {
+  const h = makeHarness({ baseFiles: { "CHANGELOG.md": entries("base") } });
+  const open = (pr: number, branch: string) =>
+    h.addPr(pr, branch, (dir) => {
+      writeFileSync(path.join(dir, file), text(pr));
+      writeFileSync(path.join(dir, `${pr}.txt`), `${pr}\n`);
+      runGit(dir, "add", "-A");
+      runGit(dir, "commit", "-q", "-m", `feat: ${pr}`);
+    });
+  const first = open(11, "feature/one");
+  const old = open(12, "feature/two");
+  await h.verdict("feature/one", first);
+  await h.verdict("feature/two", old);
+  const idle = path.join(h.root, "idle");
+  h.git("worktree", "add", "-q", idle, "-b", "feature/two", old);
+
+  let other: Awaited<ReturnType<typeof runCli>> | null = null;
+  let started = false;
+  h.ciMode = (sha) => (sha !== old ? "passing" : other ? ciOfOldHead : "pending");
+  h.onSleep(async () => {
+    if (started) return;
+    started = true;
+    other = await runCli(["pr", "land", "11", "--json"], h.cwd, "lander-2");
+  });
+  const res = await runCli(["pr", "land", "12", "--verdict-wait", "0s", "--json"], h.cwd);
+  expect(h.mergedPrs[0], JSON.stringify(other)).toBe(11);
+  return { h, idle, old, res, data: res.json().data };
+};
+
+test.each(["passing", "pending"] as const)(
+  "Given two open PRs that both add to CHANGELOG.md, When the other one lands during the CI wait and the old head's CI is %s, Then pr land updates the branch in its idle worktree, the verdict carries over and it lands",
+  async (ci) => {
+    const { h, idle, old, res, data } = await landWhileAnotherLands(
+      "CHANGELOG.md",
+      (pr) => entries("base", `entry ${pr}`),
+      ci,
+    );
+    expect(data.skipped, res.stdout).toEqual([]);
+    expect(data.landed).toEqual([expect.objectContaining({ pr: 12, updated: "rebased" })]);
+    const head = h.tip("feature/two");
+    expect(head).not.toBe(old);
+    expect(runGit(idle, "rev-parse", "HEAD")).toBe(head!);
+    expect(runGit(h.bare, "show", "main:CHANGELOG.md")).toBe(
+      entries("base", "entry 11", "entry 12").trim(),
+    );
+  },
+);
+
+test("Given two open PRs that change the same line of a source file, When the other one lands during the CI wait, Then pr land skips with the conflict and leaves branch and worktree as they were", async () => {
+  const { h, idle, old, data } = await landWhileAnotherLands(
+    "shared.txt",
+    (pr) => `from ${pr}\n`,
+    "passing",
+  );
+  expect(data.landed).toEqual([]);
+  expect(data.skipped).toEqual([
+    expect.objectContaining({ pr: 12, reason: "conflict", conflicts: ["shared.txt"] }),
+  ]);
+  expect(h.tip("feature/two")).toBe(old);
+  expect(runGit(idle, "rev-parse", "HEAD")).toBe(old);
+  expect(runGit(idle, "status", "--porcelain")).toBe("");
+});

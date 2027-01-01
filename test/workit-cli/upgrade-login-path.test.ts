@@ -217,22 +217,60 @@ describe.skipIf(process.platform === "win32")("the PATH of a new terminal", () =
   });
 });
 
-test("On Windows the PATH of a new terminal is the machine's and the user's, not this one's", () => {
+/** A Windows whose `reg.exe` and PowerShell answer so; a program without an answer runs into the timeout. */
+const windows = (answers: { machine?: string; user?: string; powershell?: string }) => {
   const asked: string[] = [];
   const run = (file: string, args: string[]) => {
-    asked.push(file, ...args);
-    return {
-      status: 0,
-      stdout: "<workit-path>C:\\Windows;C:\\npm;;C:\\Users\\José\\bin</workit-path>",
-    };
+    asked.push(path.win32.basename(file));
+    const key = args[1]?.startsWith("HKLM") ? answers.machine : answers.user;
+    if (file === "C:\\Windows\\System32\\reg.exe" && key !== undefined)
+      return key === ""
+        ? { status: 1, stdout: "" }
+        : { status: 0, stdout: `\r\n${args[1]}\r\n    Path    ${key}\r\n\r\n` };
+    if (file.endsWith("powershell.exe") && answers.powershell)
+      return { status: 0, stdout: `<workit-path>${answers.powershell}</workit-path>` };
+    return { status: null, stdout: "" };
   };
-  expect(loginPath({ Path: "C:\\here", SystemRoot: "C:\\Windows" }, "win32", run)).toEqual([
-    "C:\\Windows",
-    "C:\\npm",
-    "C:\\Users\\José\\bin",
-  ]);
-  expect(asked[0]).toBe("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe");
-  expect(loginPath({}, "win32", () => ({ status: 1, stdout: "" }))).toBeNull();
+  return { asked, run };
+};
+const HERE = { Path: "C:\\here", SystemRoot: "C:\\Windows", USERPROFILE: "C:\\Users\\Ann Lee" };
+
+test.each([
+  [
+    "the machine's and the user's",
+    "REG_EXPAND_SZ    %SystemRoot%\\system32;%NONE%\\x;C:\\Program Files\\nodejs\\",
+    "REG_EXPAND_SZ    %userprofile%\\bin;",
+    ["C:\\Windows\\system32", "C:\\Program Files\\nodejs\\", "C:\\Users\\Ann Lee\\bin"],
+  ],
+  ["the machine's where the user has none", "REG_SZ    C:\\Windows", "", ["C:\\Windows"]],
+])(
+  "On Windows the PATH of a new terminal is %s, without a start of PowerShell",
+  (_name, machine, user, dirs) => {
+    const { asked, run } = windows({ machine, user });
+    expect(loginPath(HERE, "win32", run)).toEqual(dirs);
+    expect(asked).toEqual(["reg.exe", "reg.exe"]);
+  },
+);
+
+test("On Windows PowerShell is asked where reg.exe gives no answer or may have lost a letter", () => {
+  const powershell = "C:\\Windows;C:\\npm;;C:\\Users\\José\\bin";
+  const dirs = ["C:\\Windows", "C:\\npm", "C:\\Users\\José\\bin"];
+  const machine = "REG_SZ    C:\\Windows";
+  for (const answers of [
+    {},
+    { machine },
+    { machine, user: "REG_SZ    C:\\Users\\Jos\uFFFD\\bin" },
+    { machine, user: "REG_SZ    C:\\Users\\Jos?\\bin" },
+  ])
+    expect(loginPath(HERE, "win32", windows({ ...answers, powershell }).run)).toEqual(dirs);
+  // Its code page can write such a name with plain letters.
+  const jose = { ...HERE, USERPROFILE: "C:\\Users\\José" };
+  const plain = { machine, user: "REG_SZ    C:\\Users\\Jose\\bin", powershell };
+  expect(loginPath(jose, "win32", windows(plain).run)).toEqual(dirs);
+  expect(loginPath(HERE, "win32", windows({}).run)).toBeNull();
+});
+
+test("On Windows the line for the profile quotes an apostrophe", () => {
   expect(profileLine({}, "C:\\Users\\O'Neil\\workit", "win32")).toContain(
     "SetEnvironmentVariable('Path', 'C:\\Users\\O''Neil\\workit;' + ",
   );
