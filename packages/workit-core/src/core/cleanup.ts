@@ -188,6 +188,19 @@ export function placeOf(worktree: string, env: NodeJS.ProcessEnv = process.env):
   return "other";
 }
 
+/** Ours of before: `<parent>/<repo>-wt/<x>`, with its project at `<parent>/<repo>`. */
+const isBesideProject = (worktree: string): boolean => {
+  const dir = gitDirOf(worktree);
+  // `<project>/.git/worktrees/<x>`
+  return (
+    dir !== null &&
+    path.posix.dirname(canonical(worktree)) === `${canonical(path.resolve(dir, "../../.."))}-wt`
+  );
+};
+
+/** `/<project>/<branch>`, and the repositories of a project that has several in `/<project>/<branch>-<16 hex>/`. */
+const T3_THREAD = /^\/[^/]+\/(?:[^/]+|[^/]+-[0-9a-f]{16}(?:-\d+)?\/.+)$/u;
+
 /**
  * A host's own worktree, and why it stays: Claude Code's `.claude/worktrees/agent-*`, or the one of a
  * thread in T3 Code. The host owns the directory, so Workit never removes it; its
@@ -197,12 +210,13 @@ const hostOwned = (worktree: string, env: NodeJS.ProcessEnv): string | null => {
   const at = canonical(worktree);
   if (/\/\.claude\/worktrees\/[^/]+$/u.test(at))
     return "a host-owned worktree (.claude/worktrees); the host removes it";
-  // The person may have named a folder there in which others stand too: only its own depth counts.
+  // The person may have named a folder there in which others stand too, so only its own form counts.
   const isOfT3 =
     t3WorktreesDirs(env).some(
-      (dir) => canonical(path.dirname(path.dirname(at))) === canonical(dir),
+      (dir) => inside(at, dir) && T3_THREAD.test(at.slice(canonical(dir).length)),
     ) &&
     !managedWorktreeRoots(env).some((root) => inside(worktree, root)) &&
+    !isBesideProject(worktree) &&
     !isFanoutWorktree(worktree);
   return isOfT3 ? "a worktree of a T3 Code thread; remove it there" : null;
 };
