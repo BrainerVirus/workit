@@ -24,7 +24,7 @@ const marksOff = (text: string): string =>
   text
     .replace(/[*_`'"“”‘’«»<>‹›]+/gu, "")
     .replace(/\s+/gu, " ")
-    .trim()
+    .replace(/^[\s.,;:!?¿¡()[\]]+|[\s.,;:!?¿¡()[\]]+$/gu, "")
     .toLowerCase();
 /**
  * Whether `part` is `text` as some place shortened it, at any length and also in its middle. Each cut

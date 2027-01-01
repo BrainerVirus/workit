@@ -79,8 +79,9 @@ const fitted = (text: string, max: number): string => {
   return `${letters.join("").replace(/\s+\S{0,60}$/u, "")}…`;
 };
 
-/** The same by the words alone: "Which…" may begin any question. */
-const isCutOf = (part: string, text: string): boolean => part.length > 20 && isShortOf(part, text);
+/** The same by the words alone: "Which…" may begin any question, and dots alone are in each. */
+const isCutOf = (part: string, text: string): boolean =>
+  part.length > 20 && askKey(part) !== "" && isShortOf(part, text);
 const isSame = (one: string, two: string): boolean =>
   askKey(one) === askKey(two) || isCutOf(one, two) || isCutOf(two, one);
 
@@ -189,12 +190,9 @@ const byId = <T extends Ask>(items: ReadonlyMap<string, Asked>, asks: readonly T
       .replace(/^\? /, "")
       // As the recap has it, with a piece that is cut or has more than one word.
       .replace(/^"(.*)"(?: \(blocks: .*\))?$/, "$1");
-    const [key, ends] = [askKey(quoted(text)), /[.?!]\W*$/.test(text)];
-    // A start without its "…" is a cut one too, unless it ends as a sentence does.
-    const says = (words: string) => {
-      const whole = askKey(quoted(words));
-      return isShortOf(text, words) || (ends ? whole === key : whole.startsWith(key));
-    };
+    const key = askKey(quoted(text));
+    // A start is a cut one too: an agent often ends it with "?" in place of the "…".
+    const says = (words: string) => isShortOf(text, words) || askKey(quoted(words)).startsWith(key);
     const first = named.get(known.item);
     if (first) return says(first.text) || says(known.text) ? [] : [{ ...ask, text }];
     named.set(known.item, { ...ask, item: known.item, text: says(known.text) ? known.text : text });
@@ -256,7 +254,12 @@ const rowsFor = (
       // A recommendation is for the words it came with.
       const anew = old !== undefined && !isSame(old.text, fitted(ask.text, TEXT_BYTES));
       const advice = ask.recommend ?? (anew ? undefined : old?.recommend);
-      const isShort = advice && old?.recommend && isShortOf(advice, old.recommend);
+      // Without its "…" only a long start: "yes" is another advice than "yes, after Monday".
+      const isShort =
+        advice &&
+        old?.recommend &&
+        (isShortOf(advice, old.recommend) ||
+          (advice.length > 40 && askKey(old.recommend).startsWith(askKey(advice))));
       const row = askedRow(
         // Said again without its recommendation, also when it fell out or was closed.
         { ...ask, recommend: isShort ? old.recommend : advice },

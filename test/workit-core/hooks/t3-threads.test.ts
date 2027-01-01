@@ -303,6 +303,9 @@ describe("Given the person left while the agent works in Antigravity", () => {
     typesMeanwhile(LABEL);
     // With a block behind it that Workit does not know, in T3 Code's wrapping or in the app's.
     typesMeanwhile(`<user_request>\n${LABEL}\n</user_request>\n<new_block>\nx\n</new_block>`);
+    typesMeanwhile(
+      `<t3_code_instructions>\nx\n</t3_code_instructions>\n\n<user_request>\n${LABEL}\n</user_request>\n<new_block>\nx\n</new_block>`,
+    );
     wrote("USER_INPUT", `<USER_REQUEST>\n${LABEL}\n</USER_REQUEST>\n<NEW_BLOCK>\nx\n</NEW_BLOCK>`);
     wrote("USER_INPUT", `<NEW_BLOCK>\n${LABEL}\n</NEW_BLOCK>`);
     stops();

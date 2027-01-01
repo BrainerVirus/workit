@@ -39,7 +39,7 @@ afterEach(() => {
   for (const key of ["WORKIT_CONFIG_DIR", "WORKIT_STATE_DIR"])
     if (saved[key] === undefined) delete process.env[key];
     else process.env[key] = saved[key];
-  rmSync(dir, { recursive: true, force: true });
+  rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
 });
 
 const sized = (start: string, filler: string, end: string, size: number): string =>
@@ -276,19 +276,37 @@ test("Given other words behind the id, also fewer, or another recommendation, Th
     return asks().open;
   };
   const start = "Should the tide table show the wind";
-  for (const [text, words] of [
-    [`${start}?`, `${start}?`],
-    ["Should the tide table… be blue?", "Should the tide table… be blue?"],
+  const short = ADVICE.slice(0, 59);
+  const other = "Should the tide table… be blue?";
+  for (const [text, words, advice = `${short}…`] of [
+    // An agent ends the start in its own way.
+    ...["?", ".", "..", "...", " [...]", ""].map((end) => [`${start}${end}`, LONG]),
+    [`${start}… or stay small.`, LONG],
+    [`${start}…`, LONG, short],
+    [`${start}…`, LONG, `${short}.`],
+    // Marks alone say nothing else.
+    ["…", LONG],
+    [other, other],
+    ["Should it be blue?", "Should it be blue?"],
   ]) {
-    expect(says(`${text} (I recommend: ${ADVICE.slice(0, 59)}…)`)).toMatchObject([
+    expect(says(`${text} (I recommend: ${advice})`), text).toMatchObject([
       { item, text: words, recommend: ADVICE },
     ]);
-    says(LONG);
     says(`${LONG} (I recommend: ${ADVICE})`);
   }
+  expect(says(`${start}… (I recommend: keep it small)`)).toMatchObject([
+    { item, text: LONG, recommend: "keep it small" },
+  ]);
   expect(says(`${LONG.slice(0, 59)}… (I recommend: drop it)`)).toMatchObject([
     { item, text: LONG, recommend: "drop it" },
   ]);
+});
+
+test("Given a comment on a quote of dots alone, Then it is of no open question", async () => {
+  const { input } = await setup();
+  recordAnswerAsks(input, list(LONG));
+  const comments = [{ type: "quote", text: "... ".repeat(8), comment: "why?" }];
+  expect(quotedAsksNote(input, { comments })).toBeNull();
 });
 
 test("Given two questions that begin alike, When the question tool asks with the short form of both, Then its answer closes neither", async () => {
