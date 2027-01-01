@@ -304,7 +304,8 @@ wk_refuses() {
   for wk_dir in "$wk_install" "$wk_home/.local/share/workit"; do
     if [ -L "$wk_dir/current" ]; then return 0; fi
   done
-  for wk_dir in "$(HOME=$wk_home; workit_state_dir)" "$wk_home/.local/state/workit"; do
+  for wk_dir in "$(HOME=$wk_home; workit_state_dir)" \
+    "$(HOME=$wk_home WORKIT_STATE_DIR='' XDG_STATE_HOME=''; workit_state_dir)"; do
     if [ -e "$wk_dir/issued-install" ]; then return 0; fi
   done
   return 1

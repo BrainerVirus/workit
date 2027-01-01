@@ -5,6 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { RELEASE_PACKAGES } from "@/packages/workit-core/scripts/analyze-release-scope";
+import { PROGRAM_TARGETS, programPackage } from "@/packages/workit-core/src/core/program-bin.mjs";
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..");
 const ADAPTERS = RELEASE_PACKAGES.filter((pkg) => pkg !== "workit-core");
@@ -266,6 +267,7 @@ test("rewrite-workspace-deps.ts: stamps exact @workit-dev/native-* optionalDepen
       "@workit-dev/native-darwin-x64": "5.2.0",
       "@workit-dev/native-win32-x64": "5.2.0",
       "@workit-dev/native-win32-arm64": "5.2.0",
+      ...Object.fromEntries(PROGRAM_TARGETS.map((target) => [programPackage(target), "5.2.0"])),
     });
 
     // Non-CLI adapters stay free of native optionalDependencies.
