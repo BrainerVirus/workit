@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Claude Code hook launcher (hooks/hooks.json runs `node <this file>`, exec
-// form, so no shell is involved on any OS). Two layouts:
+// Claude Code hook launcher. hooks/hooks.json starts it through start.sh, which
+// asks the Rust binary and the compiled program first; on Windows with `node`.
+// Two layouts:
 //   - local pin (`claude --plugin-dir <checkout>/packages/workit-claude-code`):
 //     the monorepo sources sit next to this package, so the TypeScript entry
 //     runs from source with bun: edits apply without a rebuild;
@@ -48,6 +49,7 @@ import {
   isHookAnswer,
   programFailedLine,
   programOn,
+  takeAsked,
 } from "./program-bin.mjs";
 import {
   configDir as workitConfigDir,
@@ -202,6 +204,9 @@ if (tooOld && hookNode && !noHome)
 // (`workit pr create`, `workit ci wait`) may get the workit-ship nudge. A
 // command that may be heavy (a catalog word or a pattern's first word, the
 // copy of core/heavy-words.ts below) goes to the heavy-command gate.
+const asked = compiled ? { native: false, program: false } : takeAsked();
+/** Since the call began: with what the program took, where bin/start.sh asked it first. */
+const elapsed = () => Date.now() - (globalThis.workitStartedAt ?? performance.timeOrigin);
 const HARD_LIMIT_MS = 12_000;
 /** For the other events: when the runtime itself gives up (hooks/deadline.ts HOST_DEADLINES). */
 const SOFT_LIMIT_MS = 16_000;
@@ -243,7 +248,7 @@ const parseNativeFlag = (specific, master) => {
   return { enabled: true, explicit: "default" };
 };
 const nativeHook = parseNativeFlag(process.env.WORKIT_NATIVE_HOOK, process.env.WORKIT_NATIVE);
-if (nativeAnswer === null && nativeHook.enabled && !compiled) {
+if (nativeAnswer === null && nativeHook.enabled && !compiled && !asked.native) {
   const isFile = (file) => {
     try {
       return statSync(file).isFile();
@@ -327,7 +332,7 @@ if (nativeAnswer === null && nativeHook.enabled && !compiled) {
   }
 }
 // Next the compiled program (program-bin.mjs), where this system has one; else this Node goes on.
-if (nativeAnswer === null && !compiled && !fromSource && programOn()) {
+if (nativeAnswer === null && !compiled && !asked.program && !fromSource && programOn()) {
   const override = Number(process.env.WORKIT_HOOK_DEADLINE_MS);
   const limitMs =
     override > 0 ? override : /"PreToolUse"/.test(payload) ? HARD_LIMIT_MS : SOFT_LIMIT_MS;
@@ -337,13 +342,13 @@ if (nativeAnswer === null && !compiled && !fromSource && programOn()) {
   } catch {
     // No version: no program is of it.
   }
-  const asked = askProgram({ script: self, version, payload, limitMs });
-  if (asked && "failed" in asked) {
-    process.stderr.write(programFailedLine(asked.failed));
-    recordFailure("program_fallback", asked.failed);
-  } else if (asked) {
-    process.stderr.write(asked.stderr);
-    nativeAnswer = asked.stdout;
+  const said = askProgram({ script: self, version, payload, limitMs });
+  if (said && "failed" in said) {
+    process.stderr.write(programFailedLine(said.failed));
+    recordFailure("program_fallback", said.failed);
+  } else if (said) {
+    process.stderr.write(said.stderr);
+    nativeAnswer = said.stdout;
   }
 }
 // A command word as the shell reads it, without its quotes, backslashes and
@@ -1047,7 +1052,7 @@ const lateDeny = (() => {
     if (value?.hook_event_name !== "PreToolUse" || typeof value.tool_name !== "string") return null;
     const override = Number(process.env.WORKIT_HOOK_DEADLINE_MS);
     const hardMs = Number.isFinite(override) && override > 0 ? override : HARD_LIMIT_MS;
-    const elapsedMs = Date.now() - performance.timeOrigin;
+    const elapsedMs = elapsed();
     if (!(elapsedMs > hardMs)) return null;
     const input = value.tool_input ?? {};
     const shell = SHELLS.has(value.tool_name) && typeof input.command === "string";

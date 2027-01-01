@@ -3,43 +3,84 @@
     "SessionStart": [
       {
         "matcher": "*",
-        "hooks": [{ "type": "command", "command": "node ${PLUGIN_ROOT}/dist/workit-hook.js" }]
+        "hooks": [
+          {
+            "type": "command",
+            "command": "test -f \"${PLUGIN_ROOT}/bin/start.sh\" && /bin/sh \"${PLUGIN_ROOT}/bin/start.sh\" codex",
+            "commandWindows": "node ${PLUGIN_ROOT}/dist/workit-hook.js"
+          }
+        ]
       }
     ],
     "UserPromptSubmit": [
       {
-        "hooks": [{ "type": "command", "command": "node ${PLUGIN_ROOT}/dist/workit-hook.js" }]
+        "hooks": [
+          {
+            "type": "command",
+            "command": "test -f \"${PLUGIN_ROOT}/bin/start.sh\" && /bin/sh \"${PLUGIN_ROOT}/bin/start.sh\" codex",
+            "commandWindows": "node ${PLUGIN_ROOT}/dist/workit-hook.js"
+          }
+        ]
       }
     ],
     "PreToolUse": [
       {
         "matcher": "Bash|unified-exec|apply_patch|Edit|Write",
-        "hooks": [{ "type": "command", "command": "node ${PLUGIN_ROOT}/dist/workit-hook.js" }]
+        "hooks": [
+          {
+            "type": "command",
+            "command": "test -f \"${PLUGIN_ROOT}/bin/start.sh\" && /bin/sh \"${PLUGIN_ROOT}/bin/start.sh\" codex",
+            "commandWindows": "node ${PLUGIN_ROOT}/dist/workit-hook.js"
+          }
+        ]
       }
     ],
     "PostToolUse": [
       {
         "matcher": "Bash",
-        "hooks": [{ "type": "command", "command": "node ${PLUGIN_ROOT}/dist/workit-hook.js" }]
+        "hooks": [
+          {
+            "type": "command",
+            "command": "test -f \"${PLUGIN_ROOT}/bin/start.sh\" && /bin/sh \"${PLUGIN_ROOT}/bin/start.sh\" codex",
+            "commandWindows": "node ${PLUGIN_ROOT}/dist/workit-hook.js"
+          }
+        ]
       }
     ],
     "SubagentStart": [
       {
         "matcher": "*",
-        "hooks": [{ "type": "command", "command": "node ${PLUGIN_ROOT}/dist/workit-hook.js" }]
+        "hooks": [
+          {
+            "type": "command",
+            "command": "test -f \"${PLUGIN_ROOT}/bin/start.sh\" && /bin/sh \"${PLUGIN_ROOT}/bin/start.sh\" codex",
+            "commandWindows": "node ${PLUGIN_ROOT}/dist/workit-hook.js"
+          }
+        ]
       }
     ],
     "Stop": [
       {
         "hooks": [
-          { "type": "command", "command": "node ${PLUGIN_ROOT}/dist/workit-hook.js", "timeout": 20 }
+          {
+            "type": "command",
+            "command": "test -f \"${PLUGIN_ROOT}/bin/start.sh\" && /bin/sh \"${PLUGIN_ROOT}/bin/start.sh\" codex",
+            "commandWindows": "node ${PLUGIN_ROOT}/dist/workit-hook.js",
+            "timeout": 20
+          }
         ]
       }
     ],
     "SubagentStop": [
       {
         "matcher": "*",
-        "hooks": [{ "type": "command", "command": "node ${PLUGIN_ROOT}/dist/workit-hook.js" }]
+        "hooks": [
+          {
+            "type": "command",
+            "command": "test -f \"${PLUGIN_ROOT}/bin/start.sh\" && /bin/sh \"${PLUGIN_ROOT}/bin/start.sh\" codex",
+            "commandWindows": "node ${PLUGIN_ROOT}/dist/workit-hook.js"
+          }
+        ]
       }
     ]
   }

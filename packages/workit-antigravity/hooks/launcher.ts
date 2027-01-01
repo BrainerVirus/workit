@@ -4,10 +4,10 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { isCompiled, ownFile } from "@workit-dev/core/src/core/compiled";
-import { programOn } from "@workit-dev/core/src/core/program-bin.mjs";
+import { programOn, takeAsked } from "@workit-dev/core/src/core/program-bin.mjs";
 
-// An exit code other than 0 says "no answer": hooks.json then starts bin/run-node.sh, and the
-// app must not get two. What fails after the answer changes nothing for the app.
+// An exit code other than 0 says "no answer": bin/start.sh then gives one, and the app must
+// not get two. What fails after the answer changes nothing for the app.
 process.once("exit", () => {
   if (process.stdout.bytesWritten > 0) process.exitCode = 0;
 });
@@ -57,6 +57,8 @@ if (tooOld) {
   }
   process.exitCode = code;
 } else {
+  // What bin/start.sh has asked already, and when the call began.
+  const asked = isCompiled() ? { native: false, program: false } : takeAsked();
   const { useOwnedWorkitCli } = await import("@workit-dev/core/src/core/cli-locate");
   try {
     useOwnedWorkitCli();
@@ -178,6 +180,7 @@ if (tooOld) {
     process.stdout.write("{}\n");
   } else if (
     !isCompiled() &&
+    !asked.native &&
     // The binary does not know a judge that is done, nor a helper that has not read its orders.
     !isHelperTurn &&
     !/^(?:0|false|off|no)$/iu.test(hookFlag || (process.env.WORKIT_NATIVE?.trim() ?? ""))
@@ -192,7 +195,7 @@ if (tooOld) {
   }
 
   // Next the compiled program, where this system has one; else this Node goes on.
-  if (!nativeHandled && !isCompiled() && programOn()) {
+  if (!nativeHandled && !isCompiled() && !asked.program && programOn()) {
     const { programAnswers } = await import("@workit-dev/core/src/hooks/ask-program");
     nativeHandled = programAnswers(antigravityHost(), ownFile(import.meta.url), payload);
   }

@@ -4156,7 +4156,7 @@ const agyVersion = (bin: string | null, env: NodeJS.ProcessEnv): { says: string;
 
 /** What every hook of the plugin runs: hooks.json in packages/workit-antigravity (a test holds them equal). */
 export const ANTIGRAVITY_HOOK_COMMAND =
-  "node ./dist/workit-hook.js || sh ./bin/run-node.sh ./dist/workit-hook.js || agy-node ./dist/workit-hook.js";
+  "sh ./bin/start.sh antigravity || node ./dist/workit-hook.js || agy-node ./dist/workit-hook.js";
 
 /** Whether each hook of the installed plugin runs that command: doctor runs its own, never one it read. */
 const antigravityCommandsAreOurs = (plugin: string): boolean => {

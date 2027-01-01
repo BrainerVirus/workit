@@ -1,5 +1,5 @@
 // The entry of the compiled program (scripts/build-program.ts, docs/agents/compiled.md):
-// Workit's command and the hooks of Claude Code, Codex and Antigravity in one
+// Workit's command, and the hooks and MCP servers of its plugins, in one
 // executable that needs no Node. It takes the place of `node` in front of the
 // same entry script (`<program> <package>/dist/index.js <args>`), so what starts
 // Workit's code, and what Workit starts itself with, names the same script for both.
@@ -8,13 +8,19 @@ import { createRequire } from "node:module";
 import path from "node:path";
 import { runInThisContext } from "node:vm";
 import { setCompiledParts } from "@workit-dev/core/src/core/compiled";
-import { STARTED_ENV } from "@workit-dev/core/src/core/program-bin.mjs";
+import {
+  ANSWERED_EXIT,
+  ASKED_BY_SHELL_ENV,
+  STARTED_ENV,
+} from "@workit-dev/core/src/core/program-bin.mjs";
 import { NPM_STAND_IN } from "./install/node";
 import pkg from "../package.json" with { type: "json" };
 
 const startedAt = Number(process.env[STARTED_ENV]) || performance.timeOrigin;
+const byShell = process.env[ASKED_BY_SHELL_ENV] === "1";
 // Meant for this process alone.
 delete process.env[STARTED_ENV];
+delete process.env[ASKED_BY_SHELL_ENV];
 
 setCompiledParts(
   {
@@ -37,9 +43,11 @@ const ENTRIES: Record<string, Record<string, () => Promise<unknown>>> = {
   },
   "@workit-dev/codex": {
     "dist/workit-hook.js": () => import("../../workit-codex/hooks/launcher"),
+    "dist/launch-mcp.js": async () => (await import("./program-mcp")).codexServer(),
   },
   "@workit-dev/antigravity": {
     "dist/workit-hook.js": () => import("../../workit-antigravity/hooks/launcher"),
+    "dist/launch-mcp.js": async () => (await import("./program-mcp")).antigravityServer(),
   },
 };
 
@@ -72,6 +80,11 @@ if (first === "-e") {
   if (entry) {
     process.argv = [own, path.resolve(first), ...rest];
     await entry();
+    // Registered last, so what the hook's own exit handler decides is already in.
+    if (byShell)
+      process.once("exit", (code) => {
+        if (Number(process.exitCode ?? code) === 0) process.exitCode = ANSWERED_EXIT;
+      });
   } else {
     process.stderr.write(`workit-program: ${first} is no entry of Workit ${pkg.version}\n`);
     process.exitCode = 126;

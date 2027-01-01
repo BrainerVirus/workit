@@ -1,0 +1,454 @@
+#!/bin/sh
+# start.sh <claude-code|codex|antigravity> [mcp]: starts a hook of this plugin, or its MCP server,
+# on a system that may have no Node. The three plugins hold the same file (a test compares them).
+#
+# A hook asks, in this order, and the first that can judge the call answers:
+#   1. the Rust binary, which answers the calls nobody has anything to say about;
+#   2. the compiled program, where it is on (docs/agents/compiled.md);
+#   3. Node: the one on the PATH, $WORKIT_NODE, the one `workit setup` recorded, the newest of a
+#      version manager, and Antigravity's own.
+# When none can: with the program off the hooks are off, as they always were without a Node, and
+# the session is told. With it on, a tool call is refused: nobody judged it.
+# On Windows Node goes first and alone. Claude Code sources this file, so it has no $0 there; every
+# name starts with wk_, since an assignment would change a variable of the host that is exported.
+
+wk_host=$1
+wk_what=${2:-hook}
+case $0 in */bin/*) wk_root=${0%/bin/*} ;; *) wk_root=. ;; esac
+# The seconds after which the program gives way to Node, within the time the host waits.
+wk_limit=16
+case $wk_host in
+  claude-code)
+    wk_root=${CLAUDE_PLUGIN_ROOT:-$wk_root}
+    wk_label=claude_code wk_name="Claude Code" wk_limit=8 wk_what=hook
+    wk_script=$wk_root/bin/workit-hook.mjs
+    ;;
+  codex)
+    wk_label=codex_cli wk_name=Codex
+    if [ "${CODEX_INTERNAL_ORIGINATOR_OVERRIDE:-}" = "Codex Desktop" ] ||
+      [ -n "${CODEX_ELECTRON_RESOURCES_PATH:-}" ]; then wk_label=codex_desktop; fi
+    wk_script=$wk_root/dist/workit-hook.js
+    ;;
+  *)
+    wk_label=antigravity_cli wk_name=Antigravity
+    if [ -n "${T3CODE_THREAD_ID:-}" ]; then wk_label=antigravity_t3; fi
+    wk_script=$wk_root/dist/workit-hook.js
+    ;;
+esac
+
+if [ "${OS:-}" = Windows_NT ]; then
+  if [ "$wk_host" = claude-code ]; then exec node "$wk_script"; fi
+  # hooks.json goes on with `node` itself, which still has the payload.
+  if command -v node >/dev/null 2>&1; then exit 1; fi
+fi
+
+# The state dir as core/workit-paths.mjs resolves it (STATE_DIR_SH; a test holds it verbatim).
+workit_state_dir() {
+  if [ -n "${WORKIT_STATE_DIR:-}" ]; then printf '%s\n' "$WORKIT_STATE_DIR"; return; fi
+  case "${XDG_STATE_HOME:-}" in /*) printf '%s\n' "$XDG_STATE_HOME/workit"; return ;; esac
+  case "$(uname -s 2>/dev/null)" in
+    MINGW*|MSYS*|CYGWIN*) printf '%s\n' "${LOCALAPPDATA:-$HOME/AppData/Local}/workit" ;;
+    *) printf '%s\n' "$HOME/.local/state/workit" ;;
+  esac
+}
+
+# Without $HOME, the account's own, as os.homedir() finds it.
+wk_home=${HOME:-}
+if [ -z "$wk_home" ]; then
+  wk_user=$(id -un 2>/dev/null)
+  case $wk_user in '' | *[!A-Za-z0-9._-]*) ;; *) eval "wk_home=~$wk_user" ;; esac
+fi
+# The Workit-owned install (core/cli-locate.ts installRoot).
+case "${XDG_DATA_HOME:-}" in /*) wk_install=$XDG_DATA_HOME/workit ;; *) wk_install=$wk_home/.local/share/workit ;; esac
+wk_install=${WORKIT_INSTALL_ROOT:-$wk_install}
+wk_packages=$wk_install/current/node_modules/@workit-dev
+
+# wk_wait <seconds>: how the last background process ended; past the limit it is killed (137).
+wk_wait() {
+  wk_child=$!
+  (
+    wk_sleep=
+    trap 'kill $wk_sleep; exit' TERM
+    sleep "$1" &
+    wk_sleep=$!
+    wait $wk_sleep && kill -9 $wk_child
+  ) >/dev/null 2>&1 &
+  wk_watch=$!
+  wait $wk_child
+  wk_end=$?
+  kill $wk_watch
+  return $wk_end
+}
+
+# wk_ask <seconds> <command…>: gives it the payload and keeps what it prints in $wk_out.
+wk_ask() {
+  wk_secs=$1
+  shift
+  wk_out=$(
+    # 4: where the command's own words go. The shell's, on a crash, go nowhere.
+    exec 4>&2 2>/dev/null
+    printf '%s' "$wk_payload" | "$@" 2>&4 4>&- &
+    wk_wait "$wk_secs"
+  )
+}
+
+# wk_row <event> <cause>: a failure row of workit-core hooks/hook-runs.ts, which doctor reads.
+wk_row() {
+  if [ -z "${HOME:-}" ]; then HOME=$wk_home; fi
+  wk_state=$(workit_state_dir)
+  wk_file=$wk_state/hook-runs/${wk_label}__$1__failed.json
+  wk_count=$(sed -n 's/.*"count":\([0-9]*\).*/\1/p' "$wk_file" 2>/dev/null | head -n 1)
+  wk_cause=$2
+  case $wk_cause in *[\"\\]*) wk_cause="the path holds a character that is not written here" ;; esac
+  mkdir -p "$wk_state/hook-runs" 2>/dev/null &&
+    { printf '{"host":"%s","event":"%s","at":"%s","count":%s,"failure":"%s"}' \
+      "$wk_label" "$1" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$((${wk_count:-0} + 1))" "$wk_cause" \
+      >"$wk_file"; } 2>/dev/null
+}
+
+# wk_ended <status>: the same in words.
+wk_ended() {
+  if [ "$1" -gt 128 ]; then printf 'was stopped by signal %s' "$(($1 - 128))"; else printf 'exited %s' "$1"; fi
+}
+
+# wk_says <text>: whether the payload holds it. Inside a JSON string a quote is escaped, so a
+# quoted word is found only where the host wrote it, or a tool's input has it as a value.
+wk_says() {
+  case $wk_payload in *"$1"*) return 0 ;; esac
+  return 1
+}
+# Claude Code reads what these print as plain words, or as nothing to say.
+wk_compacts() { wk_says '"PreCompact"' || wk_says '"PostCompact"'; }
+
+# --- 2. The compiled program ---------------------------------------------------------------------
+# PROGRAM_TARGETS of core/program-bin.mjs (a test compares them), and its two other constants.
+wk_targets=""
+wk_answered=90
+wk_program=
+
+# Whether the program is on for <system>: programOn() of core/program-bin.mjs.
+wk_on() {
+  wk_flag=${WORKIT_PROGRAM:-}
+  wk_flag=${wk_flag# }
+  case ${wk_flag% } in
+    0 | [Ff][Aa][Ll][Ss][Ee] | [Oo][Ff][Ff] | [Nn][Oo]) return 1 ;;
+    1 | [Tt][Rr][Uu][Ee] | [Oo][Nn] | [Yy][Ee][Ss]) return 0 ;;
+  esac
+  if [ -z "$wk_targets" ]; then return 1; fi
+  wk_target=$1
+  if [ -z "$wk_target" ]; then
+    case "$(uname -s)" in Linux) wk_target=linux ;; Darwin) wk_target=darwin ;; *) return 1 ;; esac
+    case "$(uname -m)" in x86_64 | amd64) wk_target=$wk_target-x64 ;; *) wk_target=$wk_target-arm64 ;; esac
+  fi
+  case " $wk_targets " in *" $wk_target "*) return 0 ;; esac
+  return 1
+}
+
+# wk_version <package.json>
+wk_version() {
+  wk_found=
+  if [ ! -r "$1" ]; then return 1; fi
+  while IFS= read -r wk_line || [ -n "$wk_line" ]; do
+    case $wk_line in
+      *'"version"'*)
+        wk_found=${wk_line#*\"version\"}
+        wk_found=${wk_found#*\"}
+        wk_found=${wk_found%%\"*}
+        return 0
+        ;;
+    esac
+  done <"$1"
+  return 1
+}
+
+# The program to start in $wk_program, as findProgram(): only one of this plugin's own version.
+wk_find_program() {
+  if [ -n "${WORKIT_PROGRAM_BIN:-}" ]; then
+    if ! wk_on ''; then return 1; fi
+    wk_program=$WORKIT_PROGRAM_BIN
+    return 0
+  fi
+  for wk_dir in "$wk_packages"/program-*; do
+    if [ ! -f "$wk_dir/bin/workit-program" ] || ! wk_on "${wk_dir##*/program-}"; then continue; fi
+    wk_version "$wk_root/package.json"
+    wk_own=$wk_found
+    if wk_version "$wk_dir/package.json" && [ "$wk_found" = "$wk_own" ]; then
+      wk_program=$wk_dir/bin/workit-program
+      return 0
+    fi
+  done
+  return 1
+}
+
+# --- 3. Node -------------------------------------------------------------------------------------
+# wk_nodes <function>: calls it with one Node after the other, in the order of node-resolve.mjs.
+wk_floor=24
+wk_nodes() {
+  "$1" "$(command -v node 2>/dev/null)"
+  "$1" "${WORKIT_NODE:-}"
+  wk_record=$(HOME=$wk_home; workit_state_dir)/node.json
+  wk_path=$(sed -n 's/.*"path"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$wk_record" 2>/dev/null | head -n 1)
+  wk_major=$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"v\{0,1\}\([0-9]*\).*/\1/p' "$wk_record" 2>/dev/null | head -n 1)
+  if [ "${wk_major:-0}" -ge "$wk_floor" ]; then "$1" "$wk_path"; fi
+  wk_newest=$(
+    for wk_spec in \
+      "${FNM_DIR:-$wk_home/.local/share/fnm}/node-versions|installation/bin/node" \
+      "$wk_home/Library/Application Support/fnm/node-versions|installation/bin/node" \
+      "${NVM_DIR:-$wk_home/.nvm}/versions/node|bin/node" \
+      "${VOLTA_HOME:-$wk_home/.volta}/tools/image/node|bin/node" \
+      "${MISE_DATA_DIR:-$wk_home/.local/share/mise}/installs/node|bin/node" \
+      "${ASDF_DATA_DIR:-$wk_home/.asdf}/installs/nodejs|bin/node"; do
+      for wk_dir in "${wk_spec%%|*}"/*; do
+        wk_v=${wk_dir##*/}
+        wk_v=${wk_v#v}
+        case "${wk_v%%.*}" in '' | *[!0-9]*) continue ;; esac
+        if [ "${wk_v%%.*}" -ge "$wk_floor" ] && [ -x "$wk_dir/${wk_spec#*|}" ]; then
+          printf '%s %s\n' "$wk_v" "$wk_dir/${wk_spec#*|}"
+        fi
+      done
+    done | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1 | sed 's/^[^ ]* //'
+  )
+  "$1" "$wk_newest"
+  if [ "$wk_label" = antigravity_cli ] || [ "$wk_label" = antigravity_t3 ]; then
+    "$1" "$(command -v agy-node 2>/dev/null)"
+  fi
+}
+
+# --- The MCP server: its stdin is the conversation, so one process is chosen and becomes it. ------
+if [ "$wk_what" = mcp ]; then
+  if wk_find_program; then
+    wk_payload=
+    wk_ask 10 "$wk_program" --program-version 2>/dev/null
+    case $wk_out in
+      "workit-program "*) exec "$wk_program" "$wk_root/dist/launch-mcp.js" ;;
+    esac
+    printf '[workit] the compiled program %s does not start; Node runs the MCP server\n' "$wk_program" >&2
+  fi
+  wk_serve() {
+    if [ -x "$1" ] && "$1" -v >/dev/null 2>&1 </dev/null; then exec "$1" "$wk_root/bin/launch-mcp.mjs"; fi
+  }
+  wk_nodes wk_serve
+  printf '[workit] %s MCP server unavailable: no Node %s or newer was found; run `workit setup` in a terminal\n' \
+    "$wk_name" "$wk_floor" >&2
+  exit 1
+fi
+
+# --- A hook ----------------------------------------------------------------------------------------
+# For tests: the hook's own deadline, in whole seconds.
+case ${WORKIT_HOOK_DEADLINE_MS:-} in '' | *[!0-9]*) ;; *) wk_limit=$(((WORKIT_HOOK_DEADLINE_MS + 999) / 1000)) ;; esac
+
+# wk_refuse <reason>: the answer that stops a tool call.
+wk_refuse() {
+  if [ "$wk_name" = Antigravity ]; then
+    printf '{"decision":"deny","reason":"%s"}\n' "$1"
+  else
+    printf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"%s"}}\n' "$1"
+  fi
+}
+
+# wk_give_up <cause> <what to do>: the answer of a hook that nobody judged.
+wk_give_up() {
+  printf '[workit] %s hook unavailable: %s\n' "$wk_name" "$1" >&2
+  wk_event=unknown
+  for wk_key in hook_event_name hookEventName; do
+    if wk_says "\"$wk_key\""; then
+      wk_event=${wk_payload#*"\"$wk_key\""}
+      wk_event=${wk_event#*\"}
+      wk_event=${wk_event%%\"*}
+      break
+    fi
+  done
+  case $wk_event in '' | *[!A-Za-z]*) wk_event=unknown ;; esac
+  wk_row "$wk_event" "$1"
+  if wk_on '' && wk_says '"PreToolUse"'; then
+    wk_refuse "workit: nobody judged this call, so it does not run: $1. Ask the person: $2 workit doctor shows it."
+    exit 0
+  fi
+  wk_text="Workit hooks are off: $1. Branch policy, task context and verifier sessions are off until one runs. $2 workit doctor shows it."
+  case $wk_name:$wk_event in
+    Antigravity:SessionStart | Antigravity:PreInvocation)
+      printf '{"injectSteps":[{"systemMessage":{"systemMessage":"%s","metadata":{"user_markdown":"%s"}}}]}\n' "$wk_text" "$wk_text"
+      ;;
+    *:SessionStart | *:UserPromptSubmit | *:SubagentStart)
+      printf '{"systemMessage":"%s","hookSpecificOutput":{"hookEventName":"%s","additionalContext":"%s"}}\n' "$wk_text" "$wk_event" "$wk_text"
+      ;;
+    *:PreCompact | *:PostCompact) ;;
+    *) printf '{}\n' ;;
+  esac
+  exit 0
+}
+
+exec 3<&0
+wk_payload=$(
+  exec 2>/dev/null
+  cat <&3 3<&- &
+  wk_wait "$wk_limit"
+)
+case $? in
+  0) ;;
+  137)
+    printf '[workit] workit context skipped: host under load (the call did not arrive within %s s)\n' "$wk_limit" >&2
+    wk_state=$(HOME=$wk_home; workit_state_dir)
+    mkdir -p "$wk_state" 2>/dev/null &&
+      { printf '{"at":"%s","host":"%s","event":null,"outcome":"skip","stage":"input","elapsedMs":%s}\n' \
+        "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$wk_label" "$((wk_limit * 1000))" >>"$wk_state/hook-skips.jsonl"; } 2>/dev/null
+    if wk_on '' && wk_says '"PreToolUse"'; then
+      wk_refuse "workit: host under load, this call was not judged. Retry once; if it repeats, stop and report."
+    else
+      printf '{}\n'
+    fi
+    exit 0
+    ;;
+  *)
+    # No `cat` on this PATH.
+    while IFS= read -r wk_line <&3 || [ -n "$wk_line" ]; do wk_payload=$wk_payload$wk_line; done
+    ;;
+esac
+exec 3<&-
+
+wk_asked=
+
+# --- 1. The Rust binary ----------------------------------------------------------------------------
+# It answers here only what it says nothing about, word for word; any other output is no answer.
+wk_silence() {
+  case $wk_out in
+    '{}') return 0 ;;
+    '') [ "$wk_host" = claude-code ] && wk_compacts ;;
+    '{"hookSpecificOutput":{"hookEventName":"'*'"}}')
+      wk_event=${wk_out#'{"hookSpecificOutput":{"hookEventName":"'}
+      wk_event=${wk_event%'"}}'}
+      case $wk_event in '' | *[!A-Za-z]*) return 1 ;; esac
+      wk_says "\"$wk_event\""
+      ;;
+    *) return 1 ;;
+  esac
+}
+
+# A helper's turn in Antigravity is Node's or the program's: the binary does not know one that is
+# done or has not read its orders. The lead is in the payload alone; the binary reads it here.
+wk_lead() {
+  if [ "$wk_name" != Antigravity ] || ! wk_says rootConversationId; then return 0; fi
+  for wk_key in rootConversationId conversationId; do
+    wk_rest=${wk_payload#*"\"$wk_key\":\""}
+    if [ "$wk_rest" = "$wk_payload" ]; then return 1; fi
+    case $wk_rest in *"\"$wk_key\""*) return 1 ;; esac
+    wk_rest=${wk_rest%%\"*}
+    case $wk_rest in '' | *[!A-Za-z0-9_-]*) return 1 ;; esac
+    if [ "$wk_key" = rootConversationId ]; then wk_id=$wk_rest; fi
+  done
+  if [ "$wk_id" != "$wk_rest" ]; then return 1; fi
+  ANTIGRAVITY_ROOT_CONVERSATION_ID=$wk_id
+  export ANTIGRAVITY_ROOT_CONVERSATION_ID
+}
+
+wk_native=
+# A switch in any other form is read by the launcher, which then asks the binary itself.
+case "${WORKIT_NATIVE_HOOK:-}:${WORKIT_NATIVE:-}" in
+  : | :1 | :true | :on | :yes | 1:* | true:* | on:* | yes:*)
+    if [ -n "${WORKIT_NATIVE_BIN:-}" ]; then
+      if [ -f "$WORKIT_NATIVE_BIN" ]; then wk_native=$WORKIT_NATIVE_BIN; fi
+    else
+      for wk_file in "$wk_packages"/native-*/bin/workit-native "$wk_root/bin/workit-native"; do
+        if [ -f "$wk_file" ]; then
+          wk_native=$wk_file
+          break
+        fi
+      done
+    fi
+    ;;
+esac
+if [ -n "$wk_native" ] && wk_lead; then
+  if [ "$wk_host" = claude-code ]; then
+    WORKIT_PLUGIN_ROOT=$wk_root
+    export WORKIT_PLUGIN_ROOT
+  fi
+  wk_ask 2 "$wk_native" hook run --host "$wk_host" 2>/dev/null
+  wk_end=$?
+  if [ "$wk_end" = 0 ] && wk_silence; then
+    if [ -n "$wk_out" ]; then printf '%s\n' "$wk_out"; fi
+    exit 0
+  fi
+  case $wk_end in
+    4) ;;
+    0) wk_row native_fallback "workit-native printed no hook answer on exit 0" ;;
+    *) wk_row native_fallback "workit-native $(wk_ended "$wk_end")" ;;
+  esac
+  wk_asked=native
+fi
+
+# --- 2. The compiled program -----------------------------------------------------------------------
+# A Claude Code plugin in a checkout runs its sources, which no program holds.
+wk_from_source() {
+  if [ "$wk_host" != claude-code ]; then return 1; fi
+  case ${WORKIT_CLAUDE_RUNTIME:-} in source) return 0 ;; dist) return 1 ;; esac
+  [ -f "$wk_root/src/run.ts" ] && [ -f "$wk_root/../workit-core/src/hooks/index.ts" ]
+}
+
+wk_failed=
+if wk_find_program && ! wk_from_source; then
+  # It ends with $wk_answered only when it judged the call, which no other file here does.
+  WORKIT_PROGRAM_ASKED=1
+  export WORKIT_PROGRAM_ASKED
+  wk_ask "$wk_limit" "$wk_program" "$wk_script"
+  wk_end=$?
+  unset WORKIT_PROGRAM_ASKED
+  if [ "$wk_end" = "$wk_answered" ]; then
+    case $wk_out in
+      '{'*'}')
+        printf '%s\n' "$wk_out"
+        exit 0
+        ;;
+      *)
+        if [ "$wk_host" = claude-code ] && wk_compacts; then
+          if [ -n "$wk_out" ]; then printf '%s\n' "$wk_out"; fi
+          exit 0
+        fi
+        ;;
+    esac
+    wk_failed="$wk_program gave no answer"
+  elif [ "$wk_end" = 0 ]; then
+    wk_failed="$wk_program gave no answer"
+  else
+    wk_failed="$wk_program $(wk_ended "$wk_end")"
+  fi
+  # What it took counts for the time the launcher has (STARTED_ENV of core/program-bin.mjs).
+  if [ "$wk_end" = 137 ]; then
+    WORKIT_PROGRAM_STARTED=$((($(date +%s) - wk_limit) * 1000))
+    export WORKIT_PROGRAM_STARTED
+  fi
+  wk_row program_fallback "$wk_failed"
+  wk_asked="$wk_asked program"
+fi
+
+# --- 3. Node ---------------------------------------------------------------------------------------
+if [ -n "$wk_asked" ]; then
+  # So that the launcher does not ask them again (takeAsked in core/program-bin.mjs).
+  WORKIT_HOOK_ASKED=$wk_asked
+  export WORKIT_HOOK_ASKED
+fi
+
+# After a Node failed: one that starts has run the hook, so its end counts and no other judges the
+# call again; one that cannot start, as a version manager's shim without a version, is passed over.
+wk_run() {
+  if [ -z "$1" ] || [ ! -x "$1" ]; then return 0; fi
+  if [ -n "$wk_failed" ]; then
+    printf '[workit] the compiled program did not answer (%s); Node does. `workit doctor` says more.\n' "$wk_failed" >&2
+    wk_failed=
+  fi
+  printf '%s' "$wk_payload" | "$1" "$wk_script"
+  wk_end=$?
+  if [ "$wk_end" = 0 ]; then exit 0; fi
+  wk_v=$("$1" -v 2>/dev/null </dev/null) || return 0
+  wk_v=${wk_v#v}
+  if [ "$wk_name" != Antigravity ] && { [ "$wk_end" = 2 ] || ! wk_on ''; }; then exit "$wk_end"; fi
+  wk_give_up "the hook ran on Node ${wk_v%%[!0-9.]*} and failed" \
+    "Run workit upgrade in a terminal, then start a new session;"
+}
+wk_nodes wk_run
+
+if [ -n "$wk_failed" ]; then
+  wk_give_up "the compiled program did not answer and there is no Node $wk_floor or newer" \
+    "Run workit upgrade in a terminal, or install Node $wk_floor;"
+fi
+wk_give_up "no Node $wk_floor or newer was found: none on the PATH of the app, none recorded by workit setup" \
+  "Install Node $wk_floor, run workit setup in a terminal, then start the app again;"

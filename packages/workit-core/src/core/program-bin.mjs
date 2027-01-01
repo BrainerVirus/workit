@@ -24,6 +24,26 @@ export const PROGRAM_BIN_ENV = "WORKIT_PROGRAM_BIN";
 export const STARTED_ENV = "WORKIT_PROGRAM_STARTED";
 /** How the program ends when it cannot judge: the launcher then does, on Node. */
 export const CANNOT_JUDGE_EXIT = 70;
+/** Set by bin/start.sh, which cannot read an answer as isHookAnswer does, when it asks the program. */
+export const ASKED_BY_SHELL_ENV = "WORKIT_PROGRAM_ASKED";
+/** How the program then ends when it judged the call: no damaged or other file ends like this. */
+export const ANSWERED_EXIT = 90;
+/** What bin/start.sh asked before it started this Node: `native`, `program` or both. */
+export const ASKED_ENV = "WORKIT_HOOK_ASKED";
+
+/**
+ * Reads, for a launcher, what bin/start.sh did before it, and takes it out of the environment.
+ * The time that a program which did not answer took counts for this hook's deadline.
+ */
+export const takeAsked = (env = process.env) => {
+  const asked = (env[ASKED_ENV] ?? "").split(" ");
+  const started = Number(env[STARTED_ENV]);
+  delete env[ASKED_ENV];
+  delete env[STARTED_ENV];
+  // processStart() in core/compiled.ts reads it.
+  if (started > 0) /** @type {any} */ (globalThis).workitStartedAt = started;
+  return { native: asked.includes("native"), program: asked.includes("program") };
+};
 
 export const programTarget = (platform = process.platform, arch = process.arch) =>
   `${platform}-${arch}`;
