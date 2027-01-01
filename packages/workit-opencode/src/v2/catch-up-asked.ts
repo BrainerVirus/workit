@@ -2,6 +2,7 @@
 import { catchUpNow, noteAsked, settleAsked } from "@workit-dev/core/src/hooks/catch-up-show";
 import { runningNow } from "@workit-dev/core/src/catch-up-running";
 import type { Line, Part } from "./catch-up-part";
+import type { Said } from "./catch-up-said";
 import { hookInput } from "./skills";
 
 /** The text of `workit catch-up` could not be read: the ledger is busy, or there is none. */
@@ -15,6 +16,8 @@ export const createAsked = (
   factsOf: (sessionID: string) => Promise<{ lead: string; isIdle: boolean } | null>,
   /** The card in a window; null for a host that has none. */
   part: Part | null,
+  /** For an app that draws neither. */
+  said: Said,
 ) => {
   /**
    * Asked during a run: a message that the end of a run finds waiting would start another turn. It
@@ -91,8 +94,14 @@ export const createAsked = (
     command: async (sessionID: string): Promise<void> => {
       const facts = await factsOf(sessionID);
       if (!facts) return;
-      release = noteAsked(hookInput(root, facts.lead, false));
       const { lead, isIdle } = facts;
+      const input = hookInput(root, lead, false);
+      release = noteAsked(input);
+      if (await said.isIn(sessionID)) {
+        const text = catchUpNow(input, runningNow)?.text;
+        const settle = () => (text ? settleAsked(input) : null);
+        return said.answer(sessionID, { text: text ?? NONE, settle, release });
+      }
       try {
         if (!(await show(sessionID, lead, { card: true, line: isIdle })))
           await showWhenIdle(sessionID);

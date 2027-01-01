@@ -1,5 +1,5 @@
 // Read-only, fail-open projection reader for T3 Code's local SQLite state
-// (`~/.t3/userdata/statev2.sqlite`). Used by the Antigravity/T3 hook adapter
+// (`~/.t3/userdata/statev2.sqlite`, `T3CODE_HOME` moves it). Used by the Antigravity/T3 hook adapter
 // to observe T3-owned thread lineage and active cross-provider delegates
 // (`delegate_task`) without ever writing to T3 Code's database.
 import fs from "node:fs";
@@ -25,15 +25,19 @@ const TERMINAL_SUBAGENT_STATUSES = new Set([
   "rolled_back",
 ]);
 
+/** Where T3 Code keeps its data: `userdata` in its base folder, which `T3CODE_HOME` moves. */
+export const t3UserdataDir = (home: string, env: NodeJS.ProcessEnv = process.env): string => {
+  // T3 Code takes `~` for the home folder there, since an app has no shell to do it.
+  const base = env.T3CODE_HOME?.trim().replace(/^~(?=$|[\\/])/, () => home);
+  return env.T3_USERDATA_DIR?.trim() || path.join(base || path.join(home, ".t3"), "userdata");
+};
+
 /** Path to T3 Code's local `statev2.sqlite`, or null when unavailable. */
 export const t3StateDbPath = (env: NodeJS.ProcessEnv = process.env): string | null => {
-  const explicit = env.T3_USERDATA_DIR?.trim();
-  // Tests never silently read the developer's real ~/.t3 store unless they point T3_USERDATA_DIR.
-  if (!explicit && env.WORKIT_TEST_RUN !== undefined) return null;
-  const home = env.HOME?.trim() || os.homedir();
-  const base = explicit || (home ? path.join(home, ".t3", "userdata") : "");
-  if (!base) return null;
-  const dbPath = path.join(base, "statev2.sqlite");
+  // Tests never silently read the developer's real ~/.t3 store unless they name a folder.
+  const isNamed = env.T3_USERDATA_DIR?.trim() || env.T3CODE_HOME?.trim();
+  if (!isNamed && env.WORKIT_TEST_RUN !== undefined) return null;
+  const dbPath = path.join(t3UserdataDir(env.HOME?.trim() || os.homedir(), env), "statev2.sqlite");
   return fs.existsSync(dbPath) ? dbPath : null;
 };
 

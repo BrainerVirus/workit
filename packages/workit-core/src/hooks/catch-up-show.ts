@@ -89,6 +89,14 @@ const MORE = "if they ask what happened: workit catch-up --agent.";
 
 const IN_CARD = "in a card above their message box, where they can quote a question";
 
+/** For an app that draws nothing of a plugin: the agent has to say `text`. `isAsked`: the person gave the command. */
+export const toSay = (text: string, isAsked = false): string => {
+  const [why, how, then] = isAsked
+    ? [`ran /${CATCH_UP_COMMAND}`, "Answer with", "Nothing else is to do."]
+    : ["is back", "Begin your answer with", "Then go on with their message."];
+  return `Workit: the user ${why}, and their app shows them nothing of Workit. ${how} this code block, all of it, word for word. ${then}\n\`\`\`\n${text}\n\`\`\``;
+};
+
 /** The server of OpenCode cannot tell which of its apps shows the message. */
 const foldedIn = (host: HookInput["host"]): string =>
   host === "opencode" ? ", folded to its first line in OpenCode Desktop" : "";

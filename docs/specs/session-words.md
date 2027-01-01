@@ -7,7 +7,7 @@ also after the host deleted a session. It changes no setting of a host.
    are written in one transaction: after a kill both are there or neither.
 2. **When.** `workit gc --auto`, which the hooks already start in its own process at most every 10 minutes, reads at the lowest priority and stops
    after 30 seconds; the next one goes on. `workit sessions` and `workit stats` read what is left, as before.
-3. **What.** `typed` (the person, in a session of their own), `answer` (the agent), `report` (a helper), `decision` and `finding` (Workit's records).
+3. **What.** `typed` (the person, in a session of their own), `answer` (the agent), `report` (a helper, or a message that begins as T3 Code begins one of another agent, a scheduled task, a delegated task or a watched pull request; kept whole, since the person may have pasted that line and written below it), `decision` and `finding` (Workit's records).
    Never thinking, tool calls, tool output, attached files, or what a host, a plugin or a program put in. Of a message only blocks with a tag from the list in
    `hooks/prompt-text.ts` are cut out: a tag that is not on it stays, since a lost word of the person is worse than a kept block of a host. Each has its time; the session's row has
    the host, folder and model. The CLI's records name no host: their session is found by its id, else it is kept under an unknown host.

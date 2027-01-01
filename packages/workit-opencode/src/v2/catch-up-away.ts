@@ -37,16 +37,19 @@ export const createAway = (root: string) => {
     waits: (sessionID: string): boolean =>
       leaving.has(sessionID) || awayNoteWaits(input(sessionID)),
     /** What the session has to hear now, once, and what the person sees of it. */
-    take: ({
-      id,
-      parentID,
-    }: Session): { text: string; description: string; line: boolean } | null => {
+    take: (
+      { id, parentID }: Session,
+      /** The app of the person draws no line of a plugin, so the agent says theirs. */
+      isUnseen = false,
+    ): { text: string; description: string; line: boolean } | null => {
       const hint = leaving.get(id);
       leaving.delete(id);
       const line = awayNote(input(id), { helper: parentID !== undefined });
       const shown = awayShown(input(id), parentID !== undefined);
-      const told = shown && !line ? "Workit: the user sees on their screen that away is on." : null;
-      const text = [line ?? told, hint].filter(Boolean).join("\n");
+      const told = isUnseen
+        ? shown && `Workit: their app does not show this line to the user, so say it: ${shown}`
+        : shown && !line && "Workit: the user sees on their screen that away is on.";
+      const text = [line, told, hint].filter(Boolean).join("\n");
       return text ? { text, description: shown ?? "Workit: away", line: line !== null } : null;
     },
     /** A compaction took the line, or (`undelivered`) it did not arrive. */
