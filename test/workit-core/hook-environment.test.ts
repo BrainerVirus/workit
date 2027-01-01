@@ -207,7 +207,11 @@ const early = (): Record<string, Env> => {
     "an engine option that is none": { BUN_JSC_nope: "1", JSC_SIGNAL_FOR_GC: "0" },
     "a broken OpenSSL file": { OPENSSL_CONF: script("openssl.cnf", "[[[ =\n") },
     "settings of the C library": { GLIBC_TUNABLES: "glibc.rtld.optional_static_tls=99999999999" },
-    "a time zone that never ends": { TZ: `:${at("pipe")}` },
+    // macOS waits for it before the first line of start.sh runs, where that takes it away: only the
+    // settings guard (settings-env.ts) keeps an agent from setting it there.
+    ...(process.platform !== "darwin" && {
+      "a time zone that never ends": { TZ: `:${at("pipe")}` },
+    }),
     "libraries that are none": { LD_LIBRARY_PATH: at("libraries") },
     "the trace of an earlier start": { WORKIT_HOOK_REEXEC: "1" },
     // Names of the shell's own words.
