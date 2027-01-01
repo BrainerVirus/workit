@@ -17,6 +17,7 @@ import { cardOf, ownCard, type CatchUpCard } from "../catch-up-card";
 import { askedLines, briefLines, ownLines, returnLine, tellsMore } from "../catch-up-person";
 import { configuredLocale, timeOf, wordsFor } from "../catch-up-words";
 import { catchUpMode } from "../core/config";
+import { askForCard, type CardOwed } from "./catch-up-thread";
 import {
   giveUp,
   holdReturn,
@@ -44,7 +45,7 @@ export type Overview = {
   /** What the model is told. */
   note: string;
   /** The same for a host that draws it above the message box, and what the model is told then. */
-  card?: () => { card: CatchUpCard; note: string };
+  card?: () => { card: CatchUpCard; note: string; items: string[] };
 };
 /** One that comes by itself, before it is on the screen. */
 export type OwedOverview = Overview & {
@@ -57,6 +58,8 @@ export type OwedOverview = Overview & {
   take: () => (() => string | null) | null;
   /** It waited too long to be right: after the last try that gives the line that says so. */
   expire: () => OwedOverview | null;
+  /** What a card in the thread needs to say that it was told. */
+  owed?: CardOwed;
 };
 
 /** Files of absences that are over; `<epoch ms>-<session>` is of a session that told its own questions after one. */
@@ -97,9 +100,30 @@ export const toSay = (text: string, isAsked = false): string => {
   return `Workit: the user ${why}, and their app shows them nothing of Workit. ${how} this code block, all of it, word for word. ${then}\n\`\`\`\n${text}\n\`\`\``;
 };
 
+/**
+ * It goes on the screen now, unless something else told it meanwhile (null): what takes that back.
+ * The page of a card says so from another process than the hook that asked for it.
+ */
+export const settleTold = (
+  input: HookInput,
+  at: PersonHere,
+  { name, isWhole }: CardOwed,
+): (() => void)[] | null => {
+  if (!isUntold(input, at)) return null;
+  if (!(isWhole ? claimAbsence : claim)(at.store, name)) return null;
+  return [
+    () => fs.rmSync(shownFile(at.store, name), { force: true }),
+    settleReturn(input, at),
+    ...(isWhole ? [noteShown(at)] : []),
+  ];
+};
+
 /** The server of OpenCode cannot tell which of its apps shows the message. */
 const foldedIn = (host: HookInput["host"]): string =>
   host === "opencode" ? ", folded to its first line in OpenCode Desktop" : "";
+
+/** The item of each question of a card. */
+const itemsOf = ({ needsYou }: CatchUp): string[] => needsYou.map(({ item }) => item);
 
 const overviewOf = (state: CatchUp, host: HookInput["host"]): Overview => {
   const lines = briefLines(state, wordsFor(configuredLocale()));
@@ -108,6 +132,7 @@ const overviewOf = (state: CatchUp, host: HookInput["host"]): Overview => {
     text: lines.join("\n"),
     card: () => ({
       card: cardOf(state, wordsFor(configuredLocale())),
+      items: itemsOf(state),
       note: `Workit: the user was away ${awayFor(state)}; the catch-up is ${IN_CARD}; ${MORE}`,
     }),
     note: `Workit: the user was away ${awayFor(state)}; a summary of ${lines.length} ${lines.length === 1 ? "line" : "lines"}${first} is on their screen${foldedIn(host)}; ${MORE}`,
@@ -142,6 +167,7 @@ const ownOf = (state: CatchUp, { session }: PersonHere, host: HookInput["host"])
     text: ownLines(own, wordsFor(configuredLocale())).join("\n"),
     card: () => ({
       card: ownCard(own, wordsFor(configuredLocale())),
+      items: itemsOf(own),
       note: `Workit: what this session still asks the user is ${IN_CARD}; ${MORE}`,
     }),
     note: `Workit: what this session still asks the user is on their screen${foldedIn(host)}; ${MORE}`,
@@ -233,20 +259,18 @@ export function overviewOwed(
       return null;
     }
     const take = () => {
-      if (!isUntold(input, at)) return null;
-      if (!(isWhole ? claimAbsence : claim)(at.store, name)) return null;
-      const undo = [settleReturn(input, at), ...(isWhole ? [noteShown(at)] : [])];
+      const undo = settleTold(input, at, { name, isWhole });
+      if (!undo) return null;
       const shown = toldAt(input, at);
       return () => {
         // The command told it here since.
         if (toldAt(input, at) !== shown) return null;
-        fs.rmSync(shownFile(at.store, name), { force: true });
         for (const each of undo) each();
         // What puts it on the screen fails, so that line would fail too.
         return failed()?.take()?.() ?? null;
       };
     };
-    return { ...overview, take, expire: failed };
+    return { ...overview, take, expire: failed, owed: { name, isWhole } };
   } catch {
     return null;
   }
@@ -260,6 +284,9 @@ export function overviewOnReturn(
 ): Overview | null {
   try {
     const owed = overviewOwed(input, at, options);
+    // In T3 Code the page of a card says later that it was told (catch-up-thread.ts).
+    const asked = at && owed ? askForCard(input, at, owed) : null;
+    if (asked) return { text: "", note: asked };
     if (!at || !owed?.take()) return null;
     const { state, text, note } = owed;
     if (!state || input.host !== "claude_code" || !handToBand(at.session, state, text))
@@ -314,6 +341,7 @@ export const catchUpNow = (input: HookInput, running: RunningReader): Overview |
     text: askedLines(read.value, wordsFor(configuredLocale())).join("\n"),
     card: () => ({
       card: cardOf(read.value, wordsFor(configuredLocale())),
+      items: itemsOf(read.value),
       note: `Workit: the user ran /${CATCH_UP_COMMAND}. The catch-up is ${IN_CARD}; nothing to do now; ${MORE}`,
     }),
     note: `Workit: the user ran /${CATCH_UP_COMMAND}. The catch-up is on their screen${foldedIn(input.host)}; nothing to do now; ${MORE}`,

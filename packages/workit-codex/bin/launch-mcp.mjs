@@ -5,6 +5,7 @@
 // it (bin/node-resolve.mjs: $WORKIT_NODE, the node `workit setup` recorded, a
 // version-manager scan) with stdio inherited: MCP is stdio JSON-RPC, so nothing
 // else reaches stdout. With none it writes one stderr line and exits 1.
+// The server lives as long as its session, so that run has the longest time that Node takes.
 // WORKIT_HOOK_NODE_VERSION stands in for process.versions.node (tests).
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -32,7 +33,7 @@ if (tooOld && floor) {
   const hit = process.env[HOOK_NODE_REEXEC_ENV]
     ? null
     : resolveHookNode({ env: process.env, floor });
-  const code = hit ? reexecOnNode(hit.path, entry, [], process.env) : null;
+  const code = hit ? reexecOnNode(hit.path, entry, [], process.env, 2 ** 31 - 1) : null;
   if (code !== null) process.exit(code);
   process.stderr.write(
     `[workit] Codex MCP server unavailable: ${tooOld}; install Node 24 or run \`workit setup\` from a Node 24 shell\n`,

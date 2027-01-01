@@ -2,6 +2,7 @@
 // Build the Claude Code plugin payload:
 //   dist/workit-hook.js  the hook entry (src/hook.ts → core/hooks claude-code)
 //   dist/catch-up.js  what the hook entry loads for the plugin's own mod alone
+//   dist/card.js         the server of the catch-up card in T3 Code (bin/card-mcp.mjs)
 //   dist/workit.js       the bundled workit CLI for bin/workit
 //   assets/templates/    templates the bundled CLI resolves at runtime
 //   skills/<name>/       generated from workit-core/skills: `workit-review`
@@ -91,6 +92,7 @@ if (!skillsOnly) {
     true,
   );
   bundle(path.join(packageDir, "src", "catch-up.ts"), path.join(dist, "catch-up.js"), true);
+  bundle(path.join(packageDir, "src", "card.ts"), path.join(dist, "card.js"), true);
   bundle(path.join(packagesDir, "workit-cli", "src", "main.ts"), path.join(dist, "workit.js"));
   const assets = path.join(target, "assets");
   rmSync(assets, { recursive: true, force: true });

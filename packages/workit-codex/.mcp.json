@@ -3,7 +3,8 @@
     "workit": {
       "command": "node",
       "args": ["bin/launch-mcp.mjs"],
-      "cwd": "."
+      "cwd": ".",
+      "env_vars": ["CODEX_INTERNAL_ORIGINATOR_OVERRIDE"]
     }
   }
 }

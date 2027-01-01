@@ -1,0 +1,328 @@
+<!doctype html>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Workit</title>
+<style>
+  /* The app gives its own colors, font and corners; the second value is for the moment before. */
+  :root {
+    color-scheme: light dark;
+    --text: var(--color-text-primary, CanvasText);
+    --weak: var(--color-text-secondary, GrayText);
+    --line: var(--color-border-primary, #8884);
+    --edge: var(--color-border-secondary, #8886);
+    --corner: var(--border-radius-md, 8px);
+  }
+  body {
+    margin: 0;
+    padding: 12px 14px;
+    background: var(--color-background-secondary, transparent);
+    color: var(--text);
+    font: 14px/1.5 var(--font-sans, system-ui, sans-serif);
+    overflow-wrap: anywhere;
+  }
+  [hidden] {
+    display: none !important;
+  }
+  header {
+    display: flex;
+    gap: 12px;
+    justify-content: space-between;
+    align-items: baseline;
+  }
+  h2 {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 550;
+  }
+  .weak {
+    color: var(--weak);
+  }
+  .small {
+    font-size: 12px;
+  }
+  ol {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  li {
+    display: grid;
+    grid-template-columns: 20px 1fr;
+    margin-top: 12px;
+  }
+  textarea {
+    box-sizing: border-box;
+    width: 100%;
+    margin-top: 6px;
+    padding: 5px 9px;
+    border: 1px solid var(--edge);
+    border-radius: var(--corner);
+    background: var(--color-background-primary, Canvas);
+    color: inherit;
+    font: inherit;
+    resize: none;
+    field-sizing: content;
+    max-height: 200px;
+  }
+  textarea::placeholder {
+    color: var(--weak);
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-ring-primary, Highlight);
+    outline-offset: 1px;
+  }
+  code {
+    padding: 1px 4px;
+    border-radius: 4px;
+    background: var(--color-background-tertiary, #8882);
+    font: 12px var(--font-mono, ui-monospace, monospace);
+  }
+  a {
+    color: inherit;
+  }
+  .said {
+    margin-top: 6px;
+    padding-left: 9px;
+    border-left: 2px solid var(--edge);
+    white-space: pre-wrap;
+  }
+  dl {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 3px 14px;
+    margin: 12px 0 0;
+    padding-top: 10px;
+    font-size: 13px;
+  }
+  ol:not(:empty) + dl {
+    border-top: 1px solid var(--line);
+  }
+  dd {
+    margin: 0;
+    white-space: pre-wrap;
+  }
+  dd.whole {
+    grid-column: 1 / -1;
+  }
+  footer {
+    display: flex;
+    gap: 12px;
+    justify-content: flex-end;
+    align-items: center;
+    margin-top: 12px;
+  }
+  button {
+    padding: 4px 12px;
+    border: 0;
+    border-radius: var(--corner);
+    background: var(--color-background-inverse, CanvasText);
+    color: var(--color-text-inverse, Canvas);
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+  }
+  button:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+</style>
+<main>
+  <header>
+    <h2 id="title"></h2>
+    <span id="away" class="weak small"></span>
+  </header>
+  <ol id="asks"></ol>
+  <dl id="rows"></dl>
+  <footer id="foot">
+    <span id="status" class="weak small" role="status"></span>
+    <button id="send" type="button" disabled></button>
+  </footer>
+</main>
+<script id="data" type="application/json">
+  null
+</script>
+<script>
+  // The card of the catch-up. It draws what came with it, asks the server for the newest state, and
+  // sends the comments as the person's own message. Words of agents only ever become text.
+  const $ = (id) => document.getElementById(id);
+  const waits = new Map();
+  let last = 0;
+  let isBusy = false;
+  let shown = JSON.parse($("data").textContent);
+  const fields = new Map();
+  /** By item: what was sent from here. */
+  const sent = new Map();
+
+  const post = (message) => parent.postMessage({ jsonrpc: "2.0", ...message }, "*");
+  const ask = (method, params) =>
+    new Promise((resolve, reject) => {
+      waits.set(++last, { resolve, reject });
+      post({ id: last, method, params });
+    });
+  const make = (tag, className, ...inside) => {
+    const element = document.createElement(tag);
+    element.className = className;
+    element.append(...inside);
+    return element;
+  };
+
+  /** Code and links of an agent's text; all the rest stays as it is written. */
+  const MARK = /(`+)(.+?)\1|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/gu;
+  const rich = (text) => {
+    const parts = [];
+    let from = 0;
+    for (const found of text.matchAll(MARK)) {
+      parts.push(text.slice(from, found.index));
+      if (found[2] !== undefined) parts.push(make("code", "", found[2].trim()));
+      else {
+        const link = make("a", "", found[3]);
+        link.href = link.title = found[4];
+        link.onclick = (event) => {
+          event.preventDefault();
+          ask("ui/open-link", { url: found[4] }).catch(() => {});
+        };
+        parts.push(link);
+      }
+      from = found.index + found[0].length;
+    }
+    return [...parts, text.slice(from)];
+  };
+
+  const measure = () =>
+    post({
+      method: "ui/notifications/size-changed",
+      params: { height: Math.ceil(document.body.getBoundingClientRect().height) },
+    });
+  const written = () => [...fields].filter(([, { box }]) => box.value.trim());
+  const update = () => {
+    $("send").disabled = isBusy || written().length === 0;
+    measure();
+  };
+
+  const field = (at, words) => {
+    const box = make("textarea", "");
+    box.rows = 1;
+    box.placeholder = words.comment;
+    box.setAttribute("aria-label", `${words.add} ${at + 1}`);
+    box.oninput = update;
+    box.onkeydown = (event) => {
+      if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+      event.preventDefault();
+      void send();
+    };
+    return box;
+  };
+
+  const question = ({ text, advice, quote }, at) => {
+    const { words, items, over = [] } = shown;
+    const item = items[at] ?? String(at);
+    const body = make("div", "", make("div", "", ...rich(text)));
+    if (advice) body.append(make("div", "weak", ...rich(advice)));
+    if (sent.has(item)) body.append(make("div", "said", sent.get(item)));
+    else if (over.includes(item)) body.append(make("div", "weak small", words.over));
+    else {
+      // What they are writing stays under their hands when the newest state comes.
+      const box = fields.get(item)?.box ?? field(at, words);
+      fields.set(item, { box, quote });
+      body.append(box);
+      return make("li", "", make("span", "weak", `${at + 1}.`), body);
+    }
+    fields.delete(item);
+    return make("li", "", make("span", "weak", `${at + 1}.`), body);
+  };
+  const row = ({ label, text }) =>
+    label ? [make("dt", "weak", label), make("dd", "", text)] : [make("dd", "weak whole", text)];
+
+  const draw = () => {
+    if (!shown) return;
+    const { card, words } = shown;
+    const focused = document.activeElement;
+    document.documentElement.lang = words.lang ?? "";
+    document.title = card.name;
+    // Without a question the title is the absence, and its line says the rest.
+    $("title").textContent = card.asks.length ? card.title : `${card.title} ${card.line}`.trim();
+    $("away").textContent = card.away;
+    $("asks").replaceChildren(...card.asks.map(question));
+    $("rows").replaceChildren(...card.rows.flatMap(row));
+    $("rows").hidden = card.rows.length === 0;
+    $("send").textContent = words.send;
+    $("send").hidden = fields.size === 0;
+    $("foot").hidden = fields.size === 0 && !$("status").textContent;
+    if (focused instanceof HTMLTextAreaElement && focused.isConnected) focused.focus();
+    update();
+  };
+
+  /** One message for all that they wrote: each question as a quote, and their words below it. */
+  async function send() {
+    const parts = written();
+    if (isBusy || parts.length === 0) return;
+    isBusy = true;
+    update();
+    const text = parts
+      .map(
+        ([, { box, quote }]) =>
+          `${quote
+            .split("\n")
+            .map((line) => `> ${line}`)
+            .join("\n")}\n\n${box.value.trim()}`,
+      )
+      .join("\n\n");
+    const { words } = shown;
+    try {
+      await ask("ui/message", { role: "user", content: [{ type: "text", text }] });
+      for (const [item, { box }] of parts) sent.set(item, box.value.trim());
+      $("status").textContent = words.sent;
+    } catch (error) {
+      $("status").textContent = `${words.notSent} ${error.message}`;
+    }
+    isBusy = false;
+    draw();
+    parts[0][1].box.focus();
+  }
+  $("send").onclick = send;
+
+  const context = ({ theme, styles } = {}) => {
+    const { style } = document.documentElement;
+    if (theme) style.colorScheme = theme;
+    for (const [name, value] of Object.entries(styles?.variables ?? {}))
+      style.setProperty(name, value);
+  };
+  /** The server reads the questions anew: what was settled meanwhile takes no comment any more. */
+  const fetchCard = async () => {
+    const reply = await ask("tools/call", {
+      name: "workit_card_data",
+      arguments: { card: shown?.id ?? "" },
+    });
+    const text = reply?.content?.[0]?.text;
+    const next = text && !reply.isError ? JSON.parse(text) : null;
+    if (next?.card) shown = next;
+  };
+
+  addEventListener("message", ({ source, data }) => {
+    if (source !== parent || data?.jsonrpc !== "2.0") return;
+    if (data.method === "ui/notifications/host-context-changed") context(data.params);
+    else if (data.method && data.id !== undefined) post({ id: data.id, result: {} });
+    else if (waits.has(data.id)) {
+      const { resolve, reject } = waits.get(data.id);
+      waits.delete(data.id);
+      if (data.error) reject(new Error(data.error.message));
+      else resolve(data.result);
+    }
+  });
+  new ResizeObserver(measure).observe(document.body);
+  context({ theme: new URLSearchParams(location.search).get("t3-color-scheme") });
+  draw();
+  ask("ui/initialize", {
+    protocolVersion: "2026-01-26",
+    appInfo: { name: "workit", version: "1" },
+    appCapabilities: {},
+  })
+    .then(({ hostContext }) => {
+      context(hostContext);
+      post({ method: "ui/notifications/initialized", params: {} });
+      return fetchCard();
+    })
+    // The thread of an old card may have ended: what came with the page stands.
+    .catch(() => {})
+    .then(draw);
+</script>
