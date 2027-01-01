@@ -141,6 +141,7 @@ Over 25 lines Done shrinks first. Budget: 200 ms to build, 5 ms for a hook to wr
 | OpenCode TUI | `session.synthetic` with `resume: false`: tried, all lines of the `description` show at once |
 | OpenCode Desktop (2.6.7) | [a card above the message box](#the-card-in-opencode-desktop): seen in the app. Without the person's yes to the window part the same message as in the terminal, of which **one line shows**, cut at its width: a click does nothing, pointing at it shows all lines in small text. So the first line is the first question with its recommendation, and "(3)" says how many wait. Two notices side by side, such as OpenCode's own "Instructions updated" after a restart, fold into "2 Notices" |
 | Codex | `systemMessage`: documented, not tried |
+| Claude Code and Codex in T3 Code (0.1.18) | [a card in the thread](#the-card-in-t3-code), which the agent's first call draws: seen in the app. Without it the `systemMessage` with the next message |
 | OpenCode in T3 Code (0.1.18) | [the agent says it](#in-t3-code): T3 Code draws what the agent writes and no message of a plugin. Seen in its page |
 
 <a id="when-it-shows"></a>
@@ -165,7 +166,7 @@ It does not end an announced absence: the card comes and the agent goes on. From
 **On demand.** `/wk-catch-up` in OpenCode puts the text of the verb into the conversation, or into Desktop's card, without a model turn, under the head of the short one (`askedLines`), and counts as shown when it goes to the screen (`settleAsked`). From the moment they give it (`noteAsked`) the short one comes in no window, nor one that still waits behind a run: `person.back` names the process that holds it. When the server refuses the text, or that process is gone, the short one is owed again. A message that waits in the inbox when a run ends would start another turn, so during a run it comes after the next tool or at the end. L: `workit catch-up` in a terminal and the command of Claude Code do not count as shown.
 **No word of the person.** The command and a `!` line in OpenCode say that they are here, so either may end an absence, but neither answers anything: their `person.seen` row has `answers: false`. So no `Settled:` line can come from it, the next message has its own row also within that minute, and `workit away` by an agent still needs a message.
 <a id="in-t3-code"></a>
-**In T3 Code** (2026-12-31, #1563). Nothing counts as told that no screen showed. An OpenCode thread there draws neither a plugin's message nor its `description`, so until then the catch-up counted as told and nobody saw it. The sign is the id of the prompt: T3 Code names each one `msg_t3_turn_…` or `msg_t3_steer_…`, so a server that OpenCode's own apps use too is told apart message by message, and those apps get what they got. A command has no id: the last prompt in the session says it, and in one without any the rule `t3-code-*` that T3 Code writes into its permissions. There the model gets the lines with the word to begin its answer with them (`toSay`), and no window is offered a card. When the run ends each line has to be in what the agent wrote, compared by its letters and digits (`catch-up-said.ts`); only then it counts as told. An agent that left it out, a run that was stopped or failed, or a server that ended leaves it owed, with the same three tries. `/wk-catch-up` starts a model turn there, since nothing else would be drawn. L: it costs the tokens of those lines, and a model that rewords a line is asked again.
+**In T3 Code** (2026-12-31, #1563). Nothing counts as told that no screen showed. An OpenCode thread there draws neither a plugin's message nor its `description`, so until then the catch-up counted as told and nobody saw it. The sign is the id of the prompt: T3 Code names each one `msg_t3_turn_…` or `msg_t3_steer_…`, so a server that OpenCode's own apps use too is told apart message by message, and those apps get what they got. A command has no id: the last prompt in the session says it, and in one without any the rule `t3-code-*` that T3 Code writes into its permissions. There the model gets the lines with the word to begin its answer with them (`toSay`), and no window is offered a card. Claude Code and Codex threads have [a card](#the-card-in-t3-code). When the run ends each line has to be in what the agent wrote, compared by its letters and digits (`catch-up-said.ts`); only then it counts as told. An agent that left it out, a run that was stopped or failed, or a server that ended leaves it owed, with the same three tries. `/wk-catch-up` starts a model turn there, since nothing else would be drawn. L: it costs the tokens of those lines, and a model that rewords a line is asked again.
 **Another's message in T3 Code.** Its label (`[T3 Code: … not the user.]`) says that an agent, a scheduled task or a tool sent the message, on every host. So it ends no absence and uses up no catch-up. When one prompt joins such a message with the person's own (`User message:`), what stands behind that mark is theirs. T3 Code's server also writes without that label. Two such texts begin with a fixed line that nobody types, so the line is read as a label (`T3_LABEL`): a delegated task that ended, with its result (`Delegated task "…" [completed] in child thread … (…abcd):`), and an update of a watched pull request or the end of that. Its other texts are known only when the whole message has one of their fixed forms (`T3_NOTICE`). In doubt it is the person's. L: so are "Continue where you left off." (their button sends the same), another agent's message that begins with a slash command or a `$skill`, which T3 Code leaves without a label, and one right after a change of provider, where a summary of the thread stands before the label. The other way round, who pastes a text with such a first line and writes below it is not counted, since nothing marks where the result ends; their next message counts.
 **A program is not the person.** The prompts of `claude -p` and the SDKs, and of `codex exec` (the last `task_started` of the transcript has `turn_trigger: "exec"`, tried on 0.180.0-alpha.5.1; it is per turn, so the person may go on with such a session). L: `codex exec --ephemeral` has no transcript, and nothing in the event of `opencode run` tells it from a typed prompt: both count as the person.
 One file per absence makes it show once, whichever session, plugin instance or restarted host comes first.
@@ -257,6 +258,37 @@ L: the app tells no plugin that it closed a popover, nor whether its window has 
 L: taken is not yet drawn. A window that takes the card and then fails to draw it has it told and not seen, and `/wk-catch-up` goes the same way; `workit catch-up` in a terminal has all of it. To wait for the drawing would hold the message for it, and a slow or hidden window draws late or not at all, so it would often get the line as well.
 L: selected text of the card can be copied, but the app's own quote bar comes only for text of the conversation.
 L: after a restart of the server a card that stands stays until the cross, or until the next one.
+
+<a id="the-card-in-t3-code"></a>
+### The card in T3 Code
+
+T3 Code takes no extension, but it draws the page of a tool (MCP Apps) in Claude Code and Codex threads, and not in OpenCode's (2026-12-31, #1563). So the catch-up is such a page, with the words and the order of Desktop's card (`cardOf`).
+
+- **Who draws it.** The hook cannot: it leaves the card in `<state>/thread-cards/` and asks the agent for one call of `workit_card`, before anything else (`catch-up-thread.ts`). The tool returns only that the card is shown, since a model repeats whatever it gets. The page fetches its data by `workit_card_data`, which no model sees.
+- **When.** The absences and the marks are the same as [above](#when-it-shows). What comes with the person's message:
+
+| The thread | What comes |
+| --- | --- |
+| Of T3 Code, the app draws pages, something is owed | the card, in place of the notice |
+| The same, but no page fetched the card: the agent left the tool out, or the person declined it | the notice, with the next message |
+| Of T3 Code, and the app was never seen to draw pages, or the moment of the return is not known | the notice |
+| Any other app | the notice; no tool is offered |
+| Nothing is owed | nothing |
+
+- **Told is what a page fetched**, as in Desktop (`settleTold`). It is asked for once for each return.
+- **The sign.** T3 Code marks its threads in the environment (`CLAUDE_CODE_ENTRYPOINT=t3-code`, and for Codex `CODEX_INTERNAL_ORIGINATOR_OVERRIDE=T3 Code`). Whether the app draws pages is told only to the server of the tool, as the client's capability, so that server leaves a mark for the hook. The first thread ever may start before the mark is there and gets the notice.
+- **Answers.** Under each question is a comment box. Enter or Send puts all filled ones into the chat as one message of the person: the question and its recommendation as a quote, an empty line, the comment. The hook reads it like a comment from Desktop and names the id of the question; the agent closes it. T3 Code asks "Send this message?" before. A comment allows nothing: no gate reads it.
+- **An old card** still draws and sends, also after a restart of the app: T3 Code keeps a copy of the page for each call, and the page carries its data.
+- **The page** is one file without a library and loads nothing. It takes T3 Code's colours, light and dark. What agents wrote is set as text, never as HTML. It has no password field.
+- **Outside T3 Code** the plugin of Claude Code starts the server too, since a plugin cannot choose. It offers nothing and becomes `cat`, 1.5 MB, because Claude Code calls a server that ends failed. The request to the model is the same to the byte.
+
+Measured on the built plugin with real Haiku 5.5 in Claude Code 2.1.358 (2026-12-31): the card came first, and once, on 12 of 12 first messages in fresh sessions and on 4 of 4 after 26 turns and 150 kB of files it had read. 12 of 12 still allows a true rate of about 75%, hence the notice. A return costs one more round of the model; any other turn in a thread of T3 Code about 340 characters. Change the words of the line only with a new measurement.
+
+L: in a thread set to Supervised, T3 Code asks the person before Claude Code runs the tool. Declined, the notice comes with the next message. Codex does not ask.
+L: no real model of Codex was tried, only a scripted one.
+L: a card loaded again forgets that it was sent, and its box is empty.
+L: as on Desktop, a question of another session stands in the last line without a box.
+L: T3 Code has Codex guess the person's next message after each turn, in a session of its own. That prompt is not the person's (`T3_NOTICE`).
 
 ## I am away
 
