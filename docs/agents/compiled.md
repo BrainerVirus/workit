@@ -30,10 +30,13 @@ stays on Node: nothing stands behind a program that is missing there ([below](#h
 
 ## When it does not answer
 
-Missing, damaged, blocked by the system, of another version, out of time or unable to load a guard:
-Node goes on with the same call. `workit` says so in one line; a hook does too and leaves a
+Missing, damaged, blocked by the system, out of time or unable to load a guard: Node goes on with the same
+call. Without a Node a hook's tool call is refused, and `workit` names the line of `install.sh`. `workit` says so in one line; a hook does too and leaves a
 `program_fallback` row, which `workit doctor` shows as `compiled_program`. A program that was never
-installed is not worth a line in every hook, so there only `doctor` speaks. Inside the program a hook
+installed is not worth a line in every hook, so there only `doctor` speaks. `workit upgrade` and
+`install.sh` install it again where the installed CLI names one that is missing or does not say its version
+(`programTrouble` in `install/program.ts`); they ask the registry for it once, and a registry that
+lacks it is one line, not another install. Inside the program a hook
 that cannot run exits 70 and leaves the call to Node; a YouTrack guard that cannot load refuses.
 
 On Windows `cmd.exe` answers a file that is not a program with a dialog that waits for a click. The
@@ -58,11 +61,13 @@ holds the copies equal, and equal to the constants of `program-bin.mjs`. A hook 
 that can judge the call answers:
 
 1. Rust. Only its "nothing to say" is taken here, word for word; for anything else the next is asked.
-2. The program, where it is on and of the plugin's version: the install's own, or one in `versions/` that an upgrade kept. It ends with 90 (`ANSWERED_EXIT`) when it
-   judged the call, so no damaged or other file is taken for it: `sh` runs an empty file with exit 0.
+2. The program, where it is on and of the plugin's version: the install's own, or one in `versions/` that an
+   upgrade kept. It ends with 90 (`ANSWERED_EXIT`) when it judged the call, so no damaged or other file is
+   taken for it: `sh` runs an empty file with exit 0.
 3. Node: `PATH`, `$WORKIT_NODE`, the recorded one, a version manager's newest, Antigravity's own.
    `--asked <what> <since>` tells the launcher what was asked already, and since when. After a program that gave no
    answer a tool call that Node does not judge in time is refused, whichever file started them.
+   A Node below 24 with no newer one beside it answers too, and leaves the hooks off as up to 5.1.0.
 4. The program of [another version](#a-plugin-of-another-version).
 5. Nobody. With the program on a tool call is refused where Workit itself is or was installed, and the
    session is told. With the program off, or with a plugin alone, the hooks are off and the session is
@@ -147,7 +152,10 @@ the command, the hooks and the MCP servers work as without the program.
 | Windows, and a Linux of musl (Alpine) | npm passes the package over by its `os`, `cpu` and `libc`; `doctor` says "none for this system" |
 | `current` put back by hand to a version without the program | each `workit` says in one line that Node runs it, until the next `workit upgrade` |
 | A home where no file may start (`noexec`) | the hooks go on with Node and say so in one line; `workit` itself cannot start there, as without the program |
-| No Node, and a program that does not start or is gone | each tool call is refused, also when the install was deleted |
+| A program that is damaged or gone | Node goes on; the next `workit upgrade` installs it again |
+| The same without Node | each tool call is refused, also when the install was deleted; the refusal and `workit` name the line of `install.sh`, which installs it again |
+| No Node, and a plugin older or newer than Workit | the installed program judges it; the session start names both versions |
+| No Node, and a plugin that Claude Code updated by itself | the next hook that the program answers changes it, before the next session |
 | No Node, and only the plugin of a marketplace | the hooks are off and the session is told |
 
 - macOS: what npm or `curl` downloads carries no quarantine mark, and `bun compile` signs ad hoc, as arm64
@@ -155,7 +163,7 @@ the command, the hooks and the MCP servers work as without the program.
   what a person's Mac does with a marked file.
 - Behind a company's proxy the program reads `HTTP_PROXY`, `HTTPS_PROXY` and `NODE_EXTRA_CA_CERTS`. It reads
   no `.npmrc`: without Node the mirror's address goes into `npm_config_registry`.
-- The program serves only plugins of its own version. So a release that changes the CLI or one of the three
+- The program of a plugin's own version is the best one for it. So a release that changes the CLI or one of the three
   plugins publishes all four (`PROGRAM_FAMILY` in `publish-changed-packages.ts`).
 - npm never empties its cache, so an upgrade gives npm a cache of its own and removes it. What `npx`
   downloads stays in npm's cache.
