@@ -24,8 +24,8 @@ needs you first, in its own way and with nothing to set.
 `--dry-run` to only look) and writes a Workit-owned block into each host's own
 permission config: enumerated `workit git|pr|ci|stack|release|task|ledger|…`
 verbs only, never `workit check -- …`, `workit lock run -- …` or `workit
-grant`. Run it in your own terminal, not from an agent session (it refuses
-there). `workit uninstall` removes exactly what it added, and `workit doctor`
+grant`. Run it in your own terminal; from an agent session `--yes` asks you
+[in a window](grants.md#when-a-window-asks-you). `workit uninstall` removes exactly what it added, and `workit doctor`
 reports drift. Per-host details are in
 [the hosts guide](hosts.md#host-permissions-workit-setup).
 
@@ -45,8 +45,9 @@ and host commands it would remove and changes nothing; `--yes` removes them.
 Other hosts, your own rules and `~/.config/workit` stay as they are.
 
 `workit setup`, `workit install` and `workit uninstall` are yours to run, in
-your own terminal: the CLI refuses `--yes` from an agent session and hands you
-the command, and the host asks about or denies an agent's call.
+your own terminal. From an agent session, `setup` and `uninstall` with `--yes`
+ask you [in a window](grants.md#when-a-window-asks-you), and `install` is
+refused with the command to run yourself.
 
 On Windows with 4.1.0 or older, run `npx -y @workit-dev/cli@latest upgrade --yes`
 once: the old `workit upgrade` cannot start npm there
@@ -191,7 +192,7 @@ background, so no command waits on the network:
 
 | From | Key breaks |
 | --- | --- |
-| `@workit-dev` 1.x → 2.0 | Raised grants need a seal: run `workit workspace seal` once in your own terminal (the upgrade offers it); a config redirect never raises a grant |
+| `@workit-dev` 1.x → 2.0 | Raised grants need a seal: run `workit workspace seal` once (the upgrade offers it); a config redirect never raises a grant |
 | `@brainervirus` 14.x → `@workit-dev` 1.0.0 | New package scope, versions restarted at 1.0.0; `npx -y @brainervirus/workit-cli@latest upgrade` moves every install |
 
 Majors of the old `@brainervirus/workit-*` packages (2.x to 6.x) and the skill

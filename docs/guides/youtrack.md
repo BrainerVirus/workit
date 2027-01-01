@@ -162,7 +162,7 @@ workspace sets `youtrack.writes: "auto"` for that YouTrack host
 | --- | --- |
 | Claude Code (also in auto mode) | The permission prompt on the `workit youtrack …` call itself shows the full text; Yes posts it in that call, once. No id, no second command. In `bypassPermissions`, `dontAsk` or `claude -p` nobody sees a prompt, so nothing is approved and the call names the mode. |
 | OpenCode (TUI and desktop app) | OpenCode's own permission prompt on the call shows the full text; Allow posts it in that call, once. |
-| Codex, Antigravity | The call records one request for that text and refuses with `approval_needed`; you run `workit approve` in a terminal. |
+| Codex, Antigravity | The call records one request for that text and refuses with `approval_needed`; `workit approve` then asks you [in a window](grants.md#when-a-window-asks-you). |
 
 A changed text needs a new yes, the call must run as its own plain command,
 and the agent pastes you the draft in full (with a line diff after each
@@ -281,7 +281,7 @@ port, trailing `/` or `/api`, so `https://Sandbox.youtrack.cloud/` is
 `sandbox.youtrack.cloud`. `autoHosts` is sealed with `writes`
 ([Configuration](configuration.md)): removing a host or setting `writes` to
 `ask` applies at once; adding a host, or dropping `autoHosts` while `writes`
-stays `auto`, waits for `workit workspace seal` in your own terminal. `"writes": "auto"` without `autoHosts` still posts unasked
+stays `auto`, waits for `workit workspace seal`. `"writes": "auto"` without `autoHosts` still posts unasked
 to any instance, the work one included; `workit doctor` warns about it in its
 `youtrack_writes` row with the fix, for example
 `workit workspace set personal youtrack.autoHosts='["sandbox.youtrack.cloud"]'`.

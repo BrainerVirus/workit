@@ -114,7 +114,7 @@ test("Given a grant 15 minutes old, When the consumer runs, Then it is not accep
   expect(late.code).toBe("approval_needed");
   expect(late.request?.id).toBe(request.id);
   // The only pending request: the terminal command needs no id.
-  expect(late.message).toContain("`workit approve` in a terminal");
+  expect(late.message).toContain("run `workit approve` as its own call");
 });
 
 test("Given an approved draft edited by one byte, When the consumer runs, Then it refuses approval_stale naming both hash prefixes and a new id", () => {
@@ -127,7 +127,7 @@ test("Given an approved draft edited by one byte, When the consumer runs, Then i
   expect(stale.message).toContain(request.hash.slice(0, 12));
   expect(stale.message).toContain(approvalHash(draft("aab")).slice(0, 12));
   expect(stale.request?.id).not.toBe(request.id);
-  expect(stale.message).toContain("`workit approve` in a terminal");
+  expect(stale.message).toContain("run `workit approve` as its own call");
   // The original grant was not used by the refused run.
   expect(consumeApproval(draft("aaa"), use, at(2000)).ok).toBe(true);
 });

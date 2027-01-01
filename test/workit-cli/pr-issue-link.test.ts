@@ -405,7 +405,7 @@ test("pr create: given backlink true, a YouTrack issue and the default youtrack.
     expect(out.code).toBe(0);
     const [pending] = out.json().data.backlinks;
     expect(pending).toMatchObject({ issue: "IRPT-74", status: "pending" });
-    expect(pending.note).toContain("`workit approve` in a terminal");
+    expect(pending.note).toContain("run `workit approve` as its own call");
     expect(yt.requests).toEqual([]);
   } finally {
     for (const [key, value] of Object.entries(hosts))

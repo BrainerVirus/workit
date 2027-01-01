@@ -43,17 +43,20 @@ import {
 } from "./core/config";
 import { configDir as workitConfigDir } from "./core/workit-paths.mjs";
 import { evalWorld, evalWorldEntry } from "./core/eval-world";
-import { personLine } from "./core/person-command";
+import { WINDOW_STEP, personLine } from "./core/person-command";
 import {
   checkSeal,
   identityOf,
+  sealChanges,
   sealDiffLines,
   sealedProjection,
   sealProjection,
   SEAL_COMMAND,
   SEAL_FILE,
   SEAL_VERSION,
+  writeChanges,
   writeSeal,
+  type SealChange,
   type SealCheck,
   type SealVersion,
 } from "./core/grant-seal";
@@ -191,8 +194,8 @@ const sealOf = (): SealCheck => {
 };
 
 /** The unblock of a value a broken seal, or an identity that differs from the sealed one, lowered. */
-export const SEAL_UNBLOCK = `if the user made this change, ask them to run, in their own terminal: ${SEAL_COMMAND}`;
-const NO_SEAL_UNBLOCK = `ask the user to review and seal the grants, in their own terminal: ${SEAL_COMMAND}`;
+export const SEAL_UNBLOCK = `if the user made this change, ${WINDOW_STEP}: ${SEAL_COMMAND}`;
+const NO_SEAL_UNBLOCK = `if the user wants to review and seal the grants, ${WINDOW_STEP}: ${SEAL_COMMAND}`;
 const NO_SEAL_NOTE = `workspaces.json has no seal yet (${SEAL_COMMAND} has never run), so grants, endpoint, verification and youtrack.writes stay at or below the D4 defaults; ${NO_SEAL_UNBLOCK}`;
 
 /**
@@ -1007,7 +1010,7 @@ function capAtOwnClaim(
     autonomy,
     autonomyOf(null),
     `${unclaimed.map((remote) => `remote ${remote.name} ${remote.url}`).join(", ") || "no target"}: not in workspace ${own.name}'s remotes, which matched this checkout by its origin; grants capped at the defaults`,
-    `ask the user to add that repository to workspace ${own.name}'s remotes, in their own terminal: ${setRemotes(own.name, unclaimed.length ? [...(own.remotes ?? []), ...unclaimed.map((remote) => remote.url)] : [])}`,
+    `if the user wants that repository in workspace ${own.name}'s remotes, ${WINDOW_STEP}: ${setRemotes(own.name, unclaimed.length ? [...(own.remotes ?? []), ...unclaimed.map((remote) => remote.url)] : [])}`,
   );
 }
 
@@ -1188,7 +1191,7 @@ export function remoteFindings(
     const free = listed.filter((remote) => !others.some((claim) => claim.url === remote.url));
     const suggest = free.find((remote) => remote.name === "origin") ?? free[0];
     notes.push(
-      `workspace ${own.name} claims no remotes, so a folder outside it whose origin is ${suggest ? suggest.url : "one of its remotes"} keeps that folder's grants; to claim it, the user runs in their own terminal: ${setRemotes(own.name, suggest ? [suggest.url] : [])}`,
+      `workspace ${own.name} claims no remotes, so a folder outside it whose origin is ${suggest ? suggest.url : "one of its remotes"} keeps that folder's grants; to claim it, if the user wants that, ${WINDOW_STEP}: ${setRemotes(own.name, suggest ? [suggest.url] : [])}`,
     );
   }
   return { warnings, notes };
@@ -1202,9 +1205,9 @@ const suggested = (kind: GrantKind): string => (kind === "merge" ? "verified" : 
 const accountHint = (workspace: string | null): string =>
   `set vcs.account for workspace "${workspace ?? "?"}" in ${configFilePath("workspaces.json")}`;
 
-/** The one way to clear a missing grant: the user raises it from a terminal. */
+/** The one way to clear a missing grant: the user raises it. */
 export const grantHint = (workspace: string | null, kind: GrantKind): string =>
-  `ask the user to run, in their own terminal: ${workspace ? personLine(["workit", "grant", "set", workspace, `${kind}=${suggested(kind)}`]) : `workit grant set <workspace> ${kind}=${suggested(kind)}`}`;
+  `if the user wants this, ${WINDOW_STEP}: ${workspace ? personLine(["workit", "grant", "set", workspace, `${kind}=${suggested(kind)}`]) : `workit grant set <workspace> ${kind}=${suggested(kind)}`}`;
 
 /**
  * The seam every delivery verb consults before an external effect. `forge`
@@ -1404,7 +1407,7 @@ export function writeGrants(
   verification?: VerificationMode | null,
   /** The user at an interactive terminal outside an agent (see sealAfterWrite). */
   terminal = false,
-  judge: (row: GrantRow) => boolean = () => true,
+  judge: (row: GrantRow, writes: SealChange[]) => boolean = () => true,
 ): GrantWrite {
   if (dir === null) return { ok: false, code: "failed", error: accountUnread() ?? NO_ACCOUNT };
   const file = path.join(dir, "workspaces.json");
@@ -1431,10 +1434,57 @@ function writeGrantsLocked(
   endpoint: DefaultEndpoint | null | undefined,
   verification: VerificationMode | null | undefined,
   terminal: boolean,
-  judge: (row: GrantRow) => boolean,
+  judge: (row: GrantRow, writes: SealChange[]) => boolean,
   { write }: OpenConfigFile,
 ): GrantWrite {
   const before = sealBefore(dir);
+  const planned = planGrants(workspaceName, changes, dir, endpoint, verification);
+  if (!planned.ok) return planned;
+  const { path: file, document, entry, grants, row } = planned;
+  if (!judge(grantRow(row), planned.writes))
+    return { ok: false, code: "changed", error: `${file} changed` };
+  const backup = `${file}.bak`;
+  write(`${JSON.stringify(document, null, 2)}\n`, backup);
+  const full = { ...DEFAULT_GRANTS, ...grants };
+  const configured = GRANT_KINDS.filter((kind) => grants[kind] !== undefined);
+  return {
+    ok: true,
+    path: file,
+    backup,
+    workspace: workspaceName,
+    grants: full,
+    configured,
+    ...endpointView(entry, {
+      workspace: workspaceName,
+      grants: full,
+      configured,
+      accountConfigured: Boolean(accountOf(entry)),
+    }),
+    verification: verificationOf(entry),
+    seal: sealAfterWrite(before, terminal, document.workspaces ?? []),
+  };
+}
+
+type GrantPlan = {
+  ok: true;
+  path: string;
+  document: { workspaces?: Record<string, unknown>[] };
+  entry: Record<string, unknown>;
+  grants: Partial<Grants>;
+  row: WorkspaceConfig;
+  /** What a yes to this write accepts (core/grant-seal.ts writeChanges). */
+  writes: SealChange[];
+};
+
+/** The file that writeGrants would write, and all that it changes; nothing is written. */
+export function planGrants(
+  workspaceName: string,
+  changes: readonly { kind: GrantKind; value: GrantValue | undefined }[],
+  dir: string | null = shownGrantsDir(),
+  endpoint?: DefaultEndpoint | null,
+  verification?: VerificationMode | null,
+): GrantPlan | Extract<GrantWrite, { ok: false }> {
+  if (dir === null) return { ok: false, code: "failed", error: accountUnread() ?? NO_ACCOUNT };
   const current = readWorkspacesResult(dir);
   if (current.status !== "valid" || !current.document)
     return {
@@ -1453,8 +1503,7 @@ function writeGrantsLocked(
       error: `no workspace named "${workspaceName}" in ${current.path}`,
     };
   const row = current.entries.find((item) => item.name === workspaceName);
-  if (!row || !judge(grantRow(row)))
-    return { ok: false, code: "changed", error: `${current.path} changed` };
+  if (!row) return { ok: false, code: "changed", error: `${current.path} changed` };
   const { grants } = configuredGrants(entry);
   for (const { kind, value } of changes)
     if (value === undefined) delete grants[kind];
@@ -1487,27 +1536,26 @@ function writeGrantsLocked(
       code: "invalid_input",
       error: validated.error ?? "invalid result",
     };
-  const backup = `${current.path}.bak`;
-  write(`${JSON.stringify(document, null, 2)}\n`, backup);
-  const full = { ...DEFAULT_GRANTS, ...grants };
-  const configured = GRANT_KINDS.filter((kind) => grants[kind] !== undefined);
   return {
     ok: true,
     path: current.path,
-    backup,
-    workspace: workspaceName,
-    grants: full,
-    configured,
-    ...endpointView(entry, {
-      workspace: workspaceName,
-      grants: full,
-      configured,
-      accountConfigured: Boolean(accountOf(entry)),
-    }),
-    verification: verificationOf(entry),
-    seal: sealAfterWrite(before, terminal, document.workspaces ?? []),
+    document,
+    entry,
+    grants,
+    row,
+    writes: changesOfWrite(dir, current.entries, document.workspaces ?? []),
   };
 }
+
+/** `writeChanges` for a write to `<dir>/workspaces.json`, by the seal that stands there now. */
+export const changesOfWrite = (
+  dir: string,
+  before: readonly unknown[],
+  after: readonly unknown[],
+): SealChange[] => {
+  const check = sealBefore(dir)?.check;
+  return writeChanges(before, after, check?.state === "valid" ? check.version : SEAL_VERSION);
+};
 
 /** The seal as a writer found it before writing (see sealAfterWrite). */
 export type SealBefore = {
@@ -1682,6 +1730,8 @@ export type SealStatus =
       version?: SealVersion;
       /** What sealing now would accept (sealDiffLines). */
       diff: string[];
+      /** The same, for the window that says it in words. */
+      changes: SealChange[];
       /** The account file cannot be read: nothing can be sealed. */
       error?: string;
       entries: WorkspaceConfig[];
@@ -1695,15 +1745,15 @@ export function sealStatus(): SealStatus {
   const read = readWorkspacesResult(dir);
   const error = read.status === "malformed" || read.status === "invalid" ? read.error : undefined;
   const version = check.state === "none" ? undefined : check.version;
+  const settled = check.state === "valid" && version === SEAL_VERSION;
+  const since = [sealedProjection(dir), read.entries, version ?? SEAL_VERSION] as const;
   return {
     state: check.state,
     dir,
     ...(check.state === "broken" ? { reason: check.reason } : {}),
     ...(version ? { version } : {}),
-    diff:
-      check.state === "valid" && version === SEAL_VERSION
-        ? []
-        : sealDiffLines(sealedProjection(dir), read.entries, version ?? SEAL_VERSION),
+    diff: settled ? [] : sealDiffLines(...since),
+    changes: settled ? [] : sealChanges(...since),
     ...(error ? { error } : {}),
     entries: read.entries,
   };

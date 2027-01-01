@@ -2954,14 +2954,14 @@ const checkGrantRemotes = (res: Resolved): DoctorCheck => {
     id: "grant_remotes",
     status: warnings.length ? "warn" : "info",
     detail: lines.map((line) => line.replace(/; to claim it.*$/u, "")).join("; "),
-    ...(fix ? { fix: `in your own terminal: ${fix}` } : {}),
+    ...(fix ? { fix: `in your own terminal, or from an agent (a window asks you): ${fix}` } : {}),
   };
 };
 
 // The seal of the account's workspaces.json (#819): missing or mismatched,
 // authority above the last seal (or the D4 defaults) does not apply.
 const checkGrantSeal = (): DoctorCheck => {
-  const fix = "in your own terminal: workit workspace seal";
+  const fix = "in your own terminal, or from an agent (a window asks you): workit workspace seal";
   const status = sealStatus();
   if (status.state === "no_account")
     return { id: "grant_seal", status: "info", detail: status.note };

@@ -75,15 +75,19 @@ test("Given externalRepos lists the repository but the seal is not valid, When i
   expect(result.error).toContain("outside_owner: acme/tool");
   expect(runner.calls.filter((call) => call.method === "POST")).toEqual([]);
   const board = pasteBoard();
+  // Two calls: a host's hook lets only one of these through at a time.
+  const [set = "", seal = ""] = result.unblock.split("\n");
+  expect(set).not.toContain("&&");
   try {
-    for (const shell of posix ? SHELLS : [])
+    for (const shell of posix ? SHELLS : []) {
       expect(
-        board.workitCalls(shell, printedAfter(result.unblock, "outside the agent host: ")),
+        board.workitCalls(shell, printedAfter(set, "in their own terminal): ")),
         shell,
-      ).toEqual([
-        ["workspace", "set", "ann's work", 'externalRepos=["acme/*","acme/tool"]'],
-        ["workspace", "seal"],
-      ]);
+      ).toEqual([["workspace", "set", "ann's work", 'externalRepos=["acme/*","acme/tool"]']]);
+      expect(board.workitCalls(shell, printedAfter(seal, "as a call of its own: ")), shell).toEqual(
+        [["workspace", "seal"]],
+      );
+    }
   } finally {
     board.cleanup();
   }

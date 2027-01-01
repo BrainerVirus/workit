@@ -106,13 +106,13 @@ const releaseOwned = (lockPath: string, raw: string, ino: number | null): void =
 };
 
 /**
- * Run `fn` holding the lock file `lockPath` (atomic create, with its owner in
- * it); null when a live process keeps it past `waitMs`. Only the lock of a
- * process that is gone is taken over, at once, and a release removes only the
- * caller's own lock under the reclaim guard. No package is imported here:
- * `workit doctor` loads this in an installation without dependencies.
+ * Take the lock file `lockPath` (atomic create, with its owner in it) and get
+ * what releases it; null when a live process keeps it past `waitMs`. Only the
+ * lock of a process that is gone is taken over, at once, and a release removes
+ * only the caller's own lock under the reclaim guard. No package is imported
+ * here: `workit doctor` loads this in an installation without dependencies.
  */
-export function withOwnedLock<T>(lockPath: string, waitMs: number, fn: () => T): T | null {
+export function takeOwnedLock(lockPath: string, waitMs: number): (() => void) | null {
   fs.mkdirSync(path.dirname(lockPath), { recursive: true });
   const raw = JSON.stringify(ownerRecord());
   const deadline = Date.now() + Math.max(0, waitMs);
@@ -132,13 +132,22 @@ export function withOwnedLock<T>(lockPath: string, waitMs: number, fn: () => T):
     backoffMs = Math.min(backoffMs * 2, MAX_POLL_MS);
   }
   const takenIno = statIno(lockPath);
-  try {
-    return fn();
-  } finally {
+  return () => {
     try {
       releaseOwned(lockPath, raw, takenIno);
     } catch {
-      // `fn` is done; once this process ends, the next call reclaims the lock.
+      // The work is done; once this process ends, the next call reclaims the lock.
     }
+  };
+}
+
+/** Run `fn` holding that lock; null when it was not to be had. */
+export function withOwnedLock<T>(lockPath: string, waitMs: number, fn: () => T): T | null {
+  const release = takeOwnedLock(lockPath, waitMs);
+  if (!release) return null;
+  try {
+    return fn();
+  } finally {
+    release();
   }
 }
