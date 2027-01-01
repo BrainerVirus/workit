@@ -73,7 +73,7 @@ const own = typeof process.getuid === "function" ? process.getuid() : null;
 
 class Unfit extends Error {}
 
-/** Size of `dir`, or null when it holds a repository or an `.env`: somebody's, whatever the folder is called. */
+/** Size of `dir`, or null when it holds a repository, an `.env` or another user's file: somebody's, whatever the folder is called. */
 const sizeOfAgain = (dir: string, isDeps: boolean): { files: number; bytes: number } | null => {
   let [files, bytes] = [0, 0];
   const pending = [dir];
@@ -82,10 +82,13 @@ const sizeOfAgain = (dir: string, isDeps: boolean): { files: number; bytes: numb
     for (const entry of fs.readdirSync(at, { withFileTypes: true })) {
       if (entry.name === ".git" || (!isDeps && /^\.env(?:\.|$)/u.test(entry.name))) return null;
       const file = path.join(at, entry.name);
+      const { size, uid } = fs.lstatSync(file);
+      // It could go only in part; `scan` then finds and names it.
+      if (own !== null && uid !== own) return null;
       if (entry.isDirectory()) pending.push(file);
       else {
         files += 1;
-        bytes += fs.lstatSync(file).size;
+        bytes += size;
       }
     }
   }

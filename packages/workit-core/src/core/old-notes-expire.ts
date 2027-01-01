@@ -51,8 +51,10 @@ const holdOf = (note: OldNote, env: NodeJS.ProcessEnv): string | null => {
     const slice = sliceOf(note);
     const repoDir = path.dirname(note.name);
     const worktree = path.join(worktreesDir(env), repoDir, slice);
-    if (!mayExpire(note) && !sliceFacts(repo).workOf(worktree, note.branch).landed)
-      return "its work is not on the trunk";
+    // Without its branch a later slice of that name could be taken for it.
+    const isLanded = () =>
+      note.branch !== null && sliceFacts(repo).workOf(worktree, note.branch).landed;
+    if (!mayExpire(note) && !isLanded()) return "its work is not on the trunk";
     const isIts = (target: string) =>
       target === note.branch || path.basename(target) === slice || target === worktree;
     const { keeps, error } = readKeeps(repo);

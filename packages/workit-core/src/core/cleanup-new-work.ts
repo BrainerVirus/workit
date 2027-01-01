@@ -167,11 +167,13 @@ export const sliceFacts = (cwd: string) => {
       (row) =>
         row.type === "fanout.worktree.created" &&
         typeof row.path === "string" &&
-        samePath(row.path, worktree),
+        samePath(row.path, worktree) &&
+        // A later slice may have had the same place.
+        (known === null || row.branch === known),
     );
     const branch = made?.branch ?? known;
-    if (branch === null) return { branch, pr: null, landed: false };
-    const since = Date.parse(made?.at ?? "") || 0;
+    if (!made || branch === null) return { branch, pr: null, landed: false };
+    const since = Date.parse(made.at);
     const of = (...types: string[]) =>
       all.findLast(
         (row) => types.includes(row.type) && row.branch === branch && Date.parse(row.at) >= since,

@@ -114,6 +114,24 @@ test("Given work that is not known to be on the trunk, Then its notes are never 
   expect(await look(world, 910, 902)).toMatchObject({ deleted: [name] });
 });
 
+test("Given a later slice of the same name that landed, Then the notes of the one before it, which did not, stay; and they go once their own branch landed", async () => {
+  const world = setup();
+  const name = await packed(world, "x", false);
+  const row = (type: string, more: object) =>
+    expect(appendObserved(world.main, { type, actor, ...more }).ok).toBe(true);
+  const place = path.join(world.state, "worktrees", "proj", "x");
+  row("fanout.worktree.created", { path: place, branch: "feature/x" });
+  row("fanout.worktree.created", { path: place, branch: "feature/x-again" });
+  row("pr.merged", { branch: "feature/x-again", pr: 8 });
+  expect(await look(world, 900, 500)).toEqual(nothing);
+  updateNote(oldNotesRoot(world.env), name, () => ({ branch: null }));
+  expect(await look(world, 900, 500)).toEqual(nothing);
+
+  updateNote(oldNotesRoot(world.env), name, () => ({ branch: "feature/x" }));
+  row("pr.merged", { branch: "feature/x", pr: 9 });
+  expect((await look(world, 900, 500)).lines).toEqual([expect.stringContaining(name)]);
+});
+
 test("Given a repository that is not there, Then notes of work nobody ended stay", async () => {
   const world = setup();
   const name = await packed(world, "x");
