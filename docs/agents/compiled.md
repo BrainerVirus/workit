@@ -53,20 +53,26 @@ that can judge the call answers:
 2. The program, where it is on and of the plugin's version. It ends with 90 (`ANSWERED_EXIT`) when it
    judged the call, so no damaged or other file is taken for it: `sh` runs an empty file with exit 0.
 3. Node: `PATH`, `$WORKIT_NODE`, the recorded one, a version manager's newest, Antigravity's own.
-   `WORKIT_HOOK_ASKED` tells the launcher what was asked already. After a program that gave no
+   `--asked <what> <since>` tells the launcher what was asked already, and since when. After a program that gave no
    answer a tool call that Node does not judge in time is refused, whichever file started them.
 4. Nobody. With the program on a tool call is refused and the session is told. With it off the hooks
    are off and the session is told, as on a machine without a Node before.
 
 Each that is asked has a time limit: 2 s for Rust, 8 s (Claude Code) or 16 s for the program
-(`programLimitMs`), and for Node after a failed program 5 s more than that.
+(`programLimitMs`), and for Node after a failed program 5 s more than that. Its output is read up to
+a last line written when it has ended, so a process it left behind keeps nobody waiting.
+
+`start.sh` works alike in every environment: it takes functions and its own names away, puts the
+system's tools first and gives Node the `PATH` as it came. A variable that it newly reads joins the
+table test of `start-sh.test.ts` by itself.
 
 | Host | Linux, macOS | Windows |
 | --- | --- | --- |
-| Claude Code | sources `start.sh`, put in place by Workit (below) | `node` with `args`, so no shell |
+| Claude Code | `start.sh`, put in place by Workit (below) | `node` with `args`, so no shell |
 | Codex | `command` | `commandWindows`: `node` |
-| Antigravity | `/bin/sh ./bin/start.sh antigravity` | no `/bin/sh` there, so `node` after the `\|\|` |
-| MCP server of Codex and Antigravity | `bin/launch-mcp` | `bin/launch-mcp.cmd`: `node` |
+| Antigravity | `start.sh`, and `node` after the `\|\|` | no `/bin/sh` there, so `node` after the `\|\|` |
+| MCP server of Codex | `bin/launch-mcp` | `bin/launch-mcp.cmd`: `node` |
+| MCP server of Antigravity | `bin/launch-mcp`, put in place by Workit (below) | `node` |
 
 - `hooks.json` of Claude Code can name no system, and its `args` form cannot start a script on Windows.
   A line for both costs Windows a shell: in the real host without Git a tool call's hook then took
@@ -77,6 +83,13 @@ Each that is asked has a time limit: 2 s for Rust, 8 s (Claude Code) or 16 s for
   Linux and macOS: at `workit setup`, at `workit upgrade` and at each session start. When Claude Code
   updates the plugin by itself, the next session starts its hooks with `node`, as up to 5.1.0, and the
   one after it with `start.sh`. Hooks that need `node` and find none are an error line in that session.
+  It changes only what Claude Code itself put under `plugins/cache`, links resolved, and nothing in a
+  git work tree: with the whole profile in git the hooks go on starting with `node`.
+- `mcp_config.json` of Antigravity can name no system either, so it is shipped as in 5.1.0 and both
+  installers change the copy they make (`core/mcp-start.mjs`). Both forms find the plugin by
+  `$PLUGIN_ROOT`, else by the folder they start in; `agy` 1.6.7 gives both (**measured**).
+- With `start.sh` gone in the middle of a session Claude Code and Codex show an error that says so and
+  the call goes on, as up to 5.1.0 with their file gone; Antigravity goes on with `node`.
 - Codex asks the person to trust a hook again when its command changes, and since October 2026 when any
   file of the plugin does, so at each upgrade. The command names neither Node, Rust nor the program:
   switching one on changes only `start.sh`.
