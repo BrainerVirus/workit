@@ -538,7 +538,10 @@ const fits = (lines: readonly PersonLine[]): boolean =>
 export const personLines = (state: CatchUp, words: Words, columns?: number): PersonLine[] => {
   const width = columns ? Math.max(40, columns) : Number.POSITIVE_INFINITY;
   const room = ROOMS.find((each) => fits(draw(state, each, words, width))) ?? ROOMS.at(-1)!;
-  return draw(state, room, words, width, false, true);
+  const lines = draw(state, room, words, width, false, true);
+  // The reader of a terminal ends up at the last line, and the questions are first.
+  const isFar = columns && state.needsYou.length && lines.length > MAX_LINES;
+  return isFar ? [...lines, { label: `↑ ${needsLabel(state, words)}`, text: "" }] : lines;
 };
 
 /** What the person asks for, with at most so many questions: they stay whole, so only the rest is measured. */

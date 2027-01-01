@@ -467,10 +467,11 @@ export const noteTypedMeanwhile = (input: HookInput): void => {
     if (!away) return;
     const since = Date.parse(away.since) + AWAY_MS;
     for (const text of writtenSince(input, since, "USER_INPUT")) {
-      const own = /^<USER_REQUEST>\n([^]*)\n<\/USER_REQUEST>\n<ADDITIONAL_METADATA>/u.exec(
-        text,
-      )?.[1];
-      if (readAway()) recordPersonSeen(input, withoutT3Guidance(own ?? text));
+      const own = /^<USER_REQUEST>\n([^]*)\n<\/USER_REQUEST>/u.exec(text)?.[1];
+      const said = own && withoutT3Guidance(own);
+      // In a form that nobody knows it may be another's: their next message ends it.
+      if (!said || /^<(?:user_request|t3_code_instructions)>\n/u.test(said)) continue;
+      if (readAway()) recordPersonSeen(input, said);
     }
   } catch {
     // Their next message ends it.

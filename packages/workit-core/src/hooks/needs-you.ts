@@ -39,7 +39,7 @@ import {
 } from "../needs-you";
 import { isRecord } from "./hosts/fields";
 import { sharedExact } from "./needs-code";
-import { cutApart } from "./needs-likeness";
+import { cutApart, isShortOf } from "./needs-likeness";
 import {
   askKey,
   continued,
@@ -79,9 +79,8 @@ const fitted = (text: string, max: number): string => {
   return `${letters.join("").replace(/\s+\S{0,60}$/u, "")}…`;
 };
 
-/** `part` is how an older version or the recap cut `text`. */
-const isCutOf = (part: string, text: string): boolean =>
-  part.endsWith("…") && askKey(part) === askKey(cut(text, SHORT_MAX));
+/** The same by the words alone: "Which…" may begin any question. */
+const isCutOf = (part: string, text: string): boolean => part.length > 20 && isShortOf(part, text);
 const isSame = (one: string, two: string): boolean =>
   askKey(one) === askKey(two) || isCutOf(one, two) || isCutOf(two, one);
 
@@ -146,11 +145,11 @@ const askedRow = (
       ? { ...ask, ...(via === "tool" ? known : {}), via: known.via }
       : { ...ask, via };
   const text = fitted(next.text, TEXT_BYTES);
-  const kept = anew ? undefined : known?.recommend;
-  const recommend =
-    next.recommend && !(kept && isCutOf(next.recommend, kept))
-      ? fitted(next.recommend, RECOMMEND_BYTES)
-      : kept;
+  const recommend = next.recommend
+    ? fitted(next.recommend, RECOMMEND_BYTES)
+    : anew
+      ? undefined
+      : known?.recommend;
   const piece = ask.piece ?? known?.piece;
   if (
     known?.text === text &&
@@ -188,9 +187,14 @@ const byId = <T extends Ask>(items: ReadonlyMap<string, Asked>, asks: readonly T
     const text = ask.text
       .slice(id[0].length)
       .replace(/^\? /, "")
-      .replace(/^"(.*)"$/, "$1");
-    // Edge marks, also the "…" of a cut one, are no part of the key.
-    const says = (words: string) => askKey(quoted(words)).startsWith(askKey(quoted(text)));
+      // As the recap has it, with a piece that is cut or has more than one word.
+      .replace(/^"(.*)"(?: \(blocks: .*\))?$/, "$1");
+    const [key, ends] = [askKey(quoted(text)), /[.?!]\W*$/.test(text)];
+    // A start without its "…" is a cut one too, unless it ends as a sentence does.
+    const says = (words: string) => {
+      const whole = askKey(quoted(words));
+      return isShortOf(text, words) || (ends ? whole === key : whole.startsWith(key));
+    };
     const first = named.get(known.item);
     if (first) return says(first.text) || says(known.text) ? [] : [{ ...ask, text }];
     named.set(known.item, { ...ask, item: known.item, text: says(known.text) ? known.text : text });
@@ -251,9 +255,11 @@ const rowsFor = (
       const old = ever.find(({ item }) => item === ask.item);
       // A recommendation is for the words it came with.
       const anew = old !== undefined && !isSame(old.text, fitted(ask.text, TEXT_BYTES));
+      const advice = ask.recommend ?? (anew ? undefined : old?.recommend);
+      const isShort = advice && old?.recommend && isShortOf(advice, old.recommend);
       const row = askedRow(
         // Said again without its recommendation, also when it fell out or was closed.
-        { ...ask, recommend: ask.recommend ?? (anew ? undefined : old?.recommend) },
+        { ...ask, recommend: isShort ? old.recommend : advice },
         via,
         by,
         anew,
@@ -932,9 +938,11 @@ export function recordAnswers(input: HookInput, questions: unknown, answers: unk
     ).flatMap(({ item, text, given, labels }): Row[] => {
       if (!given.length) return [];
       // Also the item that came to these words.
-      const asks = waits.filter(
-        (each) => each.item === item || isSame(each.text, fitted(text, TEXT_BYTES)),
-      );
+      const words = fitted(text, TEXT_BYTES);
+      const own = waits.filter((each) => each.item === item || askKey(each.text) === askKey(words));
+      const alike = own.length ? own : waits.filter((each) => isSame(each.text, words));
+      // Of several that a short form fits, nobody knows which one was answered.
+      const asks = own.length || alike.length === 1 ? alike : [];
       const picked = given.map((each) => chosen(String(each), labels));
       const answer = picked.every((each) => each !== null)
         ? picked.flat().map((label) => flat(label.replace(RECOMMENDED, "")))

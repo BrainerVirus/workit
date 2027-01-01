@@ -296,11 +296,15 @@ describe("Given the person left while the agent works in Antigravity", () => {
       expect(types("go on").block).toContain(QUESTION);
     });
   test("When they wrote within the half hour after they left, or another agent did, or it is a helper's own run, Then it goes on", () => {
-    const { later, typesMeanwhile, stops } = leaves();
+    const { later, typesMeanwhile, wrote, stops } = leaves();
     later(5);
     typesMeanwhile("one more thing");
     later(60);
     typesMeanwhile(LABEL);
+    // With a block behind it that Workit does not know, in T3 Code's wrapping or in the app's.
+    typesMeanwhile(`<user_request>\n${LABEL}\n</user_request>\n<new_block>\nx\n</new_block>`);
+    wrote("USER_INPUT", `<USER_REQUEST>\n${LABEL}\n</USER_REQUEST>\n<NEW_BLOCK>\nx\n</NEW_BLOCK>`);
+    wrote("USER_INPUT", `<NEW_BLOCK>\n${LABEL}\n</NEW_BLOCK>`);
     stops();
     expect(readAway()).not.toBeNull();
     typesMeanwhile("the lead's words to its helper");
