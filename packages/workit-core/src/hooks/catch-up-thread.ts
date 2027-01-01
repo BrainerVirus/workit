@@ -51,7 +51,7 @@ export type ThreadCard = {
  */
 const ID = /^([0-9a-f]{32})-[0-9a-f]{8}$/u;
 const folder = (): string => path.join(stateDir(process.env), "thread-cards");
-const keyOf = (host: string, session: string): string =>
+export const keyOf = (host: string, session: string): string =>
   createHash("sha256").update(`${host}\0${session}`).digest("hex").slice(0, 32);
 
 export const isCardId = (id: string): boolean => ID.test(id);
@@ -73,6 +73,9 @@ export const cardById = (id: string): ThreadCard | null => {
   const card = key ? read(key) : null;
   return card?.id === id ? card : null;
 };
+
+export const dropKept = (name: string): void =>
+  fs.rmSync(path.join(folder(), name), { force: true });
 
 /**
  * Both hosts tell only the server of the tool whether the app draws pages, and not the hook (tried in
@@ -186,6 +189,29 @@ export const mayStillCome = (input: HookInput, { session, came }: PersonHere): b
   );
 };
 
+/** The tool, where the app draws its page; null elsewhere. */
+const cardTool = ({ host }: HookInput): string | null =>
+  inThread(host, process.env) && fs.existsSync(drawsMark(host)) ? (CALLED[host] ?? null) : null;
+
+/**
+ * The person typed the command for the catch-up, which a thread of Codex gives to the agent: the line
+ * that asks for the card as of now. What is owed stays so until the page has it. Null where no page comes.
+ */
+export const askForAsked = (
+  input: HookInput,
+  { card, items }: { card: CatchUpCard; items: string[] },
+): string | null => {
+  const tool = cardTool(input);
+  if (!tool) return null;
+  const { host, cwd, session } = input;
+  try {
+    keepCard({ card, items, session: session.id, host, cwd, owed: "asked" });
+  } catch {
+    return null;
+  }
+  return `Workit: the user asks for the catch-up. Your only action this turn is one call to ${tool}. It draws the catch-up card on their screen, so do not repeat or summarize what it returns, and end your turn.`;
+};
+
 /** What was asked for is the same absence, and the person came back to it at the same moment. */
 const isSame = (card: ThreadCard | null, at: PersonHere, owed: CardOwed): boolean =>
   typeof card?.owed === "object" && card.owed.name === owed.name && card.owed.at.came === at.came;
@@ -207,10 +233,8 @@ export const askForCard = (
   },
 ): string | null => {
   const { state, card: drawn, owed } = overview;
-  const tool = CALLED[input.host];
-  if (!tool || !inThread(input.host, process.env) || !fs.existsSync(drawsMark(input.host)))
-    return null;
-  if (!state || !drawn || !owed || at.came === undefined) return null;
+  const tool = cardTool(input);
+  if (!tool || !state || !drawn || !owed || at.came === undefined) return null;
   try {
     if (isSame(cardFor(input.host, at.session), at, owed)) return null;
     const { card, items } = drawn();

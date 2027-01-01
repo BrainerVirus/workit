@@ -66,7 +66,7 @@ const bandPort = ($: EngineInterface): BandPort => ({
   session: () => $.session.id(),
   read: (file) => $.fs.read(file),
   write: (file, text) => $.fs.write(file, text),
-  ask: (last, isStanding) => askHook($, "WorkitCatchUp", { last, isStanding }),
+  ask: (last, why) => askHook($, "WorkitCatchUp", { last, ...(why && { [why]: true }) }),
   log: (text) => $.ui.log(text),
   redraw: () => $.ui.invalidate("ui.render"),
 });
@@ -78,7 +78,17 @@ const openSessions = async ($: EngineInterface): Promise<{ text?: string }> => {
 };
 
 const openAll = async ($: EngineInterface): Promise<{ text?: string }> => {
-  whole = await catchUp.all(bandPort($));
+  const found = await catchUp.all(bandPort($));
+  if (typeof found === "string") return { text: found };
+  if (found && "prompt" in found) {
+    // After this command: a prompt waits for the end of it.
+    $.clock.after(
+      10,
+      () => void $.prompt.submit({ text: found.prompt, asUser: true }).catch(() => {}),
+    );
+    return { text: "The catch-up comes as a card." };
+  }
+  whole = found;
   if (!whole) return { text: "The catch-up could not be read." };
   const { isPlaced } = await $.ui.open({
     id: CATCH_UP,

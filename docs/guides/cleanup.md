@@ -426,7 +426,8 @@ A branch is kept, with the reason, when:
 - it is checked out in any worktree, including a host's own isolated worktree
   (Claude Code's `.claude/worktrees/agent-*`, branch `worktree-agent-*`). Those
   directories belong to the host: Workit deletes their branch once nothing has
-  it checked out, and never removes the directory;
+  it checked out, and never removes the directory. The same goes for the worktree
+  of a thread in T3 Code, in its own folder or in the one you chose there;
 - it has an open PR, more than 50 PRs, or the PR lookup failed;
 - its PR was merged into another work branch (a stack parent), not into the
   trunk or a long-lived branch;

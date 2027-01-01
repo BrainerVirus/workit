@@ -52,6 +52,7 @@ import {
   type GitNetworkAuth,
 } from "../git/rev";
 import { pushTargetIsStable } from "./pr-create";
+import { t3WorktreesDirs } from "../hooks/t3-state";
 import { FANOUT_TOKEN_FILE } from "../hooks/worktree-confine";
 import {
   appendObserved,
@@ -187,15 +188,38 @@ export function placeOf(worktree: string, env: NodeJS.ProcessEnv = process.env):
   return "other";
 }
 
-/**
- * A host's own isolated worktree (Claude Code's `.claude/worktrees/agent-*`):
- * the host owns the directory, so Workit never removes it; its branch goes
- * once merged and checked out nowhere (`gc --branches`).
- */
-const hostOwned = (worktree: string): boolean =>
-  /\/\.claude\/worktrees\/[^/]+$/u.test(canonical(worktree));
+/** Ours of before: `<parent>/<repo>-wt/<x>`, with its project at `<parent>/<repo>`. */
+const isBesideProject = (worktree: string): boolean => {
+  const dir = gitDirOf(worktree);
+  // `<project>/.git/worktrees/<x>`
+  return (
+    dir !== null &&
+    path.posix.dirname(canonical(worktree)) === `${canonical(path.resolve(dir, "../../.."))}-wt`
+  );
+};
 
-const HOST_OWNED = "a host-owned worktree (.claude/worktrees); the host removes it";
+/** `/<project>/<branch>`, and the repositories of a project that has several in `/<project>/<branch>-<16 hex>/`. */
+const T3_THREAD = /^\/[^/]+\/(?:[^/]+|[^/]+-[0-9a-f]{16}(?:-\d+)?\/.+)$/u;
+
+/**
+ * A host's own worktree, and why it stays: Claude Code's `.claude/worktrees/agent-*`, or the one of a
+ * thread in T3 Code. The host owns the directory, so Workit never removes it; its
+ * branch goes once merged and checked out nowhere (`gc --branches`).
+ */
+const hostOwned = (worktree: string, env: NodeJS.ProcessEnv): string | null => {
+  const at = canonical(worktree);
+  if (/\/\.claude\/worktrees\/[^/]+$/u.test(at))
+    return "a host-owned worktree (.claude/worktrees); the host removes it";
+  // The person may have named a folder there in which others stand too, so only its own form counts.
+  const isOfT3 =
+    t3WorktreesDirs(env).some(
+      (dir) => inside(at, dir) && T3_THREAD.test(at.slice(canonical(dir).length)),
+    ) &&
+    !managedWorktreeRoots(env).some((root) => inside(worktree, root)) &&
+    !isBesideProject(worktree) &&
+    !isFanoutWorktree(worktree);
+  return isOfT3 ? "a worktree of a T3 Code thread; remove it there" : null;
+};
 
 /** The commit of a local branch, or null when there is none. */
 const branchTip = (cwd: string, branch: string): string | null => {
@@ -2699,8 +2723,9 @@ async function cleanMergedBranch(
       );
       return done();
     }
-    if (hostOwned(entry.path)) {
-      out.notes.push(`local ${branch} is checked out in ${entry.path}, ${HOST_OWNED}; kept both`);
+    const host = index > 0 ? hostOwned(entry.path, env) : null;
+    if (host) {
+      out.notes.push(`local ${branch} is checked out in ${entry.path}, ${host}; kept both`);
       return done();
     }
     const place = placeOf(entry.path, env);
@@ -3039,8 +3064,9 @@ export function sweepWorktrees(
       );
       continue;
     }
-    if (hostOwned(entry.path)) {
-      keep(HOST_OWNED);
+    const host = hostOwned(entry.path, env);
+    if (host) {
+      keep(host);
       continue;
     }
     if (unreadable) {

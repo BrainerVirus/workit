@@ -17,7 +17,15 @@ import { cardOf, ownCard, type CatchUpCard } from "../catch-up-card";
 import { askedLines, briefLines, ownLines, returnLine, tellsMore } from "../catch-up-person";
 import { configuredLocale, timeOf, wordsFor } from "../catch-up-words";
 import { catchUpMode } from "../core/config";
-import { answersCard, askForCard, mayStillCome, type CardOwed } from "./catch-up-thread";
+import { drawsNothing, keepSaying, takeSaid, takeUnsaid } from "./catch-up-say";
+import {
+  answersCard,
+  askForAsked,
+  askForCard,
+  inThread,
+  mayStillCome,
+  type CardOwed,
+} from "./catch-up-thread";
 import {
   giveUp,
   holdReturn,
@@ -29,6 +37,7 @@ import {
   settleReturn,
   toldAt,
   tryToTell,
+  typedByPerson,
   type PersonHere,
 } from "./person-seen";
 import type { HookInput } from "./protocol";
@@ -60,6 +69,8 @@ export type OwedOverview = Overview & {
   expire: () => OwedOverview | null;
   /** What a card in the thread needs to say that it was told. */
   owed?: CardOwed;
+  /** It was the last try. */
+  isLast?: boolean;
 };
 
 /** Files of absences that are over; `<epoch ms>-<session>` is of a session that told its own questions after one. */
@@ -145,15 +156,17 @@ const awayFor = ({ away }: CatchUp): string =>
 const idOf = (session: string): string =>
   createHash("sha256").update(session).digest("hex").slice(0, 16);
 
+const COULD_NOT =
+  "Workit: the user is back, and their catch-up could not be shown on their screen.";
+const TEXT_COMMAND = "workit catch-up";
 /** After the last try: one line on the screen; or, when that does not arrive either, the agent says it. */
 const failedOverview = (host: HookInput["host"]): OwedOverview => {
-  const command = host === "opencode" ? `/${CATCH_UP_COMMAND}` : "workit catch-up";
+  const command = host === "opencode" ? `/${CATCH_UP_COMMAND}` : TEXT_COMMAND;
   return {
     state: null,
     text: wordsFor(configuredLocale()).failedToShow(command),
     note: `Workit: the catch-up could not be shown, and a line on the user's screen says so; ${MORE}`,
-    take: () => () =>
-      `Workit: the user is back, and their catch-up could not be shown on their screen. Tell them in one line: ${command} shows it.`,
+    take: () => () => `${COULD_NOT} Tell them in one line: ${command} shows it.`,
     expire: () => null,
   };
 };
@@ -270,11 +283,42 @@ export function overviewOwed(
         return failed()?.take()?.() ?? null;
       };
     };
-    return { ...overview, take, expire: failed, owed: { name, isWhole } };
+    return { ...overview, take, expire: failed, owed: { name, isWhole }, isLast };
   } catch {
     return null;
   }
 }
+
+/** A run is over, or the next message came without the end of it: what the agent said of it is told. */
+export const settleSaid = (input: HookInput): void => {
+  const said = takeSaid(input);
+  if (said) settleTold(input, said.at, said.owed);
+};
+
+/** The agent left it out three times: with the next message one line says so, as elsewhere. */
+const askToSayLess = (input: HookInput): Overview | null => {
+  if (input.event.kind !== "context.turn" || !typedByPerson(input, input.event.prompt)) return null;
+  const one = takeUnsaid(input);
+  // The tries of a session's own questions are over by now; those of a return say whether another told it.
+  if (!one || !(one.at.isLater || isUntold(input, one.at)) || !giveUp(input, one.at)) return null;
+  return { text: "", note: `${COULD_NOT} Tell them in one line: ${TEXT_COMMAND} shows it.` };
+};
+
+/** In an app that draws nothing of a hook the agent says it, and until it did, it is owed. */
+const askToSay = (
+  input: HookInput,
+  at: PersonHere | null,
+  options: ShowOptions,
+): Overview | null => {
+  settleSaid(input);
+  if (!at) return askToSayLess(input);
+  const overview = isUntold(input, at) ? overviewOwed(input, at, options) : null;
+  if (!overview) return null;
+  const { text, owed, take, isLast = false } = overview;
+  if (owed) keepSaying(input, { text, at, owed, isLast });
+  else if (!take()) return null;
+  return { text: "", note: toSay(text) };
+};
 
 /** The same for a host whose hook puts it on the screen with its answer: it counts as told. */
 export function overviewOnReturn(
@@ -283,6 +327,9 @@ export function overviewOnReturn(
   options: ShowOptions = {},
 ): Overview | null {
   try {
+    const asked = askedInThread(input);
+    if (asked) return asked;
+    if (drawsNothing(input)) return askToSay(input, at, options);
     // Before it counts as a try: there are only three.
     if (at && mayStillCome(input, at)) return null;
     const owed = overviewOwed(input, at, options);
@@ -291,16 +338,16 @@ export function overviewOnReturn(
       owed.take();
       return null;
     }
-    const asked = at && owed ? askForCard(input, at, owed) : null;
-    if (asked) return { text: "", note: asked };
+    const note = at && owed ? askForCard(input, at, owed) : null;
+    if (note) return { text: "", note };
     if (!at || !owed?.take()) return null;
-    const { state, text, note } = owed;
+    const { state, text } = owed;
     if (!state || input.host !== "claude_code" || !handToBand(at.session, state, text))
-      return { text, note };
+      return { text, note: owed.note };
     if (!state.away)
       return {
         text: state.needsYou.length ? returnLine(state, wordsFor(configuredLocale())) : text,
-        note,
+        note: owed.note,
       };
     // Said twice on one screen it is noise: beside the band one line stays in the conversation.
     return {
@@ -352,4 +399,30 @@ export const catchUpNow = (input: HookInput, running: RunningReader): Overview |
     }),
     note: `Workit: the user ran /${CATCH_UP_COMMAND}. The catch-up is on their screen${foldedIn(input.host)}; nothing to do now; ${MORE}`,
   };
+};
+
+/** The text goes to the screen right away, in an app that has nothing else for it. Null when it cannot be read. */
+const textNow = (input: HookInput): Overview | null => {
+  const found = catchUpNow(input, runningChecks);
+  if (found) settleAsked(input);
+  return found;
+};
+
+/** The message is the command, typed in a thread of T3 Code. */
+export const asksInThread = ({ event, host }: HookInput): boolean =>
+  event.kind === "context.turn" &&
+  !event.scheduled &&
+  event.prompt?.trim() === `/${CATCH_UP_COMMAND}` &&
+  inThread(host, process.env);
+
+/**
+ * What that gives. Codex has no command of a plugin there, so the words come as
+ * a message; the mod of Claude Code asks for its command (src/catch-up.ts there). Null for any other
+ * one, and for a catch-up that cannot be read: the agent has the words.
+ */
+export const askedInThread = (input: HookInput): Overview | null => {
+  if (!asksInThread(input)) return null;
+  const card = catchUpNow(input, runningChecks)?.card?.();
+  const note = card ? askForAsked(input, card) : null;
+  return note ? { text: "", note } : textNow(input);
 };

@@ -159,6 +159,10 @@
   /** The items whose words the server does not have yet. */
   const unkept = new Set();
   let pause;
+  /** Before the next try of itself, and whether `pause` is that one. */
+  const FIRST_WAIT = 3000;
+  let wait = FIRST_WAIT;
+  let isRetry = false;
   let keeping = Promise.resolve();
   /** The server gave what they wrote on this card before. */
   let isRead = false;
@@ -227,7 +231,8 @@
     const params = { name: "workit_card_data", arguments: { card: shown.id, ...args } };
     try {
       const reply = await Promise.race([ask("tools/call", params), late]);
-      // An error of the server may come as a reply too: its text is no JSON.
+      // Codex hands on an error of the server as a reply, whose text may be JSON as well.
+      if (reply.isError) throw new Error("The server failed.");
       return JSON.parse(reply.content[0].text);
     } finally {
       clearTimeout(timer);
@@ -251,14 +256,31 @@
       const said = Object.fromEntries(items.map((item) => [item, words(item)]));
       if (items.length && !(await call({ said })).isKept) throw new Error("It was not kept.");
       trouble = "";
+      wait = FIRST_WAIT;
     } catch (error) {
       for (const item of items) unkept.add(item);
       const { notKept, notKeptStopped } = shown.words;
       // Only what the app says itself is given as the reason.
-      trouble = /not running/u.test(error.message) ? notKeptStopped : notKept;
-      pause ??= setTimeout(keep, 3000);
+      const isStopped = /not running/u.test(error.message);
+      trouble = isStopped ? notKeptStopped : notKept;
+      tryIn(wait, true);
+      // Each call keeps the agent at work, and the app stops one only after 8 minutes without any. A
+      // stopped one hears nothing of it, and is asked often: it may run again at any moment.
+      wait = isStopped ? FIRST_WAIT : Math.min(wait * 2, 600_000);
     }
     update();
+  };
+  const tryIn = (ms, isAgain = false) => {
+    if (pause !== undefined) return;
+    isRetry = isAgain;
+    pause = setTimeout(keep, ms);
+  };
+  /** The person is at it: no long wait from an older failure. */
+  const startAgain = () => {
+    wait = FIRST_WAIT;
+    if (!isRetry) return;
+    clearTimeout(pause);
+    pause = undefined;
   };
   const keep = () => {
     clearTimeout(pause);
@@ -291,7 +313,8 @@
     box.oninput = () => {
       unkept.add(item);
       // Also while they go on: the app lets no call of a page through that it is about to drop.
-      pause ??= setTimeout(keep, 400);
+      startAgain();
+      tryIn(400);
       update();
     };
     box.onkeydown = (event) => {
@@ -379,6 +402,7 @@
     }
     isBusy = false;
     draw();
+    startAgain();
     keep();
     parts[0][1].focus();
   }

@@ -104,6 +104,33 @@ test("Then its other rows say what the text of the command says under the questi
   expect(rows.at(-1)!.text).toStartWith("1 more waits in another session");
 });
 
+test("Given rows with a list, Then the first entry stands beside the label and each further one on a line below it", () => {
+  const branches = ["feat/tides", "fix/report", "feat/clock"];
+  const listed = (count: number) => {
+    const names = branches.slice(0, count);
+    const state = {
+      ...TIDE,
+      open: names.map((branch) => ({ branch, pr: null, commits: 2 })),
+      decided: names.map((text) => ({ text, undo: "git revert --no-edit 1a", isNew: true })),
+      running: names.map((branch) => ({ kind: "work", title: branch, branch, since: ago(5) })),
+    } as unknown as CatchUp;
+    // What runs has not landed either, but stands in its own row.
+    return [cardOf({ ...state, running: [] }, en), cardOf({ ...state, open: [] }, en)].flatMap(
+      ({ rows }) => rows,
+    );
+  };
+  for (const count of [1, 3]) {
+    const rows = listed(count);
+    const linesOf = (label: string) =>
+      rows.findLast((row) => row.label === label)?.text.split("\n");
+    expect(linesOf(en.notLanded)).toEqual(branches.slice(0, count));
+    expect(linesOf(en.decided)).toHaveLength(count);
+    expect(linesOf(en.decided)![0]).toStartWith("1. feat/tides");
+    expect(linesOf(en.labels.running)).toHaveLength(count);
+    expect(rows.filter(({ text }) => /^\s|\s$/u.test(text))).toEqual([]);
+  }
+});
+
 test("Given no question, Then the absence is the head, or that nothing waits", () => {
   const free = { ...TIDE, needsYou: [], leftOut: [] };
   expect(cardOf(free, en)).toMatchObject({

@@ -10,6 +10,7 @@ import type {
 } from "../protocol";
 import { helperIsDue, helperRole, helperRoles, settleHelperCall } from "../antigravity-helpers";
 import { hookFolder } from "../cwd-normalize";
+import { withoutT3Guidance } from "../prompt-text";
 import {
   ANTIGRAVITY_DESCRIPTOR,
   antigravityDescriptor,
@@ -172,7 +173,10 @@ export const parseAntigravityHookInput = (value: unknown): AntigravityParseResul
       ...folder,
       modelName: optionalText(value.modelName),
       transcriptPath: optionalText(value.transcriptPath),
-      lastUserInput: optionalText(value.lastUserInput),
+      // By its form alone: T3 Code after 0.1.18 has one `agy` for several threads, without their variable.
+      lastUserInput: nonEmpty(value.lastUserInput)
+        ? withoutT3Guidance(value.lastUserInput)
+        : optionalText(value.lastUserInput),
       invocationNum:
         typeof value.invocationNum === "number" && Number.isFinite(value.invocationNum)
           ? value.invocationNum

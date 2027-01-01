@@ -65,7 +65,8 @@ const rowsOf = (lines: readonly PersonLine[]): PersonLine[] => {
   for (const { label, text } of lines) {
     const last = rows.at(-1);
     if (label || !last || /^\S/u.test(text)) rows.push({ label, text: text.trim() });
-    else last.text += `\n${text.trim()}`;
+    // A label may have nothing beside it in the text: here its first entry stands there.
+    else last.text = [last.text, text.trim()].filter(Boolean).join("\n");
   }
   return rows;
 };

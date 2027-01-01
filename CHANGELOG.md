@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- In T3 Code `/wk-catch-up` works in Claude Code and Codex threads, Antigravity's agent says the catch-up that no screen showed, and `workit doctor` names the agents there without Workit
 - `workit pr land` goes on when another merge makes only the changelog conflict
 - `workit sessions search` finds what you wrote below a pasted line of Claude Code
 - On a slow Windows machine the lookup of the PATH no longer gives up
@@ -29,14 +30,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Where Workit cannot tell you from an agent, as in T3 Code's terminal, it asks you in a small window of your system instead of refusing; an agent can ask you there too
 - In Claude Code and Codex threads of T3 Code the catch-up is a card with each open question, its recommendation and a comment box that answers in the chat
+- Where Workit cannot tell you from an agent, as in T3 Code's terminal, it asks you in a small window of your system instead of refusing; an agent can ask you there too
 
 ### Changed
 
-- On Linux and macOS the hooks start without Node and judge a harmless command about ten times faster; after this upgrade Codex asks once to trust the Workit hooks again
 - `workit git commit` refreshes Workit's own commit hook, so `workit doctor --fix` is no longer needed for it
 - `workit setup` allows the commands that ask in Workit's own window in Claude Code and Codex, so you get one question; `workit upgrade` does it for an earlier setup
+- On Linux and macOS the hooks start without Node and judge a harmless command about ten times faster; after this upgrade Codex asks once to trust the Workit hooks again
 
 ## [5.1.0] - 2026-12-31
 

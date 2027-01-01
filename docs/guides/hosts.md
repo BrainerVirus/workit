@@ -598,7 +598,7 @@ brings the new one.
 | --- | --- |
 | Refuses and asks | `PreToolUse` refuses what it refuses on the other hosts, such as a push onto a protected branch, and lets Antigravity ask you before `workit feedback`. What only you may run, such as `workit grant set`, asks you [in a window](grants.md#when-a-window-asks-you). A hook that cannot run lets the call go |
 | Heavy commands | A raw test suite, build or dev server is rewritten to its Workit command, as on Claude Code |
-| Catch-up | Run `workit catch-up` in a terminal. The text also goes into the conversation at your first message when you are back, but the terminal of `agy` 1.6.7 keeps it without showing it; the desktop app was not tried |
+| Catch-up | The agent begins its answer with it at your first message when you are back, since the terminal of `agy` 1.6.7 and T3 Code do not show what a hook says. If the agent leaves it out, it comes with your next message, three times at most; then one line says so. `agy -p` gets none. `workit catch-up` in a terminal shows all of it. The desktop app was not tried: there the text goes into the conversation |
 | Questions | One from the question tool waits in the catch-up until you answer it, and your answer closes it; one that you skip stays. While you are [away](concepts.md#i-am-away) it is kept for you and the agent goes on. A **Needs you** list in a reply is not read: `workit catch-up --done <id>` closes a question |
 | Skills | All of them, by name in your message; no slash commands |
 | Agents | No agents of its own. Starting a helper as `workit-implementer`, by its role or in its prompt, is refused until its prompt names the worktree that `workit fanout worktree create` made; in a call that starts several, each is judged and the refusal names which. A helper that the call names as `workit-implementer`, `workit-verifier` or `workit-reviewer`, by its role or in its prompt, gets that role's orders and limits, so an implementer cannot write in your checkout. For the seconds in which helpers of different roles start at once, a write that one of those roles may not do is refused with "try again". A verdict of its own session (`ANTIGRAVITY_CONVERSATION_ID`) counts as another session's |
@@ -621,7 +621,9 @@ outside the repository.
 
 T3 Code starts your own Claude Code, Codex and OpenCode, and the Workit plugins you
 installed for them load there. Workit installs nothing into T3 Code itself, except
-the links for its [Antigravity](#antigravity--t3-code) providers.
+the links for its [Antigravity](#antigravity--t3-code) providers. `workit doctor`
+(`t3_code`) says which of the agents that are turned on there have Workit, and how to add it to
+the others.
 
 What works in its threads:
 
@@ -637,7 +639,9 @@ What works in its threads:
   an agent that has nothing to do, after 2 minutes while you are in another thread and after 8
   with its thread open. From then on the card says that new text is **not saved**, and shows
   what was saved once the agent has run. Send still works and starts the agent.
-  In OpenCode threads the agent begins its answer with it, and `/wk-catch-up` brings all of it.
+  In OpenCode and Antigravity threads the agent begins its answer with it.
+- `/wk-catch-up`, typed in a thread, brings all of it at any time: as the card in Claude
+  Code and Codex threads, which starts the agent once, and from the agent in OpenCode threads.
 - [Away](concepts.md#i-am-away) stays on when another agent, a scheduled task or a tool
   writes into a thread, also when a delegated task ends or a watched pull request changes.
   Some look like yours and still end it: "Continue where you left off.", which T3 Code
@@ -648,15 +652,17 @@ What works in its threads:
 What does not:
 
 - **Codex** runs the hooks only after you trusted them in Codex itself
-  ([Codex](#codex-cli--desktop)). Until then they are skipped and T3 Code shows
-  nothing; `workit doctor` warns with `codex_hooks`.
+  ([Codex](#codex-cli--desktop)), and since October 2026 asks again after each update of
+  the plugin. Until then they are skipped and T3 Code shows nothing, no catch-up either.
 - **OpenCode** threads have no [password field](#a-password-for-one-command), so the
   command is not run: run it yourself in a terminal.
 - **A terminal inside T3 Code** counts as an agent's shell, so what only you may run,
   such as `workit grant set`, asks you [in a window](grants.md#when-a-window-asks-you).
 
-**Antigravity** threads were not tried in T3 Code. By the code, they get what is
-listed under [Antigravity](#antigravity--t3-code). When such a thread hands work to
+**Antigravity** threads get what is listed under [Antigravity](#antigravity--t3-code)
+(tried on 0.1.18: a refused push, a question with its answer, the catch-up). The agent
+begins its answer with the catch-up; there is no card. A message that you write while the
+agent works ends [away](concepts.md#i-am-away) only with your next one. When such a thread hands work to
 an agent of any provider, an implementer needs a worktree: one that Workit made, or
 T3 Code's own (`isolation: "worktree"`). For this the hooks read T3 Code's local
 database and never write to it.

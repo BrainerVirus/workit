@@ -7,6 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { AWAY_MS, shownStamp } from "../catch-up";
 import { lastAgentEnd, readAway, typedWhileAway, type Away } from "../catch-up-away";
+import { hostCommand } from "../core/live-session";
 import { pidAlive } from "../core/proc-tree";
 import { stateDir } from "../core/workit-paths.mjs";
 import { appendHookObserved } from "../ledger";
@@ -24,13 +25,18 @@ const HOST_BLOCK = new RegExp(String.raw`^\s*<${HOST_TAG}[\s>]`);
 /** A slash command (`/review 12`), never a path (`/tmp/x`). */
 const COMMAND = /^\s*\/[\w:-]+(?:\s|$)/;
 
+/** `-p`, `--print` or `--prompt` among its options, each with one value at most: what comes after is the prompt. */
+const AGY_PRINT =
+  /^\S*agy(?:\s+(?!--?(?:i|prompt-interactive)\b)--?[\w-]+(?:[=\s][^-\s]\S*)?)*?\s+--?(?:p|print|prompt)(?=[=\s]|$)/u;
 /** Enough for all that Codex writes between the start of a turn and its prompt hook. */
 const TURN_BYTES = 256 * 1024;
 /**
  * `codex exec`: its event is that of a typed prompt, but the transcript says who began this turn, also
  * where the person goes on with such a session. Without one (`--ephemeral`) nobody can tell.
+ * `agy -p`: only its own command line says it.
  */
 const byProgram = ({ host, transcriptPath }: HookInput): boolean => {
+  if (host === "antigravity_cli") return AGY_PRINT.test(hostCommand());
   if (host !== "codex_cli" || !transcriptPath) return false;
   try {
     for (const line of tail(transcriptPath, fs.statSync(transcriptPath).size, TURN_BYTES)
@@ -115,9 +121,9 @@ export const atLead = (input: HookInput): boolean =>
   Boolean(input.session.id) && !input.session.agentId && !headless(input);
 
 /** The absence that this message ended, also in a folder where Workit keeps nothing. */
-const endedBy = (input: HookInput, prompt: string | null | undefined): Away | null => {
+const endedBy = (input: HookInput, isTyped: boolean): Away | null => {
   try {
-    return prompt && atLead(input) && typed(input, prompt) ? typedWhileAway(process.env) : null;
+    return isTyped && atLead(input) ? typedWhileAway(process.env) : null;
   } catch {
     // It cannot be ended: `workit away --end` says why.
     return null;
@@ -375,9 +381,11 @@ export function recordPersonSeen(
   { isAnswer = true, isLook = false }: { isAnswer?: boolean; isLook?: boolean } = {},
 ): PersonHere | null {
   let back: PersonHere | null = null;
-  const ended = isLook ? null : endedBy(input, prompt);
+  // What is no answer was seen to be the person's: no command tells that by itself.
+  const isTyped = Boolean(prompt && (typed(input, prompt) || (!isAnswer && COMMAND.test(prompt))));
+  const ended = isLook ? null : endedBy(input, isTyped);
   try {
-    if (!prompt || !atLead(input) || !typed(input, prompt)) return null;
+    if (!isTyped || !atLead(input)) return null;
     const now = Date.now();
     const at = personSession(input);
     // One stamp for all sessions, also where Workit keeps nothing: to type in another one is to be

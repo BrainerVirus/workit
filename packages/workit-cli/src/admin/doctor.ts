@@ -14,6 +14,7 @@ import {
 } from "./antigravity-install";
 import { codexContentHash, codexTrustBaseline } from "./codex-trust";
 import { findHostExecutable } from "./host-install";
+import { checkT3Code } from "./t3-code-check";
 import {
   personSteps,
   personStepsIn,
@@ -255,6 +256,7 @@ type DoctorCheckId =
   | "opencode_version"
   | "claude_plugin"
   | "antigravity_plugin"
+  | "t3_code"
   | "claude_session_plugin"
   | "codex_session_plugin"
   | "hook_issued_sessions"
@@ -4658,6 +4660,7 @@ const RUN_CHECKS: Array<(res: Resolved) => DoctorCheck | null> = [
   checkOpencodeVersion,
   checkClaudePlugin,
   checkAntigravityPlugin,
+  checkT3Code,
   checkClaudeSessionPlugin,
   checkCodexSessionPlugin,
   checkHookIssuedSessions,
