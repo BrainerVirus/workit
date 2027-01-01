@@ -53,7 +53,8 @@ quiet either:
 
 On Linux and macOS, where Workit itself is installed and neither its [compiled
 program](install.md#the-compiled-program) nor a Node can run the hook, a tool call is refused instead:
-nobody judged it. Run `workit upgrade` in your terminal, or install Node 24. With only the plugin of a
+nobody judged it. The refusal names the line that installs Workit again. With Node on the machine `workit
+upgrade` does it too. If you deleted Workit by hand, remove its plugin from the app. With only the plugin of a
 marketplace the hooks are off, as above.
 
 Every event also writes one `[workit] <host> hook unavailable: <cause>` line on

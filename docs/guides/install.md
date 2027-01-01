@@ -33,13 +33,25 @@ After 5.1.0, on Linux and macOS (x64 and arm64), Workit also comes compiled into
 - **To switch it off:** `WORKIT_PROGRAM=0` in your shell profile; Node then runs everything, as before. An
   app that you start from a menu may not read that file.
 - **When it is missing or does not start,** Node goes on and Workit says so in one line. The row
-  `compiled_program` of `workit doctor` says what runs Workit.
+  `compiled_program` of `workit doctor` says what runs Workit, and `workit upgrade` installs the program again.
 
 On a machine without Node:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/BrainerVirus/workit/main/scripts/install.sh | sh
 ```
+
+There the hooks and the MCP servers run on the program too. Three things to know:
+
+- **An upgrade stops no session.** One that was open goes on with the version it started with. A plugin and a
+  `workit` of different versions work together, and a new session says which two they are.
+- **Claude Code's plugin needs `node` until Workit has seen it.** Any `workit` command changes that. So after you
+  install or update the plugin in Claude Code itself, run one (`workit doctor`) before the next session. The
+  same goes if you turned on automatic updates for the `workit` marketplace, which are off unless you did:
+  Workit then mostly does it by itself, in the session that fetched the update. A session that is too early
+  shows hook errors, and Workit checks nothing in it.
+- **If the program is gone or damaged,** Workit's hooks refuse each tool call, since nobody can check it. Run
+  the line above again. If you no longer want Workit, remove its plugin from the app.
 
 ### Which Node runs Workit
 

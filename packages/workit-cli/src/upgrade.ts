@@ -11,7 +11,7 @@ import {
   permissionDiff,
   planHostPermissions,
 } from "./admin/host-permissions";
-import { startClaudeHooksWithoutNode } from "./admin/host-install";
+import { startClaudeHooksWithoutNode } from "./admin/claude-hooks";
 import { createProgress } from "./progress";
 import { createStyle } from "./style";
 import { agentHostMarker } from "./update-check";

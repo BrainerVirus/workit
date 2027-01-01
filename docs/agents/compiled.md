@@ -110,9 +110,14 @@ table test of `start-sh.test.ts` by itself.
   2.7 s at the first call of an account on x64, and on arm64 34 to 36 s and then 22 s at every call,
   past the 15 s the host waits; `node` took 0.1 to 0.2 s beside it, an empty PowerShell 0.3 s. So
   the plugin is shipped with `node` and `args`, and `core/hook-start.mjs` changes the installed copy on
-  Linux and macOS: at `workit setup`, at `workit upgrade` and at each session start. When Claude Code
-  updates the plugin by itself, the next session starts its hooks with `node`, as up to 5.1.0, and the
-  one after it with `start.sh`. Hooks that need `node` and find none are an error line in that session.
+  Linux and macOS: at every `workit` command, and after every hook that the program answers
+  (`workit-cli/src/admin/claude-hooks.ts`, under 0.5 ms a start); on Node at each session start.
+  Claude Code updates a marketplace like ours by itself only where the person turned that on (`/plugin`,
+  Marketplaces; `autoUpdate` in `known_marketplaces.json`), and does it after a session has started, for
+  the next one. So the new copy is changed before that, unless nothing of Workit but the Rust binary ran in
+  between. Then, and after a `claude plugin install` or `update` by hand with no `workit` command after it,
+  a session starts its hooks with `node`, as up to 5.1.0. Without a Node each is an error line there and no
+  call is judged, until any `workit` command and a new session.
   It changes only what Claude Code itself put under `plugins/cache`, links resolved, and nothing in a
   git work tree: with the whole profile in git the hooks go on starting with `node`.
 - `mcp_config.json` of Antigravity can name no system either, so it is shipped as in 5.1.0 and both

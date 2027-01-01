@@ -66,12 +66,12 @@ import {
   makeCodexHome,
   planHostInstall,
   runHostInstall,
-  startClaudeHooksWithoutNode,
   type HostCommandRunner,
   type HostId,
   type HostInstallCommand,
   runHostCommand,
 } from "./host-install";
+import { startClaudeHooksWithoutNode } from "./claude-hooks";
 import { codexAgentsLauncher, plannedAgentsLauncher } from "../upgrade/codex-marketplace";
 import { serializeLike } from "./json-layout";
 

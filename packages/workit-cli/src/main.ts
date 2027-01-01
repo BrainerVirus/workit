@@ -38,6 +38,7 @@ import {
   type Io,
 } from "./output";
 import { removedLine } from "./removed-names";
+import { startClaudeHooksWithoutNode } from "./admin/claude-hooks";
 import { createStyle } from "./style";
 import type { CheckUsage } from "@workit-dev/core/src/store/events/record";
 import {
@@ -774,6 +775,7 @@ export async function runCli(): Promise<never> {
     (await import("./update-check")).refreshUpdateCache(process.env);
     process.exit(0);
   }
+  startClaudeHooksWithoutNode(userHome(process.env), process.env);
   const argv = process.argv.slice(2);
   const timing = (): RunTiming => ({
     at: Math.round(performance.timeOrigin),

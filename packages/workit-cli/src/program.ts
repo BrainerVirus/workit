@@ -16,6 +16,7 @@ import {
   STARTED_SUFFIX,
   startedAt,
 } from "@workit-dev/core/src/core/program-bin.mjs";
+import { userHome } from "@workit-dev/core/src/core/workit-paths.mjs";
 import { NPM_STAND_IN } from "./install/node";
 import pkg from "../package.json" with { type: "json" };
 
@@ -41,6 +42,16 @@ const sayStarted = (): void => {
     writeFileSync(`${process.execPath}${STARTED_SUFFIX}`, "1", { flag: "r+" });
   } catch {
     // Not installed, or not ours to write: the launcher asks again.
+  }
+};
+
+/** Claude Code may have put a copy of its plugin there that starts `node`. */
+const lookAtClaude = async (): Promise<void> => {
+  const { startClaudeHooksWithoutNode } = await import("./admin/claude-hooks");
+  try {
+    startClaudeHooksWithoutNode(userHome(process.env), process.env);
+  } catch {
+    // No home directory: no plugin to look at.
   }
 };
 
@@ -79,12 +90,14 @@ const entryAt = (file: string): (() => Promise<unknown>) | null => {
   }
 };
 
-/** For bin/start.sh: this program judged the call. Registered last, so what the hook's own exit handler decides is already in. */
-const sayAnswered = (): void => {
-  if (byShell)
-    process.once("exit", (code) => {
-      if (Number(process.exitCode ?? code) === 0) process.exitCode = ANSWERED_EXIT;
-    });
+/** After a hook: bin/start.sh is told that this program judged the call. */
+const answered = async (): Promise<void> => {
+  if (!byShell) return;
+  // Registered last, so what the hook's own exit handler decides is already in.
+  process.once("exit", (code) => {
+    if (Number(process.exitCode ?? code) === 0) process.exitCode = ANSWERED_EXIT;
+  });
+  await lookAtClaude();
 };
 
 const [own, first, ...rest] = [process.argv[0] ?? process.execPath, ...process.argv.slice(2)];
@@ -99,7 +112,7 @@ if (first === "-e") {
 } else if (first === "--program-version") {
   process.stdout.write(`workit-program ${pkg.version}\n`);
 } else if (first === FOR_PLUGIN) {
-  if (await (await import("./program-plugin")).servePlugin(rest)) sayAnswered();
+  if (await (await import("./program-plugin")).servePlugin(rest)) await answered();
   else {
     process.stderr.write(`workit-program: Workit ${pkg.version} does not know ${rest.join(" ")}\n`);
     process.exitCode = 126;
@@ -109,7 +122,7 @@ if (first === "-e") {
   if (entry) {
     process.argv = [own, path.resolve(first), ...rest];
     await entry();
-    sayAnswered();
+    await answered();
   } else {
     process.stderr.write(`workit-program: ${first} is no entry of Workit ${pkg.version}\n`);
     process.exitCode = 126;
