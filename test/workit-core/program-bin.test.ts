@@ -161,10 +161,18 @@ for (const host of ["claude-code", "codex", "antigravity"] as const) {
       const file = path.join(scratch, `${host} hangs.program`);
       writeFileSync(file, "#!/bin/sh\nexec sleep 60\n", { mode: 0o755 });
       const late = { WORKIT_PROGRAM_BIN: file, WORKIT_HOOK_DEADLINE_MS: "1500" };
-      const run = ask(host, "hangs", late, LATE);
-      expect(run.error).toBeUndefined();
-      expect(run.stdout, run.stderr).toMatch(REFUSED);
-      expect(run.rows).toHaveLength(1);
+      for (const command of [GUARDED, LATE]) {
+        const run = ask(host, `hangs ${command.slice(0, 3)}`, late, command);
+        expect(run.error).toBeUndefined();
+        expect(run.stdout, command + run.stderr).toMatch(REFUSED);
+        expect(run.rows).toHaveLength(1);
+      }
+      // So too where bin/start.sh asked it, and began long ago.
+      const before = {
+        WORKIT_HOOK_ASKED: "program",
+        WORKIT_PROGRAM_STARTED: String(Date.now() - 60_000),
+      };
+      expect(ask(host, "after start.sh", before).stdout).toMatch(REFUSED);
     },
     60_000,
   );

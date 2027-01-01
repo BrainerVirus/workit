@@ -32,6 +32,22 @@ export const ANSWERED_EXIT = 90;
 export const ASKED_ENV = "WORKIT_HOOK_ASKED";
 
 /**
+ * How long the program may take. Less than the hook may (hooks/deadline.ts HOST_HARD_LIMITS), so
+ * that Node has time to judge the call after it. bin/start.sh has the same numbers.
+ * @param {string} host
+ */
+export const programLimitMs = (host, env = process.env) => {
+  const given = Number(env.WORKIT_HOOK_DEADLINE_MS);
+  if (given > 0) return given;
+  return host === "claude_code" ? 8_000 : 16_000;
+};
+
+/** From here on a tool call that nobody judges in time is refused: programFailed() in core/compiled.ts reads it. */
+const noteFailed = () => {
+  /** @type {any} */ (globalThis).workitProgramFailed = true;
+};
+
+/**
  * Reads, for a launcher, what bin/start.sh did before it, and takes it out of the environment.
  * The time that a program which did not answer took counts for this hook's deadline.
  */
@@ -42,7 +58,10 @@ export const takeAsked = (env = process.env) => {
   delete env[STARTED_ENV];
   // processStart() in core/compiled.ts reads it.
   if (started > 0) /** @type {any} */ (globalThis).workitStartedAt = started;
-  return { native: asked.includes("native"), program: asked.includes("program") };
+  // start.sh goes on to Node only when the program gave no answer.
+  const program = asked.includes("program");
+  if (program) noteFailed();
+  return { native: asked.includes("native"), program };
 };
 
 export const programTarget = (platform = process.platform, arch = process.arch) =>
@@ -161,12 +180,16 @@ export const askProgram = ({ script, version, payload, limitMs, env = process.en
     windowsHide: true,
     env: { ...env, [STARTED_ENV]: String(performance.timeOrigin) },
   });
+  const failed = (/** @type {string} */ how) => {
+    noteFailed();
+    return { failed: `${found.file}${how}` };
+  };
   // EPIPE: it ended before it had read everything, and how it ended says the rest.
   if (run.error && /** @type {any} */ (run.error).code !== "EPIPE")
-    return { failed: `${found.file}: ${run.error.message}` };
-  if (run.signal) return { failed: `${found.file} was stopped by ${run.signal}` };
-  if (run.status !== 0) return { failed: `${found.file} exited ${run.status}` };
-  if (!isHookAnswer(run.stdout, payload)) return { failed: `${found.file} gave no answer` };
+    return failed(`: ${run.error.message}`);
+  if (run.signal) return failed(` was stopped by ${run.signal}`);
+  if (run.status !== 0) return failed(` exited ${run.status}`);
+  if (!isHookAnswer(run.stdout, payload)) return failed(" gave no answer");
   return { stdout: run.stdout, stderr: run.stderr };
 };
 

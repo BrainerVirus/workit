@@ -9,8 +9,9 @@
 #      version manager, and Antigravity's own.
 # When none can: with the program off the hooks are off, as they always were without a Node, and
 # the session is told. With it on, a tool call is refused: nobody judged it.
-# On Windows Node goes first and alone. Claude Code sources this file, so it has no $0 there; every
-# name starts with wk_, since an assignment would change a variable of the host that is exported.
+# On Windows Claude Code does not come here, and for the others Node goes first and alone.
+# Claude Code sources this file, so it has no $0 there (core/hook-start.mjs); every name starts
+# with wk_, since an assignment would change a variable of the host that is exported.
 # macOS reads it with bash 3.2, which ends $( ) at the `)` of a case pattern without its `(`, and
 # takes an apostrophe of a comment in there for a quote.
 
@@ -38,10 +39,9 @@ case $wk_host in
     ;;
 esac
 
-if [ "${OS:-}" = Windows_NT ]; then
-  if [ "$wk_host" = claude-code ]; then exec node "$wk_script"; fi
+if [ "${OS:-}" = Windows_NT ] && command -v node >/dev/null 2>&1; then
   # hooks.json goes on with `node` itself, which still has the payload.
-  if command -v node >/dev/null 2>&1; then exit 1; fi
+  exit 1
 fi
 
 # The state dir as core/workit-paths.mjs resolves it (STATE_DIR_SH; a test holds it verbatim).
@@ -391,7 +391,9 @@ wk_from_source() {
 }
 
 wk_failed=
+wk_began=
 if wk_find_program && ! wk_from_source; then
+  wk_began=$(($(date +%s) - wk_spent))
   # It ends with $wk_answered only when it judged the call, which no other file here does.
   WORKIT_PROGRAM_ASKED=1
   export WORKIT_PROGRAM_ASKED
@@ -417,7 +419,6 @@ if wk_find_program && ! wk_from_source; then
   else
     wk_failed="$wk_program $(wk_ended "$wk_end")"
   fi
-  if [ "$wk_end" = 137 ]; then wk_spent=$((wk_spent + wk_limit)); fi
   wk_row program_fallback "$wk_failed"
   wk_asked="$wk_asked program"
 fi
@@ -427,12 +428,17 @@ if [ -n "$wk_asked" ]; then
   # So that the launcher does not ask them again (takeAsked in core/program-bin.mjs).
   WORKIT_HOOK_ASKED=$wk_asked
   export WORKIT_HOOK_ASKED
-  # What a stuck one took counts for the launcher's time (STARTED_ENV of core/program-bin.mjs).
-  if [ "$wk_spent" -gt 0 ]; then
-    WORKIT_PROGRAM_STARTED=$((($(date +%s) - wk_spent) * 1000))
+  # What they took counts for the launcher's time (STARTED_ENV of core/program-bin.mjs).
+  if [ -z "$wk_began" ] && [ "$wk_spent" -gt 0 ]; then wk_began=$(($(date +%s) - wk_spent)); fi
+  if [ -n "$wk_began" ]; then
+    WORKIT_PROGRAM_STARTED=$((wk_began * 1000))
     export WORKIT_PROGRAM_STARTED
   fi
 fi
+# After a program that gave no answer Node has a limit too: when the host ends a hook that is late,
+# the call goes on, judged by nobody. These seconds are for both, and less than the host waits.
+wk_both=
+if [ -n "$wk_failed" ] && wk_says '"PreToolUse"'; then wk_both=$((wk_limit + 5)); fi
 
 # After a Node failed: one that starts has run the hook, so its end counts and no other judges the
 # call again; one that cannot start, as a version manager's shim without a version, is passed over.
@@ -442,9 +448,25 @@ wk_run() {
     printf '[workit] the compiled program did not answer (%s); Node does. `workit doctor` says more.\n' "$wk_failed" >&2
     wk_failed=
   fi
-  printf '%s' "$wk_payload" | "$1" "$wk_script"
-  wk_end=$?
-  if [ "$wk_end" = 0 ]; then exit 0; fi
+  if [ -n "$wk_both" ]; then
+    wk_left=$((wk_both - $(date +%s) + wk_began))
+    if [ "$wk_left" -lt 1 ]; then wk_left=1; fi
+    wk_ask "$wk_left" "$1" "$wk_script"
+    wk_end=$?
+    if [ "$wk_end" = 137 ]; then
+      wk_row PreToolUse "the compiled program gave no answer, and Node none in time"
+      wk_refuse "workit: nobody judged this call in time, so it does not run. Retry once; if it repeats, stop and report. workit doctor shows it."
+      exit 0
+    fi
+    if [ "$wk_end" = 0 ]; then
+      printf '%s\n' "$wk_out"
+      exit 0
+    fi
+  else
+    printf '%s' "$wk_payload" | "$1" "$wk_script"
+    wk_end=$?
+    if [ "$wk_end" = 0 ]; then exit 0; fi
+  fi
   wk_v=$("$1" -v 2>/dev/null </dev/null) || return 0
   wk_v=${wk_v#v}
   if [ "$wk_name" != Antigravity ] && { [ "$wk_end" = 2 ] || ! wk_on ''; }; then exit "$wk_end"; fi

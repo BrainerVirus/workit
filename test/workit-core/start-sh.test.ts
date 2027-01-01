@@ -16,11 +16,15 @@ import {
 import { tmpdir } from "node:os";
 import path from "node:path";
 import antigravityHooks from "@/packages/workit-antigravity/hooks.json" with { type: "json" };
-import claudeHooks from "@/packages/workit-claude-code/hooks/hooks.json" with { type: "json" };
 import codexHooks from "@/packages/workit-codex/hooks/hooks.json" with { type: "json" };
 import { installRoot } from "@/packages/workit-core/src/core/cli-locate";
+import { START_COMMAND } from "@/packages/workit-core/src/core/hook-start.mjs";
 import { HOOK_NODE_FLOOR } from "@/packages/workit-core/src/core/node-resolve.mjs";
-import { ANSWERED_EXIT, PROGRAM_TARGETS } from "@/packages/workit-core/src/core/program-bin.mjs";
+import {
+  ANSWERED_EXIT,
+  PROGRAM_TARGETS,
+  programLimitMs,
+} from "@/packages/workit-core/src/core/program-bin.mjs";
 import { readHookRuns } from "@/packages/workit-core/src/hooks/hook-runs";
 import { REMOVE_HOOK_MS } from "../shared/timeouts";
 
@@ -34,7 +38,8 @@ type Host = (typeof HOSTS)[number];
 const startSh = (host: Host) => path.join(ROOT, `packages/workit-${host}/bin/start.sh`);
 const text = readFileSync(startSh("claude-code"), "utf8");
 const command = {
-  "claude-code": claudeHooks.hooks.PreToolUse[0].hooks[0].command,
+  // What Linux and macOS start; the plugin is shipped with another (hook-start.test.ts).
+  "claude-code": START_COMMAND,
   codex: codexHooks.hooks.PreToolUse[0].hooks[0].command,
   antigravity: antigravityHooks.workit.PreToolUse[0].hooks[0].command,
 };
@@ -44,11 +49,13 @@ test("Given the three plugins, Then start.sh is one file and holds what the code
   expect(text).toContain(`\nwk_targets="${PROGRAM_TARGETS.join(" ")}"\n`);
   expect(text).toContain(`\nwk_answered=${ANSWERED_EXIT}\n`);
   expect(text).toContain(`\nwk_floor=${HOOK_NODE_FLOOR[0]}\n`);
+  expect(text).toContain(`\nwk_limit=${programLimitMs("codex_cli", {}) / 1000}\n`);
+  expect(text).toContain(` wk_limit=${programLimitMs("claude_code", {}) / 1000} `);
 });
 
 test("Given each hooks file, Then all its hooks run one command", () => {
-  const files = { "claude-code": claudeHooks, codex: codexHooks, antigravity: antigravityHooks };
-  for (const host of HOSTS) {
+  const files = { codex: codexHooks, antigravity: antigravityHooks };
+  for (const host of ["codex", "antigravity"] as const) {
     const found = [...JSON.stringify(files[host]).matchAll(/"command":("(?:[^"\\]|\\.)*")/g)];
     expect(found.length, host).toBeGreaterThan(4);
     expect(new Set(found.map((one) => JSON.parse(one[1]))), host).toEqual(new Set([command[host]]));
@@ -184,11 +191,33 @@ for (const host of HOSTS) {
 
         const node = at.node(path.join(at.home, "node"), "node");
         const judged = await at.run({ ...on, WORKIT_NODE: node });
-        expect(judged.stdout, how).toBe(`node ${at.entry}\n${at.payload()}`);
+        expect(judged.stdout, how).toBe(`node ${at.entry}\n${at.payload()}\n`);
         expect(judged.stderr, how).toMatch(
           /\[workit\] the compiled program did not answer .*; Node does\..*\n$/,
         );
       }
+    },
+    60_000,
+  );
+
+  test.if(posix)(
+    `Given ${host} and a program that took its time and gave no answer, When Node then hangs too, Then the call is refused before the host ends the hook`,
+    async () => {
+      const at = machine(host);
+      const hangs = (name: string) =>
+        at.script(path.join(at.home, name), "#!/bin/sh\nexec sleep 50\n");
+      const node = { WORKIT_NODE: hangs("node"), ...SHORT };
+      const on = { WORKIT_PROGRAM: "1", WORKIT_PROGRAM_BIN: hangs("program") };
+      const ran = await at.run({ ...node, ...on });
+      expect(ran.stdout, ran.stderr).toMatch(DENIED);
+      expect(ran.stdout).toContain("nobody judged this call in time");
+      // The time of both: 1 s for the program here, and 5 s more.
+      expect(ran.ms).toBeLessThan(8_000);
+      expect(
+        readHookRuns(at.state)
+          .map(({ event }) => event)
+          .toSorted(),
+      ).toEqual(["PreToolUse", "program_fallback"]);
     },
     60_000,
   );
@@ -450,8 +479,10 @@ test.if(posix)("Given a host that never sends the call, Then the hook ends by it
   expect(readFileSync(path.join(at.state, "hook-skips.jsonl"), "utf8")).toContain('"input"');
 });
 
-test.if(posix)("Given Windows, Then Node goes first and alone", () => {
-  for (const host of HOSTS) {
+// Claude Code and Codex have a command of their own there.
+test.if(posix)("Given Antigravity on Windows, Then Node goes first and alone", () => {
+  const host = "antigravity";
+  {
     const at = machine(host);
     at.node(path.join(at.tools, "node"), "node");
     const env = { OS: "Windows_NT", PATH: at.tools, CLAUDE_PLUGIN_ROOT: at.plugin, HOME: at.home };
@@ -460,8 +491,7 @@ test.if(posix)("Given Windows, Then Node goes first and alone", () => {
       ["-c", command[host].replaceAll("${PLUGIN_ROOT}", at.plugin)],
       { cwd: at.plugin, env, input: at.payload(), encoding: "utf8", timeout: 20_000 },
     );
-    // Codex has a command of its own there (commandWindows).
-    if (host !== "codex") expect(ran.stdout, host).toBe(`node ${at.entry}\n${at.payload()}`);
+    expect(ran.stdout, host).toBe(`node ${at.entry}\n${at.payload()}`);
   }
 });
 

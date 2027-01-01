@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// Claude Code hook launcher. hooks/hooks.json starts it through start.sh, which
-// asks the Rust binary and the compiled program first; on Windows with `node`.
+// Claude Code hook launcher. hooks/hooks.json starts it with `node` and no shell;
+// on Linux and macOS the installed copy starts bin/start.sh (hook-start.mjs), which
+// asks the Rust binary and the compiled program first.
 // Two layouts:
 //   - local pin (`claude --plugin-dir <checkout>/packages/workit-claude-code`):
 //     the monorepo sources sit next to this package, so the TypeScript entry
@@ -48,9 +49,11 @@ import {
   CANNOT_JUDGE_EXIT,
   isHookAnswer,
   programFailedLine,
+  programLimitMs,
   programOn,
   takeAsked,
 } from "./program-bin.mjs";
+import { startWithoutNode } from "./hook-start.mjs";
 import {
   configDir as workitConfigDir,
   dataDir as workitDataDir,
@@ -208,8 +211,6 @@ const asked = compiled ? { native: false, program: false } : takeAsked();
 /** Since the call began: with what the program took, where bin/start.sh asked it first. */
 const elapsed = () => Date.now() - (globalThis.workitStartedAt ?? performance.timeOrigin);
 const HARD_LIMIT_MS = 12_000;
-/** For the other events: when the runtime itself gives up (hooks/deadline.ts HOST_DEADLINES). */
-const SOFT_LIMIT_MS = 16_000;
 const stdinLimitMs = stdinTimeoutMs(process.env, 8_000);
 const rawPayload = await readStdinWithin(process.stdin, stdinLimitMs);
 let nativeAnswer = null;
@@ -333,9 +334,7 @@ if (nativeAnswer === null && nativeHook.enabled && !compiled && !asked.native) {
 }
 // Next the compiled program (program-bin.mjs), where this system has one; else this Node goes on.
 if (nativeAnswer === null && !compiled && !asked.program && !fromSource && programOn()) {
-  const override = Number(process.env.WORKIT_HOOK_DEADLINE_MS);
-  const limitMs =
-    override > 0 ? override : /"PreToolUse"/.test(payload) ? HARD_LIMIT_MS : SOFT_LIMIT_MS;
+  const limitMs = programLimitMs("claude_code");
   let version = "";
   try {
     version = JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).version;
@@ -351,6 +350,8 @@ if (nativeAnswer === null && !compiled && !asked.program && !fromSource && progr
     nativeAnswer = said.stdout;
   }
 }
+// Claude Code installed or updated the plugin by itself: as shipped it starts its hooks with `node`.
+if (!compiled && /"hook_event_name"\s*:\s*"SessionStart"/.test(payload)) startWithoutNode(root);
 // A command word as the shell reads it, without its quotes, backslashes and
 // continued lines: each word below is looked for as written and in this copy
 // (hooks/ytrack-word.ts).
@@ -1060,7 +1061,8 @@ const lateDeny = (() => {
     const text =
       kind === "shell" ? input.command : kind === "write" ? JSON.stringify(input) : value.tool_name;
     const agentType = typeof value.agent_type === "string" ? value.agent_type : null;
-    if (!deniedUnjudged(kind, text, agentType)) return null;
+    // After a program that gave no answer, any call: that program took the time.
+    if (!globalThis.workitProgramFailed && !deniedUnjudged(kind, text, agentType)) return null;
     return {
       at: new Date().toISOString(),
       host: "claude_code",
