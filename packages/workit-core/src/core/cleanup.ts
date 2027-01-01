@@ -2056,7 +2056,7 @@ export function keepDecisions(cwd: string): KeepDecision[] {
 }
 
 /** keepDecisions for a removal: a ledger, row or keep that cannot be read may keep anything, so it is an error. */
-const readKeeps = (cwd: string): { keeps: KeepDecision[]; error: string | null } => {
+export const readKeeps = (cwd: string): { keeps: KeepDecision[]; error: string | null } => {
   const ledger = decisionRows(cwd);
   const unreadable = (why: string) => ({
     keeps: [],

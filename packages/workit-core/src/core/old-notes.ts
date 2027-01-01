@@ -287,9 +287,11 @@ export async function packOldNotes(cwd: string, options: PackOptions = {}): Prom
 
 /** The packed folders, and those that wait for it; who looks at the list uses all of them. */
 export const listOldNotes = (env: NodeJS.ProcessEnv = process.env, now = Date.now()) => {
-  const found = readOldNotes(env);
-  for (const { name } of found.notes) markUsed(oldNotesRoot(env), name, now);
-  return { ...found, waiting: waitingFolders(env).map((one) => ({ ...one, name: nameOf(one) })) };
+  for (const { name } of readOldNotes(env).notes) markUsed(oldNotesRoot(env), name, now);
+  return {
+    ...readOldNotes(env),
+    waiting: waitingFolders(env).map((one) => ({ ...one, name: nameOf(one) })),
+  };
 };
 
 type Waiting = ReturnType<typeof waitingFolders>[number];

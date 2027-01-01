@@ -552,6 +552,15 @@ workit gc --restore <name>             # put a folder back in its place
 - A folder of a released slice, or of a worktree that left the trash, waits
   there until nobody used it for 7 days. `--packed` lists it with its path, and
   `--restore` brings it back as well.
+- Packed notes and pictures are kept for 400 days after their last use, and no
+  size limit takes them earlier. Scripts and logs have the same 400 days; when
+  all of them together are over 5 GB packed, the oldest go first.
+- Anything is deleted only when its work is on the trunk or you ended it with
+  `--end`, no question about it waits for you, nothing [keeps](#keeping-things)
+  it, and a hook told you a week before. `--packed` says until when each one is
+  kept. Work nobody has a record of stays.
+- Listing with `--packed`, a search that finds a folder, and a restore count as
+  use: the 400 days begin again.
 - A folder that cannot be packed stays as it is, is named with the reason, and
   is tried again a day later.
 

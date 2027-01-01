@@ -119,11 +119,17 @@ import {
   type Found,
   type PackReport,
 } from "@workit-dev/core/src/core/old-notes";
+import { expireOldNotes, keptUntil, mayExpire } from "@workit-dev/core/src/core/old-notes-expire";
 import type { OldNote } from "@workit-dev/core/src/core/old-notes-store";
 import { personLine } from "@workit-dev/core/src/core/person-command";
 import { runAutoGc, type AutoGcReport } from "@workit-dev/core/src/core/cleanup-auto";
 import { samePath } from "@workit-dev/core/src/fanout-worktree";
-import { gcStateDir, writeAutoGcNotice } from "@workit-dev/core/src/hooks/auto-gc";
+import {
+  gcStateDir,
+  leaveOldNotesNotice,
+  oldNotesToldAt,
+  writeAutoGcNotice,
+} from "@workit-dev/core/src/hooks/auto-gc";
 import { collectWords } from "@workit-dev/core/src/store/index-db/collect";
 import {
   sweepUnstagedBackups,
@@ -629,6 +635,20 @@ const packDue = async (io: Io, cwd: string, toPack: readonly string[]): Promise<
   }
 };
 
+/** Old notes that reached their end (core/old-notes-expire.ts). Never the reason that the cleanup fails. */
+const expire = async (io: Io): Promise<void> => {
+  try {
+    await expireOldNotes({
+      env: io.env,
+      actor: actorFromEnv(io.env),
+      toldAt: oldNotesToldAt(io.env),
+      tell: (line) => leaveOldNotesNotice(line, io.env),
+    });
+  } catch {
+    // They stay, and the next cleanup looks again.
+  }
+};
+
 const packLines = (report: PackReport): string[] => [
   ...report.packed.map((entry) =>
     entry.name === null
@@ -720,7 +740,7 @@ const restoreNote = async (io: Io, name: string): Promise<number | null> => {
 const packedTotal = (note: OldNote): number => note.parts.reduce((total, part) => total + part, 0);
 
 const noteLine = (note: OldNote): string =>
-  `${note.name}: packed ${note.packedAt.slice(0, 10)}${note.pr === null ? "" : `, PR #${note.pr}`}, ${note.files} files, ${megabytes(note.bytes)} MB, ${megabytes(packedTotal(note))} MB packed${note.format === "gzip" ? " (gzip)" : ""}`;
+  `${note.name}: packed ${note.packedAt.slice(0, 10)}${note.pr === null ? "" : `, PR #${note.pr}`}, ${note.files} files, ${megabytes(note.bytes)} MB, ${megabytes(packedTotal(note))} MB packed${note.format === "gzip" ? " (gzip)" : ""}, ${mayExpire(note) ? `kept until ${keptUntil(note)}` : "kept: not known to be on the trunk"}${note.dropped ? `; its ${note.dropped.files} scripts and logs were deleted on ${note.dropped.at.slice(0, 10)}` : ""}`;
 
 /** Notes named under one folder in the list; `--json` has all. */
 const HEADS_SHOWN = 3;
@@ -900,6 +920,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
     if (report.ran) {
       // Only the process that a hook started for this: it does nothing else after it.
       if (io.env.WORKIT_AUTO_GC_CWD) lowestPriority();
+      await expire(io);
       await keepWords(io, [report.summary, await packDue(io, targetCwd, report.toPack)]);
     }
     return emit(io, ok(report), autoGcLines);

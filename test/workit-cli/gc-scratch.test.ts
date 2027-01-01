@@ -402,3 +402,29 @@ test("Given old notes, When the automatic cleanup runs, Then it packs them and i
   expect(notice).toContain("packed 1 old scratch folder(s)");
   expect(notice).toContain("workit gc --restore <name>");
 });
+
+test("Given packed notes that a person ended over 400 days ago, When the automatic cleanup runs, Then it says so, and deletes them only a week after a hook showed it", async () => {
+  const { main } = setupRepo();
+  slept("old", 9, { "a.md": "the findings\n" });
+  const env = { ...process.env, WORKIT_STATE_DIR: stateDirPath };
+  const auto = async () => (await runCli(["gc", "--auto", "--force"], main)).code;
+  expect(await auto()).toBe(0);
+  takeAutoGcNotice(env);
+  const index = path.join(stateDirPath, "old-notes", "proj", "old.json");
+  const day = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
+  const change = (more: object) =>
+    writeFileSync(index, JSON.stringify({ ...JSON.parse(readFileSync(index, "utf8")), ...more }));
+  change({ used: day(410), ended: day(410) });
+
+  // Unread, it is there after every cleanup.
+  expect([await auto(), await auto()]).toEqual([0, 0]);
+  const notice = takeAutoGcNotice(env) ?? "";
+  expect(notice.split("the old notes of proj/old")).toHaveLength(2);
+  expect(await auto()).toBe(0);
+  expect(takeAutoGcNotice(env) ?? "").not.toContain("proj/old");
+  const { notice: said } = JSON.parse(readFileSync(index, "utf8"));
+  expect(said).toMatchObject({ what: "age", seen: expect.any(String) });
+  change({ notice: { ...said, at: day(9), seen: day(8) } });
+  expect(await auto()).toBe(0);
+  expect(existsSync(index)).toBe(false);
+});

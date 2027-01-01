@@ -4,11 +4,12 @@
 // does the packed file get its name. Then each file goes by itself, if it is
 // still the one that was compared. A kill at any point leaves the folder, or
 // the packed file, or both. Links are kept as links and never followed.
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
+import { isDeepStrictEqual } from "node:util";
 import { gitRun } from "../fanout";
 import { packer, unpacker, type PackFormat } from "../store/pack";
 import {
@@ -22,7 +23,7 @@ import {
 } from "../store/tar";
 import { syncToDisk, textOf } from "./claim";
 import { REGENERABLE } from "./cleanup";
-import { packedFile, type NoteHead, type OldNote } from "./old-notes-store";
+import { DRAFT, packedFile, updateNote, type NoteHead, type OldNote } from "./old-notes-store";
 import { removeTree } from "./remove-tree";
 import { SCRATCH_MARK, SCRATCH_OWNER_FILE } from "./scratch-names";
 
@@ -166,7 +167,7 @@ export const scanFolder = (root: string): Scan | { problem: string } => {
   }
 };
 
-const isScriptOrLog = (item: Pick<TarItem, "kind" | "path">): boolean =>
+export const isScriptOrLog = (item: Pick<TarItem, "kind" | "path">): boolean =>
   item.kind === "file" && SCRIPT_OR_LOG.test(item.path);
 
 const sum = (items: readonly TarItem[]): number =>
@@ -415,4 +416,51 @@ export const unpackInto = async (store: string, note: OldNote, to: string): Prom
   for (const { path: link, link: at } of links) fs.symlinkSync(at ?? "", path.join(to, link));
   for (const { path: dir, mode } of dirs.toReversed()) fs.chmodSync(path.join(to, dir), mode);
   syncToDisk(to);
+};
+
+/**
+ * Take the scripts and logs out of a packed file, for the size limit. They are a
+ * part of their own, so the rest is copied as it is, read back and compared
+ * before the index names the new file; the old one goes last.
+ */
+export const dropScripts = async (store: string, note: OldNote, now: number): Promise<void> => {
+  const old = packedFile(store, note);
+  const file = `${path.basename(note.name)}.notes.tar.${note.format === "zstd" ? "zst" : "gz"}`;
+  const next = packedFile(store, { name: note.name, file });
+  const draft = path.join(path.dirname(next), `${DRAFT}pack-${randomUUID().slice(0, 8)}`);
+  const [notes, scripts, end] = note.parts;
+  const parts: Parts = [notes, 0, end];
+  try {
+    for (const [start, length] of [
+      [0, notes],
+      [notes + scripts, end],
+    ])
+      if (length)
+        await pipeline(
+          fs.createReadStream(old, { start, end: start + length - 1 }),
+          fs.createWriteStream(draft, { flags: "a", mode: 0o600 }),
+        );
+    syncToDisk(draft);
+    const before = await packedItems(old, note);
+    const after = await packedItems(draft, { format: note.format, parts });
+    const kept = [...before.values()].filter((item) => !isScriptOrLog(item));
+    if (
+      kept.length !== after.size ||
+      !kept.every((item) => isDeepStrictEqual(after.get(item.path), item))
+    )
+      throw new Error(`${old} without its scripts is not what it was`);
+    fs.renameSync(draft, next);
+  } finally {
+    fs.rmSync(draft, { force: true });
+  }
+  updateNote(store, note.name, () => ({
+    file,
+    parts,
+    files: note.files - note.scripts.files,
+    bytes: note.bytes - note.scripts.bytes,
+    scripts: { files: 0, bytes: 0 },
+    dropped: { at: new Date(now).toISOString(), ...note.scripts },
+    notice: undefined,
+  }));
+  fs.rmSync(old, { force: true });
 };

@@ -63,6 +63,10 @@ export type OldNote = {
   /** What a command makes again, and was not packed. */
   again: { files: number; bytes: number; dirs: string[] };
   notes: NoteHead[];
+  /** What goes in a week (old-notes-expire.ts): all of it for its age, or its scripts and logs for the size limit. */
+  notice?: { what: "age" | "size"; at: string; seen?: string };
+  /** Its scripts and logs went for the size limit. */
+  dropped?: { at: string; files: number; bytes: number };
   /** The folder may still be there, in part: every file of it is in the packed one. */
   clearing?: true;
 };
@@ -180,6 +184,17 @@ export const updateNote = (
   const next = { ...note, ...change(note) };
   writeNote(root, next);
   return next;
+};
+
+/** Delete a packed folder for good; its index last, so that a kill leaves no file without one. */
+export const deleteNote = (root: string, note: OldNote): void => {
+  fs.rmSync(packedFile(root, note), { force: true });
+  fs.rmSync(indexFile(root, note.name), { force: true });
+  try {
+    fs.rmdirSync(path.dirname(indexFile(root, note.name)));
+  } catch {
+    // Others are in it.
+  }
 };
 
 /** A list, a search that found it and a restore count as use. */
