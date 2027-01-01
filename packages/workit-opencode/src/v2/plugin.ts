@@ -29,6 +29,7 @@ import { createAway } from "./catch-up-away";
 import { createCompactions, roomIn } from "./catch-up-compaction";
 import { CATCH_UP_COMMAND } from "@workit-dev/core/src/hooks/catch-up-show";
 import { holdReturn } from "@workit-dev/core/src/hooks/person-seen";
+import { oldNotesFor, toldOldNotes } from "@workit-dev/core/src/hooks/old-notes-told";
 import { createAsked } from "./catch-up-asked";
 import { createSaid } from "./catch-up-said";
 import { createPart, LOOK_MS } from "./catch-up-part";
@@ -513,6 +514,34 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
       return { ...overview, notes: [heard, overview?.note], isDrawn: Boolean(heard) };
     return { notes: [heard, drawn.note], isDrawn: true };
   };
+  type Overview = Awaited<ReturnType<typeof showOverview>>;
+  /** What is deleted in a week, beside no other line: OpenCode Desktop folds all but the first one. */
+  const withOldNotes = (
+    { id, parentID }: V2Session,
+    prompt: string,
+    isInT3: boolean,
+    overview: Overview | undefined,
+  ): Overview | undefined => {
+    if (parentID || overview?.text || overview?.isDrawn) return overview;
+    const input: Parameters<typeof oldNotesFor>[0] = {
+      host: "opencode",
+      cwd: root,
+      session: { id, agentId: null, agentType: null, parentId: null },
+      permissionMode: null,
+      transcriptPath: null,
+      event: { kind: "context.turn" },
+    };
+    const line = oldNotesFor(input, prompt);
+    if (!line) return overview;
+    if (isInT3) {
+      if (said.waits(id)) return overview;
+      const settle = () => toldOldNotes(line);
+      const note = said.ask(id, { text: line, settle, release: () => {} });
+      return { notes: [note], isDrawn: true, note, lost: () => {} };
+    }
+    const note = "Workit: a line on the user's screen says which old notes are deleted in a week.";
+    return { text: line, notes: [note], isDrawn: false, note, lost: toldOldNotes(line) };
+  };
   /** The person is back at a window and wrote nothing yet. Only a card can tell them: a line would be a message. */
   const onLook = async (sessionID: string): Promise<void> => {
     const session = await sessionFacts(ctx, sessionID);
@@ -580,7 +609,7 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
       const point = session && updatePoint(session, prompt?.delivery);
       if (!session || !point) return;
       const isInT3 = said.isLast(sessionID);
-      const overview = point === "hold" ? undefined : await showOverview(sessionID, isInT3);
+      const caughtUp = point === "hold" ? undefined : await showOverview(sessionID, isInT3);
       const quotes = point === "hold" ? undefined : quoteNotes.get(sessionID);
       // Taken before it is sent: two tools may end at once.
       if (quotes) quoteNotes.delete(sessionID);
@@ -588,6 +617,10 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
         point === "hold" || !sameWorkspace(root, session.directory)
           ? null
           : away.take(session, isInT3);
+      const overview =
+        prompt && point === "prompt" && !absent && sameWorkspace(root, session.directory)
+          ? withOldNotes(session, prompt.text, isInT3, caughtUp)
+          : caughtUp;
       if (!claude.serves(sessionID, session.model?.providerID)) {
         // A message of its own: a changed system prompt would cost the provider's prompt cache.
         const told = point === "prompt" ? asks : null;
