@@ -288,7 +288,9 @@ export const handleBelowFloor = async (options) => {
   );
   let event;
   try {
-    event = early === null ? undefined : JSON.parse(early).hook_event_name;
+    // Antigravity spells its fields in camelCase.
+    const payload = early === null ? {} : JSON.parse(early);
+    event = payload.hook_event_name ?? payload.hookEventName;
   } catch {
     event = undefined;
   }

@@ -169,6 +169,7 @@ test("the hook launcher copies of workit-paths.mjs equal the core file", () => {
 
 test("the shell launchers embed the resolver's shell functions verbatim", () => {
   expect(read("packages/workit-claude-code/bin/workit")).toContain(STATE_DIR_SH);
+  expect(read("packages/workit-antigravity/bin/run-node.sh")).toContain(STATE_DIR_SH);
   expect(launcherScript({ root: "/r", installNode: "/n" })).toContain(STATE_DIR_SH);
   const lib = read("packages/workit-core/scripts/lib/config-dir.sh");
   expect(lib).toContain(CONFIG_DIR_SH);

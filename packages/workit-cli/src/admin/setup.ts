@@ -1,3 +1,4 @@
+import { WINDOW_STEP } from "@workit-dev/core/src/core/person-command";
 import { antigravityWorkitPluginDir, isAntigravityWorkitInstalled } from "./antigravity-install";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { recordHookNode } from "./hook-node";
@@ -819,7 +820,7 @@ function applyMutation(m: CoreMutation, terminal = false): SetupResultEntry {
         const unsealed =
           sealAfterWrite(before, terminal, m.entries) === "mismatch"
             ? {
-                detail: `not sealed: grants, endpoint and verification above the last seal (or the D4 defaults) apply after the user runs, in their own terminal: ${SEAL_COMMAND}`,
+                detail: `not sealed: grants, endpoint and verification above the last seal (or the D4 defaults) apply once the user seals them; if they want that, ${WINDOW_STEP}: ${SEAL_COMMAND}`,
               }
             : {};
         return prev === null

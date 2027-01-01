@@ -21,3 +21,17 @@ const AGENT_ENV = [
 export const agentMarker = (env: NodeJS.ProcessEnv): string | undefined =>
   AGENT_ENV.find((name) => env[name]) ??
   Object.keys(env).find((name) => name.startsWith("CODEX_") && env[name]);
+
+const HOST_NAMES: Record<string, string> = {
+  [HOST_SHELL_VARS.claude_code]: "Claude Code",
+  OPENCODE: "OpenCode",
+  [HOST_SHELL_VARS.opencode]: "OpenCode",
+  [HOST_SHELL_VARS.antigravity_cli]: "Antigravity",
+  [HOST_SHELL_VARS.antigravity_t3]: "An agent in T3 Code",
+  [HOST_SHELL_VARS.cursor]: "Cursor",
+  [HOST_SHELL_VARS.pi]: "Pi",
+};
+
+/** The name a person knows the agent of `marker` by. */
+export const agentName = (marker: string): string =>
+  HOST_NAMES[marker] ?? (marker.startsWith("CODEX_") ? "Codex" : "An agent");

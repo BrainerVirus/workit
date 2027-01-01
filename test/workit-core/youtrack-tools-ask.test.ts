@@ -129,7 +129,7 @@ test.skipIf(process.platform === "win32")(
     expect(String(first?.error)).toStartWith("approval_needed: nothing was posted");
     const id = String(first?.approval);
     // #864: the one pending request needs no id at the terminal.
-    expect(String(first?.unblock)).toContain("`workit approve` in a terminal");
+    expect(String(first?.unblock)).toContain("run `workit approve` as its own call");
     const stored = storedRequest(id);
     expect(stored).toMatchObject({
       kind: "youtrack-write",

@@ -59,7 +59,7 @@ test("Given the default (ask), When pr create backlinks a YouTrack issue, Then i
   expect(outcome.approval).toMatch(/^ap_[a-z2-7]{8}$/u);
   expect(outcome.note).toStartWith("approval_needed: nothing was posted");
   // #864: the one pending request needs no id at the terminal.
-  expect(outcome.note).toContain("`workit approve` in a terminal");
+  expect(outcome.note).toContain("run `workit approve` as its own call");
   expect(outcome.note).toContain("re-run workit pr create to post it once");
 });
 

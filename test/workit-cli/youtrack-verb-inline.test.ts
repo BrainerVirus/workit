@@ -262,10 +262,10 @@ test("Given a host with no native ask (OpenCode, Codex, Cursor), When a YouTrack
   await writeNote(NOTE);
   const one = await verb(argv, { CLAUDECODE: "", OPENCODE: "1" });
   expect(one.code).toBe(3);
-  expect(one.stdout).toContain("`workit approve` in a terminal");
+  expect(one.stdout).toContain("run `workit approve` as its own call");
   expect(one.stdout).not.toMatch(/ap_[a-z2-7]{8}/u);
   const other = await verb(["time", "ABC-1", "--minutes", "30"], { CLAUDECODE: "", OPENCODE: "1" });
-  expect(other.stdout).toMatch(/`workit approve ap_[a-z2-7]{8}` in a terminal/u);
+  expect(other.stdout).toMatch(/`workit approve ap_[a-z2-7]{8}` as its own call/u);
 });
 
 test("Given Claude Code ran the verb with no ticket (a script, bash -c), When it is refused, Then it names the plain call that makes the host ask", async () => {

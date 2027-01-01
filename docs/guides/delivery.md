@@ -376,7 +376,7 @@ hotfix can need protected branches and the release tag on the remote, so
   `release.pushed` ledger row.
 
 It needs the `release` grant (off by default; `workit grant set <workspace>
-release=true` from your own terminal) and the `push` grant with its account
+release=true` from your own terminal or [in a window](grants.md#when-a-window-asks-you)) and the `push` grant with its account
 check. Inside a Workit workspace, every host's pre-shell hook denies a raw
 `git push` onto git-flow main or develop and a raw tag push (`git push origin
 v1.0`, `refs/tags/…`, `--tags`), naming this command and the grant;
@@ -1012,9 +1012,9 @@ order on every poll; the `ci wait` bullets below give each case in detail.
   (20 minutes) on that head, counted from the first `pr.status` row Workit
   recorded for it (`ci wait`, `pr status`, or this merge's first try);
   earlier, it is refused naming the minutes left. The user says yes once, in
-  the host's own prompt on that call (Claude Code); an agent shell
-  without that prompt is refused (`not_approved`), and the user may run the
-  call in their own terminal. Workspace `unreportedChecks: allow` (default
+  the host's own prompt on that call (Claude Code, OpenCode) or
+  [in a window](grants.md#when-a-window-asks-you); where neither can ask, the
+  call is refused (`not_approved`), and the user may run it in their own terminal. Workspace `unreportedChecks: allow` (default
   `ask`; [configuration](configuration.md#ci-that-never-reports)) lets agents
   take the override without asking, flag or not. Each override is recorded
   before the merge call as a `merge.unreported_ok` ledger row with the
@@ -1764,7 +1764,7 @@ resume`). It also makes the worker's scratch dir for its temp files,
   `INSTALL:` line repeats it until the worktree has `node_modules`.
 - An implementer subagent is confined to such a worktree by Workit's
   pre-tool hooks (Claude Code; Codex when it names the agent on the tool call;
-  not yet a helper that Antigravity itself starts, where only the start is judged): its first edit or mutating git command inside one binds it
+  Antigravity when the call that starts it names the role): its first edit or mutating git command inside one binds it
   (`worktree.bound` ledger row), and afterwards a change outside it is denied
   naming the worktree. Before it is bound, a change outside every Workit
   worktree is denied, so it never edits the lead's checkout. Files outside any

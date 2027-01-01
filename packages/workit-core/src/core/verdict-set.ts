@@ -193,6 +193,12 @@ export function recordSetVerdict(
   return { ok: true, value: full as SetRow };
 }
 
+/** Whether the verdict `target` also covers pull requests elsewhere, as a set verdict. */
+export const isSetVerdict = (cwd: string, target: string): boolean => {
+  const read = setStoreRows(cwd);
+  return read.ok && read.value.some((row) => row.type === SET_ROW && row.id === target);
+};
+
 /**
  * Retire set verdict `target` (`workit ledger void` of the verdict it shares):
  * append a void row to the store, so it covers no PR any more. False when the

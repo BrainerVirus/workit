@@ -75,7 +75,7 @@ them, per session, in the ledger:
 
 - the **Needs you** list at the end of an answer (the session contract asks the
   agent for it), each line with the agent's recommendation. No other sentence of an answer makes a question;
-- the questions of the host's question tool (Claude Code, OpenCode).
+- the questions of the host's question tool (Claude Code, OpenCode, Antigravity).
 
 `workit catch-up` lists what is open; `--agent` and `--json` give each item's short id. An item goes when
 
@@ -252,7 +252,8 @@ last 14 days, the last line says so, with the first words of the question. Every
 something, or left a question out of its list, also in another repository, shows its own once, at your first message there after you are back: so no question gets lost.
 
 It costs no model turn: the agent only gets one line that says what is on your screen. In
-Codex, Antigravity and the OpenCode terminal you see its lines in the conversation. Claude Code 2.1.326 and newer shows one line and
+Codex and the OpenCode terminal you see its lines in the conversation. The terminal of Antigravity (`agy` 1.6.7) does not
+show them: run `workit catch-up` there. Claude Code 2.1.326 and newer shows one line and
 the rest [above the prompt](claude-code.md#the-catch-up-above-the-prompt); an older one shows the lines in the conversation. OpenCode Desktop shows it
 [above the message box](hosts.md#the-catch-up-in-opencode), as soon as you are back at its window, once you let Workit bring its part for it. In T3 Code it is [a card in the thread](hosts.md#t3-code) for Claude Code and Codex, which costs one more step of the agent. In the conversation, while the agent works, it comes after the agent's next tool call. When it cannot be
 ready in one second it comes at your next message; after three tries one line says that it could not be shown. Its Running part has no background commands; those
@@ -298,9 +299,7 @@ agent's, unless you type it in a terminal of your own, which is always free. An 
 its own environment and opens such a terminal counts as you, without those limits. Workit does not
 know what you typed, so whether you said it is the model's judgment: a wrong one costs you a
 question that waits, never a permission. On Codex, which has no question tool that a hook sees, the
-agent gets the line and the stop goes on; nothing is refused. On Antigravity the question tool is refused
-as on Claude Code and OpenCode, but no hook sees your answer to a question that it asked while you were here:
-`workit catch-up --done <id>` closes one that still shows. In a folder without git, or a
+agent gets the line and the stop goes on; nothing is refused. In a folder without git, or a
 repository where Workit keeps nothing yet, a question cannot be kept for you, so it is asked as
 usual; only a new session there hears that you are away.
 

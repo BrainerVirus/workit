@@ -10,7 +10,7 @@ maps common symptoms to those ids.
 | Doctor says that the current directory does not match any configured workspace | `workspace_mismatch` | In a git repository: add a glob for it to `workspaces.json`, or run `workit init` in your own terminal. In a folder outside git, such as your home folder, it is only an `info` line, which still names two globs that tie |
 | Hook says "workit migration pending" | none | Run `workit task status` once in that checkout; hooks never migrate |
 | A command returns `busy` (exit 4) | `workspace_lock` | Another workit process holds the store or stack lock; retry. A dead holder is reclaimed automatically; `workit doctor --fix-lock` clears a stale one. For the heavy-check lease, `workit lock status` names the holder |
-| `blocked` (exit 3) on push/PR/merge | `grant_endpoint`, `grant_seal`, `github_identity`, `gitlab_identity` | Read `unblock` in the output: usually a missing grant (`workit grant show`), an unsealed change (`workit workspace seal` in your own terminal) or a `gh`/`glab` login that is not the workspace account |
+| `blocked` (exit 3) on push/PR/merge | `grant_endpoint`, `grant_seal`, `github_identity`, `gitlab_identity` | Read `unblock` in the output: usually a missing grant (`workit grant show`), an unsealed change (`workit workspace seal`, which [asks you](grants.md#when-a-window-asks-you)) or a `gh`/`glab` login that is not the workspace account |
 | `workit ci logs`, `ci wait` or `pr status` says "no log" or "log unavailable" | none | The same line says why and what to run. Workit up to 5.0.1 cannot read a log through a new `gh` (seen with 2.108): `workit upgrade` |
 | Agents get permission prompts for `workit` verbs | `claude_permissions`, `codex_permissions`, `*_grant_rules` | `workit setup` in your own terminal |
 | Hook answers "workit context skipped: host under load" | `hook_deadline` | Rare under normal load; see the [Claude Code guide](claude-code.md) for `WORKIT_HOOK_DEADLINE_MS` |
@@ -23,7 +23,7 @@ maps common symptoms to those ids.
 | The CLI and the host plugins are on different versions | `version_mix` | `workit upgrade`; see [Parts on different versions](#parts-on-different-versions) |
 | A hook prints `[workit] <host> hook unavailable` | `hook_node`, `hook_runs` | The hook failed open: see [Workit hooks are off](#workit-hooks-are-off) (a Node 24+ for the hooks, or `workit upgrade` and a host restart) |
 | Claude Code plugin missing or not loaded | `claude_plugin`, `claude_session_plugin` | `workit upgrade` and restart Claude Code; a local pin needs Bun |
-| Antigravity does not load Workit, or a T3 Code link is missing | `antigravity_plugin` | `workit install --hosts=antigravity --yes` in your own terminal, then a new session |
+| Antigravity does not load Workit, a T3 Code link is missing, `agy` is too old, or the hooks find no Node | `antigravity_plugin` | What the row names, in your own terminal, then a new session: `workit install --hosts=antigravity --yes`, `agy update` or `workit setup` |
 | Codex hooks do not run | `codex_hooks` | Trust them with `/hooks` in Codex |
 | Codex verifier or reviewer agents missing | `codex_agents` | `workit upgrade`, then a new Codex session |
 | A host row in `workit upgrade` reads `FAILED` | none | The row names the command, its exit code and its last output lines; see [A host step failed during upgrade](#a-host-step-failed-during-upgrade) |
@@ -48,7 +48,7 @@ quiet either:
 | ----------- | ------------------------------------------------------------------------------------------------------------- |
 | Claude Code | A `systemMessage` warning and agent context on `SessionStart`, every `UserPromptSubmit` and `SubagentStart`   |
 | Codex       | The same `systemMessage` and `additionalContext` on `SessionStart`, `UserPromptSubmit` and `SubagentStart`    |
-| Antigravity | A line in the conversation, which the agent reads too, on `SessionStart` and `PreInvocation`                  |
+| Antigravity | A notice on `SessionStart` and `PreInvocation` that the agent reads; the terminal of `agy` 1.6.7 does not show it to you |
 
 Every event also writes one `[workit] <host> hook unavailable: <cause>` line on
 stderr and counts a failure row in `<state dir>/hook-runs/<host>__<event>__failed.json`.

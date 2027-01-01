@@ -1,13 +1,17 @@
 // `workit setup`: write Workit's permission block into each host's own config
 // (issue #297) after one consent that shows the exact diff. `--yes` is that
-// consent for a script; `--dry-run` only shows the diff. Never from inside an
-// agent session: the user runs it in their own terminal.
+// consent for a script; `--dry-run` only shows the diff. From inside an agent
+// session `--yes` is none: a window asks the user (person-window.ts), and
+// without one they run it in their own terminal.
 import {
   applyHostPermissions,
   permissionDiff,
   planHostPermissions,
 } from "../admin/host-permissions";
+import { shellLine } from "@workit-dev/core/src/core/person-command";
 import { emit, fail, ok, type Io } from "../output";
+import { askInWindow } from "../person-window";
+import { fileWords, hostWords } from "../person-window-words";
 import { askLine, askOrCancel, cancelled } from "../prompt";
 import { colorDiff, createStyle } from "../style";
 import { offerFirstSeal } from "../upgrade/seal-offer";
@@ -82,6 +86,28 @@ async function runSetup(argv: string[], io: Io): Promise<number> {
     notes: plan.notes,
     blocked: plan.blocked,
   };
+  const said =
+    plan.byAgent && args.yes
+      ? await askInWindow(io, {
+          title: "change what agents may run without asking you?",
+          change: [
+            "Most Workit commands then run without a prompt. What you allow in Workit still decides.",
+            ...plan.changes.map((change) => {
+              const lines = permissionDiff(change).split("\n").slice(1);
+              const count = (mark: string) => lines.filter((line) => line.startsWith(mark)).length;
+              return `${hostWords([change.host])}: ${count("+")} lines added to ${fileWords(change.file, io.env.HOME)}, ${count("-")} removed`;
+            }),
+          ],
+          command: `workit setup ${shellLine(argv.filter((arg) => arg !== "--json"))}`,
+          holds: "This stays until you run workit uninstall.",
+        })
+      : null;
+  if (said?.yes) delete plan.refused;
+  if (said && !said.yes && said.why !== null)
+    return emit(
+      io,
+      fail("blocked", `nothing was written: ${said.why}`, { data: summary, unblock: said.unblock }),
+    );
   if (plan.refused)
     return emit(
       io,

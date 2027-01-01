@@ -19,6 +19,7 @@ const HOOK_CWD = mkdtempSync(path.join(tmpdir(), "wk-hook-cwd-"));
 const REPO = path.resolve(import.meta.dir, "../../..");
 const CLAUDE = path.join(REPO, "packages/workit-claude-code");
 const CODEX_LAUNCHER = path.join(REPO, "packages/workit-codex/hooks/launcher.ts");
+const ANTIGRAVITY_LAUNCHER = path.join(REPO, "packages/workit-antigravity/hooks/launcher.ts");
 const NODE = spawnSync("node", ["-p", "process.execPath"], { encoding: "utf8" }).stdout.trim();
 
 const event = (name: string, extra: Record<string, unknown> = {}) =>
@@ -133,4 +134,28 @@ test("Given Node 22, When Codex runs SessionStart, Then the systemMessage and ad
       failure: "needs Node >=24, found 22.1.0",
     }),
   ]);
+});
+
+test("Given Node 22 and no Node 24, When Antigravity starts a session or calls a tool, Then the session is told, the call goes on, and each failure row names its event", () => {
+  const env = bareNodeEnv({ WORKIT_HOOK_NODE_VERSION: "22.1.0" });
+  delete env.T3CODE_THREAD_ID;
+  const hook = (hookEventName: string) => {
+    const child = spawnSync(process.execPath, [ANTIGRAVITY_LAUNCHER], {
+      input: JSON.stringify({ hookEventName, conversationId: "s1", cwd: HOOK_CWD }),
+      encoding: "utf8",
+      env,
+      timeout: 30_000,
+    });
+    expect(child.status, child.stderr).toBe(0);
+    return JSON.parse(child.stdout);
+  };
+  const [step] = hook("SessionStart").injectSteps;
+  expect(step.systemMessage.systemMessage).toContain("Workit hooks are off");
+  expect(step.systemMessage.systemMessage).toContain("22.1.0");
+  expect(hook("PreToolUse")).toEqual({});
+  expect(
+    failures(env)
+      .map(({ host, event: name }) => `${host} ${name}`)
+      .toSorted(),
+  ).toEqual(["antigravity_cli PreToolUse", "antigravity_cli SessionStart"]);
 });

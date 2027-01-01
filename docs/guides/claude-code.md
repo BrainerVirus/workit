@@ -30,12 +30,12 @@ workit@workit`), then restart Claude Code ([updates](hosts.md#claude-code)).
 **Permissions.** A plugin cannot ship permission rules, and in auto mode the
 classifier cannot see Workit's grants or verdicts, so it may deny `workit pr
 merge` as "Merge Without Review". Run `workit setup --hosts=claude-code` in
-your own terminal (not from a Claude Code session: it refuses there): after
+your own terminal (from a Claude Code session, `--yes` asks you
+[in a window](grants.md#when-a-window-asks-you)): after
 showing the diff it adds enumerated `Bash(workit <verb> *)` allows, `ask`
 rules for `--unverified` and `--overwrite-unintegrated` (the Workit hook also
-asks for them however they are quoted), for the calls only you run (`workit
-approve`, `grant set|raise`, `ledger void`, `release notes approve`, `setup`,
-`install`, `uninstall`, `workspace seal`) and for `workit feedback`, `deny`
+asks for them however they are quoted), for `workit release notes
+approve` and `install`, and for `workit feedback`, `deny`
 rules for the files only Workit or you may write (issued sessions, approvals,
 `workspaces.json` and its seal), one `autoMode.environment` and one
 `autoMode.allow` line describing Workit's

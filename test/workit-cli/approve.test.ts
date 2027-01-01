@@ -154,11 +154,11 @@ test("Given nothing pending, When workit approve runs with no id, Then it says s
   expect(result.err).toContain("no request is waiting");
 });
 
-test("Given an agent shell, When it runs workit approve with no id, Then nothing is recorded and the line names the plain terminal command", async () => {
+test("Given the shell of an agent whose host asks, When it runs workit approve with no id, Then nothing is recorded and it says which call the host asks on", async () => {
   const request = createApprovalRequest(comment("agent"), { session: null });
   const result = await call([], { CLAUDECODE: "1" }, terminal(true));
-  expect(result.code).toBe(0);
+  expect(result.code).toBe(3);
   expect(existsSync(grantFile(request.id))).toBe(false);
-  expect(result.out).toContain("runs `workit approve` in a terminal");
-  expect(result.out).not.toContain("own terminal");
+  expect(result.err).toContain("nobody was asked and nothing is approved yet");
+  expect(result.err).toContain(`the host asks the user: workit approve ${request.id}`);
 });

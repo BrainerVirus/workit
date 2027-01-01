@@ -1,8 +1,9 @@
 // `workit uninstall`: with no flags, the interactive host picker (ink/react
 // loaded lazily). `--hosts=<h,…>` removes Workit from those hosts only after
 // showing the exact files, config keys and host commands: `--preview` only
-// shows them, `--yes` is the consent for a script. Like `workit setup`, never
-// from inside an agent session: the user runs it in their own terminal.
+// shows them, `--yes` is the consent for a script. From inside an agent session
+// `--yes` is none: a window asks the user (person-window.ts), and without one
+// they run it in their own terminal.
 import { agentSessionVar } from "../admin/host-permissions";
 import {
   applyUninstall,
@@ -13,6 +14,8 @@ import {
   type UninstallPlan,
 } from "../admin/uninstall";
 import { emit, fail, ok, type Io } from "../output";
+import { askInWindow } from "../person-window";
+import { hostWords, uninstallWords } from "../person-window-words";
 import { askLine, askOrCancel, cancelled } from "../prompt";
 import { createStyle } from "../style";
 
@@ -94,8 +97,6 @@ const refuseAgent = (io: Io, agent: string, command: string, hint = ""): number 
 async function uninstallHosts(args: Args, io: Io): Promise<number> {
   const command = `workit uninstall --hosts=${args.hosts.join(",")} --yes`;
   const agent = agentSessionVar(io.env);
-  // An agent never gets an uninstall to run, even one with nothing to remove.
-  if (agent && !args.preview) return refuseAgent(io, agent, command);
   const paths: UninstallPaths = {
     env: io.env,
     cwd: io.cwd,
@@ -113,6 +114,24 @@ async function uninstallHosts(args: Args, io: Io): Promise<number> {
       keys: uninstallKeyChanges(action, paths),
     })),
   );
+  if (agent && !args.preview) {
+    const said =
+      args.yes && actions.length > 0
+        ? await askInWindow(io, {
+            title: `remove Workit from ${hostWords(args.hosts)}?`,
+            change: uninstallWords(plan, io.env.HOME),
+            command,
+            holds: "Workit stays removed there until you install it again.",
+          })
+        : null;
+    // An agent never gets an uninstall to run by itself, even one with nothing to remove.
+    if (said && !said.yes && said.why !== null)
+      return emit(
+        io,
+        fail("blocked", `nothing was removed: ${said.why}`, { unblock: said.unblock }),
+      );
+    if (!said?.yes) return refuseAgent(io, agent, command);
+  }
   const say = io.json ? io.stderr : io.stdout;
   const style = createStyle({
     stream: io.json ? io.terminals?.stderr : io.terminals?.stdout,

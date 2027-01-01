@@ -47,6 +47,11 @@ const ALLOW: Allow[] = [
     match: "Application Support/fnm",
     why: NODE_SCAN,
   },
+  {
+    file: "packages/workit-antigravity/bin/run-node.sh",
+    match: "Application Support/fnm",
+    why: NODE_SCAN,
+  },
   { file: "packages/workit-cli/src/install/launcher.ts", match: "/fnm", why: NODE_SCAN },
   ...[
     "packages/workit-cli/src/admin/antigravity-install.ts",
@@ -72,6 +77,11 @@ const ALLOW: Allow[] = [
     file: "packages/workit-core/src/hooks/t3-state.ts",
     match: "os.homedir()",
     why: "T3 Code's own local userdata store (~/.t3/userdata/statev2.sqlite), not a Workit location",
+  },
+  {
+    file: "packages/workit-cli/src/person-window.ts",
+    match: '"XDG_RUNTIME_DIR"',
+    why: "where the user's screen has its socket: handed on to the window program, no Workit path",
   },
   {
     file: "packages/workit-cli/src/admin/doctor.ts",
