@@ -5,8 +5,8 @@ Read before touching `packages/workit-cli/src/program.ts`, `core/compiled.ts`,
 
 Workit's TypeScript, compiled ahead of time by `bun compile` into one executable per system that
 needs neither Node nor Bun (#1539). It is a bridge until the Rust port (#1254) is done: Rust answers
-first, then this program, then Node. **It is off**: the build, the tests and the packing run in CI,
-and nothing publishes, installs or starts it.
+first, then this program, then Node. **It is on for Linux and macOS**, x64 and arm64 (`PROGRAM_TARGETS`). Windows
+stays on Node: nothing stands behind a program that is missing there ([below](#hooks-and-mcp-servers-without-node)).
 
 ## How it works
 
@@ -24,7 +24,7 @@ and nothing publishes, installs or starts it.
 
 | Variable | Meaning |
 | --- | --- |
-| `WORKIT_PROGRAM=1` | start the program where the switch is off |
+| `WORKIT_PROGRAM=1` | start the program where the switch is off (Windows) |
 | `WORKIT_PROGRAM=0` | never start it |
 | `WORKIT_PROGRAM_BIN=<file>` | the program to start in hooks (tests) |
 
@@ -185,11 +185,11 @@ All of it runs in throwaway homes and publishes nothing.
 2. A person publishes `@workit-dev/program-<os>-<cpu>` once by hand and sets up trusted publishing for
    it: npm cannot do that for a name that does not exist yet.
 3. Name the system in `PROGRAM_TARGETS` (`core/program-bin.mjs`), copy the file to
-   `packages/workit-claude-code/bin/`, and change the test that holds the list empty.
+   `packages/workit-claude-code/bin/`, name it in `wk_targets` of the three `bin/start.sh`, and change the
+   test that holds the list.
 
 The next release then builds the program for the systems on that list, publishes them before the CLI,
 and the CLI installs its own. `scripts/install.sh` and `scripts/install.ps1` install Workit on a
 machine without Node; they work from that release on. They trust HTTPS and the registry alone and
-check no hash or signature of what they fetch; an upgrade checks the registry's sha512. Until then
-only CI runs them, for the install without Node. Taking a system off the list undoes it: the
+check no hash or signature of what they fetch; an upgrade checks the registry's sha512. Taking a system off the list undoes it: the
 next release stops naming the package, and `workit upgrade` leaves the program behind.

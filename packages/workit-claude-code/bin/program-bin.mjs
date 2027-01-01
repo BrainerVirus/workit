@@ -14,7 +14,7 @@ import { dataDir } from "./workit-paths.mjs";
  * publishes, installs or starts it. A release reads it too, so one edit turns a system on.
  * @type {readonly string[]}
  */
-export const PROGRAM_TARGETS = [];
+export const PROGRAM_TARGETS = ["linux-x64", "linux-arm64", "darwin-arm64", "darwin-x64"];
 
 /** `1` starts the program where the switch is off, `0` never starts it. */
 export const PROGRAM_ENV = "WORKIT_PROGRAM";

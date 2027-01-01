@@ -31,11 +31,12 @@ const ROOT = path.resolve(import.meta.dir, "../..");
 const scratch = realpathSync(mkdtempSync(path.join(tmpdir(), "wk-program-bin-")));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
-test("Given the switch as it is committed, Then no system gets the program unless a person asks for it", () => {
-  // Turning a system on is a decision of its own (docs/agents/compiled.md#turning-a-system-on).
-  expect(PROGRAM_TARGETS).toEqual([]);
-  expect(programOn({}, "linux-x64")).toBe(false);
-  expect(programOn({ WORKIT_PROGRAM: "1" }, "linux-x64")).toBe(true);
+test("Given the switch as it is committed, Then Linux and macOS get the program, Windows only when a person asks for it", () => {
+  // Turning a system on or off is a decision of its own (docs/agents/compiled.md#turning-a-system-on).
+  expect(PROGRAM_TARGETS).toEqual(["linux-x64", "linux-arm64", "darwin-arm64", "darwin-x64"]);
+  for (const target of PROGRAM_TARGETS) expect(programOn({}, target), target).toBe(true);
+  expect(programOn({}, "win32-x64")).toBe(false);
+  expect(programOn({ WORKIT_PROGRAM: "1" }, "win32-x64")).toBe(true);
   expect(programOn({ WORKIT_PROGRAM: " off " }, "linux-x64")).toBe(false);
 });
 

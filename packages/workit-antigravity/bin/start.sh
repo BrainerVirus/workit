@@ -166,7 +166,7 @@ wk_compacts() { wk_says '"PreCompact"' || wk_says '"PostCompact"'; }
 
 # --- 2. The compiled program ---------------------------------------------------------------------
 # PROGRAM_TARGETS of core/program-bin.mjs (a test compares them), and its two other constants.
-wk_targets=""
+wk_targets="linux-x64 linux-arm64 darwin-arm64 darwin-x64"
 wk_answered=90
 wk_program=
 
