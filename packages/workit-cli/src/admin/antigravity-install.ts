@@ -3,7 +3,7 @@
 //
 // Antigravity loads plugins from `<GEMINI_HOME || ~/.gemini>/config/plugins/<name>`.
 // T3 Code runs Antigravity with an isolated `--gemini-dir` under
-// `<T3_USERDATA_DIR || ~/.t3/userdata>/providers/antigravity/<hash>/config/`
+// `<T3_USERDATA_DIR || (T3CODE_HOME || ~/.t3)/userdata>/providers/antigravity/<hash>/config/`
 // where `mcp_config.json` is symlinked from `~/.gemini/config/`, but
 // `plugins/` is a separate directory. Installing Workit therefore populates
 // `<geminiHome>/config/plugins/workit` and symlinks (or copies on Windows)
@@ -19,6 +19,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { ownFile } from "@workit-dev/core/src/core/compiled";
+import { t3UserdataDir } from "@workit-dev/core/src/hooks/t3-state";
 import { cpSync, mkdirSync, rmSync, symlinkSync } from "./guarded-fs";
 
 const PLUGIN_NAME = "workit";
@@ -34,9 +35,6 @@ const PAYLOAD_ENTRIES = [
   "dist",
   "skills",
 ] as const;
-
-const t3UserdataDir = (home: string, env: NodeJS.ProcessEnv = process.env): string =>
-  env.T3_USERDATA_DIR?.trim() || path.join(home, ".t3", "userdata");
 
 const normalizePathForCompare = (candidate: string): string => {
   const resolved = path.resolve(candidate);

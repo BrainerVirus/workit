@@ -21,6 +21,7 @@ import { syncIndex } from "@/packages/workit-core/src/store/index-db/sync";
 import { forgetWords } from "@/packages/workit-core/src/store/index-db/words";
 import { addPieces, unpack } from "@/packages/workit-core/src/store/pack";
 import { spawnHeavyTimeout } from "@/test/shared/timeouts";
+import t3 from "../../fixtures/t3-code/not-the-person.json";
 import { CLAUDE, CODEX, DAY, HELPER, makeWorld, START, type World } from "./words-world";
 
 setDefaultTimeout(spawnHeavyTimeout());
@@ -224,6 +225,44 @@ test("Given decisions in a repository's ledger, When words are collected twice, 
   expect(w.words("opencode", "ses_gone")).toEqual(["decision: no cache\nbecause no cache"]);
   expect(w.find("BY-HAND").found).toEqual([]);
 });
+
+/** The person pasted what T3 Code sent for another, and wrote below it. */
+const PASTED = `${t3.labels["delegated task with its result"]}\n\nwhy is the harbor empty?`;
+const CONTROL = "paint the harbor blue";
+test.each([
+  [
+    "Claude Code",
+    (w: World) =>
+      writeFileSync(
+        w.transcript,
+        w.lines([w.claude.typed(PASTED), w.claude.typed(CONTROL, START + 1)]),
+      ),
+  ],
+  [
+    "OpenCode",
+    (w: World) => {
+      w.session("ses_a");
+      w.message("ses_a", 1, "user", { text: PASTED });
+      w.message("ses_a", 2, "user", { text: CONTROL });
+    },
+  ],
+  [
+    "Codex",
+    (w: World) => {
+      w.codexThread();
+      writeFileSync(w.rollout, w.lines([w.codex.typed(PASTED), w.codex.typed(CONTROL, START + 1)]));
+    },
+  ],
+])(
+  "Given a message in %s with words below a line of T3 Code, When a word below is searched, Then it is found in the whole message as a report, and another message as typed",
+  async (_host, write) => {
+    const w = world();
+    write(w);
+    await w.collect();
+    expect(w.find("empty").found).toMatchObject([{ kind: "report", text: PASTED }]);
+    expect(w.find("blue").found).toMatchObject([{ kind: "typed", text: CONTROL }]);
+  },
+);
 
 test.each([
   ["plain words", "plain words"],
