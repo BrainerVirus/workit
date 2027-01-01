@@ -10,6 +10,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import {
   copyFileSync,
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -29,6 +30,8 @@ import { parseArgs } from "node:util";
 import { packNativePackage } from "../crates/workit-native/scripts/pack-native-package.mjs";
 import { AGENT_SESSION_VARS } from "../packages/workit-cli/src/admin/host-permissions";
 import { ownedPaths } from "../packages/workit-cli/src/install/paths";
+import { startWithoutNode } from "../packages/workit-core/src/core/hook-start.mjs";
+import { serveWithoutNode } from "../packages/workit-core/src/core/mcp-start.mjs";
 import {
   programFile,
   programPackage,
@@ -90,11 +93,11 @@ const pathKey = (env: Env): string =>
   Object.keys(env).find((key) => key.toUpperCase() === "PATH") ?? "PATH";
 
 /** Not the sync spawn: the registry answers from this process. */
-const run = (env: Env, file: string, args: string[], input = ""): Promise<Ran> =>
+const run = (env: Env, file: string, args: string[], input = "", cwd = env.PROJECT): Promise<Ran> =>
   new Promise((resolve) => {
     const batch = WINDOWS && /\.cmd$/i.test(file);
     const child = spawn(batch ? `"${file}"` : file, args, {
-      cwd: env.PROJECT,
+      cwd,
       env,
       shell: batch,
       windowsHide: true,
@@ -149,6 +152,11 @@ const withoutNode = (dir: string): string => {
     "mktemp",
     "mkdir",
     "rm",
+    "sleep",
+    "sort",
+    "tail",
+    "date",
+    "id",
   ]) {
     const found = Bun.which(name);
     if (found) symlinkSync(found, path.join(bin, name));
@@ -312,6 +320,82 @@ const hook = (home: Home, plugin: string, command: string): Promise<Ran> =>
     }),
   );
 
+const HOSTS = ["claude-code", "codex", "antigravity"] as const;
+type Host = (typeof HOSTS)[number];
+/** Refused in any repository, whatever a person has granted, and never asked in a window. */
+const GUARDED = "workit install --yes";
+const REFUSED = /"(?:permissionDecision|decision)":\s*"(?:deny|ask)"/;
+
+/** A PreToolUse of a packed plugin, by the command of its hooks file, as the host starts it. */
+const registered = (env: Env, host: Host, plugin: string): Promise<Ran> => {
+  const file = path.join(plugin, host === "antigravity" ? "hooks.json" : "hooks/hooks.json");
+  const { workit, hooks = workit } = JSON.parse(readFileSync(file, "utf8"));
+  const [{ command, commandWindows, args }] = hooks.PreToolUse[0].hooks;
+  const filled = (text: string) => text.replaceAll(/\$\{(?:CLAUDE_)?PLUGIN_ROOT\}/g, plugin);
+  const line = filled(String((WINDOWS && commandWindows) || command));
+  const cwd = env.PROJECT;
+  const call =
+    host === "antigravity"
+      ? {
+          hookEventName: "PreToolUse",
+          conversationId: "prove",
+          workspacePaths: [cwd],
+          toolCall: { name: "run_command", args: { CommandLine: GUARDED, Cwd: cwd } },
+        }
+      : {
+          session_id: "prove",
+          cwd,
+          hook_event_name: "PreToolUse",
+          tool_name: "Bash",
+          tool_input: { command: GUARDED },
+          permission_mode: "default",
+        };
+  const at = { ...env, WORKIT_CLAUDE_RUNTIME: "dist", CLAUDE_PLUGIN_ROOT: plugin };
+  const from = host === "antigravity" ? plugin : cwd;
+  // Claude Code starts it with no shell.
+  if (args) return run(at, line, args.map(filled), JSON.stringify(call), from);
+  if (!WINDOWS) return run(at, "/bin/sh", ["-c", line], JSON.stringify(call), from);
+  // cmd.exe takes the line as it is, with no quoting of ours.
+  const batch = path.join(base, `${host}.cmd`);
+  writeFileSync(batch, `@${line}\r\n`);
+  return run(at, batch, [], JSON.stringify(call), from);
+};
+
+/** Starts a packed plugin's MCP server as its config says, and counts the tools it lists. */
+const mcpTools = async (env: Env, host: "codex" | "antigravity", plugin: string) => {
+  const file = path.join(plugin, host === "codex" ? ".mcp.json" : "mcp_config.json");
+  // As the installers leave it.
+  if (host === "antigravity") serveWithoutNode(plugin);
+  const { command, args } = JSON.parse(readFileSync(file, "utf8")).mcpServers.workit;
+  const initialize = {
+    protocolVersion: "2025-06-18",
+    capabilities: {},
+    clientInfo: { name: "prove", version: "1" },
+  };
+  const calls = [
+    { jsonrpc: "2.0", id: 1, method: "initialize", params: initialize },
+    { jsonrpc: "2.0", method: "notifications/initialized" },
+    { jsonrpc: "2.0", id: 2, method: "tools/list" },
+  ];
+  const said = await must(
+    `the MCP server of ${host}`,
+    run(
+      env,
+      host === "codex" ? path.join(plugin, command) + (WINDOWS ? ".cmd" : "") : command,
+      args,
+      calls.map((call) => `${JSON.stringify(call)}\n`).join(""),
+      plugin,
+    ),
+  );
+  const list = said.stdout
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line))
+    .find(({ id }) => id === 2);
+  need(list?.result.tools.length > 0, `${host} listed no tools\n${said.stdout}${said.stderr}`);
+  return list.result.tools.length as number;
+};
+
 const BROKEN: Record<string, (file: string) => void> = {
   missing: (file) => rmSync(file),
   empty: (file) => truncateSync(file, 0),
@@ -372,7 +456,17 @@ const main = async (): Promise<void> => {
   const manifest = JSON.parse(readTarballFile(cli.tarball, "package.json"));
   const candidate = String(manifest.version);
   const previous = values.previous ?? (await releaseBefore(candidate));
-  const plugin = extractTarball(packed("@workit-dev/claude-code").tarball).packageDir;
+  const plugins = Object.fromEntries(
+    HOSTS.map((host) => [host, extractTarball(packed(`@workit-dev/${host}`).tarball).packageDir]),
+  ) as Record<Host, string>;
+  if (!WINDOWS) {
+    // As an install has it (core/hook-start.mjs), in a folder like the one Claude Code makes.
+    const installed = path.join(base, "plugins", "cache", "workit", "workit", candidate);
+    cpSync(plugins["claude-code"], installed, { recursive: true });
+    need(startWithoutNode(installed), "the hooks of Claude Code go on starting with node");
+    plugins["claude-code"] = installed;
+  }
+  const plugin = plugins["claude-code"];
   await step("switch off: the packed CLI names no compiled program", () => {
     need(!JSON.stringify(manifest).includes("workit-dev/program-"), "it does");
     return `${candidate}, ${(statSync(cli.tarball).size / 1024 / 1024).toFixed(1)} MB packed`;
@@ -462,8 +556,10 @@ const main = async (): Promise<void> => {
       const file = programIn(both);
       const kept = `${file}.kept`;
       copyFileSync(file, kept);
-      // Refused in any repository, whatever a person has granted, and never asked in a window.
-      const guarded = "workit install --yes";
+      // The system checks a new file at its first start, for seconds on a slow machine; an install
+      // starts the program once by itself.
+      await run(both.env, kept, ["--program-version"]);
+      const guarded = GUARDED;
       const wanted = await hook(
         { ...both, env: { ...both.env, WORKIT_PROGRAM_BIN: kept } },
         plugin,
@@ -485,17 +581,35 @@ const main = async (): Promise<void> => {
           rmSync(file, { force: true });
           copyFileSync(`${kept}.2`, file);
           renameSync(`${kept}.2`, kept);
-          need(hooked.stdout === wanted.stdout, `the hook answered ${hooked.stdout.slice(0, 300)}`);
+          // Node's answer, or on a slow machine the refusal of a call that nobody judged in time.
+          const late = hooked.stdout.includes("this call was not judged");
+          need(
+            REFUSED.test(hooked.stdout) && (late || hooked.stdout === wanted.stdout),
+            `the hook answered ${hooked.stdout.slice(0, 300)}${hooked.stderr}`,
+          );
           const lines = hooked.stderr.trim().split("\n").filter(Boolean);
-          need(lines.length === (how === "missing" ? 0 : 1), `the hook said:\n${hooked.stderr}`);
+          need(
+            lines.length === (how === "missing" ? 0 : 1) + (late ? 1 : 0),
+            `the hook said:\n${hooked.stderr}`,
+          );
           if (how.startsWith("says")) return `the hook: ${lines[0]}`;
           need(said.stdout.trim() === candidate, `workit said ${said.stdout}${said.stderr}`);
           const own = said.stderr.trim().split("\n").filter(Boolean);
           need(own.length === 1, `workit said:\n${said.stderr}`);
-          return own[0];
+          return `${own[0]}${late ? "; the hook refused, out of time" : ""}`;
         });
       rmSync(kept, { force: true });
     }
+    // With Node there.
+    for (const host of HOSTS)
+      await step(`the hook of ${host} refuses a guarded command`, async () => {
+        const said = await registered(both.env, host, plugins[host]);
+        need(REFUSED.test(said.stdout), said.stdout + said.stderr);
+      });
+    await step("the MCP servers start as the plugins say", async () => {
+      await mcpTools(both.env, "codex", plugins.codex);
+      await mcpTools(both.env, "antigravity", plugins.antigravity);
+    });
     await step("switch on: uninstall", () => uninstall(both));
 
     const bare = await makeHome("no-node", on.url, false);
@@ -532,6 +646,34 @@ const main = async (): Promise<void> => {
         const again = await use("upgrade", "--cli", "--yes");
         return again.stdout.trim().split("\n").at(-1);
       });
+      // On Windows the hooks and the MCP servers start with Node.
+      if (!WINDOWS) {
+        const file = programIn(bare);
+        const kept = `${file}.kept`;
+        copyFileSync(file, kept);
+        for (const host of HOSTS)
+          await step(`no Node: the hooks of ${host}`, async () => {
+            const said = await registered(bare.env, host, plugins[host]);
+            need(REFUSED.test(said.stdout) && said.stderr === "", said.stdout + said.stderr);
+            need(!said.stdout.includes("nobody judged"), said.stdout);
+            for (const [how, damage] of Object.entries(BROKEN)) {
+              damage(file);
+              const broken = await registered(bare.env, host, plugins[host]);
+              rmSync(file, { force: true });
+              copyFileSync(kept, file);
+              need(
+                REFUSED.test(broken.stdout) && broken.stdout.includes("nobody judged"),
+                `${how}: ${broken.stdout}${broken.stderr}`,
+              );
+            }
+            return `refused by the program, and by the start file when it is ${Object.keys(BROKEN).join(", ")}`;
+          });
+        rmSync(kept);
+        await step("no Node: the MCP servers", async () => {
+          const codex = await mcpTools(bare.env, "codex", plugins.codex);
+          return `codex ${codex} tools, antigravity ${await mcpTools(bare.env, "antigravity", plugins.antigravity)}`;
+        });
+      }
       await step("no Node: uninstall", () => uninstall(bare));
     }
   } finally {

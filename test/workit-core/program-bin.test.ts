@@ -21,6 +21,7 @@ import {
   programOn,
   programPackage,
   programTarget,
+  startedAt,
 } from "@/packages/workit-core/src/core/program-bin.mjs";
 import { readHookRuns } from "@/packages/workit-core/src/hooks/hook-runs";
 import { isolatedEnv } from "@/test/shared/helpers/packages";
@@ -83,7 +84,13 @@ const launcher = (host: Host): [string, string] =>
     ? ["node", path.join(installedPlugin(), "bin/workit-hook.mjs")]
     : [process.execPath, path.join(ROOT, `packages/workit-${host}/hooks/launcher.ts`)];
 
-const ask = (host: Host, name: string, env: Record<string, string>, command = GUARDED) => {
+const ask = (
+  host: Host,
+  name: string,
+  env: Record<string, string>,
+  command = GUARDED,
+  args: string[] = [],
+) => {
   const dir = path.join(scratch, `${host} ${name}`);
   const repo = path.join(dir, "repo");
   const state = path.join(dir, "state");
@@ -91,7 +98,7 @@ const ask = (host: Host, name: string, env: Record<string, string>, command = GU
   mkdirSync(state, { recursive: true });
   spawnSync("git", ["init", "-q", "-b", "feature/x", repo], { timeout: 30_000 });
   const [runtime, script] = launcher(host);
-  const run = spawnSync(runtime, [script], {
+  const run = spawnSync(runtime, [script, ...args], {
     input: JSON.stringify(
       host === "antigravity"
         ? {
@@ -161,14 +168,45 @@ for (const host of ["claude-code", "codex", "antigravity"] as const) {
       const file = path.join(scratch, `${host} hangs.program`);
       writeFileSync(file, "#!/bin/sh\nexec sleep 60\n", { mode: 0o755 });
       const late = { WORKIT_PROGRAM_BIN: file, WORKIT_HOOK_DEADLINE_MS: "1500" };
-      const run = ask(host, "hangs", late, LATE);
-      expect(run.error).toBeUndefined();
-      expect(run.stdout, run.stderr).toMatch(REFUSED);
-      expect(run.rows).toHaveLength(1);
+      for (const command of [GUARDED, LATE]) {
+        const run = ask(host, `hangs ${command.slice(0, 3)}`, late, command);
+        expect(run.error).toBeUndefined();
+        expect(run.stdout, command + run.stderr).toMatch(REFUSED);
+        expect(run.rows).toHaveLength(1);
+      }
+      // So too where bin/start.sh asked it, and began long ago.
+      const before = ["--asked", " program", String(Date.now() - 50_000)];
+      const after = ask(host, "after start.sh", {}, GUARDED, before);
+      expect(after.stdout).toMatch(REFUSED);
+      expect(after.stdout).toContain("not judged");
     },
     60_000,
   );
 }
+
+test("Given the time at which a launcher says that the call began, Then one that no hook can have counts for nothing", () => {
+  const now = Date.now();
+  expect(startedAt(String(now - 20_000), now)).toBe(now - 20_000);
+  for (const odd of [undefined, "", "0", "1", "-5", "NaN", "1e99", "Infinity", "x".repeat(9999)])
+    expect(startedAt(odd, now), odd).toBeUndefined();
+  for (const off of [-61_000, -9e6, 1, 9e6])
+    expect(startedAt(String(now + off), now), String(off)).toBeUndefined();
+});
+
+test("Given odd values in the environment, Then each launcher judges the call as ever", () => {
+  for (const host of ["claude-code", "codex", "antigravity"] as const)
+    for (const since of [1, Date.now() - 20_000, Date.now() + 9e6]) {
+      const env = {
+        WORKIT_PROGRAM: "0",
+        WORKIT_HOOK_ASKED: "native program",
+        WORKIT_PROGRAM_ASKED: "1",
+        WORKIT_PROGRAM_STARTED: String(since),
+      };
+      const run = ask(host, "odd environment", env);
+      expect(run.stdout, `${host} ${since}: ${run.stderr}`).toMatch(REFUSED);
+      expect(run.stdout, host).not.toContain("not judged");
+    }
+}, 60_000);
 
 test.if(posix)(
   "Given what a program prints, Then only an answer that a hook can give is taken for one",

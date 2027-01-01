@@ -28,6 +28,10 @@ const NODE_RESOLVE_COPIES = [
   "packages/workit-antigravity/bin/node-resolve.mjs",
 ];
 
+const START_COPIES = ["claude-code", "codex", "antigravity"].map(
+  (host) => `packages/workit-${host}/bin/start.sh`,
+);
+
 type Allow = { file: string | string[]; match: string; why: string };
 
 const NODE_SCAN =
@@ -47,11 +51,14 @@ const ALLOW: Allow[] = [
     match: "Application Support/fnm",
     why: NODE_SCAN,
   },
-  {
-    file: "packages/workit-antigravity/bin/run-node.sh",
-    match: "Application Support/fnm",
-    why: NODE_SCAN,
-  },
+  ...START_COPIES.flatMap((file) => [
+    { file, match: "Application Support/fnm", why: NODE_SCAN },
+    {
+      file,
+      match: "wk_install=",
+      why: "installRoot() in the shell, without the process that DATA_DIR_SH starts at every hook (test/workit-core/start-sh.test.ts compares them)",
+    },
+  ]),
   { file: "packages/workit-cli/src/install/launcher.ts", match: "/fnm", why: NODE_SCAN },
   ...[
     "packages/workit-cli/src/admin/antigravity-install.ts",

@@ -558,7 +558,9 @@ what each hook runs, and a hand-added trust entry that duplicates one Codex
 already wrote breaks `config.toml`. `workit doctor` checks both:
 
 - `codex_hooks` warns when a workit hook is untrusted, changed since you
-  trusted it, or disabled, and names the hooks. The fix is `/hooks` (or the
+  trusted it, or disabled, and names the hooks. Codex from October 2026 on asks
+  again after every upgrade of the plugin, and runs no Workit check until you
+  did; `workit upgrade` ends with that step. The fix is `/hooks` (or the
   startup "Trust all and continue").
 - `codex_agents` warns when the agents are missing or outdated in
   `~/.codex/agents/`, or when one of them is a symlink. The fix is
@@ -602,7 +604,7 @@ brings the new one.
 | Agents | No agents of its own. Starting a helper as `workit-implementer`, by its role or in its prompt, is refused until its prompt names the worktree that `workit fanout worktree create` made; in a call that starts several, each is judged and the refusal names which. A helper that the call names as `workit-implementer`, `workit-verifier` or `workit-reviewer`, by its role or in its prompt, gets that role's orders and limits, so an implementer cannot write in your checkout. For the seconds in which helpers of different roles start at once, a write that one of those roles may not do is refused with "try again". A verdict of its own session (`ANTIGRAVITY_CONVERSATION_ID`) counts as another session's |
 | Role models | The [configured ones](configuration.md#models-per-role) are named to the lead, which passes them on; nothing is filled in |
 | MCP | The `workit` server: read-only tools and context (`workit://context/{kind}`). Changes go through the CLI |
-| Node | The hooks use the `node` on the PATH of the app. The desktop app can have none when it starts from a menu, and a version manager's `node` may not start: then they use the Node that `workit setup` recorded, the newest one of fnm, nvm, Volta, mise or asdf, or the one inside the app. Windows normally has no `sh`, so there only `node` and the one inside the app are tried, not the recorded one. With none they are off, and `workit doctor` says so. The MCP server needs `node` on the PATH |
+| Node | The hooks and the MCP server use the `node` on the PATH of the app. The desktop app can have none when it starts from a menu, and a version manager's `node` may not start: then they use the Node that `workit setup` recorded, the newest one of fnm, nvm, Volta, mise or asdf, or the one inside the app. Windows normally has no `sh`, so there the hooks try only `node` and the one inside the app, not the recorded one, and the MCP server needs `node` on the PATH. With none the hooks are off, and `workit doctor` says so |
 
 **Not on Antigravity:** a nudge beside a command, a push back at the end of a
 turn for work that is not delivered (stop control, above), notes and a recap at a

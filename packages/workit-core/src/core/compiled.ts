@@ -18,7 +18,11 @@ type PartName = (typeof COMPILED_PARTS)[number];
 type Parts = Record<PartName, () => unknown>;
 
 /** bin/workit-hook.mjs of the Claude Code plugin reads it too. */
-const holder = globalThis as { workitCompiledParts?: Parts; workitStartedAt?: number };
+const holder = globalThis as {
+  workitCompiledParts?: Parts;
+  workitStartedAt?: number;
+  workitProgramFailed?: true;
+};
 
 /** Whether this process is the compiled program. */
 export const isCompiled = (): boolean => holder.workitCompiledParts !== undefined;
@@ -34,6 +38,9 @@ export const compiledPart = (name: PartName): unknown => holder.workitCompiledPa
 
 /** When this hook call began: with the launcher, where one started the program. */
 export const processStart = (): number => holder.workitStartedAt ?? performance.timeOrigin;
+
+/** Whether the compiled program was asked about this hook call and gave no answer (core/program-bin.mjs). */
+export const programFailed = (): boolean => holder.workitProgramFailed === true;
 
 /** The file on disk that the module at `metaUrl` was started from or bundled into. */
 export const ownFile = (metaUrl: string): string => {

@@ -1,6 +1,7 @@
 // `workit upgrade` as one command (#484): every host through injected deps,
 // a temp HOME, no real host, process list, registry or ~/.config.
 import { expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import {
   chmodSync,
   existsSync,
@@ -13,6 +14,7 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { runDoctor } from "@/packages/workit-cli/src/admin/doctor";
 import {
   applyUpgrade,
   classifyProcess,
@@ -140,6 +142,46 @@ const isCliInstall = (command: string, args: string[]) =>
   command === "node24" && args.includes("install") && args.includes("--prefix");
 
 const ran = (calls: string[][], line: string) => calls.some((call) => call.join(" ") === line);
+
+test("Given an upgrade, When it changed the Codex plugin, Then its last line says to trust the hooks in Codex; when they are trusted or Codex was not touched, it does not", async () => {
+  const last = (text: string) => text.trimEnd().split("\n").at(-1);
+  const upgrade = async (trusted: boolean, hosts: string, json = false) => {
+    const w = world("2.0.0");
+    try {
+      const root = path.join(w.home, ".codex/plugins/cache/workit/workit/2.0.0");
+      write(path.join(root, ".codex-plugin/plugin.json"), { name: "workit" });
+      const command = "node x";
+      write(path.join(root, "hooks/hooks.json"), {
+        hooks: { Stop: [{ hooks: [{ type: "command", command }] }] },
+      });
+      const body = `{"event_name":"stop","hooks":[{"async":false,"command":"${command}","timeout":600,"type":"command"}]}`;
+      const hash = trusted ? createHash("sha256").update(body).digest("hex") : "0".repeat(64);
+      write(
+        path.join(w.home, ".codex/config.toml"),
+        `[plugins."workit@workit"]\nenabled = true\n\n[hooks.state."workit@workit:hooks/hooks.json:stop:0:0"]\ntrusted_hash = "sha256:${hash}"\n`,
+      );
+      const doctor = () => {
+        const { home, env } = w.deps;
+        const report = runDoctor({ home, env, cwd: home, only: "upgrade" });
+        return { checks: report.checks.filter(({ id }) => id === "codex_hooks") };
+      };
+      await runUpgradeCommand([`--hosts=${hosts}`, "--yes", ...(json ? ["--json"] : [])], {
+        ...w.deps,
+        doctor,
+      });
+      return w.text();
+    } finally {
+      w.cleanup();
+    }
+  };
+  const step =
+    "One step is left in Codex: start `codex`, run `/hooks` and trust the Workit hooks, because until then Codex skips them and no Workit check runs there.";
+  expect(last(await upgrade(false, "codex"))).toBe(step);
+  expect(await upgrade(true, "codex")).not.toContain("trust the Workit hooks");
+  expect(await upgrade(false, "claude-code")).not.toContain("trust the Workit hooks");
+  const { doctor } = JSON.parse(await upgrade(false, "codex", true));
+  expect(doctor.left).toEqual([expect.objectContaining({ id: "codex_hooks", status: "warn" })]);
+});
 
 test("Given a plain `workit upgrade`, When it is confirmed once, Then the CLI, Claude Code and Codex are updated and the run ends doctor-verified", async () => {
   const w = world();

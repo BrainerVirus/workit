@@ -4,7 +4,7 @@
 // answers a minimal valid result naming the skip and records it for doctor.
 import { appendFileSync, mkdirSync } from "node:fs";
 import path from "node:path";
-import { processStart } from "../core/compiled";
+import { processStart, programFailed } from "../core/compiled";
 import { resolveStateDir } from "../core/logger";
 import { withGitBudget } from "../git/run";
 import { deniedUnjudged, LATE_DENY_REASON, type DeadlineCallKind } from "./deadline-class";
@@ -277,7 +277,8 @@ export const skippedHook = (
  * The answer for a tool call left unjudged: past the hard limit, a call where
  * the hook is the only gate (deadline-class.ts) is denied with a retry, every
  * other call skips. `overran`: a judgement bounded by the hard limit timed
- * out. Under the hard limit it always skips.
+ * out. Under the hard limit it always skips. After a compiled program that gave
+ * no answer every tool call is denied: that program took the time.
  */
 const unjudged = (
   adapter: HostAdapter,
@@ -287,11 +288,12 @@ const unjudged = (
   hardMs: number,
   overran = false,
 ): DeadlineResult => {
-  const past = overran || budget.now() - budget.startedAt > hardMs;
+  const failed = programFailed();
+  const past = failed || overran || budget.now() - budget.startedAt > hardMs;
   const parsed = past ? parsedEvent(adapter, raw, env) : null;
   const call = parsed && PRE_TOOL.has(parsed.event) ? deadlineCall(parsed.input) : null;
   const types = [call?.agentType ?? null, ...(parsed?.input?.session.openTypes ?? [])];
-  if (!call || !types.some((type) => deniedUnjudged(call.kind, call.text, type)))
+  if (!call || !(failed || types.some((type) => deniedUnjudged(call.kind, call.text, type))))
     return skippedHook(adapter, raw, env, budget, "dispatch");
   const { native } = note(adapter, raw, env, budget, "deny", "dispatch");
   return {

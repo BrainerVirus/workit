@@ -11,6 +11,7 @@
 import { mkdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { pageHtml } from "../../workit-mcp/src/card/page";
 import { programModules, unknownLoads } from "./program-loads";
 
 const { values, positionals } = parseArgs({
@@ -41,6 +42,16 @@ const BUN_ONLY = (
   "markdown cron secrets fs-router terminal csrf cookie color glob diff plugin module-graph"
 ).split(" ");
 
+/** The compiler runs no macro, so the page of T3 Code's card is put in here. */
+const PAGE = 'import { pageHtml } from "./page" with { type: "macro" };';
+const withPage = (source: string): string => {
+  if (!source.includes(PAGE)) throw new Error(`workit-mcp/src/card/card.ts has no longer: ${PAGE}`);
+  return source.replace(
+    PAGE,
+    () => `const pageHtml = (): string => ${JSON.stringify(pageHtml())};`,
+  );
+};
+
 const result = await Bun.build({
   entrypoints: [path.join(packages, "workit-cli/src/program.ts")],
   minify: false,
@@ -59,6 +70,13 @@ const result = await Bun.build({
           contents: 'throw new Error("not in this program");',
           loader: "js",
         }));
+        build.onLoad(
+          { filter: /[\\/]workit-mcp[\\/]src[\\/]card[\\/]card\.ts$/ },
+          ({ path: file }) => ({
+            contents: withPage(readFileSync(file, "utf8")),
+            loader: "ts",
+          }),
+        );
         const version = values.version;
         if (version)
           build.onLoad({ filter: /[\\/]workit-[a-z-]+[\\/]package\.json$/ }, ({ path: file }) => ({
