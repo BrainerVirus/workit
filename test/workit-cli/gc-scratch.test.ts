@@ -24,6 +24,7 @@ import { cwdProbe } from "@/packages/workit-core/src/core/cleanup";
 import { sweepScratch, writeScratchOwner } from "@/packages/workit-core/src/core/cleanup-scratch";
 import { claimLiveSession, endLiveSession } from "@/packages/workit-core/src/core/live-session";
 import { takeAutoGcNotice } from "@/packages/workit-core/src/hooks/auto-gc";
+import { oldNotesLine, toldOldNotes } from "@/packages/workit-core/src/hooks/old-notes-told";
 import { worktreesDir } from "@/packages/workit-core/src/core/workit-paths.mjs";
 import type { Io } from "@/packages/workit-cli/src/output";
 import { run as gc } from "@/packages/workit-cli/src/verbs/gc";
@@ -331,8 +332,10 @@ const slept = (name: string, days: number, files: Record<string, string>) => {
   const dir = path.join(stateDirPath, "scratch", "proj", name);
   mkdirSync(dir, { recursive: true });
   for (const [file, text] of Object.entries(files)) {
+    mkdirSync(path.dirname(path.join(dir, file)), { recursive: true });
     writeFileSync(path.join(dir, file), text);
-    ageDir(path.join(dir, file), days * 86_400_000, Date.now());
+    for (const one of [path.join(dir, file), path.dirname(path.join(dir, file))])
+      ageDir(one, days * 86_400_000, Date.now());
   }
   ageDir(dir, days * 86_400_000, Date.now());
   return dir;
@@ -343,14 +346,17 @@ test("Given old notes, When they are packed, listed, searched and restored by co
   const dir = slept("login-form", 9, {
     "findings.md": "# The lock is never released\n",
     "run.log": "one\nthe needle\n",
+    "env/pyvenv.cfg": "home = /usr/bin\n",
   });
   const applied = await runCli(["gc", "--scratch", "--apply"], main);
   expect(applied.stdout).toContain(`packed ${dir} as proj/login-form`);
+  expect(applied.stdout).toContain("left out: env, 1 files, 0.0 MB: a tool made it");
   expect(existsSync(dir)).toBe(false);
 
   const list = await runCli(["gc", "--packed"], main);
   expect(list.stdout).toContain("proj/login-form: packed ");
   expect(list.stdout).toContain("findings.md: # The lock is never released");
+  expect(list.stdout).toContain("left out: env, 1 files");
   const found = await runCli(["gc", "--packed", "--find", "needle"], main);
   expect(found.stdout).toContain("run.log:2: the needle");
   expect((await runCli(["gc", "--packed", "--find"], main)).code).toBe(2);
@@ -403,13 +409,12 @@ test("Given old notes, When the automatic cleanup runs, Then it packs them and i
   expect(notice).toContain("workit gc --restore <name>");
 });
 
-test("Given packed notes that a person ended over 400 days ago, When the automatic cleanup runs, Then it says so, and deletes them only a week after a hook showed it", async () => {
+test("Given packed notes that a person ended over 400 days ago, When the automatic cleanup runs, Then it says so, and deletes them only a week after the person saw it", async () => {
   const { main } = setupRepo();
   slept("old", 9, { "a.md": "the findings\n" });
   const env = { ...process.env, WORKIT_STATE_DIR: stateDirPath };
   const auto = async () => (await runCli(["gc", "--auto", "--force"], main)).code;
   expect(await auto()).toBe(0);
-  takeAutoGcNotice(env);
   const index = path.join(stateDirPath, "old-notes", "proj", "old.json");
   const day = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
   const change = (more: object) =>
@@ -418,10 +423,15 @@ test("Given packed notes that a person ended over 400 days ago, When the automat
 
   // Unread, it is there after every cleanup.
   expect([await auto(), await auto()]).toEqual([0, 0]);
-  const notice = takeAutoGcNotice(env) ?? "";
-  expect(notice.split("the old notes of proj/old")).toHaveLength(2);
+  // A hook that hands the model its notices is not the person.
+  takeAutoGcNotice(env);
   expect(await auto()).toBe(0);
-  expect(takeAutoGcNotice(env) ?? "").not.toContain("proj/old");
+  const line = oldNotesLine(env);
+  expect(line.split("the old notes of proj/old")).toHaveLength(2);
+  expect(JSON.parse(readFileSync(index, "utf8")).notice.seen).toBeUndefined();
+  toldOldNotes(line);
+  expect(await auto()).toBe(0);
+  expect(oldNotesLine(env)).toBe("");
   const { notice: said } = JSON.parse(readFileSync(index, "utf8"));
   expect(said).toMatchObject({ what: "age", seen: expect.any(String) });
   change({ notice: { ...said, at: day(9), seen: day(8) } });

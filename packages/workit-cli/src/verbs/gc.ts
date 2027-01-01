@@ -120,16 +120,12 @@ import {
   type PackReport,
 } from "@workit-dev/core/src/core/old-notes";
 import { expireOldNotes, keptUntil, mayExpire } from "@workit-dev/core/src/core/old-notes-expire";
-import type { OldNote } from "@workit-dev/core/src/core/old-notes-store";
+import type { LeftOut, OldNote } from "@workit-dev/core/src/core/old-notes-store";
 import { personLine } from "@workit-dev/core/src/core/person-command";
 import { runAutoGc, type AutoGcReport } from "@workit-dev/core/src/core/cleanup-auto";
 import { samePath } from "@workit-dev/core/src/fanout-worktree";
-import {
-  gcStateDir,
-  leaveOldNotesNotice,
-  oldNotesToldAt,
-  writeAutoGcNotice,
-} from "@workit-dev/core/src/hooks/auto-gc";
+import { gcStateDir, writeAutoGcNotice } from "@workit-dev/core/src/hooks/auto-gc";
+import { leaveOldNotesLine, oldNotesToldAt } from "@workit-dev/core/src/hooks/old-notes-told";
 import { collectWords } from "@workit-dev/core/src/store/index-db/collect";
 import {
   sweepUnstagedBackups,
@@ -618,12 +614,13 @@ const packDue = async (io: Io, cwd: string, toPack: readonly string[]): Promise<
       only: toPack,
     });
     const kept = report.packed.filter((entry) => entry.name !== null);
+    const leftOut = kept.flatMap((entry) => entry.leftOut);
     const sum = (key: "bytes" | "packed") =>
       megabytes(report.packed.reduce((total, entry) => total + entry[key], 0));
     return (
       [
         kept.length &&
-          `Workit packed ${kept.length} old scratch folder(s): ${sum("bytes")} MB are ${sum("packed")} MB now (workit gc --packed lists them, workit gc --restore <name> brings one back).`,
+          `Workit packed ${kept.length} old scratch folder(s): ${sum("bytes")} MB are ${sum("packed")} MB now${leftOut.length ? `; ${leftOut.length} folder(s) that a tool had made were left out (${megabytes(leftOut.reduce((total, one) => total + one.bytes, 0))} MB)` : ""} (workit gc --packed names all, workit gc --restore <name> brings one back).`,
         report.left.length &&
           `Workit could not pack ${report.left.map((entry) => `${entry.path}: ${entry.reason}`).join("; ")}.`,
       ]
@@ -642,7 +639,7 @@ const expire = async (io: Io): Promise<void> => {
       env: io.env,
       actor: actorFromEnv(io.env),
       toldAt: oldNotesToldAt(io.env),
-      tell: (line) => leaveOldNotesNotice(line, io.env),
+      tell: (line) => leaveOldNotesLine(line, io.env),
     });
   } catch {
     // They stay, and the next cleanup looks again.
@@ -650,10 +647,13 @@ const expire = async (io: Io): Promise<void> => {
 };
 
 const packLines = (report: PackReport): string[] => [
-  ...report.packed.map((entry) =>
+  ...report.packed.flatMap((entry) =>
     entry.name === null
-      ? `removed ${entry.path}: it held only what a command makes again (${megabytes(entry.bytes)} MB)`
-      : `packed ${entry.path} as ${entry.name}: ${megabytes(entry.bytes)} MB, ${megabytes(entry.packed)} MB now`,
+      ? [`removed ${entry.path}: it was empty`]
+      : [
+          `packed ${entry.path} as ${entry.name}: ${megabytes(entry.bytes)} MB, ${megabytes(entry.packed)} MB now`,
+          ...leftOutLines(entry.leftOut),
+        ],
   ),
   ...report.left.map((entry) => `not packed ${entry.path}: ${entry.reason}`),
   ...(report.busy ? [`nothing packed: ${report.busy}`] : []),
@@ -721,6 +721,20 @@ const endScratch = async (io: Io, name: string, argv: readonly string[]): Promis
 const isInTrash = (cwd: string, name: string): boolean =>
   [...trashEntries(cwd), ...trashedBranches(cwd)].some((entry) => entry.name === name);
 
+/** Left-out folders named under one in a list; `--json` has all. */
+const TOOLS_SHOWN = 5;
+const leftOutLines = (all: readonly LeftOut[]): string[] => [
+  ...all
+    .slice(0, TOOLS_SHOWN)
+    .map(
+      (one) =>
+        `  left out: ${one.path}${one.packages === undefined ? "" : ` (${one.packages} packages)`}, ${one.files} files, ${megabytes(one.bytes)} MB: a tool made it`,
+    ),
+  ...(all.length > TOOLS_SHOWN
+    ? [`  left out: ${all.length - TOOLS_SHOWN} more folders (--json names them)`]
+    : []),
+];
+
 /** `--restore` of a packed folder; null when none is called `name`. */
 const restoreNote = async (io: Io, name: string): Promise<number | null> => {
   const back = await restoreOldNotes(name, { env: io.env });
@@ -731,9 +745,7 @@ const restoreNote = async (io: Io, name: string): Promise<number | null> => {
     note
       ? `restored ${dir} (packed ${note.packedAt.slice(0, 10)}); the packed file stays`
       : `restored ${dir}; it was not packed yet`,
-    ...(note?.again.dirs.length
-      ? [`not packed, a command makes them again: ${note.again.dirs.join(", ")}`]
-      : []),
+    ...(note ? leftOutLines(note.leftOut) : []),
   ]);
 };
 
@@ -753,6 +765,7 @@ const packedLines = ({ notes, strays, waiting }: ReturnType<typeof listOldNotes>
     ...note.notes
       .slice(0, HEADS_SHOWN)
       .map((head) => `  ${head.path}${head.lines[0] ? `: ${head.lines[0]}` : ""}`),
+    ...leftOutLines(note.leftOut),
   ]),
   ...waiting.map((one) => `${one.name}: waits to be packed, readable at ${one.path}`),
   ...strays.map((file) => `${file}: its index is missing; tar -xf opens it`),
@@ -769,7 +782,13 @@ const foundLines =
           `  ${hit.path ? `${hit.path}${hit.line === null ? "" : `:${hit.line}`}: ` : ""}${hit.text}`,
       ),
     ]),
-    ...broken.map((entry) => `cannot read ${entry.name}: ${entry.reason}`),
+    ...[...new Set(broken.map((entry) => entry.reason))].map(
+      (reason) =>
+        `cannot read ${broken
+          .filter((entry) => entry.reason === reason)
+          .map((entry) => entry.name)
+          .join(", ")}: ${reason}`,
+    ),
   ];
 
 const packed = async (io: Io, word: string | null, isAll: boolean): Promise<number> => {

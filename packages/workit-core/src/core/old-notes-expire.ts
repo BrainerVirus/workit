@@ -2,8 +2,8 @@
 // last use, and no size limit takes them earlier. Scripts and logs: the same,
 // but above 5 GB together the oldest go first. Both only when the work is on
 // the trunk (or a person said that it is over), when nothing in it waits for
-// the person, and a week after a hook showed a notice. A list, a search
-// that finds them or a restore is use, and ends the notice.
+// the person, and a week after the person saw a notice (hooks/old-notes-told.ts).
+// A list, a search that finds them or a restore is use, and ends the notice.
 import fs from "node:fs";
 import path from "node:path";
 import { appendObserved, type LedgerActor } from "../ledger";
@@ -17,6 +17,7 @@ import {
   deleteNote,
   oldNotesRoot,
   packedFile,
+  packedName,
   readOldNotes,
   updateNote,
   type OldNote,
@@ -87,7 +88,7 @@ export type Expired = {
 
 const NAMES_SHOWN = 5;
 const named = (names: readonly string[]): string =>
-  `${names.slice(0, NAMES_SHOWN).join(", ")}${names.length > NAMES_SHOWN ? ` and ${names.length - NAMES_SHOWN} more` : ""}`;
+  `${names.slice(0, NAMES_SHOWN).join(", ")}${names.length > NAMES_SHOWN ? ` and ${names.length - NAMES_SHOWN} more (workit gc --packed lists all)` : ""}`;
 
 const noticeLine = (age: readonly string[], size: readonly string[]): string | null => {
   const what = [
@@ -102,9 +103,9 @@ const noticeLine = (age: readonly string[], size: readonly string[]): string | n
 };
 
 /**
- * One look of the automatic cleanup. `tell` leaves a line for the person and
- * says whether it did; `toldAt` is when a hook last showed one. A notice that
- * was not shown yet is left again, and its week has not begun.
+ * One look of the automatic cleanup. `tell` leaves a line for the person, for
+ * any that still waits, and says whether it did; `toldAt` is when the person last saw one. A notice that
+ * they did not see yet is left again, and its week has not begun.
  */
 export async function expireOldNotes(options: {
   env: NodeJS.ProcessEnv;
@@ -132,10 +133,14 @@ export async function expireOldNotes(options: {
   /** Its notice was shown a week ago. */
   const isDue = (note: OldNote, what: "age" | "size"): boolean => {
     const last = note.notice;
-    const isSaid = last?.what === what && Date.parse(last.at) >= Date.parse(note.used);
+    // A clock that was ahead wrote it: it is said again.
+    const isSaid =
+      last?.what === what &&
+      Date.parse(last.at) >= Date.parse(note.used) &&
+      Date.parse(last.seen ?? last.at) <= now;
     const seen =
       last?.seen ??
-      (last && toldAt !== null && toldAt >= Date.parse(last.at)
+      (last && toldAt !== null && toldAt <= now && toldAt >= Date.parse(last.at)
         ? new Date(toldAt).toISOString()
         : null);
     if (!isSaid || seen === null) {
@@ -150,9 +155,14 @@ export async function expireOldNotes(options: {
     readOldNotes(env).notes.some((one) => one.name === note.name && one.used === note.used);
   const gone = new Map<string, string[]>();
   try {
-    for (const note of notes.toSorted((a, b) => Date.parse(a.used) - Date.parse(b.used))) {
+    // A list uses all of them at once: then the one that was packed first is the oldest.
+    const oldest = notes.toSorted(
+      (a, b) =>
+        Date.parse(a.used) - Date.parse(b.used) || Date.parse(a.packedAt) - Date.parse(b.packedAt),
+    );
+    for (const note of oldest) {
       // A kill between the file without its scripts and the end of the old one.
-      const old = { name: note.name, file: note.file.replace(".notes.tar.", ".tar.") };
+      const old = { name: note.name, file: packedName(note.name, note.format) };
       if (note.dropped && old.file !== note.file) fs.rmSync(packedFile(root, old), { force: true });
       const isLarge = over > 0 && scriptsOf(note) > 0;
       if ((!isOld(note) && !isLarge) || holdOf(note, env) !== null) {
@@ -168,10 +178,7 @@ export async function expireOldNotes(options: {
         if (note.repo) gone.set(note.repo, [...(gone.get(note.repo) ?? []), note.name]);
       } else if (isDue(note, "size") && isUnused(note)) {
         // One that cannot be read stays as it is, and the others go on.
-        const isDone = await dropScripts(root, note, now).then(
-          () => true,
-          () => false,
-        );
+        const isDone = await dropScripts(root, note, now, () => isUnused(note)).catch(() => false);
         if (isDone) out.dropped.push(note.name);
       }
     }
@@ -181,13 +188,17 @@ export async function expireOldNotes(options: {
     );
     // Written down only once the line is there, so a kill in between says it again.
     const at = new Date(now).toISOString();
-    if (line && options.tell(line))
+    // One that waits and is true no longer goes.
+    if (!line) options.tell("");
+    else if (options.tell(line))
       for (const what of ["age", "size"] as const)
         for (const note of say[what])
           // The first time stands: a hook may have shown it since.
           updateNote(root, note.name, ({ notice }) => ({
             notice:
-              notice?.what === what && Date.parse(notice.at) >= Date.parse(note.used)
+              notice?.what === what &&
+              Date.parse(notice.at) >= Date.parse(note.used) &&
+              Date.parse(notice.seen ?? notice.at) <= now
                 ? notice
                 : { what, at },
           }));

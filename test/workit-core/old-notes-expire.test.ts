@@ -16,12 +16,6 @@ import {
   readOldNotes,
   updateNote,
 } from "@/packages/workit-core/src/core/old-notes-store";
-import {
-  leaveOldNotesNotice,
-  oldNotesToldAt,
-  takeAutoGcNotice,
-  writeAutoGcNotice,
-} from "@/packages/workit-core/src/hooks/auto-gc";
 import { appendObserved, readLedger } from "@/packages/workit-core/src/ledger";
 import { spawnHeavyTimeout } from "@/test/shared/timeouts";
 import { DAY } from "./cleanup-trash-world";
@@ -56,7 +50,7 @@ const look = async (world: World, day: number, told: number | null, scriptsBytes
     actor,
     now: at(day),
     toldAt: told === null ? null : at(told),
-    tell: (line) => lines.push(line) > 0,
+    tell: (line) => line !== "" && lines.push(line) > 0,
     scriptsBytes,
   });
   return { ...out, lines };
@@ -94,6 +88,29 @@ test("Given a notice that no hook ever showed, Then it is said again at every lo
   // One shown before this one was written proves nothing.
   expect(await look(world, 901, 300)).toMatchObject({ deleted: [], lines: [expect.any(String)] });
   expect(names(world)).toEqual([name]);
+});
+
+test("Given a last look that a clock dated in the future, Then it proves nothing, and the week begins when they see it", async () => {
+  const world = setup();
+  const name = await packed(world, "x");
+  await look(world, 393, null);
+  expect((await look(world, 394, 424)).lines).toHaveLength(1);
+  updateNote(oldNotesRoot(world.env), name, ({ notice }) => ({
+    notice: { ...notice!, seen: new Date(at(424)).toISOString() },
+  }));
+  expect((await look(world, 410, null)).lines).toHaveLength(1);
+  expect(names(world)).toEqual([name]);
+});
+
+test("Given a line that waits, When its notes were used, Then it is taken away", async () => {
+  const world = setup();
+  await packed(world, "x");
+  await look(world, 393, null);
+  listOldNotes(world.env, at(394));
+  const left: string[] = [];
+  const tell = (line: string) => left.push(line) > 0;
+  await expireOldNotes({ env: world.env, actor, toldAt: null, now: at(395), tell });
+  expect(left).toEqual([""]);
 });
 
 test("Given a line that could not be left, Then its week does not begin", async () => {
@@ -236,23 +253,6 @@ test("Given a packed file with one changed byte, When its scripts are due, Then 
     "broken.json",
     "broken.tar.zst",
     "next.json",
-    "next.notes.tar.zst",
+    "next.tar.notes.zst",
   ]);
-});
-
-test("Given a notice about old notes that nobody read, When other lines are written over it, Then it stays until a hook shows it, and only that counts as told", () => {
-  const { env } = setup();
-  expect(leaveOldNotesNotice("The notes of a go in a week.", env)).toBe(true);
-  writeAutoGcNotice("Removed 2 folders.", env);
-  expect(oldNotesToldAt(env)).toBeNull();
-  // Said again it is there once.
-  expect(leaveOldNotesNotice("The notes of a and b go in a week.", env)).toBe(true);
-  const before = Date.now();
-  expect(takeAutoGcNotice(env)).toBe("Removed 2 folders. The notes of a and b go in a week.");
-  expect(oldNotesToldAt(env)).toBeGreaterThanOrEqual(before);
-
-  const told = oldNotesToldAt(env);
-  writeAutoGcNotice("Removed 1 folder.", env);
-  expect(takeAutoGcNotice(env)).toBe("Removed 1 folder.");
-  expect(oldNotesToldAt(env)).toBe(told);
 });

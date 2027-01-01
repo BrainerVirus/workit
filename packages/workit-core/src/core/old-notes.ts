@@ -5,12 +5,12 @@
 //
 // Order of importance: nothing lost, then easy to read again, then space. So
 // what is in doubt is packed or left alone, and a restore keeps the packed file.
-import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
+import { redactText } from "../forge/redact";
 import { isWorkerScratch, scratchProblem, scratchRoot } from "../fanout-worktree";
 import { packRuntime } from "../store/pack";
-import { syncToDisk, textOf, writeWhole } from "./claim";
+import { nameNew, syncToDisk, textOf, WHOLE_DRAFT, writeWhole } from "./claim";
 import {
   PACK_AFTER_MS,
   readScratchOwner,
@@ -23,6 +23,7 @@ import {
 } from "./cleanup-scratch";
 import {
   isAllIn,
+  leftOutOf,
   packFolder,
   readPacked,
   removeFolder,
@@ -32,7 +33,10 @@ import {
 import {
   claimStore,
   DAY_MS,
-  DRAFT,
+  BACK_DRAFT,
+  draftName,
+  PACK_DRAFT,
+  packedName,
   dropWaiting,
   freeName,
   markUsed,
@@ -42,6 +46,7 @@ import {
   updateNote,
   waitingFolders,
   writeNote,
+  type LeftOut,
   type OldNote,
 } from "./old-notes-store";
 import { removeTree } from "./remove-tree";
@@ -52,12 +57,15 @@ import { worktreesDir } from "./workit-paths.mjs";
 const RUN_MS = 2 * 60 * 1000;
 /** A folder that could not be packed is not tried again unasked for a day. */
 const RETRY_MS = DAY_MS;
-const LEFT_FILE = "workit-left.json";
+/** No index is called so: those end in `.json`. */
+const LEFT_FILE = "workit-left";
 
 export type PackedFolder = {
   path: string;
-  /** Its name in the store; null when it held only what a command makes again. */
+  /** Its name in the store; null when it held nothing. */
   name: string | null;
+  /** What a tool made and was not packed. */
+  leftOut: LeftOut[];
   /** Bytes before and after. */
   bytes: number;
   packed: number;
@@ -105,9 +113,9 @@ const dropDrafts = (root: string): void => {
         const stat = fs.lstatSync(file, { throwIfNoEntry: false });
         return stat !== undefined && Date.now() - stat.mtimeMs > DAY_MS;
       };
-      if (name.startsWith(`${DRAFT}pack-`)) fs.rmSync(file, { force: true });
-      else if ((name.startsWith(DRAFT) || name.startsWith("workit-draft-")) && isOld())
-        removeTree(file);
+      if (PACK_DRAFT.test(name)) fs.rmSync(file, { force: true });
+      else if (WHOLE_DRAFT.test(name) && isOld()) fs.rmSync(file, { force: true });
+      else if (dir === root && BACK_DRAFT.test(name) && isOld()) removeTree(file);
     }
 };
 
@@ -149,13 +157,13 @@ const packOne = async (
   };
   const scan = scanFolder(dir.path);
   if ("problem" in scan) throw new StaysAsIs(scan.problem);
-  const done = (name: string | null, packed: number): PackedFolder => {
+  const done = (name: string | null, packed: number, leftOut: LeftOut[] = []): PackedFolder => {
     tidyScratchParent(dir);
-    return { path: dir.path, name, bytes: entry.bytes, packed };
+    return { path: dir.path, name, bytes: entry.bytes, packed, leftOut };
   };
-  const holds = scan.items.some(
-    ({ kind, path: file }) => kind !== "dir" && file !== SCRATCH_OWNER_FILE,
-  );
+  const holds =
+    scan.again.length > 0 ||
+    scan.items.some(({ kind, path: file }) => kind !== "dir" && file !== SCRATCH_OWNER_FILE);
   const before = readOldNotes(env).notes.filter((note) => note.from === from);
   const settle = () => {
     for (const note of before)
@@ -173,8 +181,13 @@ const packOne = async (
     if (!(await isAllIn(dir.path, root, note, scan).catch(() => false))) continue;
     checkAgain();
     removeFolder(dir.path, scan);
+    // What a tool made since is named as well.
+    const again = leftOutOf(scan).filter(
+      (one) => !note.leftOut.some(({ path: at }) => at === one.path),
+    );
     updateNote(root, note.name, (last) => ({
       clearing: undefined,
+      leftOut: [...last.leftOut, ...again],
       used: last.used > used ? last.used : used,
       ...(isEnded ? { ended: new Date(now).toISOString() } : {}),
     }));
@@ -190,7 +203,7 @@ const packOne = async (
   const name = freeName(root, dir.name);
   const store = path.join(root, path.dirname(name));
   fs.mkdirSync(store, { recursive: true, mode: 0o700 });
-  const draft = path.join(store, `${DRAFT}pack-${randomUUID().slice(0, 8)}`);
+  const draft = path.join(store, draftName("pack"));
   try {
     const format = packRuntime.hasZstd() ? "zstd" : "gzip";
     const { contents, now: compared } = await packFolder(dir.path, scan, draft, format);
@@ -204,13 +217,13 @@ const packOne = async (
       ...(isEnded ? { ended: new Date(now).toISOString() } : {}),
       packedAt: new Date(now).toISOString(),
       used,
-      file: `${path.basename(name)}.tar.${format === "zstd" ? "zst" : "gz"}`,
+      file: packedName(name, format),
       ...contents,
       clearing: true,
     };
     // The packed file gets its name last: with it the folder is packed, without it nothing happened.
     writeNote(root, note);
-    fs.renameSync(draft, packedFile(root, note));
+    nameNew(draft, packedFile(root, note));
     syncToDisk(store);
     try {
       removeFolder(dir.path, compared);
@@ -221,6 +234,7 @@ const packOne = async (
     return done(
       name,
       note.parts.reduce((total, part) => total + part, 0),
+      note.leftOut,
     );
   } finally {
     fs.rmSync(draft, { force: true });
@@ -288,11 +302,19 @@ export async function packOldNotes(cwd: string, options: PackOptions = {}): Prom
 /** The packed folders, and those that wait for it; who looks at the list uses all of them. */
 export const listOldNotes = (env: NodeJS.ProcessEnv = process.env, now = Date.now()) => {
   for (const { name } of readOldNotes(env).notes) markUsed(oldNotesRoot(env), name, now);
+  const found = readOldNotes(env);
   return {
-    ...readOldNotes(env),
+    ...found,
+    notes: found.notes.map(shown),
     waiting: waitingFolders(env).map((one) => ({ ...one, name: nameOf(one) })),
   };
 };
+
+/** An index as it is printed: one of an earlier Workit may still have a secret in its first lines. */
+const shown = (note: OldNote): OldNote => ({
+  ...note,
+  notes: note.notes.map((head) => ({ ...head, lines: head.lines.map((line) => redactText(line)) })),
+});
 
 type Waiting = ReturnType<typeof waitingFolders>[number];
 const nameOf = (one: Waiting): string => `${one.repoDir}/${path.basename(one.path)}`;
@@ -337,9 +359,17 @@ const hitsInFiles = async (root: string, note: OldNote, word: string): Promise<H
       end: () => {
         const bytes = Buffer.concat(parts);
         if (bytes.subarray(0, 8192).includes(0)) return;
-        for (const [at, line] of bytes.toString("utf8").split("\n").entries())
-          if (hits.length < HITS_SHOWN && line.toLowerCase().includes(word))
-            hits.push({ path: item.path, line: at + 1, text: line.trim().slice(0, SHOWN_CHARS) });
+        const text = bytes.toString("utf8");
+        let safe: string | null = null;
+        for (const [at, line] of text.split("\n").entries()) {
+          if (hits.length >= HITS_SHOWN || !line.toLowerCase().includes(word)) continue;
+          safe ??= redactText(text);
+          // In a key of several lines no line is a secret by itself.
+          const own = safe.includes(line) ? line : redactText(line);
+          const isHidden = own === line && !safe.includes(line);
+          const print = isHidden ? "[REDACTED]" : own.trim().slice(0, SHOWN_CHARS);
+          hits.push({ path: item.path, line: at + 1, text: print });
+        }
       },
     };
   });
@@ -358,15 +388,15 @@ export async function findOldNotes(
   const out: Found = { looked: "index", hits: [], broken: [] };
   if (!options.all)
     out.hits = notes
-      .map((note) => ({ note, hits: hitsInIndex(note, wanted) }))
+      .map((note) => ({ note: shown(note), hits: hitsInIndex(shown(note), wanted) }))
       .filter(({ hits }) => hits.length);
   if (!out.hits.length) {
     out.looked = "files";
     for (const note of notes)
       try {
-        const named = hitsInIndex(note, wanted).filter(({ path: file }) => !file);
+        const named = hitsInIndex(shown(note), wanted).filter(({ path: file }) => !file);
         const hits = [...named, ...(await hitsInFiles(root, note, wanted))];
-        if (hits.length) out.hits.push({ note, hits });
+        if (hits.length) out.hits.push({ note: shown(note), hits });
       } catch (error) {
         out.broken.push({ name: note.name, reason: errorText(error) });
       }
@@ -411,16 +441,22 @@ const bringWaiting = (one: Waiting, env: NodeJS.ProcessEnv): Back => {
 /** Bring a packed folder back to its place, whole or not at all. The packed file stays. */
 const bringPacked = async (note: OldNote, env: NodeJS.ProcessEnv, now: number): Promise<Back> => {
   const root = oldNotesRoot(env);
-  const draft = path.join(root, `${DRAFT}back-${randomUUID().slice(0, 8)}`);
+  const draft = path.join(root, draftName("back"));
   try {
     const to = placeOf(note.from, note.name, env);
     if (typeof to !== "string") return to;
+    // First, so that no expiry takes the file while it is read. Nothing of a cut-short removal
+    // is left in that place, so what comes back is not taken for it.
+    const fresh = updateNote(root, note.name, ({ used }) => ({
+      used: new Date(Math.max(now, Date.parse(used))).toISOString(),
+      clearing: undefined,
+    }));
+    if (!fresh) throw new Error("its index is gone or cannot be read");
     fs.mkdirSync(draft, { mode: 0o700 });
-    await unpackInto(root, note, draft);
+    await unpackInto(root, fresh, draft);
     fs.mkdirSync(path.dirname(to), { recursive: true, mode: 0o700 });
     fs.renameSync(draft, to);
-    markUsed(root, note.name, now);
-    return { path: to, note };
+    return { path: to, note: shown(note) };
   } catch (error) {
     return { error: `${note.name} did not come back: ${errorText(error)}` };
   } finally {

@@ -1252,11 +1252,17 @@ export function endWorkerScratch(
   if (scratchProblem(dir, env) || !fs.existsSync(dir)) return false;
   const root = path.resolve(scratchRoot(env));
   const ours = OWN_SCRATCH_FILES();
-  if (fs.readdirSync(dir).some((name) => !ours.has(name))) {
+  try {
+    // Only files of ours, and the directory only when nothing else is or came into it.
+    const names = fs.readdirSync(dir);
+    if (names.some((name) => !ours.has(name))) throw new Error("it holds something");
+    for (const name of names) fs.unlinkSync(path.join(dir, name));
+    fs.rmdirSync(dir);
+  } catch {
     const { cwd, from, branch, landed } = work;
     const [repoDir] = path.relative(root, path.resolve(dir)).split(path.sep);
     handOver(dir, repoDir, { from, repo: mainCheckout(cwd), branch, landed }, env);
-  } else removeTree(dir);
+  }
   const parent = path.dirname(path.resolve(dir));
   if (parent !== root)
     try {

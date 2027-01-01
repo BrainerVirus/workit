@@ -28,6 +28,9 @@ export const GONE = "another cleanup took it";
 /** What linkSync says where the filesystem has no hard links. */
 const NO_LINKS = new Set(["EPERM", "ENOTSUP", "EOPNOTSUPP", "ENOSYS", "EINVAL"]);
 
+/** What `draftOf` names, and nothing that somebody may have called so. */
+export const WHOLE_DRAFT = /^workit-draft-\d+-[\da-f]{8}$/u;
+
 /** A name beside `file` that no other process writes, on another machine or after this pid is used again either. */
 const draftOf = (file: string): string =>
   path.join(path.dirname(file), `workit-draft-${process.pid}-${randomUUID().slice(0, 8)}`);
@@ -48,6 +51,20 @@ export const syncToDisk = (file: string): void => {
   } finally {
     if (fd !== null) fs.closeSync(fd);
   }
+};
+
+/** Give the finished `draft` the name `file`, in one step and only when nothing has it: EEXIST else. */
+export const nameNew = (draft: string, file: string): void => {
+  try {
+    fs.linkSync(draft, file);
+  } catch (error) {
+    if (!NO_LINKS.has((error as NodeJS.ErrnoException).code ?? "")) throw error;
+    if (fs.lstatSync(file, { throwIfNoEntry: false }))
+      throw Object.assign(new Error(`EEXIST: ${file} is there already`), { code: "EEXIST" });
+    fs.renameSync(draft, file);
+    return;
+  }
+  fs.rmSync(draft, { force: true });
 };
 
 /**

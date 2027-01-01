@@ -4,14 +4,14 @@
 // does the packed file get its name. Then each file goes by itself, if it is
 // still the one that was compared. A kill at any point leaves the folder, or
 // the packed file, or both. Links are kept as links and never followed.
-import { createHash, randomUUID } from "node:crypto";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { isDeepStrictEqual } from "node:util";
 import { gitRun } from "../fanout";
-import { packer, unpacker, type PackFormat } from "../store/pack";
+import { packer, packRuntime, unpacker, type PackFormat } from "../store/pack";
 import {
   fileBytes,
   FolderChanged,
@@ -21,9 +21,17 @@ import {
   type TarItem,
   type TarSink,
 } from "../store/tar";
-import { syncToDisk, textOf } from "./claim";
-import { REGENERABLE } from "./cleanup";
-import { DRAFT, packedFile, updateNote, type NoteHead, type OldNote } from "./old-notes-store";
+import { redactText } from "../forge/redact";
+import { nameNew, syncToDisk, textOf } from "./claim";
+import {
+  draftName,
+  packedFile,
+  packedName,
+  updateNote,
+  type LeftOut,
+  type NoteHead,
+  type OldNote,
+} from "./old-notes-store";
 import { removeTree } from "./remove-tree";
 import { SCRATCH_MARK, SCRATCH_OWNER_FILE } from "./scratch-names";
 
@@ -31,40 +39,70 @@ import { SCRATCH_MARK, SCRATCH_OWNER_FILE } from "./scratch-names";
 const SMALLEST_UP_TO = 512 * 1024 ** 2;
 const levelFor = (bytes: number): number => (bytes <= SMALLEST_UP_TO ? 19 : 6);
 
-/** Folders a tool fills by itself in any home: a download cache, or what it installed. */
-const CACHES = [
-  ".bun/install/cache",
-  ".npm/_cacache",
-  ".yarn/cache",
-  ".cargo/registry",
-  ".rustup/toolchains",
-  ".angular/cache",
-  ".cache",
-];
-/** Of cleanup.ts's list, what a person or a reviewer may have put something into: packed, not dropped. */
-const MAY_BE_NOTES = new Set([
-  ".workit-scratch",
-  "bin",
-  "test-results",
-  "playwright-report",
-  "node_modules",
-  ".cache",
-]);
-/** Build output, only where git ignores it. */
-const BUILD_OUTPUT = new Set([...REGENERABLE].filter((name) => !MAY_BE_NOTES.has(name)));
 /** The first line of a CACHEDIR.TAG (bford.info/cachedir): a tool can make the folder again. Cargo writes one. */
 const CACHE_TAG = "Signature: 8a477f597d28d172789f06886806bc55";
+/** What npm, pnpm, yarn 1 and yarn 2 and later leave in each `node_modules` that they fill. Bun leaves nothing (`bunPackages`). */
+const INSTALLED = [".package-lock.json", ".modules.yaml", ".yarn-integrity", ".yarn-state.yml"];
+
+/**
+ * Whether a tool made the folder, by the mark that the tool itself left in it.
+ * Never by its name: `build`, `dist` or `.cache` may be somebody's.
+ */
+const isProven = (dir: string, name: string): boolean => {
+  const has = (file: string) =>
+    fs.lstatSync(path.join(dir, file), { throwIfNoEntry: false })?.isFile() === true;
+  return (
+    (name === "node_modules" && INSTALLED.some(has)) ||
+    (has("CACHEDIR.TAG") && textOf(path.join(dir, "CACHEDIR.TAG"))?.startsWith(CACHE_TAG)) ||
+    (has("pyvenv.cfg") && /^home\s*=/mu.test(textOf(path.join(dir, "pyvenv.cfg")) ?? "")) ||
+    isTestHome(dir, name)
+  );
+};
+
+/** What a test run of Workit makes for all its temp files (test/shared/run-temp.ts), with its owner in it. */
+const isTestHome = (dir: string, name: string): boolean =>
+  /^wkt-\w{6}$/u.test(name) && /^\d+\.\d+$/u.test(textOf(path.join(dir, ".owner")) ?? "");
+
+/** The packages in a `node_modules` without a mark that the `bun.lock` of its project names with that version. */
+const bunPackages = (root: string, modules: string): string[] => {
+  let at = modules;
+  let lock: string | null = null;
+  while (lock === null && at !== root) {
+    at = path.dirname(at);
+    lock = textOf(path.join(at, "bun.lock"));
+  }
+  if (lock === null) return [];
+  const names = fs.readdirSync(modules, { withFileTypes: true }).flatMap((entry) => {
+    if (!entry.isDirectory()) return [];
+    return entry.name.startsWith("@")
+      ? fs
+          .readdirSync(path.join(modules, entry.name), { withFileTypes: true })
+          .flatMap((one) => (one.isDirectory() ? [`${entry.name}/${one.name}`] : []))
+      : [entry.name];
+  });
+  return names.filter((name) => {
+    try {
+      const own = JSON.parse(textOf(path.join(modules, name, "package.json")) ?? "") as Record<
+        string,
+        unknown
+      >;
+      return lock.includes(`["${String(own.name)}@${String(own.version)}"`);
+    } catch {
+      return false;
+    }
+  });
+};
 
 /** What a size limit may take before its time. Everything that is not here counts as a note. */
 const SCRIPT_OR_LOG =
-  /\.(?:log|out|err|trace|jsonl|ndjson|sh|bash|zsh|fish|ps1|psm1|bat|cmd|[cm]?[jt]s|[jt]sx|py|rb|pl|lua|rs|go|java|kt|c|h|cc|cpp|hpp|cs|php|sql|css|scss|map|diff|patch|lock)$/iu;
+  /\.(?:log|out|err|trace|jsonl|ndjson|sh|bash|zsh|fish|ps1|psm1|bat|cmd|[cm]?[jt]s|[jt]sx|py|rb|pl|lua|rs|go|java|kt|c|h|cc|cpp|hpp|cs|php|sql|css|scss|map|lock)$/iu;
 const NOTE_TEXT = /\.(?:md|markdown|txt|rst|adoc|org)$/iu;
 
 export type ScanItem = TarItem & { ino: number };
 export type Scan = {
   items: ScanItem[];
-  /** Folders a command makes again, relative. */
-  again: { path: string; files: number; bytes: number }[];
+  /** Folders that a tool made, as their own mark proves; `in`: the `node_modules` of a package that does by itself. */
+  again: { path: string; files: number; bytes: number; in?: string }[];
   /** Sockets, pipes and the trash's own mark: they hold nothing. */
   empty: string[];
 };
@@ -73,15 +111,60 @@ const own = typeof process.getuid === "function" ? process.getuid() : null;
 
 class Unfit extends Error {}
 
-/** Size of `dir`, or null when it holds a repository, an `.env` or another user's file: somebody's, whatever the folder is called. */
-const sizeOfAgain = (dir: string, isDeps: boolean): { files: number; bytes: number } | null => {
+/** A repository outside the folder that `at` (a `.git` in it) belongs to, or that works in it; null without one. */
+const outsideRepository = (root: string, at: string): string | null => {
+  const isOutside = (target: string) => {
+    const rel = path.relative(fs.realpathSync.native(root), target);
+    return rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel);
+  };
+  const real = (target: string) => {
+    try {
+      return fs.realpathSync.native(target);
+    } catch {
+      return path.resolve(target);
+    }
+  };
+  if (!fs.lstatSync(at).isDirectory()) {
+    const given = /^gitdir:\s*(.+)$/mu.exec(textOf(at) ?? "")?.[1]?.trim();
+    const target = given && real(path.resolve(path.dirname(at), given));
+    return target && isOutside(target) ? target : null;
+  }
+  const trees = path.join(at, "worktrees");
+  for (const name of fs.existsSync(trees) ? fs.readdirSync(trees) : []) {
+    const given = textOf(path.join(trees, name, "gitdir"))?.trim();
+    const target = given && real(path.dirname(path.resolve(trees, name, given)));
+    if (target && fs.existsSync(target) && isOutside(target)) return target;
+  }
+  return null;
+};
+
+/** A folder that git works with from elsewhere loses commits, or breaks them there, when it goes. */
+const refuseTied = (root: string, at: string): void => {
+  const other = outsideRepository(root, at);
+  if (other)
+    throw new Unfit(
+      `${path.dirname(at)} is a git worktree tied to ${other}, outside this folder; remove it with git worktree remove first`,
+    );
+};
+
+/** Size of `dir`; null when it holds a repository, an `.env` or another user's file: somebody's, whatever mark it has. */
+const sizeOfAgain = (
+  root: string,
+  dir: string,
+  /** What a package or a test brought along is theirs. */
+  { env = false, git = false },
+): { files: number; bytes: number } | null => {
   let [files, bytes] = [0, 0];
   const pending = [dir];
   while (pending.length) {
     const at = pending.pop() as string;
     for (const entry of fs.readdirSync(at, { withFileTypes: true })) {
-      if (entry.name === ".git" || (!isDeps && /^\.env(?:\.|$)/u.test(entry.name))) return null;
       const file = path.join(at, entry.name);
+      if (entry.name === ".git") {
+        if (!git) return null;
+        refuseTied(root, file);
+      }
+      if (!env && /^\.env(?:\.|$)/u.test(entry.name)) return null;
       const { size, uid } = fs.lstatSync(file);
       // It could go only in part; `scan` then finds and names it.
       if (own !== null && uid !== own) return null;
@@ -95,39 +178,25 @@ const sizeOfAgain = (dir: string, isDeps: boolean): { files: number; bytes: numb
   return { files, bytes };
 };
 
-const isInRepository = (dir: string): boolean => {
-  for (let at = dir; ; at = path.dirname(at)) {
-    if (fs.existsSync(path.join(at, ".git"))) return true;
+/** Whether git has files of `name` in `parent`; what it cannot say is yes. */
+const isTracked = (parent: string, name: string): boolean => {
+  for (let at = parent; !fs.existsSync(path.join(at, ".git")); at = path.dirname(at))
     if (path.dirname(at) === at) return false;
-  }
-};
-
-/** Whether a command makes `name` in `parent` again, and git tracks nothing in it. What git cannot say is no. */
-const isMadeAgain = (parent: string, rel: string, name: string): boolean => {
-  const isBuild = BUILD_OUTPUT.has(name);
-  const isTagged = () =>
-    textOf(path.join(parent, name, "CACHEDIR.TAG"))?.startsWith(CACHE_TAG) === true;
-  const isKnown =
-    name === "node_modules" ||
-    CACHES.some((cache) => `/${rel}`.endsWith(`/${cache}`)) ||
-    isTagged();
-  if (!isKnown && !isBuild) return false;
-  if (!isInRepository(parent)) return isKnown;
-  const git = ["-c", "core.fsmonitor=false"];
-  const tracked = gitRun(parent, [...git, "ls-files", "-z", "--", name]);
-  if (!tracked.ok || tracked.stdout !== "") return false;
-  return isKnown || gitRun(parent, [...git, "check-ignore", "-q", "--", name]).ok;
+  const listed = gitRun(parent, ["-c", "core.fsmonitor=false", "ls-files", "-z", "--", name]);
+  return !listed.ok || listed.stdout !== "";
 };
 
 /** Everything in `root`; an Unfit error says why it must stay as it is. */
 const scan = (root: string): Scan => {
   const out: Scan = { items: [], again: [], empty: [] };
+  const proven = new Set<string>();
   const pending = [""];
   while (pending.length) {
     const dir = pending.pop() as string;
     for (const { name } of fs.readdirSync(path.join(root, dir), { withFileTypes: true })) {
       const rel = dir ? `${dir}/${name}` : name;
       const full = path.join(root, rel);
+      if (proven.has(rel)) continue;
       // A name that is no UTF-8 cannot be opened again by what readdir made of it.
       if (name.includes("\uFFFD")) throw new Unfit(`cannot read the name of ${full}`);
       const stat = fs.lstatSync(full);
@@ -139,20 +208,34 @@ const scan = (root: string): Scan => {
         mtimeMs: stat.mtimeMs,
         ino: stat.ino,
       };
-      if (stat.isSymbolicLink())
-        out.items.push({ ...item, kind: "link", link: fs.readlinkSync(full) });
-      else if (rel === SCRATCH_MARK) out.empty.push(rel);
+      if (name === ".git") refuseTied(root, full);
+      if (stat.isSymbolicLink()) {
+        const link = fs.readlinkSync(full, { encoding: "buffer" });
+        const text = link.toString("utf8");
+        if (!link.equals(Buffer.from(text, "utf8")))
+          throw new Unfit(`cannot read where the link ${full} points`);
+        out.items.push({ ...item, kind: "link", link: text });
+      } else if (rel === SCRATCH_MARK) out.empty.push(rel);
       else if (stat.isFile()) out.items.push({ ...item, kind: "file", size: stat.size });
       else if (stat.isSocket() || stat.isFIFO()) out.empty.push(rel);
       else if (!stat.isDirectory()) throw new Unfit(`${full} is a device`);
       else {
-        const size = isMadeAgain(path.join(root, dir), rel, name)
-          ? sizeOfAgain(full, name === "node_modules")
-          : null;
-        if (size) out.again.push({ path: rel, ...size });
-        else {
-          out.items.push({ ...item, kind: "dir" });
-          pending.push(rel);
+        const isDeps = name === "node_modules";
+        const isInGit = () => isTracked(path.join(root, dir), name);
+        const allow = { env: isDeps, git: isTestHome(full, name) };
+        const size = isProven(full, name) && !isInGit() ? sizeOfAgain(root, full, allow) : null;
+        if (size) {
+          out.again.push({ path: rel, ...size });
+          continue;
+        }
+        out.items.push({ ...item, kind: "dir" });
+        pending.push(rel);
+        if (!isDeps || isInGit()) continue;
+        for (const one of bunPackages(root, full)) {
+          const found = sizeOfAgain(root, path.join(full, one), { env: true });
+          if (!found) continue;
+          proven.add(`${rel}/${one}`);
+          out.again.push({ path: `${rel}/${one}`, ...found, in: rel });
         }
       }
     }
@@ -179,6 +262,7 @@ const sum = (items: readonly TarItem[]): number =>
 const NOTES_SHOWN = 40;
 const LINES_SHOWN = 3;
 const LINE_CHARS = 160;
+const HEAD_BYTES = 16 * 1024;
 
 /** The first lines of each note, those nearest to the top first; an empty file is none. */
 const headsOf = (root: string, items: readonly ScanItem[]): NoteHead[] =>
@@ -190,11 +274,14 @@ const headsOf = (root: string, items: readonly ScanItem[]): NoteHead[] =>
     .map(({ item }) => {
       const fd = fs.openSync(path.join(root, item.path), "r");
       try {
-        const bytes = Buffer.alloc(4096);
-        const text = bytes.toString("utf8", 0, fs.readSync(fd, bytes, 0, bytes.length, 0));
+        const bytes = Buffer.alloc(HEAD_BYTES);
+        const length = fs.readSync(fd, bytes, 0, bytes.length, 0);
+        const text = bytes.toString("utf8", 0, length);
+        // A secret that the end of this piece cuts looks like none.
+        const whole = length < item.size ? text.slice(0, text.lastIndexOf("\n") + 1) : text;
         return {
           path: item.path,
-          lines: text
+          lines: redactText(whole)
             .split(/\r?\n/u)
             .map((line) => line.trim().slice(0, LINE_CHARS))
             .filter((line) => /[\p{L}\p{N}]/u.test(line))
@@ -230,6 +317,8 @@ export const readPacked = async (
   { format, parts }: Pick<OldNote, "format" | "parts">,
   onEntry: (item: TarItem) => TarSink | null,
 ): Promise<void> => {
+  if (format === "zstd" && !packRuntime.hasZstd())
+    throw new Error("this runtime has no zstd: use Node 24, or open the file with tar -xf");
   const size = fs.statSync(file).size;
   if (size !== parts.reduce((total, part) => total + part, 0))
     throw new Error(`${file} is not as it was written (${size} bytes)`);
@@ -269,8 +358,27 @@ const notPacked = async (root: string, now: Scan, packed: Packed): Promise<strin
 /** What the index says of the files. */
 type Contents = Pick<
   OldNote,
-  "format" | "parts" | "files" | "bytes" | "scripts" | "again" | "notes"
+  "format" | "parts" | "files" | "bytes" | "scripts" | "leftOut" | "notes"
 >;
+
+/** What was left out, each `node_modules` of Bun as one. */
+export const leftOutOf = ({ again }: Scan): LeftOut[] => {
+  const out: LeftOut[] = [];
+  const modules = new Map<string, LeftOut>();
+  for (const { path: dir, files, bytes, in: parent } of again) {
+    if (parent === undefined) {
+      out.push({ path: dir, files, bytes });
+      continue;
+    }
+    const all = modules.get(parent) ?? { path: parent, files: 0, bytes: 0, packages: 0 };
+    if (!modules.has(parent)) out.push(all);
+    modules.set(parent, all);
+    all.files += files;
+    all.bytes += bytes;
+    all.packages = (all.packages ?? 0) + 1;
+  }
+  return out.toSorted((a, b) => b.bytes - a.bytes);
+};
 
 const WRITE_SIZE = 1024 * 1024;
 
@@ -331,11 +439,7 @@ export const packFolder = async (
       files: files.length,
       bytes: sum(files),
       scripts: { files: scripts.length, bytes: sum(scripts) },
-      again: {
-        files: now.again.reduce((total, dir) => total + dir.files, 0),
-        bytes: now.again.reduce((total, dir) => total + dir.bytes, 0),
-        dirs: now.again.slice(0, 20).map((dir) => dir.path),
-      },
+      leftOut: leftOutOf(now),
       notes: headsOf(root, before.items),
     },
   };
@@ -372,7 +476,11 @@ export const removeFolder = (root: string, compared: Scan): void => {
   const rest = compared.items.filter(({ kind }) => kind !== "dir");
   for (const item of rest) if (!isOwnerFile(item)) drop(item);
   for (const { path: dir } of compared.again) removeTree(path.join(root, dir));
-  for (const file of compared.empty) fs.rmSync(path.join(root, file), { force: true });
+  for (const file of compared.empty) {
+    const stat = fs.lstatSync(path.join(root, file), { throwIfNoEntry: false });
+    // A note may have taken the place of a socket.
+    if (stat && (file === SCRATCH_MARK || !stat.isFile())) fs.unlinkSync(path.join(root, file));
+  }
   // Sorted by path, so what is inside comes after: from the end, the inner ones first.
   for (const { path: dir } of compared.items.filter(({ kind }) => kind === "dir").toReversed())
     fs.rmdirSync(path.join(root, dir));
@@ -388,7 +496,7 @@ export const unpackInto = async (store: string, note: OldNote, to: string): Prom
   await readPacked(packedFile(store, note), note, (item) => {
     const target = path.join(to, item.path);
     const inner = path.relative(to, target);
-    if (!inner || inner.startsWith("..") || path.isAbsolute(inner))
+    if (!inner || inner === ".." || inner.startsWith(`..${path.sep}`) || path.isAbsolute(inner))
       throw new Error(`the archive names a place outside the folder: ${item.path}`);
     if (item.kind === "dir") {
       fs.mkdirSync(target, { recursive: true, mode: 0o700 });
@@ -424,13 +532,19 @@ export const unpackInto = async (store: string, note: OldNote, to: string): Prom
 /**
  * Take the scripts and logs out of a packed file, for the size limit. They are a
  * part of their own, so the rest is copied as it is, read back and compared
- * before the index names the new file; the old one goes last.
+ * before the index names the new file; the old one goes last. False when
+ * `isStill` says at the end that it may not: somebody used it meanwhile.
  */
-export const dropScripts = async (store: string, note: OldNote, now: number): Promise<void> => {
+export const dropScripts = async (
+  store: string,
+  note: OldNote,
+  now: number,
+  isStill: () => boolean = () => true,
+): Promise<boolean> => {
   const old = packedFile(store, note);
-  const file = `${path.basename(note.name)}.notes.tar.${note.format === "zstd" ? "zst" : "gz"}`;
+  const file = packedName(note.name, note.format, true);
   const next = packedFile(store, { name: note.name, file });
-  const draft = path.join(path.dirname(next), `${DRAFT}pack-${randomUUID().slice(0, 8)}`);
+  const draft = path.join(path.dirname(next), draftName("pack"));
   const [notes, scripts, end] = note.parts;
   const parts: Parts = [notes, 0, end];
   try {
@@ -452,7 +566,17 @@ export const dropScripts = async (store: string, note: OldNote, now: number): Pr
       !kept.every((item) => isDeepStrictEqual(after.get(item.path), item))
     )
       throw new Error(`${old} without its scripts is not what it was`);
-    fs.renameSync(draft, next);
+    if (!isStill()) return false;
+    try {
+      nameNew(draft, next);
+    } catch (error) {
+      // Of a run that was killed right here: the same bytes, or it is not ours.
+      if (
+        (error as NodeJS.ErrnoException).code !== "EEXIST" ||
+        !fs.readFileSync(next).equals(fs.readFileSync(draft))
+      )
+        throw error;
+    }
   } finally {
     fs.rmSync(draft, { force: true });
   }
@@ -466,4 +590,5 @@ export const dropScripts = async (store: string, note: OldNote, now: number): Pr
     notice: undefined,
   }));
   fs.rmSync(old, { force: true });
+  return true;
 };

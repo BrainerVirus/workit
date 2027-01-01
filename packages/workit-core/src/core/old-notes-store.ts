@@ -19,8 +19,11 @@ export const DAY_MS = 24 * 60 * 60 * 1000;
 
 const WAITING = ".waiting";
 const ORIGIN_FILE = "from.json";
-/** Drafts and folders on their way back: whatever is called so is a copy. */
-export const DRAFT = ".draft-";
+/** A packed file before it has its name, and a folder on its way back: copies, and nothing else is called so. */
+export const PACK_DRAFT = /^\.draft-pack-[\da-f]{8}$/u;
+export const BACK_DRAFT = /^\.draft-back-[\da-f]{8}$/u;
+export const draftName = (kind: "pack" | "back"): string =>
+  `.draft-${kind}-${randomUUID().slice(0, 8)}`;
 
 /** What was known of the work when its folder was handed over. */
 export type Origin = {
@@ -33,6 +36,9 @@ export type Origin = {
 };
 
 export type NoteHead = { path: string; lines: string[] };
+
+/** `packages`: only so many packages in it, each proven by itself; the rest was packed. */
+export type LeftOut = { path: string; files: number; bytes: number; packages?: number };
 
 export type OldNote = {
   version: 1;
@@ -60,8 +66,8 @@ export type OldNote = {
   /** Size of the files before. */
   bytes: number;
   scripts: { files: number; bytes: number };
-  /** What a command makes again, and was not packed. */
-  again: { files: number; bytes: number; dirs: string[] };
+  /** Each folder that a tool made, as its own mark proves, and that was not packed. */
+  leftOut: LeftOut[];
   notes: NoteHead[];
   /** What goes in a week (old-notes-expire.ts): all of it for its age, or its scripts and logs for the size limit. */
   notice?: { what: "age" | "size"; at: string; seen?: string };
@@ -109,11 +115,7 @@ const parseNote = (text: string | null): OldNote | null => {
       files: size(raw.files),
       bytes: size(raw.bytes),
       scripts: { files: size(raw.scripts?.files), bytes: size(raw.scripts?.bytes) },
-      again: {
-        files: size(raw.again?.files),
-        bytes: size(raw.again?.bytes),
-        dirs: Array.isArray(raw.again?.dirs) ? raw.again.dirs : [],
-      },
+      leftOut: Array.isArray(raw.leftOut) ? raw.leftOut : [],
       notes: Array.isArray(raw.notes) ? raw.notes : [],
     };
   } catch {
@@ -131,7 +133,13 @@ const packedSize = (root: string, note: OldNote): number | null =>
   fs.lstatSync(packedFile(root, note), { throwIfNoEntry: false })?.size ?? null;
 
 /** A repository may be called `.github`, so a dot alone says nothing. */
-const isOwnName = (name: string): boolean => name === WAITING || name.startsWith(DRAFT);
+const isOwnName = (name: string): boolean =>
+  name === WAITING || PACK_DRAFT.test(name) || BACK_DRAFT.test(name);
+
+/** The packed file of the folder `name`; `isNotesOnly`: after its scripts and logs went. No folder's own name ends so. */
+export const packedName = (name: string, format: PackFormat, isNotesOnly = false): string =>
+  `${path.basename(name)}.tar.${isNotesOnly ? "notes." : ""}${format === "zstd" ? "zst" : "gz"}`;
+const IS_PACKED = /\.tar\.(?:notes\.)?(?:zst|gz)$/u;
 
 const namesIn = (dir: string, kind: "isFile" | "isDirectory"): string[] => {
   try {
@@ -164,8 +172,7 @@ export const readOldNotes = (
       notes.push(note);
     }
     for (const file of files)
-      if (/\.tar\.(?:zst|gz)$/u.test(file) && !known.has(file))
-        strays.push(path.join(root, dir, file));
+      if (IS_PACKED.test(file) && !known.has(file)) strays.push(path.join(root, dir, file));
   }
   return { notes: notes.toSorted((a, b) => a.name.localeCompare(b.name)), strays };
 };
@@ -212,10 +219,8 @@ export const markUsed = (root: string, name: string, now: number): void => {
 export const freeName = (root: string, folder: string): string => {
   const isTaken = (name: string) => {
     const dir = path.join(root, path.dirname(name));
-    const base = path.basename(name).toLowerCase();
-    return filesIn(dir).some((file) =>
-      ["tar.", "notes.tar."].some((end) => file.toLowerCase().startsWith(`${base}.${end}`)),
-    );
+    const start = `${path.basename(name)}.tar.`.toLowerCase();
+    return filesIn(dir).some((file) => file.toLowerCase().startsWith(start));
   };
   let name = folder;
   while (isTaken(name)) name = `${folder}-${randomUUID().slice(0, 8)}`;

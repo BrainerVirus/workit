@@ -156,43 +156,21 @@ export function triggerAutoGc(cwd: string, env: NodeJS.ProcessEnv = process.env)
   return started;
 }
 
-/** When a hook last showed what of the old notes is deleted in a week (core/old-notes-expire.ts). */
-const toldFile = (env: NodeJS.ProcessEnv): string => path.join(gcStateDir(env), "told.stamp");
-
-/** That time; null when it never did. Only what was shown counts, never what was written. */
-export const oldNotesToldAt = (env: NodeJS.ProcessEnv = process.env): number | null => {
-  try {
-    return Number(fs.readFileSync(toldFile(env), "utf8").trim()) || null;
-  } catch {
-    return null;
-  }
-};
-
-/**
- * Write a one-line pending auto-gc notice atomically (mode 0o600). Never throws.
- * `oldNotes` is a sentence of its own: it stays in the notice, whoever writes
- * the next one, until a hook has shown it.
- */
+/** Write a one-line pending auto-gc notice atomically (mode 0o600). Never throws. */
 export function writeAutoGcNotice(
   line: string,
   env: NodeJS.ProcessEnv = process.env,
   now = Date.now(),
-  oldNotes: string | null = pending(env).oldNotes,
 ): void {
   const trimmed = line.trim();
-  if (!trimmed && !oldNotes) return;
+  if (!trimmed) return;
   try {
     const file = autoGcNoticeFile(env);
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const temp = `${file}.${process.pid}.${Math.random().toString(36).slice(2, 8)}.tmp`;
     fs.writeFileSync(
       temp,
-      `${JSON.stringify({
-        version: 1,
-        line: [trimmed, oldNotes].filter(Boolean).join(" "),
-        at: new Date(now).toISOString(),
-        ...(oldNotes ? { oldNotes } : {}),
-      })}\n`,
+      `${JSON.stringify({ version: 1, line: trimmed, at: new Date(now).toISOString() })}\n`,
       { mode: 0o600 },
     );
     fs.renameSync(temp, file);
@@ -200,30 +178,6 @@ export function writeAutoGcNotice(
     // Fail open: a missed notice never breaks cleanup.
   }
 }
-
-/** What the unread notice says; empty without one. */
-const pending = (env: NodeJS.ProcessEnv): { line: string; oldNotes: string | null } => {
-  try {
-    const { line, oldNotes } = JSON.parse(fs.readFileSync(autoGcNoticeFile(env), "utf8")) as Record<
-      string,
-      unknown
-    >;
-    return {
-      line: typeof line === "string" ? line : "",
-      oldNotes: typeof oldNotes === "string" ? oldNotes : null,
-    };
-  } catch {
-    return { line: "", oldNotes: null };
-  }
-};
-
-/** Put `oldNotes` into the pending notice, for any that was there; whether it is there now. */
-export const leaveOldNotesNotice = (oldNotes: string, env: NodeJS.ProcessEnv): boolean => {
-  const line = pending(env);
-  const rest = line.oldNotes ? line.line.replace(line.oldNotes, "") : line.line;
-  writeAutoGcNotice(rest, env, Date.now(), oldNotes);
-  return pending(env).oldNotes === oldNotes;
-};
 
 /**
  * Atomically take and clear the pending auto-gc notice line, or return null
@@ -239,11 +193,7 @@ export function takeAutoGcNotice(env: NodeJS.ProcessEnv = process.env): string |
     return null;
   }
   try {
-    const parsed = JSON.parse(fs.readFileSync(taken, "utf8")) as {
-      line?: unknown;
-      oldNotes?: unknown;
-    };
-    if (typeof parsed?.oldNotes === "string") writeStamp(toldFile(env), Date.now());
+    const parsed = JSON.parse(fs.readFileSync(taken, "utf8")) as { line?: unknown };
     return typeof parsed?.line === "string" && parsed.line.trim() ? parsed.line.trim() : null;
   } catch {
     return null;

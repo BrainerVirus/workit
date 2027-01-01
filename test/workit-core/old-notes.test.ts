@@ -23,15 +23,15 @@ import {
 import { packRuntime } from "@/packages/workit-core/src/store/pack";
 import { spawnHeavyTimeout } from "@/test/shared/timeouts";
 import { age, DAY, trashed } from "./cleanup-trash-world";
-import { git, processes, put, reset, setup, type World } from "./cleanup-world";
+import { processes, put, reset, setup, type World } from "./cleanup-world";
 
 setDefaultTimeout(spawnHeavyTimeout());
 const real = { ...packRuntime };
-const { renameSync } = fs;
+const { linkSync } = fs;
 const { open } = fs.promises;
 afterEach(() => {
   Object.assign(packRuntime, real);
-  fs.renameSync = renameSync;
+  fs.linkSync = linkSync;
   fs.promises.open = open;
   reset();
 });
@@ -41,14 +41,14 @@ const scratch = (world: World, name = "x") => path.join(world.state, "scratch", 
 const pack = (world: World, days: number, options: PackOptions = {}) =>
   packOldNotes(world.main, { env: world.env, now: Date.now() + days * DAY, ...options });
 
-/** Every file, link and empty directory under `dir`, with what it holds. */
+/** Every file, link and empty directory under `dir`, with what it holds; macOS gives accents back in two pieces. */
 const contents = (dir: string): Record<string, string> =>
   Object.fromEntries(
     fs
       .readdirSync(dir, { recursive: true, withFileTypes: true })
       .map((entry) => {
         const file = path.join(entry.parentPath, entry.name);
-        const name = path.relative(dir, file).replaceAll(path.sep, "/");
+        const name = path.relative(dir, file).replaceAll(path.sep, "/").normalize();
         if (entry.isSymbolicLink()) return [name, `link ${fs.readlinkSync(file)}`];
         if (entry.isDirectory()) return [`${name}/`, "dir"];
         const mode = isWindows ? "" : (fs.statSync(file).mode & 0o777).toString(8);
@@ -139,11 +139,15 @@ const nothingLost = async (world: World, dir: string, before: Record<string, str
   if (!missing.length) return;
   only(world);
   const isThere = fs.existsSync(dir);
+  // The next run has to find what the kill left, not what this look at it made of it.
+  const index = path.join(oldNotesRoot(world.env), "proj", "x.json");
+  const left = fs.readFileSync(index);
   if (isThere) fs.renameSync(dir, `${dir}.half`);
   await restoreOldNotes("proj/x", { env: world.env });
   expect(contents(dir)).toEqual(before);
   fs.rmSync(dir, { recursive: true });
   if (isThere) fs.renameSync(`${dir}.half`, dir);
+  fs.writeFileSync(index, left);
 };
 
 test.skipIf(isWindows)(
@@ -156,7 +160,7 @@ import { cwdProbe } from ${JSON.stringify(path.resolve(import.meta.dir, "../../p
 cwdProbe.list = () => [];
 let left = ${step};
 const count = () => { if (left-- === 0) process.kill(process.pid, "SIGKILL"); };
-for (const name of ["renameSync", "unlinkSync", "rmdirSync", "rmSync", "writeFileSync", "mkdirSync", "fsyncSync"]) {
+for (const name of ["linkSync", "renameSync", "unlinkSync", "rmdirSync", "rmSync", "writeFileSync", "mkdirSync", "fsyncSync"]) {
   const real = fs[name];
   fs[name] = (...args) => { count(); return real(...args); };
 }
@@ -185,7 +189,7 @@ if (report.left.length) { console.error(JSON.stringify(report)); process.exitCod
         child.on("close", (code, signal) => done(signal ?? code)),
       );
       await nothingLost(world, dir, before);
-      await pack(world, 8);
+      expect((await pack(world, 8)).left, `step ${step}`).toEqual([]);
       expect(fs.existsSync(dir), `step ${step}`).toBe(false);
       await restoreOldNotes("proj/x", { env: world.env });
       expect(contents(dir), `step ${step}`).toEqual(before);
@@ -236,13 +240,13 @@ test("Given a file that is written while its folder is packed, Then nothing goes
   expect(readOldNotes(world.env).notes).toEqual([]);
 
   Object.assign(packRuntime, real);
-  fs.renameSync = (from, to) => {
-    renameSync(from, to);
+  fs.linkSync = (from, to) => {
+    linkSync(from, to);
     if (String(to).endsWith(".tar.zst")) fs.writeFileSync(path.join(dir, "late.md"), "late\n");
   };
   expect((await pack(world, 8)).left[0].reason).toContain("still there in part");
   expect(contents(dir)).toMatchObject({ "late.md": expect.stringContaining("") });
-  fs.renameSync = renameSync;
+  fs.linkSync = linkSync;
   await pack(world, 8);
   expect(fs.existsSync(dir)).toBe(false);
   const { notes } = readOldNotes(world.env);
@@ -306,47 +310,6 @@ test("Given a folder that is only read, Then reading puts packing off for 7 days
   ]);
 });
 
-const TAG = "Signature: 8a477f597d28d172789f06886806bc55\n";
-
-test("Given dependencies, caches and build output, Then only what a command makes again goes; what git tracks, and what may be somebody's, is packed", async () => {
-  const world = setup();
-  const dir = scratch(world);
-  put(dir, "app/node_modules/a/index.js", "x".repeat(5000));
-  put(dir, "rust/target/CACHEDIR.TAG", TAG);
-  put(dir, "rust/target/debug/app", "binary");
-  put(dir, "home/.bun/install/cache/a/index.js", "x");
-  put(dir, "build/notes.md", "my notes in a folder called build\n");
-  put(dir, "fork/node_modules/lib/.git/HEAD", "ref: refs/heads/mine\n");
-  const repo = path.join(dir, "repo");
-  git(world.root, "init", "-q", "-b", "main", repo);
-  put(repo, ".gitignore", "dist/\n");
-  put(repo, "dist/out.js", "built\n");
-  put(repo, "out/dist/.env", "TOKEN=mine\n");
-  put(repo, "node_modules/patched/index.js", "a patch of ours\n");
-  git(repo, "add", "-f", "node_modules", ".gitignore");
-  fs.writeFileSync(path.join(dir, "findings.md"), "the findings\n");
-  await pack(world, 8);
-
-  const note = only(world);
-  expect(note.again.dirs.toSorted()).toEqual([
-    "app/node_modules",
-    "home/.bun/install/cache",
-    "repo/dist",
-    "rust/target",
-  ]);
-  await restoreOldNotes("proj/x", { env: world.env });
-  const back = contents(dir);
-  for (const file of [
-    "build/notes.md",
-    "fork/node_modules/lib/.git/HEAD",
-    "repo/out/dist/.env",
-    "repo/node_modules/patched/index.js",
-    "findings.md",
-  ])
-    expect(back).toHaveProperty([file]);
-  expect(back).not.toHaveProperty(["app/node_modules/a/index.js"]);
-});
-
 test("Given folders that somebody may still need, Then each stays as it is, with its reason", async () => {
   const world = setup();
   for (const name of ["kept", "busy", "working", "mine"])
@@ -396,10 +359,11 @@ test("Given a merged slice whose worktree leaves the trash, Then its scratch is 
 
   expect((await pack(world, 8)).packed).toHaveLength(1);
   const note = only(world);
+  // Git names it with slashes on Windows.
+  expect(path.normalize(note.repo ?? "")).toBe(world.main);
   expect(note).toMatchObject({
     name: "proj/x",
     from: dir,
-    repo: world.main,
     branch: "feature/x",
     landed: true,
   });

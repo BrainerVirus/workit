@@ -553,6 +553,15 @@ const markerPidVerifiedDead = (
   return current !== null && current !== marker.pidStart;
 };
 
+/** The process that `marker` names runs on this machine; one that only may be another by now counts as well. */
+const stillRuns = (
+  marker: { pid?: number | null; pidStart?: string | null; machine?: string },
+  { alive, machine }: { alive: (pid: number) => boolean; machine: string },
+): boolean =>
+  typeof marker.pid === "number" &&
+  (!marker.machine || marker.machine === machine) &&
+  !markerPidVerifiedDead(marker, alive, machine);
+
 const judgeOwner = (
   candidate: ScratchDir,
   ageMs: number,
@@ -590,6 +599,13 @@ const judgeOwner = (
     ...(live.bySession.get(ownerSession) ?? []),
     ...(live.bySession.get(leadOf(ownerSession)) ?? []),
   ];
+  // However idle: a session may stay open for weeks. On OpenCode all sessions have the server's process.
+  if ([...liveMarkers, ...(marker ? [marker] : [])].some((one) => stillRuns(one, options)))
+    return {
+      ownerSession,
+      ownerState: "active",
+      detail: `the process of owner session ${ownerSession} still runs`,
+    };
   if (liveMarkers.length > 0) {
     const anyLive = liveMarkers.some((m) =>
       markerIsLive(m, options.now, options.alive, options.machine),
