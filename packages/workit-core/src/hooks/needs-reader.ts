@@ -99,7 +99,7 @@ const spoken = function* (text: string): Generator<string | Block> {
   }
 };
 
-const RECOMMEND = String.raw`(?:i(?:'d)? recommend|recommended|recommendation|(?:te )?recomiendo|(?:mi )?recomendación|(?:eu )?recomendo)`;
+const RECOMMEND = String.raw`(?:i(?:'d)? recommend|(?:you )?recommended|recommendation|(?:te )?recomiendo|(?:mi )?recomendación|(?:eu )?recomendo)`;
 const IN_BRACKETS = new RegExp(String.raw`[([]\s?${RECOMMEND}\s?:?`, "i");
 const AT_THE_END = new RegExp(String.raw`(?:[.?!;,]|\s[—–-])\s?\W{0,3}${RECOMMEND}\s?:`, "i");
 
@@ -155,7 +155,11 @@ const advised = (text: string): Ask => {
   const from = found.index + found[0].length;
   const to = inside ? closing(text, from) : text.length;
   const mark = /[*_](?=\p{L})/u.exec(found[0])?.[0];
-  const advice = text.slice(from, to).trim();
+  // The recap has it in quotes.
+  const advice = text
+    .slice(from, to)
+    .trim()
+    .replace(/^"([^"]*)"$/, "$1");
   // "*I recommend: A*" gave its first mark away.
   const recommend = mark && advice.endsWith(mark) ? advice.slice(0, -1) : advice;
   // The mark that ends the question belongs to it, not to the recommendation.

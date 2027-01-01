@@ -3,7 +3,7 @@
 // too long is shortened from Done on; what waits for the person goes last.
 import { WORKED_MS, type CatchUp, type Trouble } from "./catch-up";
 import { groupMerges, readTitle, type Group } from "./catch-up-done";
-import { cutApart } from "./hooks/needs-likeness";
+import { cutApart, shorten } from "./hooks/needs-likeness";
 import { readable, shortId, type OpenAsk } from "./needs-you";
 import { clockOf, timeOf, type Words } from "./catch-up-words";
 
@@ -39,19 +39,9 @@ const ROOMS: readonly Room[] = [
   { areas: 0, done: "count", items: 1, asks: 2, text: 40 },
 ];
 
-const cut = (text: string, max: number): string => {
-  const letters = Array.from(text);
-  return letters.length > max
-    ? `${letters
-        .slice(0, max - 1)
-        .join("")
-        .trimEnd()}…`
-    : text;
-};
-
 /** An agent's words in one line, without commit ids, tags, Markdown marks or control characters. */
 export const plain = (text: string, max: number): string =>
-  cut(
+  shorten(
     // A commit id alone in backticks is one too.
     readable(text.replace(/`([0-9a-f]{7,40})`/g, "$1"), (rest) =>
       rest.replaceAll(
@@ -356,7 +346,7 @@ const notLandedOf = (state: CatchUp): CatchUp["open"] => {
 };
 
 const branchLine = ({ branch, pr }: CatchUp["open"][number], max: number): string => {
-  const name = cut(
+  const name = shorten(
     branch
       .replaceAll(/[\s\p{Cc}]+/gu, " ")
       .replaceAll("<", "‹")
@@ -451,13 +441,14 @@ const wrapped = (text: string, width: number, hang: number): string[] => {
 export const needsLabel = ({ needsYou }: Pick<CatchUp, "needsYou">, { labels }: Words): string =>
   needsYou.length ? `${labels.needs} (${needsYou.length})` : labels.needs;
 
-/** `asked`: the head of the short one, each question whole on its own line, and the absence further down. */
+/** `asked`: the head of the short one, and the absence further down. `isWhole`: each question with all its words. */
 const draw = (
   state: CatchUp,
   room: Room,
   words: Words,
   width: number,
   asked = false,
+  isWhole = asked,
 ): PersonLine[] => {
   const { labels } = words;
   const needs = asked ? needsLabel(state, words) : labels.needs;
@@ -486,9 +477,9 @@ const draw = (
       text: "",
     });
   }
-  const wordings = wordingsOf(state.needsYou, asked ? Number.POSITIVE_INFINITY : room.text);
+  const wordings = wordingsOf(state.needsYou, isWhole ? Number.POSITIVE_INFINITY : room.text);
   const asks = state.needsYou.slice(0, room.asks).map((ask, at) => {
-    const max = asked ? Number.POSITIVE_INFINITY : room.text / 2;
+    const max = isWhole ? Number.POSITIVE_INFINITY : room.text / 2;
     const advice = ask.recommend ? `   ${words.recommend(plain(ask.recommend, max))}` : "";
     const piece = ask.piece ? ` · ${words.blocks(plain(ask.piece, 40))}` : "";
     const due = ask.due ? ` · ${words.due(dueDay(ask.due))}` : "";
@@ -502,7 +493,7 @@ const draw = (
       [
         asks.length ? "" : words.nothing,
         ...asks.map((text) => `  ${text}`),
-        ...(rest ? [`     ${words.more(rest)}`] : []),
+        ...(rest ? [`     ${words.hidden(words.more(rest))}`] : []),
         ...beside.map((text) => `  ${text}`),
       ],
       3,
@@ -543,15 +534,14 @@ const fits = (lines: readonly PersonLine[]): boolean =>
   lines.length <= MAX_LINES &&
   lines.reduce((sum, { label, text }) => sum + label.length + text.length + 1, 0) <= MAX_CHARS;
 
-/** The person's text; `columns` is the terminal's width, none for a pipe. */
+/** The person's text; `columns` is the terminal's width, none for a pipe. Questions are whole, so only the rest is measured, with short ones. */
 export const personLines = (state: CatchUp, words: Words, columns?: number): PersonLine[] => {
   const width = columns ? Math.max(40, columns) : Number.POSITIVE_INFINITY;
-  let lines: PersonLine[] = [];
-  for (const room of ROOMS) {
-    lines = draw(state, room, words, width);
-    if (fits(lines)) break;
-  }
-  return lines;
+  const room = ROOMS.find((each) => fits(draw(state, each, words, width))) ?? ROOMS.at(-1)!;
+  const lines = draw(state, room, words, width, false, true);
+  // The reader of a terminal ends up at the last line, and the questions are first.
+  const isFar = columns && state.needsYou.length && lines.length > MAX_LINES;
+  return isFar ? [...lines, { label: `↑ ${needsLabel(state, words)}`, text: "" }] : lines;
 };
 
 /** What the person asks for, with at most so many questions: they stay whole, so only the rest is measured. */

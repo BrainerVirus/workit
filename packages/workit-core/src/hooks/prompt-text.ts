@@ -44,26 +44,49 @@ const joined = (prompt: string): string | null => {
   return at < 0 ? null : prompt.slice(at + T3_THEIRS.length);
 };
 
-/** What T3 Code writes right behind a message, to its very end: `buildRuntimeInstructions`. */
-const T3_RUNTIME = [
-  String.raw`<runtime_info>In case you're asked: you are running in T3 Code[^\r\n]*?</runtime_info>\s*`,
-  String.raw`(?:<pull_request_linking>[^]*?</pull_request_linking>\s*)?`,
-  String.raw`(?:(?:Use )?\x60t3_feedback\x60 [^\n]*\s*)?`,
-  String.raw`(?:<workspace_folders>[^]*?</workspace_folders>\s*)?$`,
-].join("");
+/** `text` without the last block from `start` to `end`, when it ends with one; else as it is. */
+const withoutLast = (text: string, start: string, end: string): string => {
+  const at = text.endsWith(end) ? text.lastIndexOf(start) : -1;
+  return at < 0 ? text : text.slice(0, at);
+};
 /**
- * How T3 Code sends the first message of an Antigravity thread, and one after its guidance changed
- * (`t3AcpPromptWithInstructions`): up to 0.1.18 the guidance stands before the message, later behind it.
- * When only what it runs on changed, that stands behind a plain message. The same as its `t3UserTextRange`.
+ * The message without what T3 Code writes right behind it, to its very end (`buildRuntimeInstructions`);
+ * null without that. Read from the end, each part once: a person may paste thousands of such blocks.
  */
-const T3_GUIDED = [
-  String.raw`^<t3_code_instructions>\n[^]*?\n</t3_code_instructions>\n\n<user_request>\n([^]*)\n</user_request>\s*(?:$|${T3_RUNTIME})`,
-  String.raw`^<user_request>\n([^]*)\n</user_request>\n\n<t3_code_instructions>\n[^]*?\n\n\[T3 Code [0-9a-f]{16}\]\n</t3_code_instructions>\s*(?:$|${T3_RUNTIME})`,
-  String.raw`^([^]*?)\n?${T3_RUNTIME}`,
-].map((form) => new RegExp(form));
-/** The message without what T3 Code adds; any other text as it is. */
-export const withoutT3Guidance = (prompt: string): string =>
-  T3_GUIDED.map((form) => form.exec(prompt)?.[1]).find((found) => found !== undefined) ?? prompt;
+const withoutRuntime = (prompt: string): string | null => {
+  let rest = withoutLast(prompt.trimEnd(), "<workspace_folders>", "</workspace_folders>").trimEnd();
+  rest = rest.replace(/\n(?:Use )?`t3_feedback` [^\n]*$/, "").trimEnd();
+  rest = withoutLast(rest, "<pull_request_linking>", "</pull_request_linking>").trimEnd();
+  const start = "<runtime_info>In case you're asked: you are running in T3 Code";
+  const message = withoutLast(rest, start, "</runtime_info>");
+  return message === rest || /[\r\n]/.test(rest.slice(message.length)) ? null : message;
+};
+/** What stands between `start` and `end` when those are the edges of `text`. */
+const inside = (text: string, start: string, end: string): string | null =>
+  text.length >= start.length + end.length && text.startsWith(start) && text.endsWith(end)
+    ? text.slice(start.length, -end.length)
+    : null;
+const GUIDANCE = ["<t3_code_instructions>\n", "\n</t3_code_instructions>"] as const;
+const REQUEST = ["<user_request>\n", "\n</user_request>"] as const;
+/**
+ * The message without what T3 Code adds; any other text as it is. It sends so the first message of an
+ * Antigravity thread, and one after its guidance changed (`t3AcpPromptWithInstructions`): up to 0.1.18
+ * the guidance stands before the message, later behind it. When only what it runs on changed, that stands
+ * behind a plain message. The same as its `t3UserTextRange`.
+ */
+export const withoutT3Guidance = (prompt: string): string => {
+  const plain = withoutRuntime(prompt);
+  const text = (plain ?? prompt).trimEnd();
+  const between = `${GUIDANCE[1]}\n\n${REQUEST[0]}`;
+  const older = inside(text, GUIDANCE[0], REQUEST[1]);
+  const from = older?.indexOf(between) ?? -1;
+  if (older !== null && from >= 0) return older.slice(from + between.length);
+  const later = inside(text, REQUEST[0], GUIDANCE[1]);
+  const to = later?.lastIndexOf(`${REQUEST[1]}\n\n${GUIDANCE[0]}`) ?? -1;
+  if (later !== null && to >= 0 && /\n\n\[T3 Code [0-9a-f]{16}\]$/.test(later.slice(-40)))
+    return later.slice(0, to);
+  return plain?.replace(/\n$/, "") ?? prompt;
+};
 
 /** How Claude Code begins what it relays itself. */
 const CLAUDE_RELAY =

@@ -11,14 +11,37 @@ const contentOf = (word: string): string | null => {
   return own && !SMALL.has(own) ? own : null;
 };
 
-const shorten = (text: string, max: number): string => {
+/** At most `max` letters, and no half of a word unless that is a long one. */
+export const shorten = (text: string, max: number): string => {
   const letters = Array.from(text);
-  return letters.length > max
-    ? `${letters
-        .slice(0, max - 1)
-        .join("")
-        .trimEnd()}…`
-    : text;
+  if (letters.length <= max) return text;
+  const start = letters.slice(0, max - 1).join("");
+  const words = /\s/u.test(letters[max - 1]) ? start : start.replace(/\s+\S{1,20}$/u, "");
+  return `${words.trimEnd()}…`;
+};
+
+const marksOff = (text: string): string =>
+  text
+    .replace(/[*_`'"“”‘’«»<>‹›]+/gu, "")
+    .replace(/\s+/gu, " ")
+    .replace(/^[\s.,;:!?¿¡()[\]]+|[\s.,;:!?¿¡()[\]]+$/gu, "")
+    .toLowerCase();
+/**
+ * Whether `part` is `text` as some place shortened it, at any length and also in its middle. Each cut
+ * leaves "…", so what stands around those has to be in `text`, in that order, from its start on.
+ */
+export const isShortOf = (part: string, text: string): boolean => {
+  const pieces = part.split(/…|\.{3}/u).map(marksOff);
+  const whole = marksOff(text);
+  if (pieces.length < 2 || !whole.startsWith(pieces[0])) return false;
+  let from = 0;
+  return pieces
+    .filter((piece) => /[\p{L}\p{N}]/u.test(piece))
+    .every((piece) => {
+      // Two pieces may share a word.
+      from = whole.indexOf(piece, from);
+      return from >= 0;
+    });
 };
 
 /**

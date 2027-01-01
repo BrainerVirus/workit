@@ -114,6 +114,19 @@ describe("Given the first message of an Antigravity thread, which T3 Code wraps 
   });
 });
 
+test("Given megabytes of pasted blocks of that kind, When the message is taken out, Then nothing of it is lost, and no form of them is read again for each", () => {
+  const ends = "</pull_request_linking>\n<workspace_folders>\n";
+  const middle = "\n</t3_code_instructions>\n\n<user_request>\n";
+  // No time is measured: linear work takes a few ms, quadratic work outlasts the runner's limit.
+  for (const block of [RUNTIME, `${RUNTIME}${ends}`, ends, middle, "<runtime_info>"]) {
+    const pasted = `Look:\n${block.repeat(Math.ceil(6_000_000 / block.length))}\nWhat is this?`;
+    expect(withoutT3Guidance(pasted) === pasted).toBe(true);
+    for (const guided of Object.values(GUIDED))
+      expect(withoutT3Guidance(guided(pasted)) === pasted).toBe(true);
+    expect(withoutT3Guidance(`${pasted}\n${RUNTIME}`) === pasted).toBe(true);
+  }
+});
+
 /** A conversation of `agy`, whose transcript is in `app`. */
 const TALK = "00000000-0000-4000-8000-00000000000a";
 const talk = (cwd: string, app = "antigravity-cli") => {
@@ -139,7 +152,17 @@ const talk = (cwd: string, app = "antigravity-cli") => {
       const answer = JSON.stringify(send("pre-invocation", { lastUserInput }));
       return { answer, block: /```\\n(.*?)\\n```/u.exec(answer)?.[1].replaceAll("\\n", "\n") };
     },
-    stops: () => void send("stop", {}),
+    stops: (extra = {}) => void send("stop", extra),
+    /** A message that the app takes while the agent works: only its transcript has it. */
+    typesMeanwhile: (text: string) => {
+      const line = antigravityFixture("agy-1.6.7/transcript-typed-while-working", cwd);
+      wrote(
+        "USER_INPUT",
+        String(line.content).replace("(the user's message)", () => text),
+      );
+    },
+    /** The next call to the model in the same run. */
+    goesOn: () => void send("pre-invocation", { invocationNum: 1 }),
   };
 };
 const back = () => repo([seen(300), merged(50), ask(50, QUESTION)]);
@@ -249,6 +272,49 @@ describe("Given the person is back in an app that draws nothing of a hook", () =
     const { answer, block } = talk(back(), "antigravity").types("I am back");
     expect(block).toBeUndefined();
     expect(answer).toContain(`"user_markdown":"`);
+  });
+});
+
+describe("Given the person left while the agent works in Antigravity", () => {
+  const leaves = () => {
+    const world = talk(repo([seen(1), ask(50, QUESTION)]));
+    world.types("I am off to lunch, go on without me");
+    setAway(process.env, null);
+    const later = (minutes: number) => setSystemTime(new Date(Date.now() + minutes * MINUTE));
+    return { ...world, later };
+  };
+  for (const hook of ["goesOn", "stops"] as const)
+    test(`When they write before the run is over, Then the next hook that runs (${hook}) ends the absence, and their next message brings the catch-up`, () => {
+      const { later, typesMeanwhile, types, [hook]: runs } = leaves();
+      later(40);
+      runs();
+      expect(readAway()).not.toBeNull();
+      typesMeanwhile("I am back");
+      runs();
+      expect(readAway()).toBeNull();
+      later(1);
+      expect(types("go on").block).toContain(QUESTION);
+    });
+  test("When they wrote within the half hour after they left, or another agent did, or it is a helper's own run, Then it goes on", () => {
+    const { later, typesMeanwhile, wrote, stops } = leaves();
+    later(5);
+    typesMeanwhile("one more thing");
+    later(60);
+    typesMeanwhile(LABEL);
+    // With a block behind it that Workit does not know, in T3 Code's wrapping or in the app's.
+    typesMeanwhile(`<user_request>\n${LABEL}\n</user_request>\n<new_block>\nx\n</new_block>`);
+    typesMeanwhile(
+      `<t3_code_instructions>\nx\n</t3_code_instructions>\n\n<user_request>\n${LABEL}\n</user_request>\n<new_block>\nx\n</new_block>`,
+    );
+    wrote("USER_INPUT", `<USER_REQUEST>\n${LABEL}\n</USER_REQUEST>\n<NEW_BLOCK>\nx\n</NEW_BLOCK>`);
+    wrote("USER_INPUT", `<NEW_BLOCK>\n${LABEL}\n</NEW_BLOCK>`);
+    stops();
+    expect(readAway()).not.toBeNull();
+    typesMeanwhile("the lead's words to its helper");
+    stops({ conversationId: "00000000-0000-4000-8000-00000000000b" });
+    expect(readAway()).not.toBeNull();
+    stops();
+    expect(readAway()).toBeNull();
   });
 });
 

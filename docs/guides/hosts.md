@@ -662,7 +662,7 @@ What does not:
 **Antigravity** threads get what is listed under [Antigravity](#antigravity--t3-code)
 (tried on 0.1.18: a refused push, a question with its answer, the catch-up). The agent
 begins its answer with the catch-up; there is no card. A message that you write while the
-agent works ends [away](concepts.md#i-am-away) only with your next one. When such a thread hands work to
+agent works ends [away](concepts.md#i-am-away) at the latest when that run ends. When such a thread hands work to
 an agent of any provider, an implementer needs a worktree: one that Workit made, or
 T3 Code's own (`isolation: "worktree"`). For this the hooks read T3 Code's local
 database and never write to it.

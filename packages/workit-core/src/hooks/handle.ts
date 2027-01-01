@@ -52,9 +52,9 @@ import { withContextLine } from "./prompt-text";
 import { recordSkillLoad, skillReadIn } from "./skill-load";
 import { compactionRequest, recapAfterCompaction, recordCompaction } from "./compaction";
 import { asksInThread, overviewOnReturn, settleSaid } from "./catch-up-show";
-import { commentsIn, keepWhole } from "./catch-up-thread";
+import { commentsIn } from "./catch-up-thread";
 import { awayNote, awayShown, leavingNote, parkQuestions } from "./away";
-import { recordPersonSeen } from "./person-seen";
+import { noteTypedMeanwhile, recordPersonSeen } from "./person-seen";
 import {
   forgetNote,
   openAsksNote,
@@ -437,6 +437,7 @@ const withAwayShown = (input: HookInput, decision: HookDecision): HookDecision =
 function decide(input: HookInput, deps: HookDeps): HookDecision {
   const { descriptor } = deps;
   const event = input.event;
+  if (event.kind !== "context.turn") noteTypedMeanwhile(input);
   switch (event.kind) {
     case "session.start": {
       // Orphans of dead sessions go, once per interval per user (#328).
@@ -825,7 +826,7 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
       return NONE;
     case "stop": {
       if (input.host === "claude_code") observeClaudeAnswer(input.transcriptPath);
-      keepWhole(input, recordAnswerAsks(input, event.lastMessage));
+      recordAnswerAsks(input, event.lastMessage);
       settleSaid(input);
       if (event.backgroundIds) agentsLeft(input, event.backgroundIds);
       const stopDec = usable(descriptor.events.stop.support)

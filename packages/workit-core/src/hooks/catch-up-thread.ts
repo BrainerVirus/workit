@@ -6,10 +6,9 @@ import { createHash, randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import type { CatchUp } from "../catch-up";
-import { noPictures, type CatchUpCard } from "../catch-up-card";
+import type { CatchUpCard } from "../catch-up-card";
 import { configuredLocale, timeOf, wordsFor } from "../catch-up-words";
 import { stateDir } from "../core/workit-paths.mjs";
-import { RECOMMEND_MAX, TEXT_MAX, cut, type Listed } from "./needs-you";
 import type { PersonHere } from "./person-seen";
 import type { HookInput } from "./protocol";
 
@@ -111,58 +110,12 @@ export const keepCard = (
   const key = keyOf(card.host, card.session);
   const kept = {
     ...card,
-    card: withWhole(card, wholeOf(keyOf(card.host, card.session))),
     id: card.id ?? `${key}-${randomUUID().slice(0, 8)}`,
     words: card.words ?? wordsFor(configuredLocale()).card,
   };
   putKept(`${key}.json`, kept);
   return kept;
 };
-
-/** What the ledger cuts of a question, whole, by its item: two may begin with the same 300 letters. */
-type Whole = Record<string, { text: string; recommend: string }>;
-/** So many of them; a list has a few. */
-const WHOLE_MOST = 40;
-const wholeOf = (key: string): Whole => (readKept(`${key}.whole`) as Whole | null) ?? {};
-/** The ledger and every other screen have the first 300 letters of a question; who answers it on the card reads all. */
-export const keepWhole = ({ host, session }: HookInput, asks: readonly Listed[]): void => {
-  if (!session.id || !inThread(host, process.env)) return;
-  const long = asks.filter(
-    ({ text, recommend = "" }) =>
-      cut(text, TEXT_MAX) !== text || cut(recommend, RECOMMEND_MAX) !== recommend,
-  );
-  if (!long.length) return;
-  const key = keyOf(host, session.id);
-  const now = long.map(({ item, text, recommend = "" }) => [item, { text, recommend }]);
-  try {
-    const all = Object.entries({ ...wholeOf(key), ...Object.fromEntries(now) });
-    putKept(`${key}.whole`, Object.fromEntries(all.slice(-WHOLE_MOST)));
-  } catch {
-    // The card shows what the ledger has.
-  }
-};
-/** Also in what a comment quotes, so that the agent reads which one it was. */
-const withWhole = (
-  { card, items }: Pick<ThreadCard, "card" | "items">,
-  whole: Whole,
-): CatchUpCard => ({
-  ...card,
-  asks: card.asks.map((ask, at) => {
-    const { text, recommend } = whole[items[at]] ?? { text: "", recommend: "" };
-    const pairs = [
-      [cut(text, TEXT_MAX), text],
-      [cut(recommend, RECOMMEND_MAX), recommend],
-    ].filter(([short, all]) => short !== all);
-    /** One that has other words by now keeps those. */
-    const filled = (words: string, change = (each: string) => each): string =>
-      pairs.reduce((rest, [short, all]) => rest.replace(change(short), () => change(all)), words);
-    return {
-      text: filled(ask.text, noPictures),
-      advice: filled(ask.advice, noPictures),
-      quote: filled(ask.quote),
-    };
-  }),
-});
 
 /** The message has a comment on a question of the session's newest card. */
 const isOnCard = (input: HookInput): boolean =>

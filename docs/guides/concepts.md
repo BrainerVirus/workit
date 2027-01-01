@@ -242,7 +242,7 @@ A piece has the title of its PR, else the words of its branch.
 You are here when you type in any session of the repository. A part that nothing is known
 about is left out.
 
-It is never longer than 25 lines: Done gives way first. The labels follow `locale` in
+Each question stands there with all its words. The rest is never longer than 25 lines: Done gives way first. Questions that it only counts are whole under `--noted`. The labels follow `locale` in
 `config.json` (English, Spanish, Portuguese); what the agent wrote stays as written.
 `workit catch-up --agent` gives an agent the same facts with ids, paths and commands,
 and `workit handoff` has their open questions, running work and failures too.
