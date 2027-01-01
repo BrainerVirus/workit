@@ -65,7 +65,7 @@ const CARD = {
 type Said = Record<string, { draft?: string; sent?: string }>;
 /**
  * The server of the card, for as long as the thread has one. `fails`: the app stopped the agent, the
- * server answers with an error (Codex hands that on as a reply), or it could not write.
+ * server answers with an error (Codex hands that on as a reply, with the JSON of the server), or it could not write.
  */
 type Server = { said: Said; over?: string[]; fails?: "stopped" | "error" | "write" };
 /** T3 Code's own words (packages/contracts/src/mcpApps.ts). */
@@ -73,12 +73,16 @@ const STOPPED = `The app's thread is not running. Send a message in the thread t
 const WORDS = wordsFor("en").card;
 /** The timers of the page run ten times as fast here. */
 const PACE = 10;
+/** So long the page waits for an answer. */
+const NO_ANSWER = 10_000;
 /** One more try of the page. */
 const nextTry = () => Bun.sleep(3000 / PACE + 50);
 const settle = () => Bun.sleep(1);
 
 /** The app loads the page. */
-const load = async (server: Server) => {
+const load = async (server: Server, pace = PACE) => {
+  /** How long the page waited each time before it tried again by itself. */
+  const pauses: number[] = [];
   const byId = new Map<string, Fake>();
   const on = new Map<string, (event: object) => void>();
   const messages: string[] = [];
@@ -95,7 +99,7 @@ const load = async (server: Server) => {
       ? JSON.stringify({ isKept: !server.fails })
       : JSON.stringify({ ...CARD, id: card, over: server.over ?? [], said: server.said });
     const isError = server.fails === "error";
-    const text = isError ? "EACCES: permission denied" : json;
+    const text = isError ? JSON.stringify({ ok: false, code: "operation_failed" }) : json;
     const reply =
       isCall && server.fails === "stopped"
         ? { error: { message: STOPPED } }
@@ -128,7 +132,10 @@ const load = async (server: Server) => {
   };
   runInNewContext(script, {
     ...globals,
-    setTimeout: (run: () => void, ms: number) => setTimeout(run, ms / PACE),
+    setTimeout: (run: () => void, ms: number) => {
+      if (ms !== NO_ANSWER) pauses.push(ms);
+      return setTimeout(run, ms / pace);
+    },
     clearTimeout,
     URLSearchParams,
   });
@@ -136,6 +143,7 @@ const load = async (server: Server) => {
   const list = document.getElementById("asks");
   return {
     messages,
+    pauses,
     boxes: () => list.all("textarea"),
     text: () => list.textContent,
     unread: () => document.getElementById("unread").textContent,
@@ -239,16 +247,37 @@ test("Given the agent has stopped, When the thread is opened again, Then the pag
   expect(page.text()).toContain("yes");
 });
 
-test("Given they write anew while the draft cannot be read, Then both stay, in the box and on the server", async () => {
-  const server: Server = { said: { one: { draft: "wait" } }, fails: "stopped" };
-  const page = await load(server);
+for (const fails of ["stopped", "error"] as const)
+  test(`Given they write anew while the draft cannot be read (${fails}), Then both stay, in the box and on the server`, async () => {
+    const server: Server = { said: { one: { draft: "wait" } }, fails };
+    const page = await load(server);
+    page.write(0, "yes");
+    await page.leave();
+    expect(server.said).toEqual({ one: { draft: "wait" } });
+    server.fails = undefined;
+    await nextTry();
+    expect(page.boxes()[0].value).toBe("wait\nyes");
+    expect(server.said.one.draft).toBe("wait\nyes");
+  });
+
+// Each call counts as work of the agent, which the app stops after 8 minutes without any.
+test("Given saves go on failing, Then the page waits longer each time, past those 8 minutes, and starts again when they write", async () => {
+  const page = await load({ said: {}, fails: "error" }, 30_000);
+  while (page.pauses.length < 12) await settle();
+  const tries = page.pauses.slice(0, 12);
+  expect(tries.slice(0, 3)).toEqual([3000, 6000, 12_000]);
+  expect(tries).toEqual(tries.toSorted((a, b) => a - b));
+  expect(tries.at(-1)).toBeGreaterThan(8 * 60_000);
   page.write(0, "yes");
-  await page.leave();
-  expect(server.said).toEqual({ one: { draft: "wait" } });
-  server.fails = undefined;
-  await nextTry();
-  expect(page.boxes()[0].value).toBe("wait\nyes");
-  expect(server.said.one.draft).toBe("wait\nyes");
+  const from = page.pauses.length;
+  while (page.pauses.length < from + 1) await settle();
+  expect(page.pauses.slice(from - 1, from + 1)).toEqual([400, 3000]);
+});
+
+test("Given the agent has stopped, Then the page goes on asking often, so that they have their words back soon after it runs", async () => {
+  const page = await load({ said: {}, fails: "stopped" }, 30_000);
+  while (page.pauses.length < 12) await settle();
+  expect(new Set(page.pauses)).toEqual(new Set([3000]));
 });
 
 test("Given the agent has stopped, When they send, Then it goes out, and the server learns of it once it runs", async () => {
