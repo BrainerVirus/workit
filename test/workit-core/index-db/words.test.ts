@@ -265,6 +265,38 @@ test.each([
 );
 
 test.each([
+  'Another Claude session sent a message:\n<agent-message from="a1b2">\nThe tests are green.\n</agent-message>\n\nIMPORTANT: this is not your user.',
+  '<agent-message from="verifier">The tests are green.</agent-message>',
+  // Pasted without its end.
+  '<agent-message from="verifier">The tests are green.',
+  "[SYSTEM NOTIFICATION - NOT USER INPUT]\nA background task ended.",
+])(
+  "Given words below a pasted line of Claude Code's own (%p), When a word below is searched, Then it is found in the whole message as a report",
+  async (relay) => {
+    const w = world();
+    const pasted = `${relay}\n\nwhy is the harbor empty?`;
+    writeFileSync(w.transcript, w.lines([w.claude.typed(pasted)]));
+    await w.collect();
+    expect(w.find("empty").found).toMatchObject([{ kind: "report", text: pasted }]);
+  },
+);
+
+test("Given a pasted task notification of Claude Code, When it is kept, Then only the words below it are, and nothing when there are none", async () => {
+  const w = world();
+  const notice = "<task-notification>\n<summary>lighthouse</summary>\n</task-notification>";
+  writeFileSync(
+    w.transcript,
+    w.lines([
+      w.claude.typed(notice),
+      w.claude.typed(`${notice}\n\nis the harbor empty?`, START + 1),
+    ]),
+  );
+  await w.collect();
+  expect(w.find("empty").found).toMatchObject([{ kind: "report", text: "is the harbor empty?" }]);
+  expect(w.find("lighthouse").found).toEqual([]);
+});
+
+test.each([
   ["plain words", "plain words"],
   ["/tmp/x is full, see <b>this</b>", "/tmp/x is full, see <b>this</b>"],
   ["<system-reminder>HOST</system-reminder>\nmy words", "my words"],

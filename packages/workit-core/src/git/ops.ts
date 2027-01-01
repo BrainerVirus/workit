@@ -100,6 +100,7 @@ import {
 } from "./hide-unstaged";
 import { lastPushedHead, publishedTag } from "../ledger-queries";
 import { askGit, gitStep, type GitStepRun, unlessStopped } from "./run";
+import { refreshSessionHook } from "./session-hook";
 
 /** Commits run the repository's hooks (lint, tests), so they get a long bound. */
 const COMMIT_TIMEOUT_MS = 10 * 60_000;
@@ -1185,6 +1186,7 @@ function commitInTurn(
   // and an amend drops the Workit-Session trailers the old commit had.
   const trailersOn = workspaceTrailers(cwd).enabled;
   const sessionTrailer = Boolean(session) && trailersOn;
+  if (trailersOn) refreshSessionHook(cwd, input.env ?? process.env);
   if (!trailersOn) {
     carried = carried.filter((trailer) => !SESSION_KEY.test(trailer));
     if (!given) message = stripSessionTrailers(message, { subject: true });
