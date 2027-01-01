@@ -56,7 +56,7 @@ export const writtenSince = (
 
 const bare = (text: string): string => text.toLowerCase().replaceAll(/[^\p{L}\p{N}]+/gu, "");
 /** Whether each line is there, however the agent set it. */
-const isSaid = (text: string, spoken: string): boolean => {
+export const isSaid = (text: string, spoken: string): boolean => {
   const all = bare(spoken);
   return text.split("\n").every((line) => all.includes(bare(line)));
 };

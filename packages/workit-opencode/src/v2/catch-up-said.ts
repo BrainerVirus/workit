@@ -2,6 +2,7 @@
 // agent writes, and no message of a plugin. So the agent says it, and it counts as told only
 // once its answer has it.
 import type { Context } from "@opencode/plugin/promise/plugin";
+import { isSaid } from "@workit-dev/core/src/hooks/catch-up-say";
 import { toSay } from "@workit-dev/core/src/hooks/catch-up-show";
 import { textsSince } from "./stop";
 
@@ -17,13 +18,6 @@ type Saying = {
   settle: () => (() => void) | null;
   /** Until then nobody else tells it. */
   release: () => void;
-};
-
-const bare = (text: string): string => text.toLowerCase().replaceAll(/[^\p{L}\p{N}]+/gu, "");
-/** Whether each line is there, however the agent set it. */
-const isSaid = (text: string, spoken: string): boolean => {
-  const all = bare(spoken);
-  return text.split("\n").every((line) => all.includes(bare(line)));
 };
 
 export const createSaid = (ctx: Context) => {
