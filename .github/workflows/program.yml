@@ -85,8 +85,8 @@ jobs:
   program:
     name: program ${{ matrix.name }}
     runs-on: ${{ matrix.runner }}
-    # A release waits for it; it takes 4 to 14 minutes.
-    timeout-minutes: 20
+    # A release waits for it; it takes 4 to 14 minutes, measuring up to 10 more.
+    timeout-minutes: ${{ inputs.measure && 40 || 20 }}
     permissions:
       contents: read
     strategy:
@@ -150,8 +150,9 @@ jobs:
         run: bun scripts/prove-program-install.ts "$EXE"
 
       # A mirror without the package, a home where no file may start, Alpine, quarantine on macOS.
+      # On the twins only when it is asked for: it takes 6 minutes on macOS x64.
       - name: What can go wrong
-        if: ${{ !cancelled() && runner.os != 'Windows' }}
+        if: ${{ !cancelled() && runner.os != 'Windows' && (inputs.measure || contains(fromJSON('["linux-x64", "darwin-arm64"]'), matrix.name)) }}
         run: bun scripts/prove-program-failures.ts "$EXE"
 
       # By hand alone: what it gives a person (docs/agents/compiled.md#what-a-person-gets).
