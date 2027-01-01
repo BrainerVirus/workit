@@ -27,9 +27,8 @@ import {
 import { SCRATCH_OWNER_FILE } from "./scratch-names";
 import { userHome } from "./workit-paths.mjs";
 
-/** Level 19 halves what gzip makes of notes, at 3 MB a second; above this size a tenth of the time is worth 3%. */
-const SMALLEST_UP_TO = 512 * 1024 ** 2;
-const levelFor = (bytes: number): number => (bytes <= SMALLEST_UP_TO ? 19 : 6);
+/** Measured on 900 MB of real folders: level 19 is 11% smaller, takes five times as long and 75 MB more memory. */
+const LEVEL = 12;
 
 /** What a size limit may take before its time. Everything that is not here counts as a note. */
 const SCRIPT_OR_LOG =
@@ -386,7 +385,6 @@ export const packFolder = async (
 ): Promise<Contents> => {
   const files = items.filter(({ kind }) => kind === "file");
   const scripts = files.filter(isScriptOrLog);
-  const level = levelFor(sum(files));
   const handle = await fs.promises.open(draft, "wx", 0o600);
   const parts: Parts = [0, 0, 0];
   try {
@@ -402,7 +400,7 @@ export const packFolder = async (
       if (at === 1 && !scripts.length) continue;
       await pipeline(
         source,
-        packer(format, level),
+        packer(format, LEVEL),
         new Writable({
           highWaterMark: WRITE_SIZE,
           write(bytes: Buffer, _encoding, done) {
