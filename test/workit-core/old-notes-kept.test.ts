@@ -1,13 +1,13 @@
-// What could lose a packed note (#1545): what a tool made is known only by the tool's own mark, no packed
+// What could lose a packed note (#1545): nothing goes that is not in the packed file byte for byte, no packed
 // file takes the place of another, and nothing goes that changed or was used after it was looked at.
 import "@/test/shared/state-isolation";
 import { Database } from "bun:sqlite";
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
-import { execFileSync, spawn } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { writeScratchOwner } from "@/packages/workit-core/src/core/cleanup-scratch";
+import { sweepScratch, writeScratchOwner } from "@/packages/workit-core/src/core/cleanup-scratch";
 import {
   findOldNotes,
   listOldNotes,
@@ -55,99 +55,209 @@ const filesOf = (dir: string) =>
     .map((file) => file.replaceAll(path.sep, "/"))
     .toSorted();
 
-const TAG = "Signature: 8a477f597d28d172789f06886806bc55\n";
+/** Every entry under `dir`, with its kind, mode, time and bytes. */
+const all = (dir: string): Record<string, string> =>
+  Object.fromEntries(
+    fs
+      .readdirSync(dir, { recursive: true, withFileTypes: true })
+      .map((entry) => {
+        const file = path.join(entry.parentPath, entry.name);
+        const name = path.relative(dir, file).replaceAll(path.sep, "/");
+        const { mode, mtimeMs } = fs.lstatSync(file);
+        if (entry.isSymbolicLink()) return [name, `link ${fs.readlinkSync(file)}`];
+        if (entry.isDirectory()) return [name, `dir ${mode}`];
+        const bytes = fs.readFileSync(file).toString("base64");
+        return [name, `${mode} ${Math.floor(mtimeMs / 1000)} ${bytes}`];
+      })
+      .toSorted(([a], [b]) => (a < b ? -1 : 1)),
+  );
 
-test("Given folders that a tool marked as its own, Then only those are left out, and the index, the list and the report name each with its files and size", async () => {
-  const world = setup();
+/** Every kind of thing that a scratch folder holds, most of all what somebody could take for made by a tool. */
+const everyKind = (world: World): string => {
   const dir = scratch(world);
-  put(dir, "findings.md", "the findings\n");
-  put(dir, "npm/node_modules/.package-lock.json", "{}");
-  put(dir, "npm/node_modules/a/index.js", "x".repeat(5000));
-  put(dir, "pnpm/node_modules/.modules.yaml", "x");
-  put(dir, "yarn/node_modules/.yarn-integrity", "x");
-  put(dir, "berry/node_modules/.yarn-state.yml", "x");
-  put(dir, "rust/out/CACHEDIR.TAG", TAG);
-  put(dir, "rust/out/debug/app", "binary");
-  put(dir, "py/env/pyvenv.cfg", "home = /usr/bin\n");
-  put(dir, "py/env/lib/a.py", "pass\n");
-  put(dir, "tmp/wkt-a1B2c3/.owner", "4242.1700000000");
-  put(dir, "tmp/wkt-a1B2c3/state/a.json", "{}");
-  const report = await pack(world);
-  expect(report.left).toEqual([]);
-  const left = noteOf(world).leftOut;
-  expect(left.map((one) => one.path).toSorted()).toEqual([
-    "berry/node_modules",
-    "npm/node_modules",
-    "pnpm/node_modules",
-    "py/env",
-    "rust/out",
-    "tmp/wkt-a1B2c3",
-    "yarn/node_modules",
-  ]);
-  expect(left[0]).toEqual({ path: "npm/node_modules", files: 2, bytes: 5002 });
-  expect(report.packed[0].leftOut).toEqual(left);
-  expect(listOldNotes(world.env).notes[0].leftOut).toEqual(left);
-  await back(world);
-  expect(filesOf(dir)).toEqual(["findings.md"]);
-});
-
-test("Given folders that only have the name of what a tool makes, or a mark that is not one, Then all of it is packed", async () => {
-  const world = setup();
-  const dir = scratch(world);
-  const repo = path.join(dir, "repo");
-  git(world.root, "init", "-q", "-b", "main", repo);
-  put(repo, ".gitignore", "*\n");
-  const names = [
-    "build/findings.md",
-    "dist/findings.md",
-    "target/findings.md",
-    "coverage/findings.md",
-    ".cache/findings.md",
-    "node_modules/foo/fix.patch",
-    "repo/dist/out.js",
-    "tagged/CACHEDIR.TAG",
-    "tagged/findings.md",
-    "env/pyvenv.cfg",
-    "env/findings.md",
-    "wkt-notes1/findings.md",
-    "cache/CACHEDIR.TAG",
-    "cache/.env",
-    "fork/node_modules/.package-lock.json",
-    "fork/node_modules/lib/.git/HEAD",
-  ];
-  for (const name of names) put(dir, name, "by hand\n");
-  // What somebody put there stays theirs in a folder with the right mark as well.
-  put(dir, "cache/CACHEDIR.TAG", TAG);
-  const report = await pack(world);
-  expect(report.left).toEqual([]);
-  expect(noteOf(world).leftOut).toEqual([]);
-  await back(world);
-  expect(filesOf(dir)).toEqual(expect.arrayContaining(names));
-});
-
-test("Given something put by hand directly into a folder that a tool marked, Then the whole folder is packed", async () => {
-  const world = setup();
-  const dir = scratch(world);
+  const note = "by hand\n";
+  put(dir, "findings.md", note);
+  put(dir, "app/bun.lock", '{ "packages": { "a": ["a@1.0.0", "", {}] } }');
+  put(dir, "app/node_modules/.package-lock.json", "{}");
+  put(dir, "app/node_modules/a/package.json", '{ "name": "a", "version": "1.0.0" }');
+  put(dir, "app/node_modules/a/README.md", "# a\n");
+  put(dir, "app/node_modules/a/lib/deep/notes.md", note);
+  put(dir, "app/node_modules/a/.env", "KEY=1\n");
+  put(dir, "app/node_modules/.modules.yaml", "x");
   put(dir, "py/.venv/pyvenv.cfg", "home = /usr/bin\n");
-  put(dir, "py/.venv/findings.md", "by hand\n");
-  put(dir, "npm/node_modules/.package-lock.json", "{}");
-  put(dir, "npm/node_modules/a/index.js", "a");
-  put(dir, "npm/node_modules/fix.patch", "by hand\n");
-  for (const file of ["shot.PNG", "data.sqlite"]) {
-    put(dir, `${path.extname(file).slice(1)}/CACHEDIR.TAG`, TAG);
-    put(dir, `${path.extname(file).slice(1)}/${file}`, "by hand\n");
+  put(dir, "py/.venv/lib/site/fix.patch", note);
+  put(dir, "rust/target/CACHEDIR.TAG", "Signature: 8a477f597d28d172789f06886806bc55\n");
+  put(dir, "rust/target/debug/shot.png", Buffer.from([0x89, 0x50, 0, 255, 2]));
+  put(dir, "tmp/wkt-a1B2c3/.owner", "4242.1700000000");
+  put(dir, "tmp/wkt-a1B2c3/state/a.json", '{ "a": 1 }');
+  put(dir, ".cache/data.sqlite", Buffer.alloc(70_000, 7));
+  put(dir, "results.json", "[1, 2]");
+  put(dir, "unknown.xyz", Buffer.from([0, 1, 2, 254]));
+  put(dir, "no-ending", note);
+  put(dir, "empty", "");
+  put(dir, ".workit-trashed", "a mark of ours");
+  put(dir, "run.sh", "#!/bin/sh\n");
+  fs.chmodSync(path.join(dir, "run.sh"), 0o755);
+  fs.mkdirSync(path.join(dir, "dist", "nothing"), { recursive: true });
+  fs.linkSync(path.join(dir, "findings.md"), path.join(dir, "second-name.md"));
+  if (!isWindows) {
+    fs.mkdirSync(path.join(dir, "app/node_modules/.bin"));
+    fs.symlinkSync("../a/package.json", path.join(dir, "app/node_modules/.bin/a"));
+    fs.symlinkSync("nowhere", path.join(dir, "broken"));
   }
-  // Deeper in it a tool has its own.
-  put(dir, "rust/CACHEDIR.TAG", TAG);
-  put(dir, "rust/doc/README.md", "a tool's\n");
-  const before = filesOf(dir);
-  const { packed } = await pack(world);
-  expect(packed[0].leftOut.map((one) => one.path)).toEqual(["rust"]);
+  const repo = path.join(dir, "repo");
+  git(world.root, "clone", "-q", world.bare, repo);
+  put(repo, ".git/info/exclude", "ignored/\n");
+  put(repo, "ignored/findings.md", note);
+  return dir;
+};
+
+test("Given a folder with every kind of entry, When it is packed and brought back, Then each is as it was byte for byte, and the packed file had all of it", async () => {
+  const world = setup();
+  const dir = everyKind(world);
+  const before = all(dir);
+  expect(Object.keys(before).length).toBeGreaterThan(50);
+  const { packed, left } = await pack(world);
+  expect({ left, name: packed[0]?.name }).toEqual({ left: [], name: "proj/x" });
+  expect(fs.existsSync(dir)).toBe(false);
   await back(world);
-  expect(filesOf(dir)).toEqual(before.filter((file) => !file.startsWith("rust/")));
+  expect(all(dir)).toEqual(before);
 });
 
-test("Given dependencies that git tracks, Then they are packed whatever mark they have", async () => {
+test.skipIf(isWindows)(
+  "Given a packed file that lacks or changes any one entry, Then that entry is not deleted, whatever it is",
+  async () => {
+    const names = Object.keys(all(everyKind(setup()))).filter((name) => !name.startsWith("repo/"));
+    reset();
+    for (const name of names) {
+      const world = setup();
+      const dir = everyKind(world);
+      const before = all(dir);
+      // What the packed file gets is not what is there when it is compared.
+      packRuntime.hasZstd = () => {
+        const file = path.join(dir, name);
+        const stat = fs.lstatSync(file);
+        if (stat.isDirectory()) put(file, "came-meanwhile", "new\n");
+        else if (stat.isSymbolicLink()) {
+          fs.unlinkSync(file);
+          fs.symlinkSync("elsewhere", file);
+        } else {
+          fs.writeFileSync(file, Buffer.concat([fs.readFileSync(file), Buffer.from("!")]));
+        }
+        return true;
+      };
+      const report = await pack(world);
+      expect(report.packed, name).toEqual([]);
+      expect(Object.keys(all(dir)), name).toEqual(expect.arrayContaining(Object.keys(before)));
+      reset();
+    }
+  },
+);
+
+test("Given folders of tools, Then the index has one line for each, without first lines, and a word is found in the notes first", async () => {
+  const world = setup();
+  everyKind(world);
+  for (const n of [1, 2, 3, 4, 5, 6])
+    put(scratch(world), `app/node_modules/a/n${n}.md`, "the needle\n");
+  put(scratch(world), "zz.log", "the needle\n");
+  await pack(world);
+  const note = noteOf(world);
+  expect(note.notes.map((head) => head.path)).toEqual(
+    expect.not.arrayContaining([expect.stringMatching(/node_modules|\.venv|\.cache/u)]),
+  );
+  expect(note.tools!.count).toBe(3);
+  expect(note.tools!.first.map((one) => one.path)).toEqual([
+    ".cache",
+    "app/node_modules",
+    "py/.venv",
+  ]);
+  expect(note.tools!.first[2]).toEqual({ path: "py/.venv", files: 2, bytes: 24 });
+  const { hits } = await findOldNotes("the needle", { env: world.env });
+  expect(hits[0].hits[0]).toMatchObject({ path: "zz.log", line: 1 });
+  expect(hits[0].hits).toHaveLength(5);
+});
+
+test("Given files that have another name outside the folder, as Bun's packages have in its cache, Then what came free does not count them", async () => {
+  const world = setup();
+  put(scratch(world), "own.bin", Buffer.alloc(3000, 1));
+  put(world.root, "cache/a.js", Buffer.alloc(50_000, 2));
+  fs.mkdirSync(path.join(scratch(world), "node_modules"));
+  fs.linkSync(path.join(world.root, "cache/a.js"), path.join(scratch(world), "node_modules/a.js"));
+  fs.linkSync(path.join(scratch(world), "own.bin"), path.join(scratch(world), "twice.bin"));
+  const { packed } = await pack(world);
+  expect(packed[0].freed).toBe(3000);
+  expect(fs.readFileSync(path.join(world.root, "cache/a.js"))).toHaveLength(50_000);
+});
+
+test.skipIf(isWindows)(
+  "Given a pipe, which no packed file can hold, Then the folder stays whole, with the reason",
+  async () => {
+    const world = setup();
+    put(scratch(world), "a.md");
+    execFileSync("mkfifo", [path.join(scratch(world), "pipe")], {
+      stdio: ["ignore", "pipe", "pipe"],
+      timeout: 30_000,
+    });
+    const { packed, left } = await pack(world);
+    expect(packed).toEqual([]);
+    expect(left[0].reason).toContain("pipe is a socket, a pipe or a device");
+    expect(fs.readdirSync(scratch(world)).toSorted()).toEqual(["a.md", "pipe"]);
+  },
+);
+
+test.skipIf(isWindows)(
+  "Given a folder whose packing is killed each time, Then it is tried once a day after the others, three times, and then only when somebody asks",
+  async () => {
+    const world = setup();
+    put(scratch(world, "large"), "a.bin", Buffer.alloc(100_000, 1));
+    put(scratch(world, "small"), "a.md");
+    const auto = (days: number) =>
+      packOldNotes(world.main, {
+        env: world.env,
+        automatic: true,
+        now: Date.now() + days * DAY,
+      }).then(({ packed, left }) => ({
+        packed: packed.map(({ name }) => name),
+        left: left.map(({ reason }) => reason),
+      }));
+    const core = path.resolve(import.meta.dir, "../../packages/workit-core/src");
+    const script = path.join(world.root, "killed.ts");
+    const killed = (days: number) => {
+      fs.writeFileSync(
+        script,
+        `import { packOldNotes } from ${JSON.stringify(`${core}/core/old-notes.ts`)};
+import { packRuntime } from ${JSON.stringify(`${core}/store/pack.ts`)};
+import { cwdProbe } from ${JSON.stringify(`${core}/core/cleanup.ts`)};
+cwdProbe.list = () => [];
+packRuntime.hasZstd = () => process.kill(process.pid, "SIGKILL");
+await packOldNotes(${JSON.stringify(world.main)}, { automatic: true, now: Date.now() + ${days * DAY} });`,
+      );
+      return spawnSync(process.execPath, [script], {
+        cwd: world.root,
+        env: world.env,
+        stdio: ["ignore", "pipe", "pipe"],
+        timeout: 60_000,
+      }).signal;
+    };
+    expect(killed(8)).toBe("SIGKILL");
+    // The one that it was stopped in does not keep the others from their turn.
+    expect(await auto(8.1)).toEqual({ packed: ["proj/small"], left: [] });
+    expect(killed(9.2)).toBe("SIGKILL");
+    expect(killed(10.3)).toBe("SIGKILL");
+    // Said once, with the command; then it is left in peace.
+    expect(await auto(11.4)).toEqual({
+      packed: [],
+      left: [expect.stringContaining("workit gc --scratch --apply packs it")],
+    });
+    expect(await auto(12.5)).toEqual({ packed: [], left: [] });
+    expect(fs.existsSync(scratch(world, "large"))).toBe(true);
+    expect((await pack(world, 13)).packed).toEqual([
+      expect.objectContaining({ name: "proj/large" }),
+    ]);
+  },
+);
+
+test("Given dependencies that git tracks, Then they are packed and the clone is as it was", async () => {
   const world = setup();
   const repo = path.join(scratch(world), "repo");
   git(world.root, "clone", "-q", world.bare, path.join(world.root, "clone"));
@@ -169,51 +279,14 @@ test("Given dependencies that git tracks, Then they are packed whatever mark the
   expect(textIn(repo, "node_modules/patched/index.js")).toBe("a patch of ours\n");
 });
 
-test("Given a node_modules of Bun, which marks nothing, Then a package goes only when the lockfile names it with that version", async () => {
+test("Given a folder with nothing but empty ones in it, Then it goes and leaves no index", async () => {
   const world = setup();
-  const dir = scratch(world);
-  const app = path.join(dir, "app");
-  put(
-    app,
-    "bun.lock",
-    '{ "packages": { "a": ["a@1.0.0", "", {}], "@s/b": ["@s/b@2.0.0", "", {}] } }',
-  );
-  const add = (name: string, version: string) => {
-    put(app, `node_modules/${name}/package.json`, JSON.stringify({ name, version }));
-    put(app, `node_modules/${name}/index.js`, "x");
-  };
-  add("a", "1.0.0");
-  add("@s/b", "2.0.0");
-  add("@s/mine", "1.0.0");
-  add("c", "1.0.0");
-  put(app, "node_modules/notes.md", "by hand\n");
+  fs.mkdirSync(path.join(scratch(world), "deep"), { recursive: true });
+  writeScratchOwner(scratch(world), { session: "lead-1" });
   await pack(world);
-  expect(noteOf(world).leftOut).toEqual([
-    expect.objectContaining({ path: "app/node_modules", files: 4, packages: 2 }),
-  ]);
-  await back(world);
-  expect(filesOf(path.join(app, "node_modules"))).toEqual([
-    "@s/mine/index.js",
-    "@s/mine/package.json",
-    "c/index.js",
-    "c/package.json",
-    "notes.md",
-  ]);
-});
-
-test("Given a folder that holds nothing but what a tool made, Then an index still says what went", async () => {
-  const world = setup();
-  put(scratch(world), "node_modules/.package-lock.json", "{}");
-  put(scratch(world), "node_modules/a/index.js");
-  expect((await pack(world)).packed).toEqual([expect.objectContaining({ name: "proj/x" })]);
-  expect(noteOf(world)).toMatchObject({
-    files: 0,
-    leftOut: [{ path: "node_modules", files: 2, bytes: 4 }],
-  });
-  // And one with nothing at all leaves none.
-  fs.mkdirSync(path.join(scratch(world, "empty"), "deep"), { recursive: true });
-  await pack(world);
-  expect(readOldNotes(world.env).notes).toHaveLength(1);
+  sweepScratch(world.main, { apply: true, env: world.env, now: Date.now() + 8 * DAY });
+  expect(fs.existsSync(scratch(world))).toBe(false);
+  expect(readOldNotes(world.env).notes).toEqual([]);
 });
 
 test("Given a worktree of a repository outside, or a repository with a worktree outside, Then the folder stays, with the reason", async () => {
@@ -400,6 +473,7 @@ const due = async (world: World, names: string[], what: "age" | "size" = "age") 
     updateNote(oldNotesRoot(world.env), `proj/${name}`, () => ({
       ended: day(500),
       used: day(what === "age" ? 420 : 20),
+      packedAt: day(what === "age" ? 420 : 20),
       notice: { what, at: day(10), seen: day(9) },
     }));
   return () =>

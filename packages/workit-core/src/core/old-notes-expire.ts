@@ -1,5 +1,5 @@
 // When old notes go for good (#1545). Notes and pictures: 400 days after their
-// last use, and no size limit takes them earlier. Scripts and logs: the same,
+// last use, or after they were packed when that is later, and no size limit takes them earlier. Scripts and logs: the same,
 // but above 5 GB together the oldest go first. Both only when the work is on
 // the trunk (or a person said that it is over), when nothing in it waits for
 // the person, and a week after the person saw a notice (hooks/old-notes-told.ts).
@@ -32,9 +32,13 @@ const NOTICE_DAYS = 7;
 /** All scripts and logs together, packed. */
 const SCRIPTS_BYTES = 5 * 1024 ** 3;
 
+/** From when its days count: a folder may have been old when it was packed. */
+const lastUse = (note: OldNote): number =>
+  Math.max(Date.parse(note.used), Date.parse(note.packedAt));
+
 /** The day from which a packed folder may go for its age. */
 export const keptUntil = (note: OldNote): string =>
-  new Date(Date.parse(note.used) + KEEP_DAYS * DAY_MS).toISOString().slice(0, 10);
+  new Date(lastUse(note) + KEEP_DAYS * DAY_MS).toISOString().slice(0, 10);
 
 /** The work is on the trunk, or a person said that it is over. */
 export const mayExpire = (note: OldNote): boolean => note.landed || note.ended !== undefined;
@@ -124,7 +128,7 @@ export async function expireOldNotes(options: {
   let over =
     notes.reduce((total, note) => total + scriptsOf(note), 0) -
     (options.scriptsBytes ?? SCRIPTS_BYTES);
-  const unusedDays = (note: OldNote) => (now - Date.parse(note.used)) / DAY_MS;
+  const unusedDays = (note: OldNote) => (now - lastUse(note)) / DAY_MS;
   const isOld = (note: OldNote) => unusedDays(note) >= KEEP_DAYS - NOTICE_DAYS;
   if (over <= 0 && !notes.some((note) => isOld(note) || note.dropped || note.notice)) return out;
   const claim = claimStore(root);
@@ -157,8 +161,7 @@ export async function expireOldNotes(options: {
   try {
     // A list uses all of them at once: then the one that was packed first is the oldest.
     const oldest = notes.toSorted(
-      (a, b) =>
-        Date.parse(a.used) - Date.parse(b.used) || Date.parse(a.packedAt) - Date.parse(b.packedAt),
+      (a, b) => lastUse(a) - lastUse(b) || Date.parse(a.packedAt) - Date.parse(b.packedAt),
     );
     for (const note of oldest) {
       // A kill between the file without its scripts and the end of the old one.

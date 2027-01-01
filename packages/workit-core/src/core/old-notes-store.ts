@@ -37,8 +37,11 @@ export type Origin = {
 
 export type NoteHead = { path: string; lines: string[] };
 
-/** `packages`: only so many packages in it, each proven by itself; the rest was packed. */
-export type LeftOut = { path: string; files: number; bytes: number; packages?: number };
+/** Folders that a tool fills (`node_modules`, a Python environment), by their names: how many, and the largest. */
+export type ToolFolders = {
+  count: number;
+  first: { path: string; files: number; bytes: number }[];
+};
 
 /** `.git` files in it, or worktrees of a repository in it, whose other side is gone; `first` names some. */
 export type GoneGit = { count: number; first: { path: string; target: string }[] };
@@ -71,8 +74,8 @@ export type OldNote = {
   /** Size of the files before. */
   bytes: number;
   scripts: { files: number; bytes: number };
-  /** Each folder that a tool made, as its own mark proves, and that was not packed. */
-  leftOut: LeftOut[];
+  /** Packed like the rest; `notes` has no first lines of them. */
+  tools?: ToolFolders;
   goneGit?: GoneGit;
   notes: NoteHead[];
   /** What goes in a week (old-notes-expire.ts): all of it for its age, or its scripts and logs for the size limit. */
@@ -121,7 +124,6 @@ const parseNote = (text: string | null): OldNote | null => {
       files: size(raw.files),
       bytes: size(raw.bytes),
       scripts: { files: size(raw.scripts?.files), bytes: size(raw.scripts?.bytes) },
-      leftOut: Array.isArray(raw.leftOut) ? raw.leftOut : [],
       notes: Array.isArray(raw.notes) ? raw.notes : [],
     };
   } catch {

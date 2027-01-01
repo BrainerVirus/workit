@@ -1,27 +1,17 @@
-// Packing one scratch folder and taking it away (#1545). Nothing may be lost:
-// the packed file is written as a draft and read back, and the folder is looked
-// at again; only when every file in it is in the packed one, byte for byte,
-// does the packed file get its name. Then each file goes by itself, if it is
-// still the one that was compared. A kill at any point leaves the folder, or
-// the packed file, or both. Links are kept as links and never followed.
-import { createHash } from "node:crypto";
+// Packing one scratch folder and taking it away (#1545). One rule: nothing is
+// removed that was not compared, byte by byte, with the packed file. So all of
+// a folder is packed, also what a tool could make again; the packed file is
+// written as a draft, read back and compared before it gets its name. Then each
+// file goes by itself, if it is still the one that was compared, and a directory
+// only when it is empty. A kill at any point leaves the folder, or the packed
+// file, or both. Links are kept as links and never followed.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { isDeepStrictEqual } from "node:util";
-import { gitRun } from "../fanout";
 import { packer, packRuntime, unpacker, type PackFormat } from "../store/pack";
-import {
-  fileBytes,
-  FolderChanged,
-  readTar,
-  TAR_END,
-  tarOf,
-  type TarItem,
-  type TarSink,
-} from "../store/tar";
+import { FolderChanged, readTar, TAR_END, tarOf, type TarItem, type TarSink } from "../store/tar";
 import { redactText } from "../forge/redact";
 import { nameNew, syncToDisk, textOf } from "./claim";
 import {
@@ -30,84 +20,29 @@ import {
   packedName,
   updateNote,
   type GoneGit,
-  type LeftOut,
   type NoteHead,
   type OldNote,
+  type ToolFolders,
 } from "./old-notes-store";
-import { removeTree } from "./remove-tree";
-import { SCRATCH_MARK, SCRATCH_OWNER_FILE } from "./scratch-names";
+import { SCRATCH_OWNER_FILE } from "./scratch-names";
 import { userHome } from "./workit-paths.mjs";
 
 /** Level 19 halves what gzip makes of notes, at 3 MB a second; above this size a tenth of the time is worth 3%. */
 const SMALLEST_UP_TO = 512 * 1024 ** 2;
 const levelFor = (bytes: number): number => (bytes <= SMALLEST_UP_TO ? 19 : 6);
 
-/** The first line of a CACHEDIR.TAG (bford.info/cachedir): a tool can make the folder again. Cargo writes one. */
-const CACHE_TAG = "Signature: 8a477f597d28d172789f06886806bc55";
-/** What npm, pnpm, yarn 1 and yarn 2 and later leave in each `node_modules` that they fill. Bun leaves nothing (`bunPackages`). */
-const INSTALLED = [".package-lock.json", ".modules.yaml", ".yarn-integrity", ".yarn-state.yml"];
-
-/**
- * Whether a tool made the folder, by the mark that the tool itself left in it.
- * Never by its name: `build`, `dist` or `.cache` may be somebody's.
- */
-const isProven = (dir: string, name: string): boolean => {
-  const has = (file: string) =>
-    fs.lstatSync(path.join(dir, file), { throwIfNoEntry: false })?.isFile() === true;
-  return (
-    (name === "node_modules" && INSTALLED.some(has)) ||
-    (has("CACHEDIR.TAG") && textOf(path.join(dir, "CACHEDIR.TAG"))?.startsWith(CACHE_TAG)) ||
-    (has("pyvenv.cfg") && /^home\s*=/mu.test(textOf(path.join(dir, "pyvenv.cfg")) ?? "")) ||
-    isTestHome(dir, name)
-  );
-};
-
-/** What a test run of Workit makes for all its temp files (test/shared/run-temp.ts), with its owner in it. */
-const isTestHome = (dir: string, name: string): boolean =>
-  /^wkt-\w{6}$/u.test(name) && /^\d+\.\d+$/u.test(textOf(path.join(dir, ".owner")) ?? "");
-
-/** The packages in a `node_modules` without a mark that the `bun.lock` of its project names with that version. */
-const bunPackages = (root: string, modules: string): string[] => {
-  let at = modules;
-  let lock: string | null = null;
-  while (lock === null && at !== root) {
-    at = path.dirname(at);
-    lock = textOf(path.join(at, "bun.lock"));
-  }
-  if (lock === null) return [];
-  const names = fs.readdirSync(modules, { withFileTypes: true }).flatMap((entry) => {
-    if (!entry.isDirectory()) return [];
-    return entry.name.startsWith("@")
-      ? fs
-          .readdirSync(path.join(modules, entry.name), { withFileTypes: true })
-          .flatMap((one) => (one.isDirectory() ? [`${entry.name}/${one.name}`] : []))
-      : [entry.name];
-  });
-  return names.filter((name) => {
-    try {
-      const own = JSON.parse(textOf(path.join(modules, name, "package.json")) ?? "") as Record<
-        string,
-        unknown
-      >;
-      return lock.includes(`["${String(own.name)}@${String(own.version)}"`);
-    } catch {
-      return false;
-    }
-  });
-};
-
 /** What a size limit may take before its time. Everything that is not here counts as a note. */
 const SCRIPT_OR_LOG =
   /\.(?:log|out|err|trace|jsonl|ndjson|sh|bash|zsh|fish|ps1|psm1|bat|cmd|[cm]?[jt]s|[jt]sx|py|rb|pl|lua|rs|go|java|kt|c|h|cc|cpp|hpp|cs|php|sql|css|scss|map|lock)$/iu;
 const NOTE_TEXT = /\.(?:md|markdown|txt|rst|adoc|org)$/iu;
 
-export type ScanItem = TarItem & { ino: number };
+/** Folders that a tool fills, by name: the index counts them in one line each. It only shows. */
+const TOOL_FOLDER = /^(?:.*?\/)??(?:node_modules|\.?venv|__pycache__|\.cache)(?=\/)/u;
+export const toolFolderOf = (file: string): string | null => TOOL_FOLDER.exec(file)?.[0] ?? null;
+
+type ScanItem = TarItem & { ino: number };
 export type Scan = {
   items: ScanItem[];
-  /** Folders that a tool made, as their own mark proves; `in`: the `node_modules` of a package that does by itself. */
-  again: { path: string; files: number; bytes: number; in?: string }[];
-  /** Sockets, pipes and the trash's own mark: they hold nothing. */
-  empty: string[];
   /** What git named elsewhere and is gone for good. */
   gone: GoneGit["first"];
 };
@@ -191,68 +126,15 @@ const refuseTied = (root: string, at: string, gone: GoneGit["first"]): void => {
 const gitAt = (dir: string, name: string, isDir: boolean): string | null =>
   isDir ? (name === "worktrees" ? dir : null) : name === ".git" ? path.join(dir, name) : null;
 
-/** What a person or an agent puts down beside the files of a tool. */
-const BY_HAND =
-  /\.(?:md|markdown|txt|rst|adoc|org|pdf|png|jpe?g|gif|webp|avif|heic|bmp|tiff?|svg|patch|diff|db3?|sqlite3?)$/iu;
-
-/**
- * Size of `dir`; null when it is somebody's, whatever mark it has: it holds a
- * repository, an `.env` or another user's file, or a note, a picture, a patch
- * or a database lies directly in it.
- */
-const sizeOfAgain = (
-  root: string,
-  dir: string,
-  gone: GoneGit["first"],
-  /** What a package or a test brought along is theirs. */
-  { env = false, git = false, byHand = false },
-): { files: number; bytes: number } | null => {
-  let [files, bytes] = [0, 0];
-  const pending = [dir];
-  while (pending.length) {
-    const at = pending.pop() as string;
-    for (const entry of fs.readdirSync(at, { withFileTypes: true })) {
-      const file = path.join(at, entry.name);
-      if (!git && entry.name === ".git") return null;
-      if (!byHand && at === dir && !entry.isDirectory() && BY_HAND.test(entry.name)) return null;
-      const tied = gitAt(at, entry.name, entry.isDirectory());
-      if (tied) {
-        if (!git && gitElsewhere(tied).length) return null;
-        refuseTied(root, tied, gone);
-      }
-      if (!env && /^\.env(?:\.|$)/u.test(entry.name)) return null;
-      const { size, uid } = fs.lstatSync(file);
-      // It could go only in part; `scan` then finds and names it.
-      if (own !== null && uid !== own) return null;
-      if (entry.isDirectory()) pending.push(file);
-      else {
-        files += 1;
-        bytes += size;
-      }
-    }
-  }
-  return { files, bytes };
-};
-
-/** Whether git has files of `name` in `parent`; what it cannot say is yes. */
-const isTracked = (parent: string, name: string): boolean => {
-  for (let at = parent; !fs.existsSync(path.join(at, ".git")); at = path.dirname(at))
-    if (path.dirname(at) === at) return false;
-  const listed = gitRun(parent, ["-c", "core.fsmonitor=false", "ls-files", "-z", "--", name]);
-  return !listed.ok || listed.stdout !== "";
-};
-
 /** Everything in `root`; an Unfit error says why it must stay as it is. */
 const scan = (root: string): Scan => {
-  const out: Scan = { items: [], again: [], empty: [], gone: [] };
-  const proven = new Set<string>();
+  const out: Scan = { items: [], gone: [] };
   const pending = [""];
   while (pending.length) {
     const dir = pending.pop() as string;
-    for (const { name } of fs.readdirSync(path.join(root, dir), { withFileTypes: true })) {
+    for (const name of fs.readdirSync(path.join(root, dir))) {
       const rel = dir ? `${dir}/${name}` : name;
       const full = path.join(root, rel);
-      if (proven.has(rel)) continue;
       // A name that is no UTF-8 cannot be opened again by what readdir made of it.
       if (name.includes("\uFFFD")) throw new Unfit(`cannot read the name of ${full}`);
       const stat = fs.lstatSync(full);
@@ -272,37 +154,22 @@ const scan = (root: string): Scan => {
         if (!link.equals(Buffer.from(text, "utf8")))
           throw new Unfit(`cannot read where the link ${full} points`);
         out.items.push({ ...item, kind: "link", link: text });
-      } else if (rel === SCRATCH_MARK) out.empty.push(rel);
-      else if (stat.isFile()) out.items.push({ ...item, kind: "file", size: stat.size });
-      else if (stat.isSocket() || stat.isFIFO()) out.empty.push(rel);
-      else if (!stat.isDirectory()) throw new Unfit(`${full} is a device`);
-      else {
-        const isDeps = name === "node_modules";
-        const isInGit = () => isTracked(path.join(root, dir), name);
-        const allow = { env: isDeps, git: isTestHome(full, name) };
-        const size =
-          isProven(full, name) && !isInGit() ? sizeOfAgain(root, full, out.gone, allow) : null;
-        if (size) {
-          out.again.push({ path: rel, ...size });
-          continue;
-        }
+      } else if (stat.isFile()) out.items.push({ ...item, kind: "file", size: stat.size });
+      else if (stat.isDirectory()) {
         out.items.push({ ...item, kind: "dir" });
         pending.push(rel);
-        if (!isDeps || isInGit()) continue;
-        for (const one of bunPackages(root, full)) {
-          const found = sizeOfAgain(root, path.join(full, one), out.gone, {
-            env: true,
-            byHand: true,
-          });
-          if (!found) continue;
-          proven.add(`${rel}/${one}`);
-          out.again.push({ path: `${rel}/${one}`, ...found, in: rel });
-        }
-      }
+      } else throw new Unfit(`${full} is a socket, a pipe or a device, which cannot be packed`);
     }
   }
   out.items.sort((a, b) => (a.path < b.path ? -1 : 1));
   return out;
+};
+
+const MANY_ITEMS = 20_000;
+/** Each step leaves a name and a stat for every file behind: with 150,000 files that is 80 MB until Bun collects it. */
+export const freeMemory = ({ items }: Scan): void => {
+  const { Bun: bun } = globalThis as { Bun?: { gc: (isNow: boolean) => void } };
+  if (items.length > MANY_ITEMS) bun?.gc(true);
 };
 
 /** `scan`, or why the folder stays: a file that cannot be read, or is somebody else's. */
@@ -328,7 +195,10 @@ const HEAD_BYTES = 16 * 1024;
 /** The first lines of each note, those nearest to the top first; an empty file is none. */
 const headsOf = (root: string, items: readonly ScanItem[]): NoteHead[] =>
   items
-    .filter(({ kind, path: file, size }) => kind === "file" && size > 0 && NOTE_TEXT.test(file))
+    .filter(
+      ({ kind, path: file, size }) =>
+        kind === "file" && size > 0 && NOTE_TEXT.test(file) && !toolFolderOf(file),
+    )
     .map((item) => ({ item, depth: item.path.split("/").length }))
     .toSorted((a, b) => a.depth - b.depth || b.item.mtimeMs - a.item.mtimeMs)
     .slice(0, NOTES_SHOWN)
@@ -354,9 +224,6 @@ const headsOf = (root: string, items: readonly ScanItem[]): NoteHead[] =>
     });
 
 type Parts = OldNote["parts"];
-/** What a packed file says of a folder: enough to compare, nothing of the content. */
-type Packed = Map<string, TarItem & { sha: string }>;
-
 /** The bytes of a packed file, its parts one after the other: Node stops at the end of the first one by itself. */
 async function* unpacked(file: string, format: PackFormat, parts: Parts): AsyncGenerator<Buffer> {
   let start = 0;
@@ -386,59 +253,122 @@ export const readPacked = async (
   await readTar(unpacked(file, format, parts), onEntry);
 };
 
-const packedItems = async (
+const COMPARED_AT_ONCE = 256 * 1024;
+
+/** Still the file that was looked at. */
+const isStill = (item: ScanItem, stat: fs.Stats): boolean =>
+  stat.ino === item.ino &&
+  stat.mtimeMs === item.mtimeMs &&
+  (item.kind !== "file" || stat.size === item.size);
+
+/** As the packed file has them: its first part, then scripts and logs, each by path. */
+const inOrder = (items: readonly ScanItem[]): ScanItem[] => [
+  ...items.filter((item) => !isScriptOrLog(item)),
+  ...items.filter(isScriptOrLog),
+];
+
+/**
+ * Compare `items` of the folder with the packed file, each file byte by byte as
+ * it is now. The first that is not in it just so, or null.
+ */
+const notPacked = async (
+  root: string,
+  items: readonly ScanItem[],
   file: string,
   note: Pick<OldNote, "format" | "parts">,
-): Promise<Packed> => {
-  const out: Packed = new Map();
-  await readPacked(file, note, (item) => {
-    const hash = createHash("sha256");
-    return {
-      write: (bytes) => void hash.update(bytes),
-      end: () => void out.set(item.path, { ...item, sha: hash.digest("hex") }),
-    };
-  });
-  return out;
+): Promise<string | null> => {
+  const order = inOrder(items);
+  /** Both are in the same order, so one place in it says what is still to come. */
+  let next = 0;
+  const now = Buffer.allocUnsafe(COMPARED_AT_ONCE);
+  let fd: number | null = null;
+  let isSame = false;
+  const close = () => {
+    if (fd !== null) fs.closeSync(fd);
+    fd = null;
+  };
+  // One for all of them: a folder may have 100,000 files. Whether a file is still the one that
+  // was looked at is asked when it is deleted.
+  const sink: TarSink = {
+    write: (bytes) => {
+      for (let at = 0; isSame && at < bytes.length;) {
+        const size = Math.min(now.length, bytes.length - at);
+        const length = fs.readSync(fd as number, now, 0, size, null);
+        isSame = length > 0 && now.compare(bytes, at, at + length, 0, length) === 0;
+        at += length;
+      }
+    },
+    end: () => {
+      isSame &&= fs.readSync(fd as number, now, 0, 1, null) === 0;
+      close();
+      if (isSame) next += 1;
+    },
+  };
+  try {
+    await readPacked(file, note, (copy) => {
+      const item = order.at(next);
+      if (
+        copy.path !== item?.path ||
+        copy.kind !== item.kind ||
+        copy.size !== item.size ||
+        copy.link !== item.link
+      )
+        return null;
+      const at = path.join(root, item.path);
+      if (item.kind !== "file") {
+        const stat = fs.lstatSync(at, { throwIfNoEntry: false });
+        // What came into a directory is found by itself (`hasMore`).
+        if (stat && (item.kind === "dir" || isStill(item, stat))) next += 1;
+        return null;
+      }
+      if (copy.mode !== item.mode) return null;
+      try {
+        // A link put in its place meanwhile is not followed (Windows has no such flag).
+        fd = fs.openSync(at, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+      } catch {
+        return null;
+      }
+      isSame = true;
+      return sink;
+    });
+  } finally {
+    close();
+  }
+  return order.at(next)?.path ?? null;
 };
 
-/** Every item of the folder is in the packed file as it is now; the first that is not, or null. */
-const notPacked = async (root: string, now: Scan, packed: Packed): Promise<string | null> => {
-  for (const item of now.items) {
-    const copy = packed.get(item.path);
-    if (copy?.kind !== item.kind || copy.size !== item.size || copy.link !== item.link)
-      return item.path;
-    if (item.kind !== "file") continue;
-    if (copy.mode !== item.mode) return item.path;
-    const hash = createHash("sha256");
-    for await (const bytes of fileBytes(path.join(root, item.path), item.size)) hash.update(bytes);
-    if (hash.digest("hex") !== copy.sha) return item.path;
-  }
-  return null;
+/** Whether something is in the folder that is not among `items`, each of which is there. */
+const hasMore = (root: string, items: readonly ScanItem[]): boolean => {
+  let count = fs.readdirSync(root).length;
+  for (const { kind, path: dir } of items)
+    if (kind === "dir") count += fs.readdirSync(path.join(root, dir)).length;
+  return count !== items.length;
 };
 
 /** What the index says of the files. */
 type Contents = Pick<
   OldNote,
-  "format" | "parts" | "files" | "bytes" | "scripts" | "leftOut" | "goneGit" | "notes"
+  "format" | "parts" | "files" | "bytes" | "scripts" | "tools" | "goneGit" | "notes"
 >;
 
-/** What was left out, each `node_modules` of Bun as one. */
-export const leftOutOf = ({ again }: Scan): LeftOut[] => {
-  const out: LeftOut[] = [];
-  const modules = new Map<string, LeftOut>();
-  for (const { path: dir, files, bytes, in: parent } of again) {
-    if (parent === undefined) {
-      out.push({ path: dir, files, bytes });
-      continue;
+const TOOLS_KEPT = 20;
+const toolFolders = (items: readonly ScanItem[]): ToolFolders | null => {
+  const all: ToolFolders["first"] = [];
+  // Sorted by path, so the files of a folder come one after the other.
+  for (const { kind, path: file, size } of items) {
+    let one = all.at(-1);
+    if (kind === "dir") continue;
+    if (!one || !file.startsWith(`${one.path}/`)) {
+      const folder = toolFolderOf(file);
+      if (folder === null) continue;
+      one = { path: folder, files: 0, bytes: 0 };
+      all.push(one);
     }
-    const all = modules.get(parent) ?? { path: parent, files: 0, bytes: 0, packages: 0 };
-    if (!modules.has(parent)) out.push(all);
-    modules.set(parent, all);
-    all.files += files;
-    all.bytes += bytes;
-    all.packages = (all.packages ?? 0) + 1;
+    one.files += 1;
+    one.bytes += size;
   }
-  return out.toSorted((a, b) => b.bytes - a.bytes);
+  const first = all.toSorted((a, b) => b.bytes - a.bytes).slice(0, TOOLS_KEPT);
+  return all.length ? { count: all.length, first } : null;
 };
 
 const GONE_SHOWN = 20;
@@ -450,11 +380,11 @@ const WRITE_SIZE = 1024 * 1024;
  */
 export const packFolder = async (
   root: string,
-  before: Scan,
+  { items, gone }: Scan,
   draft: string,
   format: PackFormat,
-): Promise<{ contents: Contents; now: Scan }> => {
-  const files = before.items.filter(({ kind }) => kind === "file");
+): Promise<Contents> => {
+  const files = items.filter(({ kind }) => kind === "file");
   const scripts = files.filter(isScriptOrLog);
   const level = levelFor(sum(files));
   const handle = await fs.promises.open(draft, "wx", 0o600);
@@ -463,7 +393,7 @@ export const packFolder = async (
     const sources = [
       tarOf(
         root,
-        before.items.filter((item) => !isScriptOrLog(item)),
+        items.filter((item) => !isScriptOrLog(item)),
       ),
       tarOf(root, scripts),
       [TAR_END],
@@ -488,69 +418,56 @@ export const packFolder = async (
   } finally {
     await handle.close();
   }
-  const packed = await packedItems(draft, { format, parts });
-  const now = scan(root);
-  const other = await notPacked(root, now, packed);
-  if (other !== null)
-    throw new FolderChanged(`${path.join(root, other)} changed while it was packed`);
+  freeMemory({ items, gone });
+  const other = await notPacked(root, items, draft, { format, parts });
+  if (other !== null || hasMore(root, items))
+    throw new FolderChanged(`${path.join(root, other ?? "")} changed while it was packed`);
+  const tools = toolFolders(items);
   return {
-    now,
-    contents: {
-      format,
-      parts,
-      files: files.length,
-      bytes: sum(files),
-      scripts: { files: scripts.length, bytes: sum(scripts) },
-      leftOut: leftOutOf(now),
-      ...(now.gone.length
-        ? { goneGit: { count: now.gone.length, first: now.gone.slice(0, GONE_SHOWN) } }
-        : {}),
-      notes: headsOf(root, before.items),
-    },
+    format,
+    parts,
+    files: files.length,
+    bytes: sum(files),
+    scripts: { files: scripts.length, bytes: sum(scripts) },
+    ...(tools ? { tools } : {}),
+    ...(gone.length ? { goneGit: { count: gone.length, first: gone.slice(0, GONE_SHOWN) } } : {}),
+    notes: headsOf(root, items),
   };
 };
 
-/** The folder as it is now, when every file of it is in the packed file of `note`; else null. */
+/** Whether every file of the folder is in the packed file of `note` already. */
 export const isAllIn = async (
   root: string,
   store: string,
   note: OldNote,
-  now: Scan,
-): Promise<boolean> =>
-  (await notPacked(root, now, await packedItems(packedFile(store, note), note))) === null;
+  { items }: Scan,
+): Promise<boolean> => (await notPacked(root, items, packedFile(store, note), note)) === null;
 
 /**
- * Take the folder away, file by file: only what was compared, and only while
- * it is still that file. What came meanwhile stays, and so does its folder. Its
- * owner file goes last, so a folder that could go only in part is still known.
+ * Take the folder away: each file that was compared, while it is still that
+ * file, then the directories, which go only when they are empty. What came
+ * meanwhile stays, and so does its folder. Its owner file goes last, so a folder
+ * that could go only in part is still known. Gives the bytes that came free: a
+ * file that has another name elsewhere (a package manager's cache) frees none.
  */
-export const removeFolder = (root: string, compared: Scan): void => {
-  const isOwnerFile = (item: ScanItem) => item.path === SCRATCH_OWNER_FILE;
+export const removeFolder = (root: string, { items }: Scan): number => {
+  let freed = 0;
   const drop = (item: ScanItem) => {
     const file = path.join(root, item.path);
     const stat = fs.lstatSync(file, { throwIfNoEntry: false });
     if (!stat) return;
-    if (
-      stat.ino !== item.ino ||
-      stat.mtimeMs !== item.mtimeMs ||
-      (item.kind === "file" && stat.size !== item.size)
-    )
-      throw new FolderChanged(`${file} changed after it was packed`);
+    if (!isStill(item, stat)) throw new FolderChanged(`${file} changed after it was packed`);
     fs.unlinkSync(file);
+    if (stat.nlink === 1) freed += stat.size;
   };
-  const rest = compared.items.filter(({ kind }) => kind !== "dir");
-  for (const item of rest) if (!isOwnerFile(item)) drop(item);
-  for (const { path: dir } of compared.again) removeTree(path.join(root, dir));
-  for (const file of compared.empty) {
-    const stat = fs.lstatSync(path.join(root, file), { throwIfNoEntry: false });
-    // A note may have taken the place of a socket.
-    if (stat && (file === SCRATCH_MARK || !stat.isFile())) fs.unlinkSync(path.join(root, file));
-  }
+  const isOwnerFile = (item: ScanItem) => item.path === SCRATCH_OWNER_FILE;
+  for (const item of items) if (item.kind !== "dir" && !isOwnerFile(item)) drop(item);
   // Sorted by path, so what is inside comes after: from the end, the inner ones first.
-  for (const { path: dir } of compared.items.filter(({ kind }) => kind === "dir").toReversed())
-    fs.rmdirSync(path.join(root, dir));
-  for (const item of rest) if (isOwnerFile(item)) drop(item);
+  for (const { kind, path: dir } of items.toReversed())
+    if (kind === "dir") fs.rmdirSync(path.join(root, dir));
+  for (const item of items.filter(isOwnerFile)) drop(item);
   fs.rmdirSync(root);
+  return freed;
 };
 
 /** Put the packed folder into the empty directory `to`; throws when anything of it is missing or broken. */
@@ -594,17 +511,40 @@ export const unpackInto = async (store: string, note: OldNote, to: string): Prom
   syncToDisk(to);
 };
 
+/** Whether `length` bytes of two files are the same, from `start` and from `at` on. */
+const isSameBytes = (
+  [one, start]: [string, number],
+  [other, at]: [string, number],
+  length: number,
+): boolean => {
+  const [a, b] = [fs.openSync(one, "r"), fs.openSync(other, "r")];
+  try {
+    const [left, right] = [0, 0].map(() => Buffer.allocUnsafe(COMPARED_AT_ONCE));
+    for (let done = 0; done < length;) {
+      const size = Math.min(COMPARED_AT_ONCE, length - done);
+      const count = fs.readSync(a, left, 0, size, start + done);
+      if (!count || fs.readSync(b, right, 0, count, at + done) !== count) return false;
+      if (left.compare(right, 0, count, 0, count)) return false;
+      done += count;
+    }
+    return true;
+  } finally {
+    fs.closeSync(a);
+    fs.closeSync(b);
+  }
+};
+
 /**
  * Take the scripts and logs out of a packed file, for the size limit. They are a
  * part of their own, so the rest is copied as it is, read back and compared
  * before the index names the new file; the old one goes last. False when
- * `isStill` says at the end that it may not: somebody used it meanwhile.
+ * `isUnused` says at the end that it may not: somebody used it meanwhile.
  */
 export const dropScripts = async (
   store: string,
   note: OldNote,
   now: number,
-  isStill: () => boolean = () => true,
+  isUnused: () => boolean = () => true,
 ): Promise<boolean> => {
   const old = packedFile(store, note);
   const file = packedName(note.name, note.format, true);
@@ -623,22 +563,28 @@ export const dropScripts = async (
           fs.createWriteStream(draft, { flags: "a", mode: 0o600 }),
         );
     syncToDisk(draft);
-    const before = await packedItems(old, note);
-    const after = await packedItems(draft, { format: note.format, parts });
-    const kept = [...before.values()].filter((item) => !isScriptOrLog(item));
+    // All of the old one can be read, the rest of it is in the new one, and only scripts are not.
+    await readPacked(old, note, () => null);
+    let files = 0;
+    await readPacked(draft, { format: note.format, parts }, (item) => {
+      if (item.kind === "file") files += isScriptOrLog(item) ? Number.NaN : 1;
+      return null;
+    });
     if (
-      kept.length !== after.size ||
-      !kept.every((item) => isDeepStrictEqual(after.get(item.path), item))
+      files !== note.files - note.scripts.files ||
+      !isSameBytes([old, 0], [draft, 0], notes) ||
+      !isSameBytes([old, notes + scripts], [draft, notes], end)
     )
       throw new Error(`${old} without its scripts is not what it was`);
-    if (!isStill()) return false;
+    if (!isUnused()) return false;
     try {
       nameNew(draft, next);
     } catch (error) {
       // Of a run that was killed right here: the same bytes, or it is not ours.
       if (
         (error as NodeJS.ErrnoException).code !== "EEXIST" ||
-        !fs.readFileSync(next).equals(fs.readFileSync(draft))
+        fs.statSync(next).size !== notes + end ||
+        !isSameBytes([next, 0], [draft, 0], notes + end)
       )
         throw error;
     }

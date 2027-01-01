@@ -120,7 +120,7 @@ import {
   type PackReport,
 } from "@workit-dev/core/src/core/old-notes";
 import { expireOldNotes, keptUntil, mayExpire } from "@workit-dev/core/src/core/old-notes-expire";
-import type { LeftOut, OldNote } from "@workit-dev/core/src/core/old-notes-store";
+import type { OldNote } from "@workit-dev/core/src/core/old-notes-store";
 import { personLine } from "@workit-dev/core/src/core/person-command";
 import { runAutoGc, type AutoGcReport } from "@workit-dev/core/src/core/cleanup-auto";
 import { samePath } from "@workit-dev/core/src/fanout-worktree";
@@ -614,13 +614,12 @@ const packDue = async (io: Io, cwd: string, toPack: readonly string[]): Promise<
       only: toPack,
     });
     const kept = report.packed.filter((entry) => entry.name !== null);
-    const leftOut = kept.flatMap((entry) => entry.leftOut);
-    const sum = (key: "bytes" | "packed") =>
+    const sum = (key: "bytes" | "packed" | "freed") =>
       megabytes(report.packed.reduce((total, entry) => total + entry[key], 0));
     return (
       [
         kept.length &&
-          `Workit packed ${kept.length} old scratch folder(s): ${sum("bytes")} MB are ${sum("packed")} MB now${leftOut.length ? `; ${leftOut.length} folder(s) that a tool had made were left out (${megabytes(leftOut.reduce((total, one) => total + one.bytes, 0))} MB)` : ""} (workit gc --packed names all, workit gc --restore <name> brings one back).`,
+          `Workit packed ${kept.length} old scratch folder(s): ${sum("bytes")} MB are ${sum("packed")} MB now, and ${sum("freed")} MB came free (workit gc --packed names all, workit gc --restore <name> brings one back).`,
         report.left.length &&
           `Workit could not pack ${report.left.map((entry) => `${entry.path}: ${entry.reason}`).join("; ")}.`,
       ]
@@ -651,8 +650,7 @@ const packLines = (report: PackReport): string[] => [
     entry.name === null
       ? [`removed ${entry.path}: it was empty`]
       : [
-          `packed ${entry.path} as ${entry.name}: ${megabytes(entry.bytes)} MB, ${megabytes(entry.packed)} MB now`,
-          ...leftOutLines(entry.leftOut),
+          `packed ${entry.path} as ${entry.name}: ${megabytes(entry.bytes)} MB, ${megabytes(entry.packed)} MB now; ${megabytes(entry.freed)} MB came free`,
         ],
   ),
   ...report.left.map((entry) => `not packed ${entry.path}: ${entry.reason}`),
@@ -721,19 +719,17 @@ const endScratch = async (io: Io, name: string, argv: readonly string[]): Promis
 const isInTrash = (cwd: string, name: string): boolean =>
   [...trashEntries(cwd), ...trashedBranches(cwd)].some((entry) => entry.name === name);
 
-/** Left-out folders named under one in a list; `--json` has all. */
-const TOOLS_SHOWN = 5;
-const leftOutLines = (all: readonly LeftOut[]): string[] => [
-  ...all
-    .slice(0, TOOLS_SHOWN)
-    .map(
-      (one) =>
-        `  left out: ${one.path}${one.packages === undefined ? "" : ` (${one.packages} packages)`}, ${one.files} files, ${megabytes(one.bytes)} MB: a tool made it`,
-    ),
-  ...(all.length > TOOLS_SHOWN
-    ? [`  left out: ${all.length - TOOLS_SHOWN} more folders (--json names them)`]
-    : []),
-];
+/** Folders of tools named under one in a list; `--json` has more. */
+const TOOLS_SHOWN = 3;
+const toolLines = ({ tools }: OldNote): string[] =>
+  tools
+    ? [
+        ...tools.first
+          .slice(0, TOOLS_SHOWN)
+          .map((one) => `  ${one.path}: ${one.files} files, ${megabytes(one.bytes)} MB`),
+        ...(tools.count > TOOLS_SHOWN ? [`  ${tools.count - TOOLS_SHOWN} more like these`] : []),
+      ]
+    : [];
 
 const goneGitLines = ({ goneGit }: OldNote): string[] =>
   goneGit
@@ -752,7 +748,7 @@ const restoreNote = async (io: Io, name: string): Promise<number | null> => {
     note
       ? `restored ${dir} (packed ${note.packedAt.slice(0, 10)}); the packed file stays`
       : `restored ${dir}; it was not packed yet`,
-    ...(note ? [...leftOutLines(note.leftOut), ...goneGitLines(note)] : []),
+    ...(note ? goneGitLines(note) : []),
   ]);
 };
 
@@ -772,7 +768,7 @@ const packedLines = ({ notes, strays, waiting }: ReturnType<typeof listOldNotes>
     ...note.notes
       .slice(0, HEADS_SHOWN)
       .map((head) => `  ${head.path}${head.lines[0] ? `: ${head.lines[0]}` : ""}`),
-    ...leftOutLines(note.leftOut),
+    ...toolLines(note),
     ...goneGitLines(note),
   ]),
   ...waiting.map((one) => `${one.name}: waits to be packed, readable at ${one.path}`),

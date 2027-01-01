@@ -23,12 +23,13 @@ import {
 } from "./cleanup-scratch";
 import { isBareScratch } from "./old-notes-back";
 import {
+  freeMemory,
   isAllIn,
-  leftOutOf,
   packFolder,
   readPacked,
   removeFolder,
   scanFolder,
+  toolFolderOf,
   unpackInto,
 } from "./old-notes-pack";
 import {
@@ -47,11 +48,10 @@ import {
   updateNote,
   waitingFolders,
   writeNote,
-  type LeftOut,
   type OldNote,
 } from "./old-notes-store";
 import { removeTree } from "./remove-tree";
-import { OWN_SCRATCH_FILES, SCRATCH_OWNER_FILE } from "./scratch-names";
+import { OWN_SCRATCH_FILES, SCRATCH_MARK, SCRATCH_OWNER_FILE } from "./scratch-names";
 import { worktreesDir } from "./workit-paths.mjs";
 
 /** No new folder is begun after this much of a background run; the next run goes on. */
@@ -65,11 +65,11 @@ export type PackedFolder = {
   path: string;
   /** Its name in the store; null when it held nothing. */
   name: string | null;
-  /** What a tool made and was not packed. */
-  leftOut: LeftOut[];
-  /** Bytes before and after. */
+  /** Size of its files, and of the packed file. */
   bytes: number;
   packed: number;
+  /** What came free: less than `bytes` where a file has another name elsewhere, as Bun and pnpm do it. */
+  freed: number;
 };
 
 export type PackReport = {
@@ -94,7 +94,11 @@ export type PackOptions = {
   runMs?: number;
 };
 
-type Left = Record<string, { at: number; reason: string }>;
+/** `begun`: how many runs were stopped (a shutdown, a kill) while they packed it. */
+type Left = Record<string, { at: number; reason: string; begun?: number }>;
+/** After so many it is not begun again unasked: each time it would start from nothing. */
+const MAX_BEGUN = 3;
+const STOPPED = `${MAX_BEGUN} runs were stopped before they had packed it, so no cleanup tries it again by itself; workit gc --scratch --apply packs it`;
 
 const readLeft = (root: string): Left => {
   try {
@@ -141,6 +145,9 @@ const workOf = (judge: ScratchJudge, dir: ScratchDir, env: NodeJS.ProcessEnv) =>
 
 class StaysAsIs extends Error {}
 
+/** A folder with nothing but these is empty. */
+const OWN_MARKS: ReadonlySet<string> = new Set([SCRATCH_MARK, SCRATCH_OWNER_FILE]);
+
 const packOne = async (
   judge: ScratchJudge,
   dir: ScratchDir,
@@ -150,21 +157,21 @@ const packOne = async (
   const { env, now, isEnded } = options;
   const root = oldNotesRoot(env);
   const from = dir.origin?.from ?? dir.path;
+  const scan = scanFolder(dir.path);
+  if ("problem" in scan) throw new StaysAsIs(scan.problem);
   /** Right before it goes: a process, a session or a KEEP file may have come meanwhile. */
   const checkAgain = () => {
+    freeMemory(scan);
     if (!isSafeScratch(dir)) throw new StaysAsIs("path is no longer a safe scratch dir");
     const fresh = judge.judge(dir, undefined, true);
     if (fresh.action === "keep") throw new StaysAsIs(fresh.reason);
+    freeMemory(scan);
   };
-  const scan = scanFolder(dir.path);
-  if ("problem" in scan) throw new StaysAsIs(scan.problem);
-  const done = (name: string | null, packed: number, leftOut: LeftOut[] = []): PackedFolder => {
+  const done = (name: string | null, packed: number, freed = 0): PackedFolder => {
     tidyScratchParent(dir);
-    return { path: dir.path, name, bytes: entry.bytes, packed, leftOut };
+    return { path: dir.path, name, bytes: entry.bytes, packed, freed };
   };
-  const holds =
-    scan.again.length > 0 ||
-    scan.items.some(({ kind, path: file }) => kind !== "dir" && file !== SCRATCH_OWNER_FILE);
+  const holds = scan.items.some(({ kind, path: file }) => kind !== "dir" && !OWN_MARKS.has(file));
   const before = readOldNotes(env).notes.filter((note) => note.from === from);
   const settle = () => {
     for (const note of before)
@@ -181,18 +188,13 @@ const packOne = async (
   for (const note of before) {
     if (!(await isAllIn(dir.path, root, note, scan).catch(() => false))) continue;
     checkAgain();
-    removeFolder(dir.path, scan);
-    // What a tool made since is named as well.
-    const again = leftOutOf(scan).filter(
-      (one) => !note.leftOut.some(({ path: at }) => at === one.path),
-    );
+    const freed = removeFolder(dir.path, scan);
     updateNote(root, note.name, (last) => ({
       clearing: undefined,
-      leftOut: [...last.leftOut, ...again],
       used: last.used > used ? last.used : used,
       ...(isEnded ? { ended: new Date(now).toISOString() } : {}),
     }));
-    return done(note.name, 0);
+    return done(note.name, 0, freed);
   }
   // A later folder in the place of one that was being taken away: it has its own 7 days.
   settle();
@@ -207,7 +209,7 @@ const packOne = async (
   const draft = path.join(store, draftName("pack"));
   try {
     const format = packRuntime.hasZstd() ? "zstd" : "gzip";
-    const { contents, now: compared } = await packFolder(dir.path, scan, draft, format);
+    const contents = await packFolder(dir.path, scan, draft, format);
     checkAgain();
     const note: OldNote = {
       version: 1,
@@ -227,8 +229,9 @@ const packOne = async (
     writeNote(root, note);
     nameNew(draft, packedFile(root, note));
     syncToDisk(store);
+    let freed = 0;
     try {
-      removeFolder(dir.path, compared);
+      freed = removeFolder(dir.path, scan);
     } catch (error) {
       throw new StaysAsIs(`packed as ${name}, but still there in part: ${errorText(error)}`);
     }
@@ -236,7 +239,7 @@ const packOne = async (
     return done(
       name,
       note.parts.reduce((total, part) => total + part, 0),
-      note.leftOut,
+      freed,
     );
   } finally {
     fs.rmSync(draft, { force: true });
@@ -271,16 +274,39 @@ export async function packOldNotes(cwd: string, options: PackOptions = {}): Prom
   const until = Date.now() + (options.runMs ?? (options.automatic ? RUN_MS : Infinity));
   try {
     dropDrafts(root);
-    const before = readLeft(root);
+    const isRecent = ({ at }: Left[string]) => now - at < RETRY_MS && at <= now;
     const left: Left = Object.fromEntries(
-      Object.entries(before).filter(([, { at }]) => now - at < RETRY_MS && at <= now),
+      Object.entries(readLeft(root)).filter(
+        ([dir, one]) => isRecent(one) || (one.begun !== undefined && fs.existsSync(dir)),
+      ),
     );
+    const save = () => {
+      try {
+        writeWhole(path.join(root, LEFT_FILE), JSON.stringify(left), true);
+      } catch {
+        // A full disk: they are tried again sooner.
+      }
+    };
     for (const { dir, entry } of due) {
-      if (options.automatic && left[dir.path]) continue;
+      const last = left[dir.path];
+      const begun = last?.begun ?? 0;
+      if (options.automatic && last && begun === MAX_BEGUN) {
+        // Said once; the person's own call still packs it.
+        out.left.push({ path: dir.path, reason: STOPPED });
+        left[dir.path] = { ...last, begun: begun + 1 };
+      }
+      if (options.automatic && last && (isRecent(last) || begun >= MAX_BEGUN)) continue;
       if (Date.now() >= until) {
         out.later += 1;
         continue;
       }
+      // Written down first: a run that is killed says nothing.
+      left[dir.path] = {
+        at: now,
+        reason: "a run was stopped while it packed it",
+        begun: begun + 1,
+      };
+      save();
       try {
         out.packed.push(await packOne(judge, dir, entry, { env, now, isEnded }));
         delete left[dir.path];
@@ -290,11 +316,7 @@ export async function packOldNotes(cwd: string, options: PackOptions = {}): Prom
         left[dir.path] = { at: now, reason };
       }
     }
-    try {
-      writeWhole(path.join(root, LEFT_FILE), JSON.stringify(left), true);
-    } catch {
-      // A full disk: they are tried again sooner.
-    }
+    save();
   } finally {
     claim();
   }
@@ -349,8 +371,11 @@ const hitsInIndex = (note: OldNote, word: string): Hit[] => {
 
 const hitsInFiles = async (root: string, note: OldNote, word: string): Promise<Hit[]> => {
   const hits: Hit[] = [];
+  /** Shown after the others: a word is in many a package. */
+  const inTools: Hit[] = [];
   await readPacked(packedFile(root, note), note, (item) => {
-    if (item.kind !== "file" || hits.length >= HITS_SHOWN) return null;
+    const found = toolFolderOf(item.path) === null ? hits : inTools;
+    if (item.kind !== "file" || found.length >= HITS_SHOWN) return null;
     const parts: Buffer[] = [];
     let size = 0;
     return {
@@ -364,18 +389,18 @@ const hitsInFiles = async (root: string, note: OldNote, word: string): Promise<H
         const text = bytes.toString("utf8");
         let safe: string | null = null;
         for (const [at, line] of text.split("\n").entries()) {
-          if (hits.length >= HITS_SHOWN || !line.toLowerCase().includes(word)) continue;
+          if (found.length >= HITS_SHOWN || !line.toLowerCase().includes(word)) continue;
           safe ??= redactText(text);
           // In a key of several lines no line is a secret by itself.
           const own = safe.includes(line) ? line : redactText(line);
           const isHidden = own === line && !safe.includes(line);
           const print = isHidden ? "[REDACTED]" : own.trim().slice(0, SHOWN_CHARS);
-          hits.push({ path: item.path, line: at + 1, text: print });
+          found.push({ path: item.path, line: at + 1, text: print });
         }
       },
     };
   });
-  return hits;
+  return [...hits, ...inTools].slice(0, HITS_SHOWN);
 };
 
 /** Search for `word`: in the index first; in the packed files when that finds nothing, or with `all`. */

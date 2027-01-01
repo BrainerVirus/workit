@@ -81,36 +81,61 @@ const headersOf = (item: TarItem): Buffer[] => {
 /** What a caller says when the folder is not as it was listed. */
 export class FolderChanged extends Error {}
 
-/** The bytes of a file as `size` says, or FolderChanged: a file that grows or shrinks is in use. */
-export async function* fileBytes(file: string, size: number): AsyncGenerator<Buffer> {
-  // A link put in its place meanwhile is not followed (Windows has no such flag).
-  const handle = await fs.promises.open(
-    file,
-    fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0),
-  );
-  try {
-    for (let left = size; ;) {
-      const { bytesRead, buffer } = await handle.read(Buffer.allocUnsafe(CHUNK), 0, CHUNK, null);
-      left -= bytesRead;
-      if (left < 0 || (bytesRead === 0 && left > 0))
-        throw new FolderChanged(`${file} changed while it was read`);
-      if (bytesRead === 0) return;
-      yield buffer.subarray(0, bytesRead);
-    }
-  } finally {
-    await handle.close();
-  }
-}
-
-/** The archive of `items` of the folder `root`, without TAR_END. */
+/**
+ * The archive of `items` of the folder `root`, without TAR_END, in large pieces:
+ * a folder may have 100,000 small files. A file must be as long as its item
+ * says, or FolderChanged: one that grows or shrinks is in use.
+ */
 export async function* tarOf(root: string, items: readonly TarItem[]): AsyncGenerator<Buffer> {
+  // Filled in turn: a new one for each piece piles up faster than it is collected. Each is above
+  // what a stream holds, so it waits for one before it asks for the next.
+  const pieces = Array.from({ length: 4 }, () => Buffer.allocUnsafe(CHUNK));
+  let piece = pieces[0];
+  let used = 0;
+  const full = (): Buffer | null => {
+    if (used < CHUNK) return null;
+    const out = piece;
+    piece = pieces[(pieces.indexOf(piece) + 1) % pieces.length];
+    used = 0;
+    return out;
+  };
   for (const item of items) {
-    yield* headersOf(item);
+    for (const head of headersOf(item))
+      for (let at = 0; at < head.length;) {
+        const length = head.copy(piece, used, at);
+        at += length;
+        used += length;
+        const out = full();
+        if (out) yield out;
+      }
     if (item.kind !== "file") continue;
-    yield* fileBytes(path.join(root, item.path), item.size);
-    const pad = padding(item.size);
-    if (pad) yield Buffer.alloc(pad);
+    const file = path.join(root, item.path);
+    // A link put in its place meanwhile is not followed (Windows has no such flag).
+    const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
+    try {
+      for (let left = item.size; left > 0;) {
+        const length = fs.readSync(fd, piece, used, Math.min(left, CHUNK - used), null);
+        if (!length) throw new FolderChanged(`${file} changed while it was read`);
+        left -= length;
+        used += length;
+        const out = full();
+        if (out) yield out;
+      }
+      if (fs.fstatSync(fd).size !== item.size)
+        throw new FolderChanged(`${file} changed while it was read`);
+    } finally {
+      fs.closeSync(fd);
+    }
+    for (let left = padding(item.size); left > 0;) {
+      const length = Math.min(left, CHUNK - used);
+      piece.fill(0, used, used + length);
+      left -= length;
+      used += length;
+      const out = full();
+      if (out) yield out;
+    }
   }
+  if (used) yield piece.subarray(0, used);
 }
 
 /** Takes the bytes of one entry; `end` once all of them came. */

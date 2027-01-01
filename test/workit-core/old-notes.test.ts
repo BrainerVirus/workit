@@ -372,7 +372,10 @@ test("Given a merged slice whose worktree leaves the trash, Then its scratch is 
     "x.tar.zst",
   ]);
   await restoreOldNotes("proj/x", { env: world.env });
-  expect(contents(dir)).toEqual(before);
+  // With the trash's own mark, which was in it and says nothing in this place.
+  const { ".workit-trashed": mark, ...rest } = contents(dir);
+  expect(mark).toBeDefined();
+  expect(rest).toEqual(before);
 });
 
 test("Given folders that nobody used for a month, one packed and one that waits for it, When they are brought back, Then they are whole and not due again for 7 days", async () => {

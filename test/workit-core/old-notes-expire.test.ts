@@ -28,7 +28,7 @@ const START = Date.now();
 const at = (days: number) => START + days * DAY;
 const names = (world: World) => readOldNotes(world.env).notes.map((note) => note.name);
 
-/** Packed notes of a slice, last used at `START`. */
+/** Packed notes of a slice, last used and packed at `START`. */
 const packed = async (world: World, name: string, landed = true, script = "echo\n") => {
   const from = path.join(world.state, "scratch", "proj", name);
   put(from, "findings.md", `what ${name} found\n`);
@@ -38,7 +38,8 @@ const packed = async (world: World, name: string, landed = true, script = "echo\
   handOver(from, "proj", origin, world.env);
   await packOldNotes(world.main, { env: world.env, now: at(8) });
   const full = `proj/${name}`;
-  updateNote(oldNotesRoot(world.env), full, () => ({ used: new Date(START).toISOString() }));
+  const start = new Date(START).toISOString();
+  updateNote(oldNotesRoot(world.env), full, () => ({ used: start, packedAt: start }));
   return full;
 };
 
@@ -75,6 +76,14 @@ test("Given notes of landed work, Then they are named a week before, deleted aft
     type: "cleanup.removed",
     notes: [name],
   });
+});
+
+test("Given a folder that was old already when it was packed, Then its 400 days count from that day", async () => {
+  const world = setup();
+  const name = await packed(world, "x");
+  updateNote(oldNotesRoot(world.env), name, () => ({ used: new Date(at(-500)).toISOString() }));
+  expect(await look(world, 392, null)).toEqual(nothing);
+  expect((await look(world, 393, null)).lines).toHaveLength(1);
 });
 
 test("Given a notice that no hook ever showed, Then it is said again at every look, and nothing goes however old", async () => {

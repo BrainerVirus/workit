@@ -545,31 +545,32 @@ workit gc --restore <name>             # put a folder back in its place
   where the runtime has no zstd. `tar -xf` opens it without Workit. The
   `<slice>.json` beside it says when it was packed, from which branch and pull
   request, and how its notes begin.
-- A folder goes only after the packed file was written, read back and compared
-  with it, byte for byte. A kill or a full disk in the middle loses nothing, and
-  the next sweep finishes. A file that changed meanwhile stays.
-- A folder inside is left out only when the tool that made it left its own mark
-  there: a `node_modules` with the state file of npm, pnpm or yarn, a folder with
-  a valid `CACHEDIR.TAG` (cargo's `target`), a Python environment with its
-  `pyvenv.cfg`, and the temp folder of a Workit test run. Bun leaves no mark, so
-  in its `node_modules` a package is left out when `bun.lock` names it with that
-  version. A name such as `build`, `dist` or `.cache` proves nothing, nor does
-  that git ignores it: all that is packed. So is a marked folder that git tracks,
-  or that holds a repository or an `.env`, or a note, picture, patch or database
-  directly in it. What you changed or added by hand deeper in it, or inside a
-  package of Bun, is not noticed and goes with it.
-- The index names each folder that was left out, with its files and size;
-  `--packed`, `--apply` and `--json` show it, also when there was nothing else.
+- Nothing is removed that was not compared with the packed file byte for byte. So
+  all of a folder is packed, also `node_modules`, a Python environment or a cache:
+  the packed file is written, read back and compared, then each file goes by
+  itself, and a directory only when it is empty. A kill or a full disk in the
+  middle loses nothing, and the next sweep finishes. A file that changed
+  meanwhile stays.
+- The list counts a `node_modules`, `.venv`, `venv`, `__pycache__` or `.cache` in
+  one line with its files and size, without the first lines of what is in it. A
+  search of the files (`--all`) looks there too and shows those hits last.
+- `came free` can be less than the size of the files. Bun and pnpm give a package
+  in `node_modules` a second name in their cache, and then it frees nothing.
+- A folder with 150,000 files (1.9 GB) took half a minute and 200 MB of memory. A
+  run that is stopped in the middle (a shutdown, a kill) begins that folder anew a
+  day later, after the others. After three such stops the cleanup says so once and
+  leaves the folder as it is; `workit gc --scratch --apply` still packs it.
 - Links are kept as links and never followed.
 - Files come back with their content, mode and time. Folders get the time of the
   restore, and two names of one file (hard links) come back as two files.
 - First lines and what a search finds are shown with secrets masked. The packed
   file has them as they were, readable only by you.
 - A folder stays, with the reason, when it holds a git worktree of a repository
-  outside it (or a repository with a worktree outside), a file of another user,
-  or a name or link target that is not UTF-8. When that other side is gone, the
-  folder is packed if it lay in your home or a temp folder, and the index says
-  so. Elsewhere it stays: the disk may only not be connected.
+  outside it (or a repository with a worktree outside), a file of another user, a
+  socket or a pipe, or a name or link target that is not UTF-8. When the other
+  side of a worktree is gone, the folder is packed if that lay in your home or a
+  temp folder, and the index says so. Elsewhere it stays: the disk may only not be
+  connected.
 - When a session goes on whose folder was packed meanwhile, its agent gets one
   line with the folder and the `workit gc --restore` command: when the session
   starts or is resumed, after a compaction, and with your first message after a
@@ -584,9 +585,10 @@ workit gc --restore <name>             # put a folder back in its place
 - A folder of a released slice, or of a worktree that left the trash, waits
   there until nobody used it for 7 days. `--packed` lists it with its path, and
   `--restore` brings it back as well.
-- Packed notes and pictures are kept for 400 days after their last use, and no
-  size limit takes them earlier. Scripts and logs have the same 400 days; when
-  all of them together are over 5 GB packed, the oldest go first.
+- Packed notes and pictures are kept for 400 days after their last use, or after
+  they were packed when that was later, and no size limit takes them earlier.
+  Scripts and logs have the same 400 days; when all of them together are over 5 GB
+  packed, the oldest go first.
 - Anything is deleted only when its work is on the trunk or you ended it with
   `--end`, no question about it waits for you, nothing [keeps](#keeping-things)
   it, and a week has gone since you saw a notice. `--packed` says until when each

@@ -346,17 +346,17 @@ test("Given old notes, When they are packed, listed, searched and restored by co
   const dir = slept("login-form", 9, {
     "findings.md": "# The lock is never released\n",
     "run.log": "one\nthe needle\n",
-    "env/pyvenv.cfg": "home = /usr/bin\n",
+    ".venv/pyvenv.cfg": "home = /usr/bin\n",
   });
   const applied = await runCli(["gc", "--scratch", "--apply"], main);
   expect(applied.stdout).toContain(`packed ${dir} as proj/login-form`);
-  expect(applied.stdout).toContain("left out: env, 1 files, 0.0 MB: a tool made it");
+  expect(applied.stdout).toContain("MB came free");
   expect(existsSync(dir)).toBe(false);
 
   const list = await runCli(["gc", "--packed"], main);
   expect(list.stdout).toContain("proj/login-form: packed ");
   expect(list.stdout).toContain("findings.md: # The lock is never released");
-  expect(list.stdout).toContain("left out: env, 1 files");
+  expect(list.stdout).toContain(".venv: 1 files, 0.0 MB");
   const found = await runCli(["gc", "--packed", "--find", "needle"], main);
   expect(found.stdout).toContain("run.log:2: the needle");
   expect((await runCli(["gc", "--packed", "--find"], main)).code).toBe(2);
@@ -419,7 +419,7 @@ test("Given packed notes that a person ended over 400 days ago, When the automat
   const day = (days: number) => new Date(Date.now() - days * 86_400_000).toISOString();
   const change = (more: object) =>
     writeFileSync(index, JSON.stringify({ ...JSON.parse(readFileSync(index, "utf8")), ...more }));
-  change({ used: day(410), ended: day(410) });
+  change({ used: day(410), packedAt: day(410), ended: day(410) });
 
   // Unread, it is there after every cleanup.
   expect([await auto(), await auto()]).toEqual([0, 0]);
