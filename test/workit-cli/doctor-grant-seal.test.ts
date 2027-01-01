@@ -62,7 +62,9 @@ test("Given entries never sealed, Then grant_seal warns missing with the fix", (
   const check = row();
   expect(check.status).toBe("warn");
   expect(check.detail).toStartWith("missing:");
-  expect(check.fix).toBe("in your own terminal: workit workspace seal");
+  expect(check.fix).toBe(
+    "in your own terminal, or from an agent (a window asks you): workit workspace seal",
+  );
 });
 
 test("Given a matching seal, Then grant_seal is ok; a later edit makes it warn mismatch with the fix", () => {
@@ -73,5 +75,7 @@ test("Given a matching seal, Then grant_seal is ok; a later edit makes it warn m
   const check = row();
   expect(check.status).toBe("warn");
   expect(check.detail).toStartWith("mismatch:");
-  expect(check.fix).toBe("in your own terminal: workit workspace seal");
+  expect(check.fix).toBe(
+    "in your own terminal, or from an agent (a window asks you): workit workspace seal",
+  );
 });

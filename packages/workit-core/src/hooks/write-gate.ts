@@ -1479,7 +1479,7 @@ const REGISTRY_DENY: Record<Registry, { label: string; what: string; unblock: st
     label: "approvals guard",
     what: "Workit's host-approval state",
     unblock:
-      "Approval requests and the user's yes are written only by Workit: run `workit approve <id>` as its own call so the host asks the user, or ask the user to run it in their own terminal; never edit the approvals registry by hand.",
+      "Approval requests and the user's yes are written only by Workit: run `workit approve <id>` as its own call, so the host or a window asks the user (where neither can, they run it in their own terminal); never edit the approvals registry by hand.",
   },
   ledger: {
     label: "ledger guard",
@@ -1490,7 +1490,7 @@ const REGISTRY_DENY: Record<Registry, { label: string; what: string; unblock: st
     label: "config guard",
     what: "the user's Workit config (grants, roles, youtrack.writes)",
     unblock:
-      "Only the user changes it: ask them to run `workit grant set <ws> <kind>=<value>` or `workit workspace set <ws> <key>=<value>` in a terminal outside this host. `workit grant show` and `workit workspace list` read it.",
+      "Only the user changes it: if they want that, run `workit grant set <ws> <kind>=<value>` or `workit workspace set <ws> <key>=<value>` and a window asks them (where none opens, they run it in their own terminal). `workit grant show` and `workit workspace list` read it.",
   },
 };
 

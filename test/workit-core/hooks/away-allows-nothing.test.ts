@@ -32,6 +32,8 @@ const ROOT = path.resolve(import.meta.dir, "../../..");
 
 /** Every file that may know of it. A gate, a grant or an approval is none of them. */
 const READERS = [
+  // Opens no window while nobody is there: the question waits in the list.
+  "packages/workit-cli/src/person-window.ts",
   "packages/workit-cli/src/verbs/away.ts",
   // The table of verbs loads the verb.
   "packages/workit-cli/src/verbs/registry.ts",

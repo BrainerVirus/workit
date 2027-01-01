@@ -718,11 +718,11 @@ records in the one checkout under it that has `b` and says so; two or more are
 refused as `branch_ambiguous`, naming each.
 
 **Voiding a stray verdict.** A verdict that is wrong on its face (filed for
-another repo's PR, or on the wrong branch) is voided by the user, never an
-agent: `workit ledger void <id|#n> --reason "<why>"` from their own terminal.
-It is a user-only call, like `grant set` and `release notes approve`: the CLI
-refuses a non-interactive shell or one with an agent marker set
-(`void_refused`), Claude Code and Antigravity ask, and Codex denies it. On OpenCode the
+another repo's PR, or on the wrong branch) is voided only with the
+user's yes: `workit ledger void <id|#n> --reason "<why>"` from their own terminal, or
+from an agent, where it asks them [in a window](grants.md#when-a-window-asks-you).
+Where no window can open, the CLI refuses an agent's or a headless shell
+(`void_refused`). On OpenCode the
 agent runs it as its own plain call and OpenCode's permission prompt asks you
 (TUI and desktop app); your Allow voids that one verdict
 ([approvals](approvals.md#voiding-a-verdict-on-opencode)). The gates

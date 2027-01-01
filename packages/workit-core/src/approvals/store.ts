@@ -297,9 +297,9 @@ export const approveCommand = (request: ApprovalRequest, now: Date = new Date())
     : `workit approve ${request.id}`;
 };
 
-/** The line a refusal prints on a host with no ask on the action: the user's terminal step. */
+/** The line a refusal prints on a host with no ask on the action. */
 export const approveLine = (request: ApprovalRequest, now: Date = new Date()): string =>
-  `approve: ask the user to run \`${approveCommand(request, now)}\` in a terminal (it shows the full text and asks y/N), then run this call again`;
+  `approve: run \`${approveCommand(request, now)}\` as its own call: it shows the user the full text and asks them, in a window or your host's prompt (where neither opens, they run it in a terminal); then run this call again`;
 
 /**
  * A host ask on one tool call (Claude Code PreToolUse): one hash per id with a

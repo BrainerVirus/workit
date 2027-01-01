@@ -12,8 +12,10 @@
 // (`grant`), install or remove host config (`init`, `upgrade`, `setup`,
 // `uninstall`, `launch`), delete data (`gc`) or write
 // outside the forge flow (`youtrack`, `changelog`, `knowledge`, `handoff`).
-// Pure string work: the OpenCode plugin bundles it.
+// String work, and a look at whether a window can ask here: the OpenCode plugin bundles it.
+import fs from "node:fs";
 import path from "node:path";
+import { TEST_RUN_ENV } from "../core/account-home";
 import { shellLine } from "../core/person-command";
 import { MAX_SCRIPT_DEPTH, ScriptDepthError } from "./shell-wrappers";
 import { segmentsOf, type ShellDialect } from "./shell-words";
@@ -298,6 +300,61 @@ export const userOnlyArgs = (
   }
   return null;
 };
+
+/** The user-only calls that ask the person in a window of the system themselves (the CLI's person-window.ts). */
+export const WINDOW_CALLS: ReadonlySet<string> = new Set([
+  "grant set",
+  "ledger void",
+  "workspace seal",
+  "approve",
+  "setup",
+  "uninstall",
+]);
+
+/** Where each system keeps a program that can ask, by absolute path. */
+const windowPrograms = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string[] => {
+  if (platform === "linux") return ["/usr/bin/zenity", "/usr/bin/kdialog"];
+  if (platform === "darwin") return ["/usr/bin/osascript"];
+  if (platform !== "win32") return [];
+  const root = env.SystemRoot || "C:\\Windows";
+  return [`${root}\\System32\\WindowsPowerShell\\v1.0\\powershell.exe`];
+};
+
+/**
+ * The program that can ask the person at this machine's own screen, or null:
+ * an SSH session, no screen, no program, or a test run (unless it brings its
+ * own `programs`), which never opens a window on somebody's screen.
+ */
+export const windowProgram = (
+  env: NodeJS.ProcessEnv = process.env,
+  platform: NodeJS.Platform = process.platform,
+  programs?: readonly string[],
+): string | null => {
+  if (!programs && (env[TEST_RUN_ENV] ?? process.env[TEST_RUN_ENV]) !== undefined) return null;
+  if (env.SSH_CONNECTION || env.SSH_CLIENT || env.SSH_TTY) return null;
+  if (platform === "linux" && !env.DISPLAY && !env.WAYLAND_DISPLAY) return null;
+  return (
+    (programs ?? windowPrograms(env, platform)).find((program) => fs.existsSync(program)) ?? null
+  );
+};
+
+/**
+ * Whether `command` is one user-only call that asks in a window here, so the
+ * host asks no second time. Only the call itself, at most after one `cd <path> &&`:
+ * with anything else before it (`env -u …`) the host still decides.
+ */
+export const asksInWindow = (
+  command: string,
+  dialect: ShellDialect = "posix",
+  program?: string | null,
+): boolean =>
+  // First what costs least: this runs on every shell call.
+  mayRunUserOnly(command) &&
+  (program === undefined ? windowProgram() : program) !== null &&
+  segmentsOf(command, dialect).filter(({ words }) => words[0] !== "cd" && words.some(isWorkitWord))
+    .length === 1 &&
+  WINDOW_CALLS.has(userOnlyWorkitCall(command, dialect)?.join(" ") ?? "") &&
+  typeof userOnlyArgs(command, dialect)?.from("/") === "string";
 
 /**
  * The asked verb (`WORKIT_ASKED_VERBS`) a Workit call in `command` runs, with

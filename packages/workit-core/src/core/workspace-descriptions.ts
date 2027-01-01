@@ -93,9 +93,9 @@ const WORKSPACE: Doc = {
     resources:
       "Heavy-check limits on this machine: slots, scope, heavy, light, memoryMax, cpuQuota, wait.",
     remotes:
-      "Remote URLs this entry owns: a checkout pushing to or opening PRs on one never exceeds this entry's grants, wherever the folder is (`owner/*` claims a whole owner). Only the user changes it, in their own terminal.",
+      "Remote URLs this entry owns: a checkout pushing to or opening PRs on one never exceeds this entry's grants, wherever the folder is (`owner/*` claims a whole owner). Only the user changes it: in a window, or in their own terminal.",
     externalRepos:
-      "Repositories outside this workspace's own forge owners that `workit issue create|comment|close --repo` may write to: `owner/name`, or `owner/*` for a whole owner. Only the user changes it, in their own terminal.",
+      "Repositories outside this workspace's own forge owners that `workit issue create|comment|close --repo` may write to: `owner/name`, or `owner/*` for a whole owner. Only the user changes it: in a window, or in their own terminal.",
     additiveRiskPaths:
       "Risk-path globs whose purely additive edits follow the review lane of the rest of the diff. Only the user sets it; it counts only while sealed.",
     autonomy: {
@@ -115,7 +115,7 @@ const WORKSPACE: Doc = {
         writes:
           "ask (default): each workit youtrack write waits for the user's yes. auto: posts without asking, behind WORKIT_YT_WRITE=1.",
         autoHosts:
-          "With writes auto: the only YouTrack hosts (`acme.youtrack.cloud`) a write may reach without asking. A raw ytrack write must name one with --host; a write elsewhere asks. Only the user widens it, in their own terminal (`workit workspace seal`).",
+          "With writes auto: the only YouTrack hosts (`acme.youtrack.cloud`) a write may reach without asking. A raw ytrack write must name one with --host; a write elsewhere asks. Only the user widens it (`workit workspace seal`: in a window, or in their own terminal).",
       },
     },
     issues: {
@@ -172,7 +172,7 @@ const WORKSPACE: Doc = {
     trunkCi:
       "How `workit release tag` treats a trunk tip no CI reports on: `required` (default: refused) or `if-present` (tagged when provably no CI runs on the tip, so the tag's own workflow is the gate). Red or pending CI is refused either way.",
     unreportedChecks:
-      "How `workit pr merge` treats a PR head whose CI never reported for 20 minutes (`workit ci wait`'s default): `ask` (default: only `--unreported-ok --reason <why>` merges, after the user's yes in the host's prompt) or `allow` (agents merge past it without asking). A failing or running check is never overridden, and every override is recorded in the ledger. Raising it to `allow` is the user's, at their own terminal, and holds only under a valid seal.",
+      "How `workit pr merge` treats a PR head whose CI never reported for 20 minutes (`workit ci wait`'s default): `ask` (default: only `--unreported-ok --reason <why>` merges, after the user's yes in the host's prompt or a window) or `allow` (agents merge past it without asking). A failing or running check is never overridden, and every override is recorded in the ledger. Raising it to `allow` is the user's, in a window or their own terminal, and holds only under a valid seal.",
   },
 };
 

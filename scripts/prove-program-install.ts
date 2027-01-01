@@ -462,8 +462,8 @@ const main = async (): Promise<void> => {
       const file = programIn(both);
       const kept = `${file}.kept`;
       copyFileSync(file, kept);
-      // Refused in any repository, whatever a person has granted.
-      const guarded = "workit setup --yes";
+      // Refused in any repository, whatever a person has granted, and never asked in a window.
+      const guarded = "workit install --yes";
       const wanted = await hook(
         { ...both, env: { ...both.env, WORKIT_PROGRAM_BIN: kept } },
         plugin,

@@ -88,6 +88,10 @@ const RELEASE_KEYS = [
 ] as const;
 const keysOf = (version: SealVersion): readonly string[] =>
   version >= 2 ? [...ENTRY_KEYS, ...RELEASE_KEYS] : ENTRY_KEYS;
+/** Every field of an entry that a seal holds today. */
+export const SEALED_KEYS = keysOf(SEAL_VERSION);
+/** What of `youtrack` is authority. */
+export const YOUTRACK_KEYS = ["writes", "autoHosts"] as const;
 
 /**
  * The forge identity of an entry (provider, account, tokenFile, host): a
@@ -116,7 +120,7 @@ export const sealProjection = (
         vcs: pick(all.vcs, IDENTITY_KEYS),
         // A key absent from an entry stays absent here, so a seal taken before
         // autoHosts existed hashes as it did.
-        youtrack: pick(all.youtrack, ["writes", "autoHosts"]),
+        youtrack: pick(all.youtrack, YOUTRACK_KEYS),
         ...(version >= 2 ? releaseLineMapping(entry, true) : {}),
       },
       keys,
@@ -275,53 +279,140 @@ export function writeSeal(
 
 const show = (value: unknown): string => (value === undefined ? "(unset)" : canonical(value));
 
+/** One thing that sealing would accept. `fresh`: a field the older seal never held. */
+export type SealChange =
+  | { what: "added"; name: string; fields: Record<string, unknown> }
+  | {
+      what: "changed";
+      name: string;
+      key: string;
+      from: unknown;
+      to: unknown;
+      fresh?: true;
+      /** The entry has the old `autoApprove`: a grant that `autonomy` leaves out is not the default. */
+      legacy?: true;
+    }
+  | { what: "removed"; name: string }
+  | { what: "order" };
+
 /**
- * What sealing would accept, one line per change: every authority field of
+ * What sealing would accept: every authority field of
  * every entry when nothing is sealed yet, else what was added, removed or
  * changed since the seal (entry order counts: the first match wins a tie).
  * From a version-1 seal (`version`), the fields only version 2 seals that
  * an entry sets read as newly sealed.
  */
+export function sealChanges(
+  sealed: readonly Record<string, unknown>[] | null,
+  current: readonly unknown[],
+  version: SealVersion = SEAL_VERSION,
+): SealChange[] {
+  const byName = (list: readonly Record<string, unknown>[]) =>
+    new Map(
+      list.map((entry, at) => [typeof entry.name === "string" ? entry.name : `#${at + 1}`, entry]),
+    );
+  const added = (name: string, entry: Record<string, unknown>): SealChange => ({
+    what: "added",
+    name,
+    fields: Object.fromEntries(
+      keysOf(SEAL_VERSION)
+        .filter((key) => key !== "name" && entry[key] !== undefined)
+        .map((key) => [key, entry[key]]),
+    ),
+  });
+  const now = sealProjection(current);
+  if (sealed === null)
+    return now.map((entry, at) =>
+      added(typeof entry.name === "string" ? entry.name : `#${at + 1}`, entry),
+    );
+  const after = byName(now);
+  const before = byName(sealed);
+  const compared = keysOf(version);
+  const changes: SealChange[] = [];
+  for (const [name, entry] of after) {
+    const old = before.get(name);
+    if (!old) {
+      changes.push(added(name, entry));
+      continue;
+    }
+    for (const key of compared)
+      if (key !== "name" && show(old[key]) !== show(entry[key]))
+        changes.push({
+          what: "changed",
+          name,
+          key,
+          from: old[key],
+          to: entry[key],
+          ...((old.autoApprove ?? entry.autoApprove) ? { legacy: true as const } : {}),
+        });
+    for (const key of keysOf(SEAL_VERSION))
+      if (!compared.includes(key) && entry[key] !== undefined)
+        changes.push({
+          what: "changed",
+          name,
+          key,
+          from: undefined,
+          to: entry[key],
+          fresh: true,
+        });
+  }
+  for (const name of before.keys()) if (!after.has(name)) changes.push({ what: "removed", name });
+  // The first match wins a tie, so the order of those that stay counts beside any other change.
+  const order = (list: Map<string, unknown>, other: Map<string, unknown>) =>
+    JSON.stringify([...list.keys()].filter((name) => other.has(name)));
+  if (order(before, after) !== order(after, before)) changes.push({ what: "order" });
+  return changes;
+}
+
+/**
+ * All that a person's yes to this write accepts: each authority field that it
+ * changes in the file, and where the seal is an older one (`version`) also the
+ * fields that it did not hold yet, which the new seal takes as they are.
+ */
+export function writeChanges(
+  before: readonly unknown[],
+  after: readonly unknown[],
+  version: SealVersion = SEAL_VERSION,
+): SealChange[] {
+  const old = sealProjection(before);
+  const changes = sealChanges(old, after);
+  const listed = new Set(
+    changes.map((change) => (change.what === "changed" ? `${change.name}\0${change.key}` : "")),
+  );
+  return [
+    ...changes,
+    ...sealChanges(old, after, version).filter(
+      (change) =>
+        change.what === "changed" && change.fresh && !listed.has(`${change.name}\0${change.key}`),
+    ),
+  ];
+}
+
+/** `sealChanges`, one line per change. */
 export function sealDiffLines(
   sealed: readonly Record<string, unknown>[] | null,
   current: readonly unknown[],
   version: SealVersion = SEAL_VERSION,
 ): string[] {
-  const now = sealProjection(current);
-  const label = (entry: Record<string, unknown>, at: number) =>
-    typeof entry.name === "string" ? entry.name : `#${at + 1}`;
-  const fields = (entry: Record<string, unknown>) =>
-    keysOf(SEAL_VERSION)
-      .filter((key) => key !== "name" && entry[key] !== undefined)
-      .map((key) => `${key}=${show(entry[key])}`);
-  const compared = keysOf(version);
-  const added = keysOf(SEAL_VERSION).filter((key) => !compared.includes(key));
-  if (sealed === null)
-    return now.length
-      ? now.map((entry, at) => `+ ${label(entry, at)}: ${fields(entry).join(", ")}`)
-      : ["(no workspace entries: nothing above the defaults)"];
-  const lines: string[] = [];
-  const byName = (list: readonly Record<string, unknown>[]) =>
-    new Map(list.map((entry, at) => [label(entry, at), entry]));
-  const before = byName(sealed);
-  const after = byName(now);
-  for (const [name, entry] of after) {
-    const old = before.get(name);
-    if (!old) {
-      lines.push(`+ ${name}: ${fields(entry).join(", ")}`);
-      continue;
+  const changes = sealChanges(sealed, current, version);
+  if (sealed === null && changes.length === 0)
+    return ["(no workspace entries: nothing above the defaults)"];
+  return changes.map((change) => {
+    switch (change.what) {
+      case "added":
+        return `+ ${change.name}: ${Object.entries(change.fields)
+          .map(([key, value]) => `${key}=${show(value)}`)
+          .join(", ")}`;
+      case "removed":
+        return `- ${change.name}`;
+      case "order":
+        return "~ entry order changed";
+      default:
+        return change.fresh
+          ? `+ ${change.name}.${change.key}: ${show(change.to)} (not sealed before)`
+          : `~ ${change.name}.${change.key}: ${show(change.from)} -> ${show(change.to)}`;
     }
-    for (const key of compared)
-      if (key !== "name" && show(old[key]) !== show(entry[key]))
-        lines.push(`~ ${name}.${key}: ${show(old[key])} -> ${show(entry[key])}`);
-    for (const key of added)
-      if (entry[key] !== undefined)
-        lines.push(`+ ${name}.${key}: ${show(entry[key])} (not sealed before)`);
-  }
-  for (const name of before.keys()) if (!after.has(name)) lines.push(`- ${name}`);
-  const order = (list: Map<string, unknown>) => [...list.keys()].join("\0");
-  if (lines.length === 0 && order(before) !== order(after)) lines.push("~ entry order changed");
-  return lines;
+  });
 }
 
 /**

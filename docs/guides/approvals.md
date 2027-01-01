@@ -1,11 +1,14 @@
 # Approvals
 
 Some Workit actions need your yes even when an agent runs them. A yes typed in
-the chat never counts: your host's prompt or your own terminal records it.
+the chat never counts: your host's prompt, a window Workit opens or your own
+terminal records it.
 
 Workit never makes you run a CLI command by hand where your host offers a
 native prompt, desktop apps included: the host asks you on the agent's own
-call. Only hosts with no prompt Workit can use fall back to a terminal.
+call. Where the host has no prompt Workit can use, Workit
+[asks you in a window](grants.md#when-a-window-asks-you); only where none can
+open does it fall back to a terminal.
 
 ## One click on the action itself
 
@@ -100,8 +103,9 @@ reason, and your Allow voids that one verdict in that call (it is used once
 and lasts two minutes); Reject voids nothing. A changed reason or another
 checkout needs a new yes (`approval_not_bound`). An OpenCode shell no prompt
 asked still refuses (`void_refused`) and names the plain call to run instead.
-The other hosts keep the terminal-only rule: you run the void in your
-own terminal.
+On the other hosts the agent's call
+[asks you in a window](grants.md#when-a-window-asks-you), or you run the void in
+your own terminal.
 
 ## One merge the workspace does not grant, on OpenCode
 
@@ -114,7 +118,8 @@ grant only: CI, review threads and the verdict still gate the merge,
 `--unverified` stays refused, nothing is written to `workspaces.json`, and
 the next merge asks again. The use is a ledger row (`approval.consumed`,
 kind `merge-grant`). To let every merge through, you still run `workit
-grant set <ws> merge=verified` in your own terminal ([grants](grants.md)).
+grant set <ws> merge=verified`, or allow it when the agent runs it
+([grants](grants.md#when-a-window-asks-you)).
 The other hosts keep the grant's refusal.
 
 ## Hosts with no prompt on the action
@@ -123,21 +128,24 @@ On Codex, Antigravity, and an OpenCode build without the shell plugin hook, the 
 records one request for that text and refuses:
 
 ```text
-approval_needed: nothing was posted. approve: ask the user to run `workit approve` in a terminal (it shows the full text and asks y/N), then run this call again
+approval_needed: nothing was posted. approve: run `workit approve` as its own call: it shows the user the full text and asks them, in a window or your host's prompt (where neither opens, they run it in a terminal); then run this call again
 ```
 
-Run it in a real terminal, outside any agent:
+The agent runs it and Workit asks you
+[in a window](grants.md#when-a-window-asks-you), or you run it in a real
+terminal, outside any agent:
 
 ```bash
 workit approve
 ```
 
-It shows the full request and asks you to confirm with `y`. The agent's next
+In a terminal it shows the full request and asks you to confirm with `y`. The agent's next
 run uses your yes once. When several requests wait, `workit approve` lists
 them and the refusal names the one to approve (`workit approve ap_k3m7q2xa`).
-Refusing the same text again reuses its request: one text, one id. In an
-agent's shell, or without a terminal, `workit approve` shows the request and
-records nothing.
+Refusing the same text again reuses its request: one text, one id.
+
+The window shows the full text. Where none can open, or the request is too long
+for one, `workit approve` shows it and records nothing.
 
 ## Other approvals
 
@@ -147,7 +155,8 @@ same way. On Claude Code and OpenCode the agent may run `workit approve
 Claude Code also in auto mode; on OpenCode in its permission prompt, TUI and
 desktop app). Grant raises, lowering `releaseNotes` from `review`
 ([the release-notes gate](grants.md#the-release-notes-gate)) and the
-workspace seal stay a terminal step.
+workspace seal ask you at your own terminal or
+[in a window](grants.md#when-a-window-asks-you), never through a request.
 
 ## Rules
 

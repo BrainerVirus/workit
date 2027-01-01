@@ -251,8 +251,8 @@ test.skipIf(!posix)(
     const refused = await run(["ledger", "void", id, "--reason", "r", "--json"], repo.cwd);
     const words = ["ledger", "void", id, "--reason", "<why it is wrong on its face>"];
     const printed = [
-      printedAfter(read.stdout, "in their own terminal: ").split("\n")[0],
-      printedAfter(failedVerdictUnblock(id, repo.cwd), "in their own terminal: "),
+      printedAfter(read.stdout, "in their own terminal): ").split("\n")[0],
+      printedAfter(failedVerdictUnblock(id, repo.cwd), "in their own terminal): "),
       printedAfter(refused.json().unblock, "an agent shell): "),
     ];
     for (const command of printed) expectCallAt(command, repo, words);
@@ -324,11 +324,11 @@ test.skipIf(!posix)(
       [printedAfter(merge.json().unblock, marker), ["grant", "set", name, "merge=true"]],
       [printedAfter(seal.json().unblock, marker), ["workspace", "seal"]],
       [
-        printedAfter(grantHint(name, "merge"), "in their own terminal: "),
+        printedAfter(grantHint(name, "merge"), "in their own terminal): "),
         ["grant", "set", name, "merge=verified"],
       ],
       [
-        printedAfter(shown.stdout, "the user runs in their own terminal: ").split("\n")[0],
+        printedAfter(shown.stdout, "in their own terminal): ").split("\n")[0],
         ["workspace", "set", name, `remotes=${JSON.stringify([repo.bare])}`],
       ],
     ];

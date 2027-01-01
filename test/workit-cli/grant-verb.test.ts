@@ -424,11 +424,11 @@ test("grant show: merged without the merge grant is effectively green, in text a
     configuredEndpoint: "merged",
     effectiveEndpoint: "green",
     endpointReason:
-      "merge grant missing; ask the user to run, in their own terminal: workit grant set w merge=verified",
+      "merge grant missing; if the user wants this, run this and a window asks them (where none opens, they run it in their own terminal): workit grant set w merge=verified",
   });
   const text = (await run(["show"], headless, {}, false)).text();
   expect(text).toContain(
-    "default endpoint: merged (effective: green, merge grant missing; ask the user to run, in their own terminal: workit grant set w merge=verified)",
+    "default endpoint: merged (effective: green, merge grant missing; if the user wants this, run this and a window asks them (where none opens, they run it in their own terminal): workit grant set w merge=verified)",
   );
   const all = await run(["show", "--all"], headless);
   expect(all.json().data.workspaces[0]).toMatchObject({
@@ -495,7 +495,7 @@ test("grant show: without the push or pr grant, pr, green and merged act as comm
         defaultEndpoint: endpoint,
         configuredEndpoint: endpoint,
         effectiveEndpoint: "commit",
-        endpointReason: `${kind} grant missing; ask the user to run, in their own terminal: workit grant set w ${kind}=true`,
+        endpointReason: `${kind} grant missing; if the user wants this, run this and a window asks them (where none opens, they run it in their own terminal): workit grant set w ${kind}=true`,
       });
       expect((await run(["show"], headless, {}, false)).text()).toContain(
         `default endpoint: ${endpoint} (effective: commit, ${kind} grant missing;`,
@@ -563,7 +563,7 @@ test("grant show warns when this checkout's origin is a stricter workspace's rem
   );
   expect(lines[0]).not.toContain("claims no remotes");
   expect(none).toContain(
-    `note: workspace w claims no remotes, so a folder outside it whose origin is git@github.com:acme/strict.git keeps that folder's grants; to claim it, the user runs in their own terminal: ${process.platform === "win32" ? "in Git Bash: " : ""}workit workspace set w 'remotes=["git@github.com:acme/strict.git"]'`,
+    `note: workspace w claims no remotes, so a folder outside it whose origin is git@github.com:acme/strict.git keeps that folder's grants; to claim it, if the user wants that, run this and a window asks them (where none opens, they run it in their own terminal): ${process.platform === "win32" ? "in Git Bash: " : ""}workit workspace set w 'remotes=["git@github.com:acme/strict.git"]'`,
   );
   writeFileSync(
     file(),
