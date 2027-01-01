@@ -7,7 +7,8 @@
 know what it really did. Checks and reviews are on record, each workspace says
 how far an agent may go, and when you are back the conversation shows
 [what needs you and what is new](https://github.com/BrainerVirus/workit/blob/main/docs/guides/concepts.md#catch-up). The plugin
-brings hooks, skills, agents and the shared MCP server. Requires Node.js 24+.
+brings hooks, skills, agents and the shared MCP server. Requires Node.js 24+ or, on
+Linux and macOS, [Workit's compiled program](https://github.com/BrainerVirus/workit/blob/main/docs/guides/install.md#the-compiled-program).
 
 ```bash
 codex plugin marketplace add https://github.com/BrainerVirus/workit.git

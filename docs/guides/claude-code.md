@@ -17,8 +17,8 @@ cost context. To opt in anyway, add `workit-mcp` to your own Claude settings.
 `@workit-dev/claude-code` npm package. Node.js 24+ is required, or on Linux and macOS Workit's
 [compiled program](install.md#the-compiled-program). If the `node` on `PATH` is older (a repo pinned by
 fnm, nvm or volta), the hooks and the `workit` shim look for a Node 24+
-([which Node runs Workit](install.md#which-node-runs-workit)). With none found the hooks are off
-(SessionStart says so once) and verdicts fail with `no_session`; `workit doctor`
+([which Node runs Workit](install.md#which-node-runs-workit)). With neither found the hooks are off
+(SessionStart says so once; on Linux and macOS, where Workit itself is installed, a tool call is refused instead) and verdicts fail with `no_session`; `workit doctor`
 row `hook_node` names the cause. Fix it by installing Node 24 or running
 `workit setup` from a Node 24 shell.
 
