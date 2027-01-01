@@ -7,8 +7,9 @@
 know what it really did. Checks and reviews are on record, each workspace says
 how far an agent may go, and when you are back `workit catch-up` in a terminal shows
 [what needs you and what is new](https://github.com/BrainerVirus/workit/blob/main/docs/guides/concepts.md#catch-up). The plugin
-brings lifecycle hooks, skills, rules and the shared MCP server. Requires Node.js 24+; the hooks find
-the one that `workit setup` recorded when the app has no `node` on its PATH.
+brings lifecycle hooks, skills, rules and the shared MCP server. Requires Node.js 24+ or, on
+Linux and macOS, [Workit's compiled program](https://github.com/BrainerVirus/workit/blob/main/docs/guides/install.md#the-compiled-program).
+Without the program the hooks find the Node that `workit setup` recorded when the app has no `node` on its PATH.
 
 ```bash
 workit install --hosts=antigravity --yes

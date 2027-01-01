@@ -1,7 +1,8 @@
 # Quickstart
 
-Requires **Node.js 24+**. In a repo pinned to an older Node, the CLI and the
-hooks find a Node 24+ on their own
+Requires **Node.js 24+**, or on Linux and macOS
+[no Node at all](install.md#the-compiled-program): then begin with the line there.
+In a repo pinned to an older Node, the CLI and the hooks find a Node 24+ on their own
 ([which Node runs Workit](install.md#which-node-runs-workit));
 `workit doctor` (row `hook_node`) shows which one they use. The
 setup wizard installs the `workit` command, detects your hosts, installs Workit

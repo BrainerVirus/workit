@@ -39,8 +39,12 @@ maps common symptoms to those ids.
 
 ## "Workit hooks are off"
 
-In Claude Code, Codex and Antigravity, Workit's hooks run on the `node` the repo
-resolves, unless Workit's own binary answers the call before that. When a hook cannot run (a Node below 24 with no Node 24+ to re-run
+In Claude Code, Codex and Antigravity, Workit's hooks run on Linux and macOS as
+[one compiled program](install.md#the-compiled-program) without Node. Without that program,
+and on Windows, they run on the `node` the repo resolves, unless Workit's own binary answers
+the call before that. Where Workit itself is installed on Linux or macOS and neither the
+program nor a Node can check a tool call, the call is refused and the message names the way
+out. In every other case, when a hook cannot run (a Node below 24 with no Node 24+ to re-run
 on, a bundle that throws on import, a missing runtime, a crash), it never
 blocks the host: it answers as if Workit were not installed. It does not stay
 quiet either:
