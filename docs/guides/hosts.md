@@ -635,7 +635,7 @@ What works in its threads:
   an agent that has nothing to do, after 2 minutes while you are in another thread and after 8
   with its thread open. From then on the card says that new text is **not saved**, and shows
   what was saved once the agent has run. Send still works and starts the agent.
-  In OpenCode threads the agent begins its answer with it, and `/wk-catch-up` brings all of it.
+  In OpenCode and Antigravity threads the agent begins its answer with it. In OpenCode's `/wk-catch-up` brings all of it.
 - [Away](concepts.md#i-am-away) stays on when another agent, a scheduled task or a tool
   writes into a thread, also when a delegated task ends or a watched pull request changes.
   Some look like yours and still end it: "Continue where you left off.", which T3 Code
@@ -653,8 +653,10 @@ What does not:
 - **A terminal inside T3 Code** counts as an agent's shell, so what only you may run,
   such as `workit grant set`, asks you [in a window](grants.md#when-a-window-asks-you).
 
-**Antigravity** threads were not tried in T3 Code. By the code, they get what is
-listed under [Antigravity](#antigravity--t3-code). When such a thread hands work to
+**Antigravity** threads get what is listed under [Antigravity](#antigravity--t3-code)
+(tried on 0.1.18: a refused push, a question with its answer, the catch-up). The agent
+begins its answer with the catch-up; there is no card. A message that you write while the
+agent works ends [away](concepts.md#i-am-away) only with your next one. When such a thread hands work to
 an agent of any provider, an implementer needs a worktree: one that Workit made, or
 T3 Code's own (`isolation: "worktree"`). For this the hooks read T3 Code's local
 database and never write to it.
