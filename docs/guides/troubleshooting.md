@@ -27,6 +27,7 @@ maps common symptoms to those ids.
 | Codex hooks do not run | `codex_hooks` | Trust them with `/hooks` in Codex |
 | Codex verifier or reviewer agents missing | `codex_agents` | `workit upgrade`, then a new Codex session |
 | A host row in `workit upgrade` reads `FAILED` | none | The row names the command, its exit code and its last output lines; see [A host step failed during upgrade](#a-host-step-failed-during-upgrade) |
+| Workit does nothing in some threads of T3 Code | `t3_code` | The row names the agents there without Workit, also an account with its own config folder; run the install that it gives. Codex also has to trust the hooks (`codex_hooks`) |
 | OpenCode fails `opencode_version` | `opencode_version` | Upgrade OpenCode to 2.0.18+ |
 | An agent could edit a Workit-guarded file (`workspaces.json` and its seal, approvals, issued sessions) | `native_deny` | `workit setup` in your own terminal writes each host's own deny rules (Claude Code, OpenCode) |
 | A heavy check waits with no holder named, or names "memory pressure" | `pressure_gate`, `heavy_scope` | The machine is over its pressure line; `workit lock status` shows the budget. A failing `heavy_scope` names the systemd `Delegate` fix. See [checks](checks.md) |

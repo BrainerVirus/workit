@@ -619,7 +619,9 @@ outside the repository.
 
 T3 Code starts your own Claude Code, Codex and OpenCode, and the Workit plugins you
 installed for them load there. Workit installs nothing into T3 Code itself, except
-the links for its [Antigravity](#antigravity--t3-code) providers.
+the links for its [Antigravity](#antigravity--t3-code) providers. `workit doctor`
+(`t3_code`) says which of the agents that are on there have Workit, and how to add it to
+the others.
 
 What works in its threads:
 
