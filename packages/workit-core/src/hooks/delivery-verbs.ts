@@ -341,20 +341,28 @@ export const windowProgram = (
 /**
  * Whether `command` is one user-only call that asks in a window here, so the
  * host asks no second time. Only the call itself, at most after one `cd <path> &&`:
- * with anything else before it (`env -u …`) the host still decides.
+ * with anything else before it (`env -u …`), or as another session
+ * (`--session`), the host still decides.
  */
 export const asksInWindow = (
   command: string,
   dialect: ShellDialect = "posix",
   program?: string | null,
-): boolean =>
+): boolean => {
   // First what costs least: this runs on every shell call.
-  mayRunUserOnly(command) &&
-  (program === undefined ? windowProgram() : program) !== null &&
-  segmentsOf(command, dialect).filter(({ words }) => words[0] !== "cd" && words.some(isWorkitWord))
-    .length === 1 &&
-  WINDOW_CALLS.has(userOnlyWorkitCall(command, dialect)?.join(" ") ?? "") &&
-  typeof userOnlyArgs(command, dialect)?.from("/") === "string";
+  if (!mayRunUserOnly(command)) return false;
+  if ((program === undefined ? windowProgram() : program) === null) return false;
+  const calls = segmentsOf(command, dialect).filter(
+    ({ words }) => words[0] !== "cd" && words.some(isWorkitWord),
+  );
+  if (calls.length !== 1) return false;
+  if (!WINDOW_CALLS.has(userOnlyWorkitCall(command, dialect)?.join(" ") ?? "")) return false;
+  const args = userOnlyArgs(command, dialect);
+  return (
+    typeof args?.from("/") === "string" &&
+    !args.rest.some((word) => /^--session(?:=|$)/u.test(word))
+  );
+};
 
 /**
  * The asked verb (`WORKIT_ASKED_VERBS`) a Workit call in `command` runs, with

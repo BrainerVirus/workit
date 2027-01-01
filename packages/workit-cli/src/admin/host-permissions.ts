@@ -83,10 +83,26 @@ const LEASE_PREFIXES: readonly (readonly string[])[] = [
   ...LOCK_VERBS.map((verb) => ["lock", verb]),
 ];
 
+/**
+ * The calls a host runs unasked because each one asks the user in a window
+ * itself, refuses without a yes, or only shows or lowers something
+ * (person-window.ts). Each rule starts with the whole call, so `--session` or
+ * anything else before the verb meets none of them. Left out: `ledger void`,
+ * which the `ledger` rule covers, and `workspace add|set|rm`, which write some
+ * settings with no question at all.
+ */
+const WINDOW_PREFIXES: readonly (readonly string[])[] = [...WINDOW_CALLS, "grant unset"]
+  .filter((call) => call !== "ledger void")
+  .map((call) => call.split(" "));
+
 export const CLAUDE_ALLOW: readonly string[] = [
   ...WORKIT_ALLOWED_VERBS.map((verb) => `Bash(workit ${verb} *)`),
   ...LEASE_PREFIXES.map((rest) => `Bash(workit ${rest.join(" ")} *)`),
   "Bash(workit --version)",
+  // Claude Code itself asks on `workit approve` and its hook records the answer: no window there.
+  ...WINDOW_PREFIXES.filter(([verb]) => verb !== "approve").map(
+    (words) => `Bash(workit ${words.join(" ")} *)`,
+  ),
 ];
 /**
  * The user-only calls a host rule still asks on. The others ask the user in a
@@ -184,6 +200,11 @@ const codexUserOnly = (words: readonly string[]): CodexRuleBlock => ({
   block: `prefix_rule(\n    pattern = ${JSON.stringify(["workit", ...words])},\n    decision = "prompt",\n    justification = "Only the user runs this Workit call (an approval, a grant change, host setup or a seal)",\n)\n`,
 });
 
+const codexWindow = (words: readonly string[]): CodexRuleBlock => ({
+  key: codexRuleKey("allow", ["workit", ...words]),
+  block: `prefix_rule(\n    pattern = ${JSON.stringify(["workit", ...words])},\n    decision = "allow",\n    justification = "Workit asks the user in its own window and does nothing without a yes",\n)\n`,
+});
+
 /**
  * The rules of the calls that now ask in a window, `workit grant` whole
  * included (it matches `grant set`): a refresh drops each one that is still
@@ -196,6 +217,8 @@ const RETIRED_CODEX: readonly CodexRuleBlock[] = [
   },
   ...WINDOW_RULES.map(codexUserOnly),
 ];
+const CODEX_WINDOW: readonly CodexRuleBlock[] = WINDOW_PREFIXES.map(codexWindow);
+const CODEX_WINDOW_KEYS: ReadonlySet<string> = new Set(CODEX_WINDOW.map(({ key }) => key));
 const RETIRED_CODEX_KEYS: ReadonlySet<string> = new Set(RETIRED_CODEX.map(({ key }) => key));
 
 /** Each canonical Codex `prefix_rule` with its stable identity key (`decision:pattern`). */
@@ -218,7 +241,15 @@ const codexRuleBlocks = (): CodexRuleBlock[] => {
     key: codexRuleKey("prompt", ["workit", "feedback"]),
     block: `prefix_rule(\n    pattern = ["workit", "feedback"],\n    decision = "prompt",\n    justification = "A report to the Workit tracker is posted only with the user's yes",\n)\n`,
   };
-  return [...rules, ...lease, ...ASKED_CALLS.map(codexUserOnly), feedback];
+  return [
+    ...rules,
+    ...lease,
+    ...ASKED_CALLS.map(codexUserOnly),
+    feedback,
+    // Last, where a refresh appends them. Codex's sandbox lets no program reach
+    // the screen; a call that a rule allows runs outside it, so its window opens.
+    ...CODEX_WINDOW,
+  ];
 };
 
 /** Identity keys (`decision:pattern`) of every `prefix_rule(...)` currently present in a Codex rules file. */
@@ -1160,29 +1191,27 @@ export function planHostPermissions(options: PlanOptions): PermissionPlan {
       const canonicalKeys = blocks.map(({ key }) => key);
       const previous = record.hosts.codex;
       if (options.refreshOnly) {
-        // Never restore a rule the user removed by hand on upgrade (#1444).
-        // When upgrading from an earlier record that had no `offered.rules`
-        // list, treat current canonical rules as already offered so prior
-        // hand-removals (including deleting the whole rules file) stay removed.
-        const skip = new Set(previous?.offered?.rules ?? (previous ? canonicalKeys : []));
-        const present = before !== null ? codexRuleKeysIn(before) : new Set<string>();
-        // A record from before `offered` stands for every rule of its version.
+        // Never restore a rule the user removed by hand on upgrade (#1444),
+        // nor the whole file.
+        if (before === null) {
+          plan.notes.push(`${host}: ${target.file} was removed by hand; leaving it absent`);
+          continue;
+        }
+        // A record from before `offered` stands for every rule of its version:
+        // all of today's but the window calls', which are newer.
         const wroteAll = previous?.offered?.rules === undefined;
+        const skip = new Set(
+          previous?.offered?.rules ?? canonicalKeys.filter((key) => !CODEX_WINDOW_KEYS.has(key)),
+        );
+        const present = codexRuleKeysIn(before);
         const kept = RETIRED_CODEX.reduce(
           (text, { key, block }) =>
             wroteAll || skip.has(key) ? text.replace(`\n${block}`, "") : text,
-          before ?? "",
+          before,
         );
         const toAdd = blocks.filter(({ key }) => !present.has(key) && !skip.has(key));
-        if (toAdd.length === 0) {
-          if (before === null) {
-            plan.notes.push(`${host}: ${target.file} was removed by hand; leaving it absent`);
-            continue;
-          }
-          after = kept;
-        } else if (before === null) {
-          after = `${CODEX_HEADER}\n${toAdd.map(({ block }) => block).join("\n")}`;
-        } else {
+        if (toAdd.length === 0) after = kept;
+        else {
           const sep = kept.endsWith("\n\n") ? "" : kept.endsWith("\n") ? "\n" : "\n\n";
           after = `${kept}${sep}${toAdd.map(({ block }) => block).join("\n")}`;
         }
