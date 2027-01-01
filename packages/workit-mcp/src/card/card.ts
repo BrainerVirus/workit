@@ -5,12 +5,7 @@
 // copy for each call: so a card still draws after the process of its thread ended.
 import type { CallToolResult, ClientCapabilities, Tool } from "@modelcontextprotocol/sdk/types.js";
 import { cardFetched, cardToShow } from "@workit-dev/core/src/hooks/catch-up-thread-page";
-import {
-  CARD_TOOL,
-  cardWords,
-  inThread,
-  type ThreadCard,
-} from "@workit-dev/core/src/hooks/catch-up-thread";
+import { CARD_TOOL, inThread, type ThreadCard } from "@workit-dev/core/src/hooks/catch-up-thread";
 import html from "./page.html" with { type: "text" };
 
 const UI = "io.modelcontextprotocol/ui";
@@ -45,8 +40,8 @@ const say = (text: string, isError = false): CallToolResult => ({
   ...(isError ? { isError } : {}),
 });
 /** What the page needs; no folder and no session. */
-const forPage = ({ id, card, items }: ThreadCard, over: string[] = []) =>
-  JSON.stringify({ id, card, items, over, words: cardWords() });
+const forPage = ({ id, card, items, words }: ThreadCard, over: string[] = []) =>
+  JSON.stringify({ id, card, items, over, words });
 
 type CardHost = Parameters<typeof inThread>[0];
 export type Cards = ReturnType<typeof cardsFor>;

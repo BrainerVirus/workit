@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { OPERATION_FAMILIES } from "@/packages/workit-core/src/core";
+import { WORKIT_DIR_OVERRIDES } from "@/packages/workit-core/src/core/workit-paths.mjs";
 import { codexCapabilities, detectCodexSurface } from "@/packages/workit-codex/hooks/workit-hook";
 
 const packageRoot = path.resolve(import.meta.dir, "../../packages/workit-codex");
@@ -48,6 +49,15 @@ test("Codex plugin ships the current manifest layout and the canonical method sk
   ]);
   const mcp = JSON.parse(readFileSync(path.join(packageRoot, ".mcp.json"), "utf8"));
   expect(mcp.mcpServers.workit).toMatchObject({ args: ["bin/launch-mcp.mjs"], cwd: "." });
+  // Codex gives a server few variables of its own: without these the card of T3 Code is not offered,
+  // or the server looks in another folder than the hooks (tried in the app on 2026-12-31).
+  expect(mcp.mcpServers.workit.env_vars).toEqual([
+    "CODEX_INTERNAL_ORIGINATOR_OVERRIDE",
+    ...WORKIT_DIR_OVERRIDES.config,
+    ...WORKIT_DIR_OVERRIDES.state,
+    "XDG_CONFIG_HOME",
+    "XDG_STATE_HOME",
+  ]);
 });
 
 test("Codex MCP capabilities are conservative and surface detection is diagnostic only", () => {

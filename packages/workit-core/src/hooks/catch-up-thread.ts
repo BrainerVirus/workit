@@ -31,9 +31,12 @@ const draws = (host: HookInput["host"], env: NodeJS.ProcessEnv): boolean =>
 
 /** The name under which it shows once, and whether it is the whole absence. */
 export type CardOwed = { name: string; isWhole: boolean };
+type CatchUpWords = ReturnType<typeof wordsFor>["card"];
 export type ThreadCard = {
   id: string;
   card: CatchUpCard;
+  /** What the page says itself, in the person's language. */
+  words: CatchUpWords;
   /** The item of each question of the card, in its order. */
   items: string[];
   session: string;
@@ -68,9 +71,15 @@ export const cardById = (id: string): ThreadCard | null => {
 };
 
 /** In one step, only for the person: it has the words of their questions. */
-export const keepCard = (card: Omit<ThreadCard, "id"> & { id?: string }): ThreadCard => {
+export const keepCard = (
+  card: Omit<ThreadCard, "id" | "words"> & Partial<ThreadCard>,
+): ThreadCard => {
   const key = keyOf(card.host, card.session);
-  const kept = { ...card, id: card.id ?? `${key}-${randomUUID().slice(0, 8)}` };
+  const kept = {
+    ...card,
+    id: card.id ?? `${key}-${randomUUID().slice(0, 8)}`,
+    words: card.words ?? wordsFor(configuredLocale()).card,
+  };
   const dir = folder();
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   for (const each of fs.readdirSync(dir)) {
@@ -127,11 +136,6 @@ export const askForCard = (
     : "";
   return `Workit: the user is back${gone} and has not seen what happened. Your first action this turn, before any other tool call or text, is one call to ${tool}. It draws the catch-up card on their screen, so do not repeat or summarize what it returns. Then do what their message asks, as usual. Call it only this once in the session.`;
 };
-
-/** What a page needs beside the card: its words. */
-export const cardWords = (): Record<string, string> => ({
-  ...wordsFor(configuredLocale()).card,
-});
 
 /**
  * The comments that the card sent: lines of a quote with the question, an empty line, the words. The

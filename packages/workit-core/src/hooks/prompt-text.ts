@@ -32,6 +32,8 @@ const T3_NOTICE = [
   String.raw`Your steer to thread \S+ may not have been delivered: [^\n]* before you send it again with t3_thread_send: "[^]*"`,
   String.raw`Continue where you left off\. Your last turn was cut short, [^\n]* say so instead of repeating it\.`,
   String.raw`Background task completed\.`,
+  // After each turn in Codex, in a session of its own, for the suggestion in the message box.
+  String.raw`Predict the human user's next message in their own words, [^\n]* Do not use tools\.`,
 ].join("|");
 const T3_NOTICES = new RegExp(String.raw`^\s*(?:${T3_NOTICE})(?:\n\n(?:${T3_NOTICE}))*\s*$`);
 /** What T3 Code puts before the person's words when they join another's message in one prompt (`restartSteerPrompt`). */
