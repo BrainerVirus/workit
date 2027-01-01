@@ -18,7 +18,7 @@ import path from "node:path";
 import { runDoctor } from "@/packages/workit-cli/src/admin/doctor";
 import { launcherCmd, launcherScript } from "@/packages/workit-cli/src/install/launcher";
 import { writeLaunchers } from "@/packages/workit-cli/src/install/owned";
-import { applyOwnedRemoval } from "@/packages/workit-cli/src/install/remove";
+import { applyOwnedRemoval, planOwnedRemoval } from "@/packages/workit-cli/src/install/remove";
 import { planCli } from "@/packages/workit-cli/src/upgrade/plan";
 import type { UpgradePlan } from "@/packages/workit-cli/src/upgrade/shared";
 import { npmStandIn } from "@/packages/workit-cli/src/install/registry";
@@ -236,8 +236,19 @@ test("Given an install whose launcher does not name its program, When an upgrade
     // bin/start.sh reads it, until Workit is uninstalled.
     expect(existsSync(mark)).toBe(process.platform !== "win32");
     const current = path.join(root, "current");
-    expect(applyOwnedRemoval({ part: "current", path: current }, on).status).toBe("removed");
+    // Deleted by hand, all of it: an uninstall still has the mark to remove.
+    rmSync(current);
+    rmSync(root, { recursive: true });
+    rmSync(path.join(home, ".local"), { recursive: true, force: true });
+    const left = planOwnedRemoval(on);
+    expect(left).toMatchObject(
+      process.platform === "win32" ? [] : [{ kind: "remove", part: "mark", path: mark }],
+    );
+    expect(applyOwnedRemoval({ part: "mark", path: `${mark}s` }, on).status).toBe("failed");
+    for (const step of left)
+      if (step.kind === "remove") expect(applyOwnedRemoval(step, on).status).toBe("removed");
     expect(existsSync(mark)).toBe(false);
+    expect(planOwnedRemoval(on)).toEqual([]);
   }
 });
 

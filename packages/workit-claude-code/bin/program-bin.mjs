@@ -40,8 +40,8 @@ export const ASKED_FLAG = "--asked";
 
 /**
  * In the state dir: Workit's own install once had the program here. Where nobody can judge a tool
- * call, bin/start.sh then refuses it, whatever became of the install. Agents cannot remove it: the
- * registry guard keeps all of `issued*` (hooks/write-reach.ts).
+ * call, bin/start.sh then refuses it, whatever became of the install, until `workit uninstall`. The
+ * registry guard keeps it from agents, as all of `issued*` (hooks/write-reach.ts).
  */
 export const INSTALL_MARK = "issued-install";
 

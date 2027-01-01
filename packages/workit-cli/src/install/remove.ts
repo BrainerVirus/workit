@@ -14,7 +14,7 @@ import { isOwnedLauncher } from "./owned";
 import { ownedPaths, packageDirOf, packageVersion, realpathOr } from "./paths";
 
 /** One part of the owned install, removed in this order. */
-export type OwnedPart = "link" | "launcher" | "current" | "versions";
+export type OwnedPart = "link" | "launcher" | "current" | "versions" | "mark";
 
 export type OwnedRemoval =
   | { kind: "remove"; part: OwnedPart; path: string; detail: string }
@@ -123,7 +123,27 @@ const noLauncher = (bin: string, others: string[]) =>
 const noVersion = (versions: string, kept: string[]) =>
   `no Workit version in it; ${versionsKept(versions, kept)}`;
 
-/** The removal steps for the owned install under `env`; empty when there is none. */
+/** Where bin/start.sh looks for the mark of an install, which one that was deleted by hand leaves. */
+const marks = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string[] => {
+  // The account's own too, whatever a variable names.
+  const { HOME, USERPROFILE, LOCALAPPDATA } = env;
+  const dirs = new Set(
+    [env, { HOME, USERPROFILE, LOCALAPPDATA }].map((one) => stateDir(one, platform)),
+  );
+  return [...dirs].map((dir) => path.join(dir, INSTALL_MARK));
+};
+/** Once it is gone, a plugin that stays is one without Workit: without a Node its hooks are off. */
+const planMarks = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform): OwnedRemoval[] =>
+  marks(env, platform)
+    .filter(lstatOr)
+    .map((file) => ({
+      kind: "remove",
+      part: "mark",
+      path: file,
+      detail: "remove the mark by which plugins that stay refuse tool calls without Workit",
+    }));
+
+/** The removal steps for the owned install under `env`, and for what one that is gone left. */
 export const planOwnedRemoval = (
   env: NodeJS.ProcessEnv,
   platform: NodeJS.Platform = process.platform,
@@ -135,7 +155,7 @@ export const planOwnedRemoval = (
     const present = [paths.current, paths.versions, path.dirname(paths.launcher)].some(lstatOr);
     return present
       ? [{ kind: "foreign", path: paths.root, detail: rootRefusal(paths.root, unsafe) }]
-      : [];
+      : planMarks(env, platform);
   }
   if (paths.linked !== paths.launcher) {
     const place = launcherPlace(paths.linked, paths.root);
@@ -219,7 +239,7 @@ export const planOwnedRemoval = (
         detail: kept.length > 0 ? `${versions}; ${versionsKept(paths.versions, kept)}` : versions,
       });
   }
-  return steps;
+  return [...steps, ...planMarks(env, platform)];
 };
 
 /**
@@ -264,8 +284,14 @@ export const applyOwnedRemoval = (
   env: NodeJS.ProcessEnv,
   platform: NodeJS.Platform = process.platform,
 ): OwnedRemovalOutcome => {
+  if (step.part === "mark") {
+    if (!marks(env, platform).includes(step.path))
+      return { status: "failed", detail: `refusing to remove ${step.path}: not Workit's mark` };
+    rmSync(step.path, { force: true });
+    return { status: "removed" };
+  }
   const paths = ownedPaths(env, platform);
-  const expected: Record<OwnedPart, string> = {
+  const expected: Record<Exclude<OwnedPart, "mark">, string> = {
     link: paths.linked,
     launcher: path.dirname(paths.launcher),
     current: paths.current,
@@ -328,8 +354,6 @@ export const applyOwnedRemoval = (
         } catch {
           rmdirSync(step.path);
         }
-        // A plugin that stays is then one without Workit: its hooks are off without a Node.
-        rmSync(path.join(stateDir(env, platform), INSTALL_MARK), { force: true });
         break;
       }
       case "versions": {

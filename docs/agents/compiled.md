@@ -68,8 +68,8 @@ that can judge the call answers:
 
 What tells a machine with Workit from one with a plugin alone (`wk_refuses`): the link `current` of its
 install, or `issued-install` in the state dir. The CLI writes that file when it has installed the program,
-and only `workit uninstall` removes it. No agent does: the registry guard refuses a command that names
-`issued*` or takes the state dir whole. Both are looked for in the default folders too, so a variable can
+and `workit uninstall` removes it, also where the install itself is gone. It is among the files that the
+registry guard keeps from agents. Both are looked for in the default folders too, so a variable can
 add a place but hide none, except `HOME`, with which the host itself lives elsewhere.
 
 Each that is asked has a time limit: 2 s for Rust, 8 s (Claude Code) or 16 s for the program
