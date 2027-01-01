@@ -9,6 +9,7 @@
 // Build the packages first (`bun run build`). Linux and macOS: Windows has no program.
 import { spawnSync } from "node:child_process";
 import {
+  cpSync,
   existsSync,
   lstatSync,
   mkdirSync,
@@ -16,6 +17,7 @@ import {
   renameSync,
   rmSync,
   symlinkSync,
+  writeFileSync,
 } from "node:fs";
 import path from "node:path";
 import { ownedPaths } from "../packages/workit-cli/src/install/paths";
@@ -24,6 +26,7 @@ import { startCandidateRegistry } from "../test/shared/helpers/candidate-registr
 import {
   HOSTS,
   makeHome,
+  mcpTools,
   must,
   need,
   npxUpgrade,
@@ -31,6 +34,7 @@ import {
   packCandidate,
   packCli,
   packProgram,
+  pluginOf,
   programIn,
   REFUSED,
   registered,
@@ -116,7 +120,7 @@ const mirror = (origin: string, { for: which, answer }: Mirror) => {
 };
 
 const main = async (): Promise<void> => {
-  const { cli, version, previous, plugins } = await packCandidate();
+  const { cli, version, previous, plugins, packed } = await packCandidate();
   const registry = await startCandidateRegistry({
     packs: [packCli(cli, version, { [PROGRAM]: version }), packProgram(binary, version)],
     previous,
@@ -224,6 +228,95 @@ const main = async (): Promise<void> => {
     rmSync(ownedPaths(home.env).root, { recursive: true });
     await guards(home, true);
     return "three hosts";
+  });
+
+  for (const [what, other] of [
+    ["older", "1.0.0"],
+    ["newer", "99.0.0"],
+  ])
+    await step(`no Node and a plugin that is ${what} than Workit: the program judges`, async () => {
+      const home = await homeOn(what, registry.url, false);
+      await must("install.sh", run(home.env, "sh", [script]));
+      const line = `this plugin is ${other}, the installed Workit is ${version}: run workit upgrade`;
+      const told: string[] = [];
+      for (const host of HOSTS) {
+        const plugin = pluginOf(plugins[host], other);
+        const call = await registered(home.env, host, plugin);
+        need(REFUSED.test(call.stdout), `${host}: ${call.stdout}${call.stderr}`);
+        need(!call.stdout.includes("nobody judged"), `${host}: ${call.stdout}`);
+        const start = await registered(home.env, host, plugin, "SessionStart");
+        need(start.stdout.includes(line), `${host}: ${start.stdout}${start.stderr}`);
+        need(start.stdout.includes("workit-contract"), `${host}: no session context`);
+        const unknown = await registered(home.env, host, plugin, "PreToolBatch");
+        need(
+          REFUSED.test(unknown.stdout) && unknown.stdout.includes(line),
+          `${host}, an event it does not know: ${unknown.stdout}${unknown.stderr}`,
+        );
+        const silent = await registered(home.env, host, plugin, "Novelty");
+        need(silent.stdout === "{}\n", `${host}, a silent one: ${silent.stdout}`);
+        if (host !== "claude-code") told.push(`${await mcpTools(home.env, host, plugin)} tools`);
+      }
+      return `three hosts, ${told.join(" and ")}`;
+    });
+  for (const node of [true, false])
+    await step(
+      `${node ? "workit upgrade" : "no Node: install.sh"} puts a program back that is damaged or gone`,
+      async () => {
+        const home = await homeOn(`again-${node}`, registry.url, node);
+        if (node) await npxUpgrade(home);
+        else await must("install.sh", run(home.env, "sh", [script]));
+        for (const damage of [(file: string) => writeFileSync(file, "x"), rmSync]) {
+          damage(programIn(home));
+          const broken = await run(home.env, home.workit, ["--version"]);
+          if (node) need(broken.stdout.trim() === version, broken.stderr);
+          else
+            need(
+              broken.status !== 0 &&
+                broken.stderr.trim().split("\n").length === 1 &&
+                broken.stderr.includes("scripts/install.sh | sh"),
+              `${broken.status}: ${broken.stdout}${broken.stderr}`,
+            );
+          const again = node
+            ? run(home.env, home.workit, ["upgrade", "--cli", "--yes"])
+            : run(home.env, "sh", [script]);
+          const said = await must("the repair", again);
+          need(/its compiled program (?:is missing|does not start)/.test(said.stdout), said.stdout);
+          await command(home, version, 0);
+          await guards(home);
+        }
+        if (!node) return "twice";
+        // A registry that lacks it is asked for it, and for nothing else.
+        rmSync(programIn(home));
+        const lacking = mirror(registry.url, MIRRORS["does not know the package (404)"]);
+        home.env.npm_config_registry = lacking.url;
+        const said = await must(
+          "workit upgrade",
+          run(home.env, home.workit, ["upgrade", "--cli", "--yes"]),
+        );
+        lacking.stop();
+        const line = said.stdout.split("\n").find((one) => one.includes("already current"));
+        need(line?.includes("the registry does not have"), said.stdout);
+        return line!.trim();
+      },
+    );
+  await step("no Node and a plugin that Claude Code updated by itself", async () => {
+    const home = await homeOn("auto", registry.url, false);
+    await must("install.sh", run(home.env, "sh", [script]));
+    const claude = path.join(home.dir, ".claude/plugins");
+    const plugin = path.join(claude, "cache/workit/workit", version);
+    cpSync(packed["claude-code"], plugin, { recursive: true });
+    const entry = { scope: "user", installPath: plugin, version };
+    writeFileSync(
+      path.join(claude, "installed_plugins.json"),
+      JSON.stringify({ version: 2, plugins: { "workit@workit": [entry] } }),
+    );
+    const early = await registered(home.env, "claude-code", plugin);
+    need(early.status !== 0, `as shipped it starts ${early.stdout}`);
+    // Another session's hook, which the program answers.
+    await registered(home.env, "codex", plugins.codex);
+    const next = await registered(home.env, "claude-code", plugin);
+    need(REFUSED.test(next.stdout), `${next.status}: ${next.stdout}${next.stderr}`);
+    return "the next session's hooks run on the program";
   });
 
   const old = await startCandidateRegistry({

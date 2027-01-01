@@ -6,6 +6,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { installOwned, nameProgram, writeLaunchers } from "@/packages/workit-cli/src/install/owned";
+import { runUpgradeCommand } from "@/packages/workit-cli/src/upgrade";
 import { npmName, RELEASE_PACKAGES } from "@/packages/workit-core/scripts/analyze-release-scope";
 import { publishChanged } from "@/packages/workit-core/scripts/publish-changed-packages";
 import {
@@ -78,7 +79,7 @@ const install = (name: string): NodeJS.ProcessEnv => {
   };
 };
 
-test("Given an older CLI that installed this one, When this one goes on, Then the launcher it left starts the program", () => {
+test("Given an older CLI that installed this one, When this one goes on, Then the launcher it left starts the program", async () => {
   const env = install("older");
   put(path.join(env.HOME!, "node/lib/node_modules/npm/bin/npm-cli.js"), "");
   put(path.join(env.HOME!, "node/bin/node_modules/npm/bin/npm-cli.js"), "");
@@ -89,7 +90,18 @@ test("Given an older CLI that installed this one, When this one goes on, Then th
   const before = readFileSync(launcher, "utf8");
   nameProgram({ ...env, WORKIT_PROGRAM: "0" });
   expect(readFileSync(launcher, "utf8")).toBe(before);
-  nameProgram({ ...env, WORKIT_PROGRAM: "1" });
+  // As the older one calls it, and as this one is called by hand.
+  const upgrade = (extra: NodeJS.ProcessEnv) =>
+    runUpgradeCommand(["--yes", "--hosts=none"], {
+      env: { ...env, WORKIT_PROGRAM: "1", ...extra },
+      home: env.HOME,
+      out: { write: () => true },
+      run: () => ({ status: 1, stdout: "" }),
+      doctor: () => ({ checks: [] }),
+    });
+  await upgrade({});
+  expect(readFileSync(launcher, "utf8")).toBe(before);
+  expect(await upgrade({ WORKIT_UPGRADE_CONTINUE: "[]" })).toBe(0);
   expect(readFileSync(launcher, "utf8")).toContain("--program-version");
 });
 

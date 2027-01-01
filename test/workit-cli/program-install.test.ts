@@ -357,11 +357,16 @@ test.if(process.platform !== "win32")(
 );
 
 let homes = 0;
-const row = (extra: Record<string, string>, stateDir?: string) => {
+const row = (
+  extra: Record<string, string>,
+  stateDir?: string,
+  platform: NodeJS.Platform = process.platform,
+) => {
   const home = path.join(scratch, `home-${(homes += 1)}`);
   mkdirSync(home, { recursive: true });
   return runDoctor({
     host: "cli",
+    platform,
     cliVersion: cli.version,
     home,
     cwd: home,
@@ -396,7 +401,12 @@ test.if(process.platform !== "win32")(
       return { WORKIT_PROGRAM: "1", WORKIT_PROGRAM_BIN: file };
     };
     const good = program("good", `echo workit-program ${cli.version}`);
-    expect(row(good)).toMatchObject({ status: "pass" });
+    for (const platform of ["linux", "darwin", "win32"] as const)
+      expect(row(good, undefined, platform), platform).toMatchObject({
+        status: "pass",
+        // There the hooks start with Node, which then asks the program.
+        detail: `workit-program ${cli.version} runs the command and${platform === "win32" ? ", started by Node," : ""} the hooks`,
+      });
     const bad = row(program("bad", "exit 3"));
     expect(bad?.status).toBe("warn");
     expect(bad?.detail).toMatch(/does not start \(exit 3\): Node runs Workit/);

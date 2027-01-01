@@ -264,9 +264,38 @@ export const hookCall = (env: Env, host: Host, plugin: string, guarded = GUARDED
   return started(batch);
 };
 
-export const registered = (env: Env, host: Host, plugin: string): Promise<Ran> => {
+/** `event`: another one of the same file's, whose command is the same. */
+export const registered = (
+  env: Env,
+  host: Host,
+  plugin: string,
+  event = "PreToolUse",
+): Promise<Ran> => {
   const { env: at, command, input, cwd } = hookCall(env, host, plugin);
-  return run(at, command[0], command.slice(1), input, cwd);
+  const call = JSON.stringify({
+    ...JSON.parse(input),
+    [host === "antigravity" ? "hookEventName" : "hook_event_name"]: event,
+    source: "startup",
+  });
+  return run(at, command[0], command.slice(1), call, cwd);
+};
+
+/** The same plugin as a release of `version` has it, in a folder like Claude Code's. */
+export const pluginOf = (plugin: string, version: string): string => {
+  const dir = path.join(
+    base,
+    "other",
+    version,
+    "plugins/cache/workit/workit",
+    path.basename(plugin),
+  );
+  cpSync(plugin, dir, { recursive: true });
+  const file = path.join(dir, "package.json");
+  const manifest = JSON.parse(readFileSync(file, "utf8"));
+  writeFileSync(file, `${JSON.stringify({ ...manifest, version }, null, 2)}\n`);
+  // None of its own code may run.
+  rmSync(path.join(dir, "dist"), { recursive: true, force: true });
+  return dir;
 };
 
 export type McpHost = "codex" | "antigravity";
@@ -372,6 +401,7 @@ export const packCandidate = async (from?: string) => {
   const plugins = Object.fromEntries(
     HOSTS.map((host) => [host, extractTarball(packed(`@workit-dev/${host}`).tarball).packageDir]),
   ) as Record<Host, string>;
+  const shipped = { ...plugins };
   if (!WINDOWS) {
     // As an install has it (core/hook-start.mjs), in a folder like the one Claude Code makes.
     const installed = path.join(base, "plugins", "cache", "workit", "workit", version);
@@ -379,7 +409,7 @@ export const packCandidate = async (from?: string) => {
     need(startWithoutNode(installed), "the hooks of Claude Code go on starting with node");
     plugins["claude-code"] = installed;
   }
-  return { cli, manifest, version, previous, plugins };
+  return { cli, manifest, version, previous, plugins, packed: shipped };
 };
 
 export const removeBase = (): void => {

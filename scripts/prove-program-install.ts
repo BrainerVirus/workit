@@ -23,7 +23,11 @@ import {
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { ownedPaths } from "../packages/workit-cli/src/install/paths";
-import { INSTALL_MARK, programPackage } from "../packages/workit-core/src/core/program-bin.mjs";
+import {
+  INSTALL_MARK,
+  programPackage,
+  STARTED_SUFFIX,
+} from "../packages/workit-core/src/core/program-bin.mjs";
 import { stateDir } from "../packages/workit-core/src/core/workit-paths.mjs";
 import { startCandidateRegistry } from "../test/shared/helpers/candidate-registry";
 import {
@@ -265,6 +269,15 @@ const main = async (): Promise<void> => {
     });
     if (installed) {
       const file = programIn(both);
+      await step("switch on: the command starts the program once", async () => {
+        // The launcher of Windows still starts it twice.
+        if (WINDOWS) return "not on Windows";
+        for (let i = 0; i < 2; i += 1) {
+          await says(both, candidate);
+          const told = readFileSync(`${file}${STARTED_SUFFIX}`, "utf8");
+          need(told === "1", `the program did not say that it started: "${told}"`);
+        }
+      });
       const kept = `${file}.kept`;
       copyFileSync(file, kept);
       // The system checks a new file at its first start, for seconds on a slow machine; an install
@@ -354,6 +367,32 @@ const main = async (): Promise<void> => {
         const check = await use("check", "--name", "git", "--", "git", "--version");
         need(/git version/.test(check.stdout + check.stderr), "the check did not run git");
         await use("ledger", "list");
+        // A project's own settings for Bun, and the person's, are not for Workit.
+        const project = bare.env.PROJECT;
+        const elsewhere = path.join(bare.dir, "elsewhere");
+        writeFileSync(path.join(project, ".env"), `WORKIT_STATE_DIR=${elsewhere}\n`);
+        writeFileSync(path.join(project, "bunfig.toml"), 'preload = ["./theirs.js"]\n');
+        writeFileSync(path.join(project, "theirs.js"), 'throw new Error("theirs");\n');
+        for (const theirs of [
+          {},
+          { BUN_OPTIONS: "--preload=./theirs.js" },
+          { BUN_OPTIONS: "--env-file=.env" },
+          { BUN_BE_BUN: "1" },
+        ]) {
+          const home = { ...bare, env: { ...bare.env, ...theirs } };
+          const what = JSON.stringify(theirs);
+          const said = await says(home, candidate);
+          need(said.stderr === "", `${what}: ${said.stderr}`);
+          await must(
+            what,
+            run(home.env, home.workit, ["check", "--name", "git", "--", "git", "--version"]),
+          );
+          if (!WINDOWS) {
+            const call = await registered(home.env, "codex", plugins.codex);
+            need(REFUSED.test(call.stdout) && call.stderr === "", `${what}: ${call.stderr}`);
+          }
+        }
+        need(!existsSync(elsewhere), "the project's .env moved Workit's state");
         const again = await use("upgrade", "--cli", "--yes");
         return again.stdout.trim().split("\n").at(-1);
       });
