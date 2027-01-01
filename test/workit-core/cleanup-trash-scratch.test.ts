@@ -223,3 +223,15 @@ test("Given notes in a worktree's own .workit-scratch, When its trash entry is p
   expect(await restoreOldNotes("proj/x-tree", { env: world.env })).toMatchObject({ path: place });
   expect(readFileSync(path.join(place, "rev", "findings.md"), "utf8")).toBe("by hand\n");
 });
+
+test("Given a file further down in .workit-scratch with the name of one of Workit's own, When the trash entry is purged, Then it is kept too", () => {
+  const world = setup();
+  const item = slice(world, "x");
+  put(item.dir, ".workit-scratch/rev/deps-install.log", "by hand\n");
+  git(world.main, "fetch", "-q", "origin");
+  expect(sweep(world).removed).toEqual([item.dir]);
+  age(world, "x", 15);
+  expect(purgeTrash(world.main, 14, world.env).purged).toMatchObject([{ name: "x" }]);
+  const kept = readdirSync(path.join(world.state, "old-notes"), { recursive: true }).map(String);
+  expect(kept.some((name) => name.endsWith(path.join("rev", "deps-install.log")))).toBe(true);
+});

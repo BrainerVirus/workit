@@ -1287,7 +1287,9 @@ export function keepTreeScratch(
 ): string | null {
   const dir = path.join(tree, SCRATCH_DIR);
   if (!fs.lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return null;
-  const isNote = (entry: fs.Dirent) => !entry.isDirectory() && !OWN_SCRATCH_FILES.has(entry.name);
+  // Workit writes its own files only at the top: one of that name further down is somebody's.
+  const isNote = (entry: fs.Dirent) =>
+    !entry.isDirectory() && (entry.parentPath !== dir || !OWN_SCRATCH_FILES.has(entry.name));
   if (!fs.readdirSync(dir, { recursive: true, withFileTypes: true }).some(isNote)) return null;
   const { cwd, branch, landed } = work;
   const from = workerScratch(cwd, `${path.basename(work.from)}-tree`, env);

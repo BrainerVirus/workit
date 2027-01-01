@@ -556,10 +556,10 @@ workit gc --restore <name>             # put a folder back in its place
   search of the files (`--all`) looks there too and shows those hits last.
 - `came free` can be less than the size of the files. Bun and pnpm give a package
   in `node_modules` a second name in their cache, and then it frees nothing.
-- A folder with 150,000 files (1.9 GB) took half a minute and 200 MB of memory. A
-  run that is stopped in the middle (a shutdown, a kill) begins that folder anew a
-  day later, after the others. After three such stops the cleanup says so once and
-  leaves the folder as it is; `workit gc --scratch --apply` still packs it.
+- A folder with 150,000 files (1.9 GB) took half a minute and 200 MB of memory,
+  on Node somewhat more. A run that is stopped in the middle (a shutdown, a kill)
+  begins that folder anew a day later, after the others. After three such stops the
+  cleanup says so once and leaves the folder as it is; `workit gc --scratch --apply` still packs it.
 - Links are kept as links and never followed.
 - Files come back with their content, mode and time. Folders get the time of the
   restore, and two names of one file (hard links) come back as two files.
@@ -596,9 +596,9 @@ workit gc --restore <name>             # put a folder back in its place
 - The notice comes with a message that you type. Where the app draws no line of a
   hook (Antigravity's terminal, an OpenCode or Antigravity thread of T3 Code) the
   agent is asked to say it, and it counts only once its answer has it. A Claude
-  Code or Codex thread of T3 Code does not show it, and Codex Desktop and Codex in
-  an editor were not tried: there it waits until you write in another window, and
-  nothing is deleted before.
+  Code or Codex thread of T3 Code does not show it, and the desktop apps and
+  editors of Claude Code and Codex were not tried: there it waits until you write
+  in another window, and nothing is deleted before.
 - Listing with `--packed`, a search that finds a folder, and a restore count as
   use: the 400 days begin again.
 - A folder that cannot be packed stays as it is, is named with the reason, and

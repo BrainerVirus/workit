@@ -118,6 +118,16 @@ for (const app of ["Codex Desktop", "codex_vscode"])
     expect(oldNotesLine()).toBe(LINE);
   });
 
+for (const app of ["claude-desktop", "claude-vscode"])
+  test(`Given Claude Code as ${app}, where nobody saw a hook's line yet, Then it waits for another window`, () => {
+    process.env.CLAUDE_CODE_ENTRYPOINT = app;
+    const claude = HOSTS.find(({ adapter }) => adapter === claudeCodeAdapter)!;
+    leaveOldNotesLine(LINE);
+    types(claude, repo([seen(1)]), "go on");
+    expect(oldNotesToldAt()).toBeNull();
+    expect(oldNotesLine()).toBe(LINE);
+  });
+
 /** An index of a packed folder of `session`, and its file. */
 const packedFor = (session: string): string => {
   const dir = path.join(state, "old-notes", "proj");
