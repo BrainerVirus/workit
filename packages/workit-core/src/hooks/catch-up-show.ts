@@ -235,13 +235,7 @@ const findOwed = (
     return { ...overviewOf(news, input.host), state: news, name, isReturn: true };
   }
   // Without news what waited before still waits. Only a session that told its own since the look, and asks nothing newer, has nothing to say.
-  // What an agent had to say is said once, not at each return: there it costs a part of their answer.
-  const looked =
-    left !== undefined
-      ? Date.parse(left)
-      : told && drawsNothing(input)
-        ? told
-        : Number.POSITIVE_INFINITY;
+  const looked = left === undefined ? Number.POSITIVE_INFINITY : Date.parse(left);
   const isTold =
     told >= looked && mine.needsYou.every((ask) => Date.parse(ask.saidAt ?? ask.at) < looked);
   const since = isTold ? null : (came ?? (wasAway ? Date.parse(away.from) : null));

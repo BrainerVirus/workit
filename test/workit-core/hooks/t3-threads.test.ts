@@ -192,20 +192,38 @@ describe("Given the person is back in an app that draws nothing of a hook", () =
     expect(answer).toContain("could not be shown on their screen. Tell them in one line");
     expect(types("fine").answer).not.toContain("could not be shown");
   });
-  test("When this session's own question was told, Then hours later it is not asked anew, but a newer one is", () => {
-    const own = repo([seen(300), ask(280, QUESTION, TALK)]);
-    const { types, wrote } = talk(own);
+  const later = () => setSystemTime(new Date(Date.now() + 300 * MINUTE));
+  const owns = (...texts: string[]) =>
+    talk(
+      repo([
+        seen(300),
+        ...texts.map((text, at) => ({ ...ask(280 - at, text, TALK), item: `a1b2c3d4e5f${at}` })),
+      ]),
+    );
+  test("When this session's own question was told, Then it is not said twice in that return, and again at the next, as on other hosts", () => {
+    const { types, wrote, stops } = owns(QUESTION);
     wrote("PLANNER_RESPONSE", types("I am back").block!);
+    stops();
     expect(types("go on").block).toBeUndefined();
-    setSystemTime(new Date(Date.now() + 300 * MINUTE));
-    expect(types("here again").answer).not.toContain("their app shows them nothing");
-    const store = path.join(own, ".git", "workit", "ledger", "ledger.jsonl");
-    const [, row] = readFileSync(store, "utf8").split("\n");
-    const at = new Date().toISOString();
-    const newer = { ...JSON.parse(row), id: "row-9", at, item: "b1b2c3d4e5f6", text: "Ship it?" };
-    appendFileSync(store, `${JSON.stringify(newer)}\n`);
-    setSystemTime(new Date(Date.now() + 300 * MINUTE));
-    expect(types("once more").block).toContain("Ship it?");
+    later();
+    expect(types("here again").block).toContain(QUESTION);
+  });
+  test("When the agent left it out three times and the line said so, Then the next return asks for it again", () => {
+    const { types } = owns(QUESTION);
+    for (const text of ["I am back", "go on", "and now?"])
+      expect(types(text).block).toContain(QUESTION);
+    expect(types("still there?").answer).toContain("could not be shown");
+    later();
+    expect(types("here again").block).toContain(QUESTION);
+  });
+  test("When the text had room for three of six questions, Then the next return brings the others", () => {
+    const { types, wrote, stops } = owns("One?", "Two?", "Three?", "Four?", "Five?", "Six?");
+    const { block } = types("I am back");
+    expect(block).not.toContain("Six?");
+    wrote("PLANNER_RESPONSE", block!);
+    stops();
+    later();
+    expect(types("here again").block).toContain("Six?");
   });
   test("When a script sends the prompt (`agy -p`), Then its output has no catch-up, and the person is still away", () => {
     const cwd = waiting();
