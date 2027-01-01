@@ -36,7 +36,8 @@ call. Without a Node a hook's tool call is refused, and `workit` names the line 
 installed is not worth a line in every hook, so there only `doctor` speaks. `workit upgrade` and
 `install.sh` install it again where the installed CLI names one that is missing or does not say its version
 (`programTrouble` in `install/program.ts`); they ask the registry for it once, and a registry that
-lacks it is one line, not another install. Inside the program a hook
+lacks it is one line, not another install. One that lists it and then refuses its file has each upgrade
+install the CLI again; the version before stays beside it, for a rollback by hand. Inside the program a hook
 that cannot run exits 70 and leaves the call to Node; a YouTrack guard that cannot load refuses.
 
 On Windows `cmd.exe` answers a file that is not a program with a dialog that waits for a click. The
@@ -65,9 +66,9 @@ that can judge the call answers:
    upgrade kept. It ends with 90 (`ANSWERED_EXIT`) when it judged the call, so no damaged or other file is
    taken for it: `sh` runs an empty file with exit 0.
 3. Node: `PATH`, `$WORKIT_NODE`, the recorded one, a version manager's newest, Antigravity's own.
+   One below 24 judges nothing: where a call may be refused it ends with no answer (`next` in `--asked`), and 4 is asked.
    `--asked <what> <since>` tells the launcher what was asked already, and since when. After a program that gave no
    answer a tool call that Node does not judge in time is refused, whichever file started them.
-   A Node below 24 with no newer one beside it answers too, and leaves the hooks off as up to 5.1.0.
 4. The program of [another version](#a-plugin-of-another-version).
 5. Nobody. With the program on a tool call is refused where Workit itself is or was installed, and the
    session is told. With the program off, or with a plugin alone, the hooks are off and the session is

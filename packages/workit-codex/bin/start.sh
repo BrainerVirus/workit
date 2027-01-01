@@ -555,11 +555,19 @@ wk_node() {
 wk_both=
 if [ -n "$wk_failed" ] && wk_says '"PreToolUse"'; then wk_both=$((wk_limit + 5)); fi
 
+# Where a call may be refused, a Node below the floor ends with no answer (handleBelowFloor of
+# core/node-resolve.mjs), and the next is asked: its "nothing to say" would let the call go on.
+if wk_refuses; then wk_asked="${wk_asked:+$wk_asked }next"; fi
+wk_old() { [ "${wk_v%%.*}" -lt "$wk_floor" ] 2>/dev/null && wk_refuses; }
+
 # After a Node failed: one that starts has run the hook, so its end counts and no other judges the
 # call again; one that cannot start, as a version manager's shim without a version, is passed over.
 wk_run() {
   if [ -z "$1" ] || [ ! -x "$1" ]; then return 0; fi
   if [ -n "$wk_failed" ]; then
+    wk_ask 2 "$1" -v 2>/dev/null
+    wk_v=${wk_out#v}
+    if wk_old; then return 0; fi
     printf '[workit] the compiled program did not answer (%s); Node does. `workit doctor` says more.\n' "$wk_failed" >&2
     wk_failed=
   fi
@@ -584,6 +592,7 @@ wk_run() {
   fi
   wk_v=$(PATH=$wk_host_path "$1" -v 2>/dev/null </dev/null) || return 0
   wk_v=${wk_v#v}
+  if wk_old; then return 0; fi
   if [ "$wk_name" != Antigravity ] && { [ "$wk_end" = 2 ] || ! wk_refuses; }; then exit "$wk_end"; fi
   wk_give_up "the hook ran on Node ${wk_v%%[!0-9.]*} and failed" \
     "Run workit upgrade in a terminal, then start a new session; workit doctor shows it."

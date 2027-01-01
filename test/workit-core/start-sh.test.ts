@@ -230,7 +230,7 @@ for (const host of HOSTS) {
         const node = at.node(path.join(at.home, "node"), "node");
         const judged = await at.run({ ...on, WORKIT_NODE: node });
         const [first, ...rest] = judged.stdout.split("\n");
-        expect(first, how).toMatch(/^node \S+ --asked {2}program \d{10}000$/);
+        expect(first, how).toMatch(/^node \S+ --asked {2}program next \d{10}000$/);
         expect(first, how).toContain(` ${at.entry} `);
         expect(rest.join("\n"), how).toBe(`${at.payload()}\n`);
         expect(judged.stderr, how).toMatch(
@@ -346,7 +346,9 @@ for (const host of HOSTS) {
       expect(await judge()).toBe(`5.9.0 ${other}`);
       // With a Node the plugin's own code judges, as ever.
       const node = { WORKIT_NODE: at.node(path.join(at.home, "node"), "node") };
-      expect((await at.run({ ...on, ...node })).stdout).toStartWith(`node ${at.entry}\n`);
+      expect((await at.run({ ...on, ...node })).stdout).toStartWith(
+        `node ${at.entry} --asked next 0\n`,
+      );
       // That of the plugin's own version, kept for a session that was open at an upgrade.
       keep("5.2.0");
       expect(await judge()).toBe(`5.2.0 ${own}`);
@@ -364,6 +366,53 @@ for (const host of HOSTS) {
       expect((await at.run(on, at.payload("Stop"))).stdout).toBe("{}\n");
       // Turned off: no one asks it.
       expect((await at.run({ WORKIT_INSTALL_ROOT: install })).stdout).toBe("{}\n");
+    },
+    60_000,
+  );
+
+  test.if(posix)(
+    `Given ${host} and only a Node below the floor, Then it judges nothing: the program of another version does, and with none that starts the call is refused`,
+    async () => {
+      const at = machine(host);
+      const root = path.join(at.home, "install");
+      at.install(root);
+      const program = path.join(
+        root,
+        "versions/5.2.0/node_modules/@workit-dev/program-any-system/bin/workit-program",
+      );
+      const release = (version: string) =>
+        at.script(path.join(program, "../../package.json"), JSON.stringify({ version }, null, 2));
+      // As the launcher on it: an answer, but where start.sh has another to ask.
+      const old = (version: string) =>
+        at.script(
+          path.join(at.home, version),
+          `#!/bin/sh\n[ "$1" = -v ] && echo ${version} && exit\ncase "$*" in *next*) exit 1;; esac\ncat >/dev/null\necho '{}'\n`,
+        );
+      const on = { WORKIT_PROGRAM: "1", WORKIT_INSTALL_ROOT: root, ...SHORT };
+      for (const node of ["v20.19.1", "v22.23.4"]) {
+        const env = { ...on, WORKIT_NODE: old(node) };
+        for (const installed of ["5.9.0", "5.1.0"]) {
+          at.script(program, saying(installed));
+          release(installed);
+          const ran = await at.run(env);
+          expect(ran.stdout, `${node}: ${ran.stderr}`).toContain(`"${installed} ${FOR_PLUGIN}`);
+        }
+        const refused = async (what: string) => {
+          const ran = await at.run(env);
+          expect(ran.stdout, `${what}: ${ran.stderr}`).toMatch(DENIED);
+          expect(ran.stderr, what).not.toContain("Node does");
+          return ran.stdout;
+        };
+        // The plugin's own version, damaged; then none.
+        release("5.2.0");
+        at.script(program, "damaged");
+        expect(await refused("damaged")).toContain("the compiled program did not answer");
+        rmSync(program);
+        expect(await refused("missing")).toContain("no Node 24 or newer");
+        // Turned off, or with the plugin alone, it answers as up to 5.1.0.
+        for (const off of [{ WORKIT_PROGRAM: "0" }, { WORKIT_INSTALL_ROOT: at.state }])
+          expect((await at.run({ ...env, ...off })).stdout).toBe("{}\n");
+      }
     },
     60_000,
   );

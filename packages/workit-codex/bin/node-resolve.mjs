@@ -279,6 +279,9 @@ export const handleBelowFloor = async (options) => {
     const code = hit ? reexecOnNode(hit.path, options.script, options.argv, options.env) : null;
     if (code !== null) return code;
   }
+  // bin/start.sh refuses what nobody judged, and has others to ask (`next`): no answer, no row.
+  const [flag, asked] = options.argv;
+  if (flag === "--asked" && String(asked).split(" ").includes("next")) return 1;
   process.stderr.write(
     `[workit] ${options.host} hook unavailable: needs Node ${options.range}, found ${options.found}\n`,
   );
