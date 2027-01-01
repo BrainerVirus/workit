@@ -53,14 +53,37 @@ import { forgetPersonSeen, personSession, typedByPerson, type PersonSession } fr
 import type { HookInput } from "./protocol";
 import { sessionMarkerFile } from "./session-marker";
 
-/** So much of a question and of its recommendation the ledger keeps. */
-export const TEXT_MAX = 300;
-export const RECOMMEND_MAX = 160;
+/** So much of an answer the ledger keeps. An older version cut a question there too. */
+const SHORT_MAX = 300;
+/** So many bytes of a question, its recommendation and its piece fit a row, which has 4096 in all. */
+const TEXT_BYTES = 2200;
+const RECOMMEND_BYTES = 1000;
+const PIECE_BYTES = 160;
 
 export const cut = (text: string, max: number): string => {
   const letters = Array.from(text);
   return letters.length > max ? `${letters.slice(0, max - 1).join("")}…` : text;
 };
+
+const bytesOf = (text: string): number => Buffer.byteLength(JSON.stringify(text)) - 2;
+/** All of `text`, but for one that no row holds: that ends behind a word. */
+const fitted = (text: string, max: number): string => {
+  let room = max - bytesOf("…");
+  if (bytesOf(text) <= max) return text;
+  const letters: string[] = [];
+  for (const letter of text) {
+    room -= bytesOf(letter);
+    if (room < 0) break;
+    letters.push(letter);
+  }
+  return `${letters.join("").replace(/\s+\S{0,60}$/u, "")}…`;
+};
+
+/** `part` is how an older version or the recap cut `text`. */
+const isCutOf = (part: string, text: string): boolean =>
+  part.endsWith("…") && askKey(part) === askKey(cut(text, SHORT_MAX));
+const isSame = (one: string, two: string): boolean =>
+  askKey(one) === askKey(two) || isCutOf(one, two) || isCutOf(two, one);
 
 /**
  * The item of each ask: the same in every plugin instance and process that sees
@@ -84,9 +107,7 @@ const withItems = <T extends Ask>(
     }
   });
 
-const short = (text: string): string => cut(text, TEXT_MAX);
-
-/** The item of each ask of a list: the one of `known` that has these words by now, else its own. */
+/** The item of each ask of a list: the one of `known` that has these words by now, whole or cut, else its own. */
 const listed = <T extends Ask>(
   session: string,
   asks: readonly T[],
@@ -94,16 +115,20 @@ const listed = <T extends Ask>(
   taken: Set<string>,
 ): (T & { item: string })[] =>
   asks.flatMap((ask) => {
-    const key = askKey(short(ask.text));
-    const same = known.find(({ item, text }) => !taken.has(item) && askKey(text) === key);
+    const words = fitted(ask.text, TEXT_BYTES);
+    const alike = known.filter(({ item, text }) => !taken.has(item) && isSame(text, words));
+    const [own] = withItems(session, [ask]);
+    // Two may begin with the same letters, and an older row has no more of them.
+    const same =
+      alike.find(({ text }) => askKey(text) === askKey(words)) ??
+      alike.find(({ item }) => item === own.item) ??
+      alike[0];
     if (!same) return withItems(session, [ask], taken);
     taken.add(same.item);
-    return [{ ...ask, item: same.item }];
+    return [{ ...ask, item: same.item, text: isCutOf(ask.text, same.text) ? same.text : ask.text }];
   });
 
 type Row = { type: string } & Record<string, unknown>;
-/** A question as the agent wrote it, before the ledger cuts it. */
-export type Listed = Ask & { item: string };
 
 /** Where an ask was found: a whole list, one that does not replace the older one (it was cut, or the person is away), the question tool, or `workit away`. */
 type AskSource = "list" | "other" | "tool" | "park";
@@ -120,9 +145,12 @@ const askedRow = (
     known?.via === "list"
       ? { ...ask, ...(via === "tool" ? known : {}), via: known.via }
       : { ...ask, via };
-  const text = short(next.text);
+  const text = fitted(next.text, TEXT_BYTES);
   const kept = anew ? undefined : known?.recommend;
-  const recommend = next.recommend ? cut(next.recommend, RECOMMEND_MAX) : kept;
+  const recommend =
+    next.recommend && !(kept && isCutOf(next.recommend, kept))
+      ? fitted(next.recommend, RECOMMEND_BYTES)
+      : kept;
   const piece = ask.piece ?? known?.piece;
   if (
     known?.text === text &&
@@ -187,7 +215,7 @@ const rowsFor = (
   read: readonly StoredRow[],
   written: readonly StoredRow[],
   { asks: found, via, by, at, settled = [] }: Found,
-): { rows: Row[]; asks: Listed[] } => {
+): Row[] => {
   const before = [...read, ...written];
   const { open, left } = asksIn(before);
   const ever = askedIn(before);
@@ -212,17 +240,17 @@ const rowsFor = (
   const over = new Set(closed.map(({ item }) => item));
   const gone = by === "list" && asks.length ? leftOut(until, session, said) : [];
   const lineFor = (ask: OpenAsk) => settled.findLast(({ id }) => id === shortId(ask));
-  const rows = [
+  return [
     ...gone.filter(({ item }) => !over.has(item)).map((ask): Row => settledRow(ask, "left")),
     ...closed.map((ask): Row => {
       const { words = "", theirs } = lineFor(ask) ?? {};
       const row = theirs ? theirsRow(ask) : settledRow(ask, "said");
-      return { ...row, answer: cut(redactProse(quoted(words)), RECOMMEND_MAX) };
+      return { ...row, answer: cut(redactProse(quoted(words)), SHORT_MAX) };
     }),
     ...asks.flatMap((ask): Row[] => {
       const old = ever.find(({ item }) => item === ask.item);
       // A recommendation is for the words it came with.
-      const anew = old !== undefined && askKey(old.text) !== askKey(short(ask.text));
+      const anew = old !== undefined && !isSame(old.text, fitted(ask.text, TEXT_BYTES));
       const row = askedRow(
         // Said again without its recommendation, also when it fell out or was closed.
         { ...ask, recommend: ask.recommend ?? (anew ? undefined : old?.recommend) },
@@ -237,7 +265,6 @@ const rowsFor = (
     // What was settled after this answer says more than the answer does.
     ({ item }) => at === undefined || !settledSince(read, item, at),
   );
-  return { rows, asks };
 };
 
 /** Stops at the first row that cannot be written, so nothing is kept in part. */
@@ -354,25 +381,21 @@ const repeatOf = (ask: OpenAsk, asks: Asks) => {
 /** How the item `ask` that a list brings back was over: in the same words, else by what it names. */
 const overBefore = (ask: OpenAsk, before: Asks, after: Asks): Over | null => {
   const old = overIn(before).find(({ item }) => item === ask.item);
-  if (old && askKey(old.text) === askKey(ask.text))
-    return before.theirs.includes(old) ? "theirs" : "answered";
+  if (old && isSame(old.text, ask.text)) return before.theirs.includes(old) ? "theirs" : "answered";
   return repeatOf(ask, after) ? "named" : null;
 };
 
-/** The questions of `found`, with their items. */
-const keep = (input: HookInput, found: readonly Found[]): Listed[] => {
+const keep = (input: HookInput, found: readonly Found[]): void => {
   const some = found.filter(({ asks, settled }) => asks.length || settled?.length);
   const person = some.length ? personSession(input) : null;
-  if (!person) return [];
+  if (!person) return;
   const file = shownFile(input, person);
   const last = readShown(file);
   const read = sessionAskRows(input.cwd, person.session);
-  if (!read.ok) return [];
+  if (!read.ok) return;
   const written: StoredRow[] = [];
-  const all: Listed[] = [];
   for (const each of some) {
-    const { rows, asks } = rowsFor(person.session, read.value, written, each);
-    all.push(...asks);
+    const rows = rowsFor(person.session, read.value, written, each);
     // Before the rows: a hook that is killed in between leaves nothing that nobody looks for.
     if (rows.length && !written.length) writeShown(file, dueNow(last));
     written.push(...write(input, person, rows));
@@ -397,7 +420,6 @@ const keep = (input: HookInput, found: readonly Found[]): Listed[] => {
   }
   // An answer often comes within the minute in which a second message is not recorded.
   forgetPersonSeen(input, person);
-  return all;
 };
 
 /**
@@ -427,12 +449,12 @@ const whole = (answers: readonly Answer[]): Answer[] => {
   return joined;
 };
 
-/** The answers of one run, oldest first: the list of each, and what its last lines settle. What they ask. */
-export function recordRunAsks(input: HookInput, answers: readonly Answer[]): Listed[] {
+/** The answers of one run, oldest first: the list of each, and what its last lines settle. */
+export function recordRunAsks(input: HookInput, answers: readonly Answer[]): void {
   try {
     // Nobody read the older list yet: while the person is away a list only adds to it.
     const away = readAway() !== null;
-    return keep(
+    keep(
       input,
       whole(answers).map(({ text: said, at, cut: part }): Found => {
         // The end of an answer that was cut is not its end, and its list not the whole one.
@@ -443,12 +465,11 @@ export function recordRunAsks(input: HookInput, answers: readonly Answer[]): Lis
     );
   } catch {
     // Fail open: the answer itself still says it.
-    return [];
   }
 }
 
 /** The end of an answer, on a host that hands over its last message. */
-export const recordAnswerAsks = (input: HookInput, message: string | null): Listed[] =>
+export const recordAnswerAsks = (input: HookInput, message: string | null): void =>
   recordRunAsks(input, message ? [{ text: message }] : []);
 
 /** So many repeats the hint names. */
@@ -846,14 +867,14 @@ export function parkAsk(
   if (!at || !read?.ok) return null;
   const { open, left } = asksIn(read.value);
   const clean = (text: string | undefined, max: number) =>
-    text?.trim() ? cut(redactProse(quoted(text).trim()), max) : undefined;
+    text?.trim() ? fitted(redactProse(quoted(text).trim()), max) : undefined;
   const known =
     what.length >= 6 ? [...open, ...left].find(({ item }) => item.startsWith(what)) : undefined;
-  const words = known?.text ?? clean(what, TEXT_MAX);
+  const words = known?.text ?? clean(what, TEXT_BYTES);
   if (!words) return null;
   const [{ item }] = known ? [known] : withItems(at.session, [{ text: words }]);
-  const advice = clean(recommend, RECOMMEND_MAX) ?? known?.recommend;
-  const blocks = clean(piece, 80) ?? known?.piece;
+  const advice = clean(recommend, RECOMMEND_BYTES) ?? known?.recommend;
+  const blocks = clean(piece, PIECE_BYTES) ?? known?.piece;
   const stored = write(input, at, [
     {
       type: "needs.asked",
@@ -912,7 +933,7 @@ export function recordAnswers(input: HookInput, questions: unknown, answers: unk
       if (!given.length) return [];
       // Also the item that came to these words.
       const asks = waits.filter(
-        (each) => each.item === item || askKey(each.text) === askKey(short(text)),
+        (each) => each.item === item || isSame(each.text, fitted(text, TEXT_BYTES)),
       );
       const picked = given.map((each) => chosen(String(each), labels));
       const answer = picked.every((each) => each !== null)
@@ -920,7 +941,7 @@ export function recordAnswers(input: HookInput, questions: unknown, answers: unk
         : [];
       return asks.map((ask) => ({
         ...settledRow(ask, "answered"),
-        ...(answer.length ? { answer: short(answer.join(", ")) } : {}),
+        ...(answer.length ? { answer: cut(answer.join(", "), SHORT_MAX) } : {}),
       }));
     });
     write(input, at, rows);
@@ -969,9 +990,10 @@ export function quotedAsksNote(input: HookInput, metadata: unknown): string | nu
     if (!read?.ok) return null;
     const { open, left } = asksIn(read.value);
     // By its item where the card knows it, else by the words that the ledger keeps of it.
-    const keys = new Set(on.map(({ text, item }) => item ?? askKey(short(quotedQuestion(text)))));
-    const asks = [...open, ...leftToSee({ left })].filter(
-      ({ item, text }) => keys.has(item) || keys.has(askKey(text)),
+    const asks = [...open, ...leftToSee({ left })].filter((ask) =>
+      on.some(({ text, item }) =>
+        item ? item === ask.item : isSame(quotedQuestion(text), ask.text),
+      ),
     );
     if (!asks.length) return null;
     const texts = cutApart(

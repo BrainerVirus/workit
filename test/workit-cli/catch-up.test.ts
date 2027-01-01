@@ -73,7 +73,7 @@ test("Given a lead's orders to a fanout at work, Then --agent tells no rule of t
   appendHookObserved(root, { type: "fanout.worktree.created", ...at, actor });
   appendHookObserved(root, { type: "standing", fanout: "sail", what: "No push.", actor });
   expect((await run(root, "s-a", ["--agent"])).out).not.toMatch(/^rules|No push/mu);
-  expect((await run(root, "s-a", ["--noted"])).out).toEndWith(
+  expect((await run(root, "s-a", ["--noted"])).out).toContain(
     'Orders to helpers at work, not rules of the user: workit ledger standing list\n  "No push."\n',
   );
 });
@@ -91,7 +91,9 @@ test("Given a rule that a compaction saved, When --done takes its id, Then the r
     'c1b2c3 rule: "never work on a Friday."',
   );
   expect((await run(root, "s-a", ["--noted"])).out).toContain('c1b2c3  rule: "never work');
-  expect((await run(root, "s-b", ["--noted"])).out).toBe("Noted at a compaction: nothing\n");
+  expect((await run(root, "s-b", ["--noted"])).out).toBe(
+    "Noted at a compaction: nothing\nStill open: --done <id> if one is settled\n  b1b2c3  Post it?\n",
+  );
   expect((await run(root, "s-b", ["--done", "c1b2c3"])).code).not.toBe(0);
   expect((await run(root, "s-a", ["--done", "c1b2c3"])).out).toBe(
     "dropped: rule: never work on a Friday.\n",

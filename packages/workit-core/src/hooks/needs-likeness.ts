@@ -11,14 +11,13 @@ const contentOf = (word: string): string | null => {
   return own && !SMALL.has(own) ? own : null;
 };
 
-const shorten = (text: string, max: number): string => {
+/** At most `max` letters, and no half of a word unless that is a long one. */
+export const shorten = (text: string, max: number): string => {
   const letters = Array.from(text);
-  return letters.length > max
-    ? `${letters
-        .slice(0, max - 1)
-        .join("")
-        .trimEnd()}…`
-    : text;
+  if (letters.length <= max) return text;
+  const start = letters.slice(0, max - 1).join("");
+  const words = /\s/u.test(letters[max - 1]) ? start : start.replace(/\s+\S{1,20}$/u, "");
+  return `${words.trimEnd()}…`;
 };
 
 /**

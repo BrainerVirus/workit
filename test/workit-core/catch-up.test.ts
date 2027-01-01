@@ -266,7 +266,7 @@ test("Given an agent that stopped this morning with nothing open, Then the line 
   expect(person(stateOf(place))).toStartWith("You were away 10 h. The agent stopped at 05:11.\n");
 });
 
-test("Given far too much of everything, Then 25 lines and 300 tokens hold at any width, and what is left out is counted", () => {
+test("Given far too much of everything, Then the questions are whole, 25 lines and 300 tokens hold for the rest at any width, and what is left out is counted", () => {
   const long = "a rather long sentence that goes on about many things ".repeat(6);
   const state = stateOf(
     repo([
@@ -283,12 +283,14 @@ test("Given far too much of everything, Then 25 lines and 300 tokens hold at any
       next(MINUTE, long),
     ]),
   );
-  for (const columns of [undefined, 60, 80]) fits(person(state, columns));
   const text = person(state);
+  for (const columns of [undefined, 60, 80])
+    fits(person(state, columns).replace(/^Needs you[^]*?(?=^Done)/mu, ""));
+  expect(text).toContain(`  1. 13 ${long.trim()}   I recommend: ${long.trim()}\n`);
   expect(text).toContain("Done       50 since yesterday, all new (+)\n");
   const shown = text.match(/^ {2}\d+\. /gmu)?.length ?? 0;
   expect(shown).toBeGreaterThan(1);
-  expect(text).toContain(`     ${14 - shown} more`);
+  expect(text).toContain(`     ${14 - shown} more: workit catch-up --noted\n`);
 });
 
 test("Given one part too much, Then Done gives way and all nine questions stay", () => {

@@ -282,6 +282,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
   /** What an agent says was settled: it may be wrong, and only here it can be seen. */
   const settled = asks?.value.settled ?? [];
   const out = asks ? leftToSee(asks.value).toReversed() : [];
+  const open = asks?.value.open ?? [];
   const theirs = asks?.value.theirs ?? [];
   /** What a click of the person in a panel closed. */
   const clicked = (asks?.value.done ?? []).filter((ask) => ask.clicked);
@@ -295,12 +296,14 @@ export async function run(argv: string[], io: Io): Promise<number> {
     ...(asks ? { settledAsks: settled.map(withId), clickedDone: clicked.map(withId) } : {}),
   };
   return emit(io, ok(data), () => {
-    const closed = out.length
-      ? [
-          "Left out of the newest list: --done <id> if it is settled, --reopen <id> if it still waits",
-          ...out.map(lineOf),
-        ]
+    const closed = open.length
+      ? ["Still open: --done <id> if one is settled", ...open.map(lineOf)]
       : [];
+    if (out.length)
+      closed.push(
+        "Left out of the newest list: --done <id> if it is settled, --reopen <id> if it still waits",
+        ...out.map(lineOf),
+      );
     if (settled.length)
       closed.push(
         "Settled, says the agent: --reopen <id> if one still waits, --done <id> if it does not",

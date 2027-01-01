@@ -10,7 +10,6 @@ import { createMcpServer } from "@/packages/workit-mcp/src/index";
 import { catchUpStep } from "@/packages/workit-claude-code/src/catch-up";
 import { serveCard } from "@/packages/workit-mcp/src/card/serve";
 import { dispatchHook, recordAnswerAsks } from "@/packages/workit-core/src/hooks/index";
-import { RECOMMEND_MAX, TEXT_MAX, cut } from "@/packages/workit-core/src/hooks/needs-you";
 import { stateDir } from "@/packages/workit-core/src/core/workit-paths.mjs";
 import { noteDraws } from "@/packages/workit-core/src/hooks/catch-up-thread";
 import { asksInSession } from "@/packages/workit-core/src/needs-you";
@@ -213,12 +212,15 @@ for (const host of [CLAUDE, CODEX]) {
     );
   });
 
-  test(`${host.host}: Given a question longer than the ledger keeps, Then the card has all of it, and a comment on it finds it`, async () => {
+  test(`${host.host}: Given a long question that an older version cut in the ledger, When it is listed again, Then the card has all of it, and a comment on it finds it`, async () => {
     inT3(host);
     const long = `Should the report and \`the mail\` change together, ${"or one after the other, ".repeat(20)}now?`;
     const advice = `the page first, ${"since the office prints on Monday, ".repeat(8)}then the rest`;
     const said = `**Needs you**\n1. ${long} (I recommend: ${advice})`;
-    const row = { ...ask(190, cut(long, TEXT_MAX)), recommend: cut(advice, RECOMMEND_MAX) };
+    const row = {
+      ...ask(190, `${long.slice(0, 299)}…`),
+      recommend: `${advice.slice(0, 159)}…`,
+    };
     const root = repo([seen(300), ...work(295, 200), row]);
     const payload = fixture(host.file, "stop", root, {
       session_id: "s-a",
