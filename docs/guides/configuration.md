@@ -376,6 +376,8 @@ workit sessions show 3f2a --words
   A bare random string is not recognised, nor is a password in a plain sentence.
 - **Quotes.** An answer can quote a file or the output of a command: that part is kept with it. Text that you pasted counts as typed when the
   host does not mark it, as in OpenCode's terminal.
+- **T3 Code.** What another agent, a scheduled task, a delegated task or a watched pull request sent into a thread is kept as a
+  `report`, also when you pasted such a line yourself and wrote below it.
 - **When.** Workit's cleanup in the background reads what is new, at the lowest priority and for about
   half a minute at a time. The first days of an old history may take a few of these runs.
 - **How long.** Texts are packed by session and month, and a pack goes when its newest text is 400 days old. The oldest text in

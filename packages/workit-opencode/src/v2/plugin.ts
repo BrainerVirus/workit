@@ -28,7 +28,9 @@ import { createV2Lifecycle } from "./lifecycle";
 import { createAway } from "./catch-up-away";
 import { createCompactions, roomIn } from "./catch-up-compaction";
 import { CATCH_UP_COMMAND } from "@workit-dev/core/src/hooks/catch-up-show";
+import { holdReturn } from "@workit-dev/core/src/hooks/person-seen";
 import { createAsked } from "./catch-up-asked";
+import { createSaid } from "./catch-up-said";
 import { createPart, LOOK_MS } from "./catch-up-part";
 import { signOf } from "@workit-dev/core/src/catch-up-helpers";
 import { createFailedHelpers } from "./failed-helpers";
@@ -232,6 +234,7 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
   const compactions = createCompactions(root);
   const hostWork = createHostWork(ctx);
   const showLine = lineFor(ctx);
+  const said = createSaid(ctx);
   const loaded = Date.now();
   const nextModel = createNextModel(
     ctx,
@@ -447,25 +450,33 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
     if (!waits) overviews.delete(session.id);
     const back = observePerson(root, session, text, {
       ...how,
-      waits: waits || Boolean(late) || asked.waits(session.id),
+      waits: waits || Boolean(late) || asked.waits(session.id) || said.waits(session.id),
     });
     const next = late ?? back;
     if (next) overviews.set(session.id, { ...next, at: Date.now() });
   };
-  /** The overview that waits for the session, once, and what to call when it does not arrive. */
-  const takeOverview = (sessionID: string) => {
+  /** The overview that waits for the session, once; its `take` gives what to call when it does not arrive. */
+  const nextOverview = (sessionID: string) => {
     const waiting = overviews.get(sessionID);
     overviews.delete(sessionID);
     // Left out here it is still owed, and the next message brings it, unless this was the last try.
     const isLate = waiting && Date.now() - waiting.at > 10 * 60_000;
     const next = isLate ? waiting.expire() : waiting;
-    const undo = next?.take();
-    if (!next || !undo) return undefined;
-    const lost = (): void => {
-      const say = undo();
-      if (say) spawnNotes.set(sessionID, [...(spawnNotes.get(sessionID) ?? []), { text: say }]);
+    if (!next) return undefined;
+    const take = () => {
+      const undo = next.take();
+      if (!undo) return null;
+      return (): void => {
+        const say = undo();
+        if (say) spawnNotes.set(sessionID, [...(spawnNotes.get(sessionID) ?? []), { text: say }]);
+      };
     };
-    return { ...next, lost };
+    return { ...next, take };
+  };
+  const takeOverview = (sessionID: string) => {
+    const next = nextOverview(sessionID);
+    const lost = next?.take();
+    return next && lost ? { ...next, lost } : undefined;
   };
   /** `description` on the screen, where there is one, `text` for the model before the prompt it goes with; false when it did not arrive in time. */
   const tell = async (
@@ -486,9 +497,17 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
     return Promise.race([sent, pause(2_000).then(() => false)]);
   };
   /** The overview in a window's card if one takes it, else for the conversation; what the model hears of it and of the card of the command. */
-  const showOverview = async (sessionID: string) => {
-    const overview = takeOverview(sessionID);
+  const showOverview = async (sessionID: string, isInT3: boolean) => {
     const heard = asked.note(sessionID);
+    if (isInT3) {
+      const next = nextOverview(sessionID);
+      if (!next) return { notes: [heard], isDrawn: Boolean(heard) };
+      const { text, take: settle } = next;
+      const note = said.ask(sessionID, { text, settle, release: holdReturn() });
+      // Sent once: when it does not arrive the run ends without it, and it is still owed.
+      return { notes: [heard, note], isDrawn: true, note, lost: () => {} };
+    }
+    const overview = takeOverview(sessionID);
     const drawn = part && overview?.card?.();
     if (!drawn || !(await part.show(sessionID, drawn.card, overview)))
       return { ...overview, notes: [heard, overview?.note], isDrawn: Boolean(heard) };
@@ -498,6 +517,7 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
   const onLook = async (sessionID: string): Promise<void> => {
     const session = await sessionFacts(ctx, sessionID);
     if (!session || !sameWorkspace(root, session.directory)) return;
+    said.looked(sessionID);
     noteBack(session, "!", { isAnswer: false, isLook: true });
     if (!overviews.get(sessionID)?.card) return;
     const overview = takeOverview(sessionID);
@@ -531,6 +551,9 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
   ): Promise<void> => {
     try {
       const session = await sessionFacts(ctx, sessionID);
+      if (prompt) said.prompted(sessionID, prompt.messageID);
+      // A run whose end nobody heard of.
+      if (prompt && session?.running === false) await said.ended(sessionID);
       // Before this message gets its row: what is taken back came earlier.
       if (session && prompt) await undo.onPrompt(sessionID, session.undoStaged);
       if (session && prompt) noteBack(session, prompt.text);
@@ -556,12 +579,15 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
           : null;
       const point = session && updatePoint(session, prompt?.delivery);
       if (!session || !point) return;
-      const overview = point === "hold" ? undefined : await showOverview(sessionID);
+      const isInT3 = said.isLast(sessionID);
+      const overview = point === "hold" ? undefined : await showOverview(sessionID, isInT3);
       const quotes = point === "hold" ? undefined : quoteNotes.get(sessionID);
       // Taken before it is sent: two tools may end at once.
       if (quotes) quoteNotes.delete(sessionID);
       const absent =
-        point === "hold" || !sameWorkspace(root, session.directory) ? null : away.take(session);
+        point === "hold" || !sameWorkspace(root, session.directory)
+          ? null
+          : away.take(session, isInT3);
       if (!claude.serves(sessionID, session.model?.providerID)) {
         // A message of its own: a changed system prompt would cost the provider's prompt cache.
         const told = point === "prompt" ? asks : null;
@@ -665,6 +691,7 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
       return lead ? { lead: lead.session, isIdle: session.running !== true } : null;
     },
     part,
+    said,
   );
   /** Enrich a child session with `nested` when it is depth 2 or deeper (#1141). */
   const injectionSessionOf = async (
@@ -1022,7 +1049,10 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
           const data = event.data as { sessionID?: unknown } | undefined;
           if (event.type in RUNS && typeof data?.sessionID === "string") {
             void stampSession(data.sessionID, RUNS[event.type]).catch(() => undefined);
-            if (!RUNS[event.type]) void asked.show(data.sessionID);
+            if (!RUNS[event.type]) {
+              void asked.show(data.sessionID);
+              void said.ended(data.sessionID);
+            }
           }
           void stampShell(event);
           hostWork.onEvent(event);
@@ -1062,6 +1092,7 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
     secret?.stop();
     part?.stop();
     asked.stop();
+    said.stop();
     nextModel.stop();
     stopRoleAgents();
   };

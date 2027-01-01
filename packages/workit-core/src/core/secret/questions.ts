@@ -146,7 +146,7 @@ export const NOT_RUN: Readonly<
   no_answer:
     "No answer in time; the command did not run. Do not ask in the chat; go on with other work and ask again when the user is back.",
   away: "The user is away; nothing was asked and the command did not run. Do not ask in the chat; go on with other work and ask again when the user is back.",
-  no_field: `No password field answered, so the command did not run. Tell the user: in OpenCode Desktop enable Workit under Settings > Extensions > Plugins and ask again, or run the command yourself in a terminal. ${NEVER_IN_CHAT}.`,
+  no_field: `No password field answered, so the command did not run. Tell the user: in OpenCode Desktop enable Workit under Settings > Extensions > Plugins and ask again. An app that has no such field, such as T3 Code, cannot ask: there they run the command themselves in a terminal. ${NEVER_IN_CHAT}.`,
   busy: "Another question for a secret stands on the user's screen, so this one was not asked and the command did not run. The user sees that it came. Do not ask in the chat; go on with other work and ask again in a few minutes.",
   remote: `OpenCode's server is not on the user's machine, so the command did not run. ${YOURSELF}`,
   off: `The user turned the password field off; the command did not run. ${YOURSELF}`,
