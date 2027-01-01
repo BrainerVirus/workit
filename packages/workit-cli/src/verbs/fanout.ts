@@ -652,7 +652,9 @@ async function worktree(argv: string[], io: Io): Promise<number> {
         ? `released slice ${data.slice}: its worktree ${data.path} was gone already; branch ${data.branch} kept`
         : `released slice ${data.slice}: removed ${data.path}${data.dirty.length ? ` (dropped ${data.dirty.length} uncommitted change${data.dirty.length === 1 ? "" : "s"}, recorded in the ledger)` : ""}; branch ${data.branch} kept`
       : `slice ${data.slice}: nothing released`,
-    ...data.scratch.map((dir) => `  removed scratch ${dir}`),
+    ...data.scratch.map(
+      (dir) => `  removed scratch ${dir}; what it held is kept: workit gc --packed`,
+    ),
     ...data.notes.map((note) => `note: ${note}`),
   ]);
 }

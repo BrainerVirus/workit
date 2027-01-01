@@ -63,8 +63,10 @@ import {
   type LinkedDependencies,
 } from "./worktree-deps";
 import { heldWithin, stopProcesses } from "./core/procs";
+import { handOver } from "./core/old-notes-store";
 import { personStepsIn } from "./core/person-command";
 import { removeTree } from "./core/remove-tree";
+import { SCRATCH_DIR, SCRATCH_MARK, SCRATCH_OWNER_FILE } from "./core/scratch-names";
 import { recordBranchBase } from "./core/release-tracks";
 import { stateDir } from "./core/workit-paths.mjs";
 import { FANOUT_DEPS_MODES, workspaceFanoutDeps, type FanoutDepsMode } from "./core/workspaces";
@@ -86,7 +88,7 @@ import { withStackLock, withStackLockSync } from "./stack";
 import { createdWorktrees, fanoutRows } from "./ledger-queries";
 
 const SLOW = GIT_TIMEOUTS.worktree;
-export const SCRATCH_DIR = ".workit-scratch";
+export { SCRATCH_DIR };
 const EXCLUDE_LINE = `/${SCRATCH_DIR}/`;
 /** Dirty paths kept in the ledger row: it has a 4 KB line limit. */
 const DIRTY_ROW_BYTES = 2000;
@@ -1081,7 +1083,7 @@ export const isWorkerScratch = (dir: string, env: NodeJS.ProcessEnv = process.en
  * scratch root through real directories only (no symlink on the way) and,
  * where it exists, be made of directories this user owns.
  */
-function scratchProblem(dir: string, env: NodeJS.ProcessEnv): string | null {
+export function scratchProblem(dir: string, env: NodeJS.ProcessEnv): string | null {
   const root = path.resolve(scratchRoot(env));
   const target = path.resolve(dir);
   if (!underRoot(target, root)) return `${dir} is not under ${root}`;
@@ -1111,9 +1113,6 @@ const scratchBlocked = (problem: Error) =>
     `the worker scratch dir is not safe to use: ${problem.message}`,
     "move that path away (Workit makes it as a real directory this user owns), then run create again",
   );
-
-/** Metadata file identifying the session that created a scratch subfolder. */
-export const SCRATCH_OWNER_FILE = ".workit-owner.json";
 
 const isOwnedRealScratchDir = (dir: string): boolean => {
   try {
@@ -1235,17 +1234,31 @@ export function workerScratchesOf(
   return [...out];
 }
 
+/** What Workit itself puts at the top of a scratch dir; nobody's note. */
+const OWN_SCRATCH_FILES = (): ReadonlySet<string> =>
+  new Set([SCRATCH_OWNER_FILE, SCRATCH_MARK, INSTALL_LOG]);
+
 /**
- * Remove a worker's out-of-tree scratch dir: only a real directory this user
- * owns under the scratch root, reached through no symlink (rm unlinks a
- * symlink inside it, never follows one). Its repo dir goes too once empty.
- * True when it was removed.
+ * End a worker's out-of-tree scratch dir: only a real directory this user owns
+ * under the scratch root, reached through no symlink. One that holds anything
+ * is handed over to be packed and kept (core/old-notes.ts); an empty one goes.
+ * Its repo dir goes too once empty. True when it left its place.
  */
-export function removeWorkerScratch(dir: string, env: NodeJS.ProcessEnv = process.env): boolean {
+export function endWorkerScratch(
+  dir: string,
+  work: { cwd: string; from: string; branch: string | null; landed: boolean },
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
   if (scratchProblem(dir, env) || !fs.existsSync(dir)) return false;
-  removeTree(dir);
+  const root = path.resolve(scratchRoot(env));
+  const ours = OWN_SCRATCH_FILES();
+  if (fs.readdirSync(dir).some((name) => !ours.has(name))) {
+    const { cwd, from, branch, landed } = work;
+    const [repoDir] = path.relative(root, path.resolve(dir)).split(path.sep);
+    handOver(dir, repoDir, { from, repo: mainCheckout(cwd), branch, landed }, env);
+  } else removeTree(dir);
   const parent = path.dirname(path.resolve(dir));
-  if (parent !== path.resolve(scratchRoot(env)))
+  if (parent !== root)
     try {
       fs.rmdirSync(parent);
     } catch {
@@ -1257,7 +1270,7 @@ export function removeWorkerScratch(dir: string, env: NodeJS.ProcessEnv = proces
 /**
  * Where cleanup puts the scratch dir `dir` with the trash entry `name`:
  * `<state>/scratch/<repo>/.trash/<name>/<its own name>`, or null when it is not
- * there or not one removeWorkerScratch would touch.
+ * there or not one endWorkerScratch would touch.
  */
 export const trashedScratchOf = (
   dir: string,
@@ -1726,7 +1739,7 @@ export type ReleaseOutcome = {
   removed: boolean;
   /** Someone had deleted the worktree by hand: the release only says that the slice is over. */
   wasGone?: true;
-  /** The worker's out-of-tree scratch dirs removed with the worktree. */
+  /** The worker's out-of-tree scratch dirs that left with the worktree; what they held is kept (core/old-notes.ts). */
   scratch: string[];
   /** Local commits not on the remote branch; null when it cannot tell. */
   unpushed: number | null;
@@ -1781,7 +1794,19 @@ const lateChanges = (admin: string, tree: string) => (): string | null => {
     : null;
 };
 
-/** Delete a locked worktree that may go, its scratch dirs, and record it. */
+/** End the scratch dirs of a worktree that is released; those that left their place. */
+const endScratches = (cwd: string, target: string, branch: unknown): string[] =>
+  workerScratchesOf(cwd, target).filter((dir) =>
+    // Whether it landed is asked again when it is packed.
+    endWorkerScratch(dir, {
+      cwd,
+      from: dir,
+      branch: typeof branch === "string" ? branch : null,
+      landed: false,
+    }),
+  );
+
+/** Delete a locked worktree that may go, end its scratch dirs, and record it. */
 function finishRelease(
   cwd: string,
   plan: FanoutFile,
@@ -1796,7 +1821,7 @@ function finishRelease(
   let scratch: string[] = [];
   if (failed === null)
     try {
-      scratch = workerScratchesOf(cwd, target).filter((dir) => removeWorkerScratch(dir));
+      scratch = endScratches(cwd, target, row.branch);
       if (row.dirExisted === true) fs.mkdirSync(target, { recursive: true });
     } catch (error) {
       failed = (error as Error).message;
@@ -1966,7 +1991,7 @@ async function releaseWorktree(
       closeRow(cwd, open.row, input.actor, "moved");
     } else if (open) {
       // Its tree and git's record of it are gone: only this was missing.
-      const scratch = workerScratchesOf(cwd, target).filter((dir) => removeWorkerScratch(dir));
+      const scratch = endScratches(cwd, target, open.row.branch);
       if (open.row.dirExisted === true) fs.mkdirSync(target, { recursive: true });
       const recorded = recordRemoved(cwd, plan, slice, target, open.row, input.actor);
       return recorded.ok ? removed(scratch) : failure(recorded);

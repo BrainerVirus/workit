@@ -1,8 +1,32 @@
-// Texts kept for a long time, small, in a SQLite table (docs/specs/session-words.md):
+// What is kept for a long time, small. The words of sessions, in a SQLite table (docs/specs/session-words.md):
 // one row for each owner and month, its texts as one zstd body. Each change of a row is one write of
-// the caller's transaction, so a kill leaves the old body or the new one. Knows nothing of what is kept.
-import { constants, zstdCompressSync, zstdDecompressSync } from "node:zlib";
+// the caller's transaction, so a kill leaves the old body or the new one. And whole folders as streams
+// (core/old-notes-pack.ts). Knows nothing of what is kept.
+import type { Transform } from "node:stream";
+// The namespace: a name that a runtime lacks is undefined here, and stops the load as a named import.
+import * as zlib from "node:zlib";
 import type { SqlDb } from "./threads/sqlite";
+
+/** `gzip` where the runtime has no zstd. */
+export type PackFormat = "zstd" | "gzip";
+
+export const packRuntime = {
+  hasZstd: (): boolean => typeof zlib.createZstdCompress === "function",
+};
+
+/** As small as possible; the checksum finds a byte that changed on the disk (gzip always has one). */
+export const packer = (format: PackFormat, level: number): Transform =>
+  format === "zstd"
+    ? zlib.createZstdCompress({
+        params: {
+          [zlib.constants.ZSTD_c_compressionLevel]: level,
+          [zlib.constants.ZSTD_c_checksumFlag]: 1,
+        },
+      })
+    : zlib.createGzip({ level: 9 });
+
+export const unpacker = (format: PackFormat): Transform =>
+  format === "zstd" ? zlib.createZstdDecompress() : zlib.createGunzip();
 
 export type Piece = { at: number; kind: string; text: string };
 
@@ -23,14 +47,14 @@ const monthOf = (at: number): number => {
 };
 
 const pack = (pieces: readonly Piece[]): Uint8Array =>
-  zstdCompressSync(
+  zlib.zstdCompressSync(
     Buffer.from(JSON.stringify(pieces.map(({ at, kind, text }) => [at, kind, text]))),
-    { params: { [constants.ZSTD_c_compressionLevel]: LEVEL } },
+    { params: { [zlib.constants.ZSTD_c_compressionLevel]: LEVEL } },
   );
 
 export const unpack = (body: unknown): Piece[] =>
   (
-    JSON.parse(zstdDecompressSync(body as Uint8Array).toString("utf8")) as [
+    JSON.parse(zlib.zstdDecompressSync(body as Uint8Array).toString("utf8")) as [
       number,
       string,
       string,

@@ -13,6 +13,7 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readFileSync,
   realpathSync,
   utimesSync,
   writeFileSync,
@@ -22,6 +23,7 @@ import path from "node:path";
 import { cwdProbe } from "@/packages/workit-core/src/core/cleanup";
 import { sweepScratch, writeScratchOwner } from "@/packages/workit-core/src/core/cleanup-scratch";
 import { claimLiveSession, endLiveSession } from "@/packages/workit-core/src/core/live-session";
+import { takeAutoGcNotice } from "@/packages/workit-core/src/hooks/auto-gc";
 import { worktreesDir } from "@/packages/workit-core/src/core/workit-paths.mjs";
 import type { Io } from "@/packages/workit-cli/src/output";
 import { run as gc } from "@/packages/workit-cli/src/verbs/gc";
@@ -30,9 +32,8 @@ import { removeDir } from "@/test/shared/helpers/remove-dir";
 import { spawnHeavyTimeout } from "@/test/shared/timeouts";
 
 // #1248: `workit gc --scratch [--apply]` lists scratch folders with size, age,
-// owner session, and process-use state; removes only ended-session owned
-// folders while preserving active, KEEP, in-use, existing-worktree, and
-// unknown-owner folders.
+// owner session, and process-use state. --apply packs what nobody used for 7
+// days (#1545) and preserves active, KEEP, in-use and existing-worktree folders.
 
 setDefaultTimeout(spawnHeavyTimeout());
 
@@ -106,9 +107,10 @@ const runCli = async (argv: string[], cwd: string) => {
   return { code, stdout };
 };
 
-test("Given ended-session, active-session, KEEP, in-use, unknown-owner, and checkout scratch folders, When gc --scratch runs, Then dry-run lists size/age/owner/in-use and --apply removes only ended-session owned folders", async () => {
+test("Given ended-session, active-session, KEEP, in-use, unknown-owner, and checkout scratch folders, When gc --scratch runs, Then dry-run lists size/age/owner/in-use and --apply packs only what is over and unused", async () => {
   const { main } = setupRepo();
   const now = Date.now();
+  const unused = 8 * 24 * 3_600_000;
   const env = { ...process.env, PATH: process.env.PATH ?? "", WORKIT_STATE_DIR: stateDirPath };
 
   // Record an ended session and an active session in live-sessions.
@@ -127,15 +129,15 @@ test("Given ended-session, active-session, KEEP, in-use, unknown-owner, and chec
     { now: new Date(now - 60_000) },
   );
 
-  // 1. Ended-session owned folder under `<state>/scratch/sessions/` (REMOVABLE).
+  // 1. Ended-session owned folder under `<state>/scratch/sessions/` (PACKED).
   const endedDir = path.join(stateDirPath, "scratch", "sessions", "sess-ended");
   mkdirSync(endedDir, { recursive: true });
   const endedPayload = path.join(endedDir, "build.bin");
   writeFileSync(endedPayload, Buffer.alloc(64 * 1024));
   writeScratchOwner(endedDir, { session: "sess-ended", now: now - 2 * 3_600_000 });
-  ageDir(endedPayload, 2 * 3_600_000, now);
-  ageDir(path.join(endedDir, ".workit-owner.json"), 2 * 3_600_000, now);
-  ageDir(endedDir, 2 * 3_600_000, now);
+  ageDir(endedPayload, unused, now);
+  ageDir(path.join(endedDir, ".workit-owner.json"), unused, now);
+  ageDir(endedDir, unused, now);
 
   // 2. Active-session owned folder (KEPT).
   const activeDir = path.join(stateDirPath, "scratch", "sessions", "sess-active");
@@ -156,7 +158,7 @@ test("Given ended-session, active-session, KEEP, in-use, unknown-owner, and chec
   writeScratchOwner(inUseDir, { session: "sess-ended", now: now - 2 * 3_600_000 });
   cwdProbe.list = () => [{ pid: 9999, name: "cargo", cwd: inUseDir }];
 
-  // 5. Unknown-owner folder under `<state>/scratch/proj/mystery` (REPORTED ONLY, NEVER DELETED).
+  // 5. Unknown-owner folder under `<state>/scratch/proj/mystery` (KEPT: used today).
   const unknownDir = path.join(stateDirPath, "scratch", "proj", "mystery");
   mkdirSync(unknownDir, { recursive: true });
   writeFileSync(path.join(unknownDir, "blob.o"), "mystery bytes");
@@ -168,15 +170,15 @@ test("Given ended-session, active-session, KEEP, in-use, unknown-owner, and chec
   mkdirSync(liveWtScratch, { recursive: true });
   writeScratchOwner(liveWtScratch, { session: "sess-ended", now: now - 2 * 3_600_000 });
 
-  // 7. Checkout `.workit-scratch/` subfolders: one owned by ended session (REMOVABLE), one unknown (KEPT).
+  // 7. Checkout `.workit-scratch/` subfolders: one owned by ended session (PACKED), one unknown (KEPT).
   const checkoutEnded = path.join(main, ".workit-scratch", "verifier-ended");
   mkdirSync(checkoutEnded, { recursive: true });
   const checkoutProbe = path.join(checkoutEnded, "probe.bin");
   writeFileSync(checkoutProbe, Buffer.alloc(32 * 1024));
   writeScratchOwner(checkoutEnded, { session: "sess-ended", now: now - 2 * 3_600_000 });
-  ageDir(checkoutProbe, 2 * 3_600_000, now);
-  ageDir(path.join(checkoutEnded, ".workit-owner.json"), 2 * 3_600_000, now);
-  ageDir(checkoutEnded, 2 * 3_600_000, now);
+  ageDir(checkoutProbe, unused, now);
+  ageDir(path.join(checkoutEnded, ".workit-owner.json"), unused, now);
+  ageDir(checkoutEnded, unused, now);
 
   const checkoutUnknown = path.join(main, ".workit-scratch", "manual-notes");
   mkdirSync(checkoutUnknown, { recursive: true });
@@ -186,7 +188,7 @@ test("Given ended-session, active-session, KEEP, in-use, unknown-owner, and chec
   const dryCli = await runCli(["gc", "--scratch"], main);
   expect(dryCli.code, dryCli.stdout).toBe(0);
   expect(dryCli.stdout).toContain("dry run");
-  expect(dryCli.stdout).toContain(`would remove ${endedDir}`);
+  expect(dryCli.stdout).toContain(`would pack ${endedDir}`);
   expect(dryCli.stdout).toContain("owner sess-ended");
   expect(dryCli.stdout).toContain("not in use");
   expect(dryCli.stdout).toContain(`kept ${activeDir}`);
@@ -198,17 +200,25 @@ test("Given ended-session, active-session, KEEP, in-use, unknown-owner, and chec
   expect(dryCli.stdout).toContain("owner unknown");
   expect(dryCli.stdout).toContain(`kept ${liveWtScratch}`);
   expect(dryCli.stdout).toContain("worktree still exists");
-  expect(dryCli.stdout).toContain(`would remove ${checkoutEnded}`);
+  expect(dryCli.stdout).toContain(`would pack ${checkoutEnded}`);
   expect(dryCli.stdout).toContain(`kept ${checkoutUnknown}`);
   expect(existsSync(endedDir)).toBe(true);
   expect(existsSync(checkoutEnded)).toBe(true);
 
-  // Apply removes ONLY the two ended-session owned folders.
+  // The biggest first.
+  const order = [endedDir, checkoutEnded, unknownDir].map((dir) => dryCli.stdout.indexOf(dir));
+  expect(order).toEqual(order.toSorted((a, b) => a - b));
+
+  // Apply packs ONLY the two ended-session owned folders.
   const applyCli = await runCli(["gc", "--scratch", "--apply", "--json"], main);
   expect(applyCli.code, applyCli.stdout).toBe(0);
   const data = JSON.parse(applyCli.stdout).data;
-  expect(data.removed.toSorted()).toEqual([checkoutEnded, endedDir].toSorted());
-  expect(data.reclaimedBytes).toBeGreaterThan(96 * 1024);
+  expect(data.removed).toEqual([]);
+  expect(data.packing.left).toEqual([]);
+  expect(data.packing.packed.map((entry: { path: string }) => entry.path)).toEqual([
+    endedDir,
+    checkoutEnded,
+  ]);
 
   expect(existsSync(endedDir)).toBe(false);
   expect(existsSync(checkoutEnded)).toBe(false);
@@ -256,7 +266,7 @@ test("Given a recently modified scratch folder whose live-session marker was jus
   });
   expect(existsSync(scratch)).toBe(true);
 
-  // Once both endedAt and folder mtime are older than idleMs: safely removed.
+  // Once both endedAt and folder mtime are older than idleMs its session has ended; its file stays.
   const later = sweepScratch(main, {
     apply: true,
     env,
@@ -264,8 +274,8 @@ test("Given a recently modified scratch folder whose live-session marker was jus
     now: now + 20 * 60_000,
     idleMs: 15 * 60_000,
   });
-  expect(later.removed).toEqual([scratch]);
-  expect(existsSync(scratch)).toBe(false);
+  expect(later.entries[0]).toMatchObject({ action: "keep", ownerState: "ended" });
+  expect(existsSync(artifact)).toBe(true);
 });
 
 test("Given a process enters a scratch folder between initial scan and pre-delete TOCTOU re-check, Then the fresh snapshot keeps it", () => {
@@ -275,10 +285,7 @@ test("Given a process enters a scratch folder between initial scan and pre-delet
 
   const dir = path.join(stateDirPath, "scratch", "sessions", "sess-race");
   mkdirSync(dir, { recursive: true });
-  const payload = path.join(dir, "out.bin");
-  writeFileSync(payload, "data");
   writeScratchOwner(dir, { session: "sess-race", now: now - 2 * 3_600_000 });
-  ageDir(payload, 2 * 3_600_000, now);
   ageDir(path.join(dir, ".workit-owner.json"), 2 * 3_600_000, now);
   ageDir(dir, 2 * 3_600_000, now);
 
@@ -317,4 +324,81 @@ test("Given a platform without /proc (cwdProbe.list returns null), Then sweepScr
   expect(report.entries).toHaveLength(1);
   expect(report.entries[0].inUse).toBeNull();
   expect(report.notes.some((n) => n.includes("process-cwd probe unavailable"))).toBe(true);
+});
+
+/** A folder of a repository's slice that nobody used for `days`. */
+const slept = (name: string, days: number, files: Record<string, string>) => {
+  const dir = path.join(stateDirPath, "scratch", "proj", name);
+  mkdirSync(dir, { recursive: true });
+  for (const [file, text] of Object.entries(files)) {
+    writeFileSync(path.join(dir, file), text);
+    ageDir(path.join(dir, file), days * 86_400_000, Date.now());
+  }
+  ageDir(dir, days * 86_400_000, Date.now());
+  return dir;
+};
+
+test("Given old notes, When they are packed, listed, searched and restored by command, Then each step names the folder and the next command", async () => {
+  const { main } = setupRepo();
+  const dir = slept("login-form", 9, {
+    "findings.md": "# The lock is never released\n",
+    "run.log": "one\nthe needle\n",
+  });
+  const applied = await runCli(["gc", "--scratch", "--apply"], main);
+  expect(applied.stdout).toContain(`packed ${dir} as proj/login-form`);
+  expect(existsSync(dir)).toBe(false);
+
+  const list = await runCli(["gc", "--packed"], main);
+  expect(list.stdout).toContain("proj/login-form: packed ");
+  expect(list.stdout).toContain("findings.md: # The lock is never released");
+  const found = await runCli(["gc", "--packed", "--find", "needle"], main);
+  expect(found.stdout).toContain("run.log:2: the needle");
+  expect((await runCli(["gc", "--packed", "--find"], main)).code).toBe(2);
+
+  const back = await runCli(["gc", "--restore", "login-form"], main);
+  expect(back.code, back.stdout).toBe(0);
+  expect(back.stdout).toContain(`restored ${dir}`);
+  expect(readFileSync(path.join(dir, "run.log"), "utf8")).toBe("one\nthe needle\n");
+  const again = await runCli(["gc", "--restore", "login-form", "--json"], main);
+  expect(JSON.parse(again.stdout)).toMatchObject({
+    error: expect.stringContaining("there already"),
+  });
+});
+
+test("Given notes of unknown work that were used today, Then only a person can end them, and that packs them at once", async () => {
+  const { main } = setupRepo();
+  const dir = slept("mystery", 0, { "a.md": "whose is this\n" });
+  const markers = Object.keys(process.env).filter(
+    (name) =>
+      /^(?:CLAUDE|CODEX|OPENCODE|ANTIGRAVITY|T3CODE|CURSOR|PI_|GEMINI)/u.test(name) ||
+      name === "AGENT" ||
+      name === "AI_AGENT",
+  );
+  const saved = markers.map((name) => [name, process.env[name]] as const);
+  for (const name of markers) delete process.env[name];
+  try {
+    process.env.OPENCODE = "1";
+    const agent = await runCli(["gc", "--scratch", "--end", "mystery", "--json"], main);
+    expect(agent.code).toBe(3);
+    expect(JSON.parse(agent.stdout).unblock).toContain("workit gc --scratch --end mystery");
+    expect(existsSync(dir)).toBe(true);
+    delete process.env.OPENCODE;
+    const person = await runCli(["gc", "--scratch", "--end", "mystery"], main);
+    expect(person.stdout).toContain(`packed ${dir} as proj/mystery`);
+    expect(existsSync(dir)).toBe(false);
+  } finally {
+    for (const [name, value] of saved) process.env[name] = value;
+  }
+});
+
+test("Given old notes, When the automatic cleanup runs, Then it packs them and its one line says how to get them back", async () => {
+  const { main } = setupRepo();
+  const dir = slept("old", 9, { "a.md": "the findings\n" });
+  const fresh = slept("new", 1, { "a.md": "still at work\n" });
+  expect((await runCli(["gc", "--auto", "--force"], main)).code).toBe(0);
+  expect(existsSync(dir)).toBe(false);
+  expect(existsSync(fresh)).toBe(true);
+  const notice = takeAutoGcNotice({ ...process.env, WORKIT_STATE_DIR: stateDirPath });
+  expect(notice).toContain("packed 1 old scratch folder(s)");
+  expect(notice).toContain("workit gc --restore <name>");
 });
