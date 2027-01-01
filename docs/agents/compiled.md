@@ -70,7 +70,9 @@ Each that is asked has a time limit: 2 s for Rust, 8 s (Claude Code) or 16 s for
 
 - `hooks.json` of Claude Code can name no system, and its `args` form cannot start a script on Windows.
   A line for both costs Windows a shell: in the real host without Git a tool call's hook then took
-  560 to 800 ms, and 2.1 to 2.7 s as the first PowerShell of an account, against 130 ms and 0.1 s. So
+  560 to 800 ms in place of 120 to 280. Started by hand through Windows PowerShell 5.1 it took 2.1 to
+  2.7 s at the first call of an account on x64, and on arm64 34 to 36 s and then 22 s at every call,
+  past the 15 s the host waits; `node` took 0.1 to 0.2 s beside it, an empty PowerShell 0.3 s. So
   the plugin is shipped with `node` and `args`, and `core/hook-start.mjs` changes the installed copy on
   Linux and macOS: at `workit setup`, at `workit upgrade` and at each session start. When Claude Code
   updates the plugin by itself, the next session starts its hooks with `node`, as up to 5.1.0, and the

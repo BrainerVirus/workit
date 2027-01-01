@@ -553,6 +553,9 @@ const main = async (): Promise<void> => {
       const file = programIn(both);
       const kept = `${file}.kept`;
       copyFileSync(file, kept);
+      // The system checks a new file at its first start, for seconds on a slow machine; an install
+      // starts the program once by itself.
+      await run(both.env, kept, ["--program-version"]);
       const guarded = GUARDED;
       const wanted = await hook(
         { ...both, env: { ...both.env, WORKIT_PROGRAM_BIN: kept } },
