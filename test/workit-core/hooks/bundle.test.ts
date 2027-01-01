@@ -349,7 +349,9 @@ const HOOK_ENTRIES = [
 // the page takes core run from 851,079 B to 856,345 B (+5,266 B). The ceiling is that plus 2 KiB.
 // The agent says it in an app that draws nothing (#1563, 2027-01-01, Bun 1.5.0): hooks/catch-up-say.ts and T3 Code's
 // wrapping of a message take core run from 856,345 B to 859,991 B (+3,646 B). The ceiling is that plus 2 KiB.
-const BUDGET = 862_000;
+// What the review of it asked for (#1580, 2027-01-01, Bun 1.5.0): all that T3 Code writes around a message, the line after
+// three tries and `agy -p` take core run from 861,265 B to 862,352 B (+1,087 B). The ceiling is that plus 2 KiB.
+const BUDGET = 864_400;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");

@@ -18,7 +18,14 @@ export const drawsNothing = ({ host, transcriptPath }: HookInput): boolean =>
   (host === "antigravity_cli" &&
     (transcriptPath ?? "").split(/[\\/]/u).some((folder) => MUTE.has(folder)));
 
-type Saying = { text: string; at: PersonHere; owed: CardOwed; since: number };
+type Saying = {
+  text: string;
+  at: PersonHere;
+  owed: CardOwed;
+  since: number;
+  /** It was the last of the three tries. */
+  isLast: boolean;
+};
 const fileOf = ({ host, session }: HookInput): string => `${keyOf(host, session.id)}.say`;
 
 export const keepSaying = (input: HookInput, one: Omit<Saying, "since">): void =>
@@ -49,6 +56,14 @@ const bare = (text: string): string => text.toLowerCase().replaceAll(/[^\p{L}\p{
 const isSaid = (text: string, spoken: string): boolean => {
   const all = bare(spoken);
   return text.split("\n").every((line) => all.includes(bare(line)));
+};
+
+/** What the agent was asked to say the last time, and did not (`takeSaid` goes first), once. */
+export const takeUnsaid = (input: HookInput): Saying | null => {
+  const one = readKept(fileOf(input)) as Saying | null;
+  if (!one?.isLast) return null;
+  dropKept(fileOf(input));
+  return one;
 };
 
 /** What the agent was asked to say and has said by now, once. Never throws. */

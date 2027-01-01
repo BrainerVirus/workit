@@ -136,6 +136,12 @@ export const hostPid = (transport: string): number | null => {
   return pid;
 };
 
+/** The command line of the host behind a hook process; empty where it cannot be read. */
+export const hostCommand = (): string => {
+  const pid = hostPid("hook-process");
+  return pid === null ? "" : (processInfo(pid)?.command ?? "");
+};
+
 const sessionSafe = (value: string): string => value.replace(/[^A-Za-z0-9_.:@/+-]/gu, "-");
 
 /** The owner a hook acts for, or null without a session id (never told, never recorded). */

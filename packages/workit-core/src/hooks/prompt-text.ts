@@ -44,15 +44,24 @@ const joined = (prompt: string): string | null => {
   return at < 0 ? null : prompt.slice(at + T3_THEIRS.length);
 };
 
+/** What T3 Code writes right behind a message, to its very end: `buildRuntimeInstructions`. */
+const T3_RUNTIME = [
+  String.raw`<runtime_info>In case you're asked: you are running in T3 Code[^\r\n]*?</runtime_info>\s*`,
+  String.raw`(?:<pull_request_linking>[^]*?</pull_request_linking>\s*)?`,
+  String.raw`(?:(?:Use )?\x60t3_feedback\x60 [^\n]*\s*)?`,
+  String.raw`(?:<workspace_folders>[^]*?</workspace_folders>\s*)?$`,
+].join("");
 /**
  * How T3 Code sends the first message of an Antigravity thread, and one after its guidance changed
  * (`t3AcpPromptWithInstructions`): up to 0.1.18 the guidance stands before the message, later behind it.
+ * When only what it runs on changed, that stands behind a plain message. The same as its `t3UserTextRange`.
  */
 const T3_GUIDED = [
-  /^\s*<t3_code_instructions>\n[^]*?\n<\/t3_code_instructions>\n\n<user_request>\n([^]*)\n<\/user_request>\s*$/,
-  /^\s*<user_request>\n([^]*)\n<\/user_request>\n\n<t3_code_instructions>\n[^]*\n<\/t3_code_instructions>\s*$/,
-];
-/** The message without T3 Code's guidance; any other text as it is. */
+  String.raw`^<t3_code_instructions>\n[^]*?\n</t3_code_instructions>\n\n<user_request>\n([^]*)\n</user_request>\s*(?:$|${T3_RUNTIME})`,
+  String.raw`^<user_request>\n([^]*)\n</user_request>\n\n<t3_code_instructions>\n[^]*?\n\n\[T3 Code [0-9a-f]{16}\]\n</t3_code_instructions>\s*(?:$|${T3_RUNTIME})`,
+  String.raw`^([^]*?)\n?${T3_RUNTIME}`,
+].map((form) => new RegExp(form));
+/** The message without what T3 Code adds; any other text as it is. */
 export const withoutT3Guidance = (prompt: string): string =>
   T3_GUIDED.map((form) => form.exec(prompt)?.[1]).find((found) => found !== undefined) ?? prompt;
 

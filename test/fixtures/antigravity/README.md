@@ -4,8 +4,11 @@
   stdin: `agy -p`, and its terminal for the question that a person answered (`…-answered`). In `…-nested` a helper starts another one.
   Conversation ids, call ids, the home folder, a worktree's path and the user's message are replaced;
   nothing else is.
-  `pre-invocation-t3-code` is from `agy acp`, the command with which T3 Code starts it (2027-01-01): the
-  message went in as T3 Code's source wraps it, and the texts inside are replaced.
+  `pre-invocation-t3-code` is the first message of a thread in T3 Code 0.1.18 (2027-01-01), whole: what
+  the app puts around a message, and behind it, is as it came.
+  `pre-invocation-t3-code-later` is the same payload with the text that the next T3 Code sends: made by
+  its own `t3AcpPromptWithInstructions` and `buildRuntimeInstructions` (commit b091998a), not captured.
+  `transcript-answer` is the line of an answer in the transcript that the payload names.
 - `documented/`: not captured. The common fields are those of the real payload; the arguments are
   written from the vendor's list of tools, <https://antigravity.google/docs/hooks> (read
   2026-12-31): `invoke_subagent` takes `Subagents`, an array with `Prompt`, `Role`, `TypeName` and

@@ -17,7 +17,7 @@ import { cardOf, ownCard, type CatchUpCard } from "../catch-up-card";
 import { askedLines, briefLines, ownLines, returnLine, tellsMore } from "../catch-up-person";
 import { configuredLocale, timeOf, wordsFor } from "../catch-up-words";
 import { catchUpMode } from "../core/config";
-import { drawsNothing, keepSaying, takeSaid } from "./catch-up-say";
+import { drawsNothing, keepSaying, takeSaid, takeUnsaid } from "./catch-up-say";
 import {
   answersCard,
   askForAsked,
@@ -37,6 +37,7 @@ import {
   settleReturn,
   toldAt,
   tryToTell,
+  typedByPerson,
   type PersonHere,
 } from "./person-seen";
 import type { HookInput } from "./protocol";
@@ -68,6 +69,8 @@ export type OwedOverview = Overview & {
   expire: () => OwedOverview | null;
   /** What a card in the thread needs to say that it was told. */
   owed?: CardOwed;
+  /** It was the last try. */
+  isLast?: boolean;
 };
 
 /** Files of absences that are over; `<epoch ms>-<session>` is of a session that told its own questions after one. */
@@ -153,15 +156,17 @@ const awayFor = ({ away }: CatchUp): string =>
 const idOf = (session: string): string =>
   createHash("sha256").update(session).digest("hex").slice(0, 16);
 
+const COULD_NOT =
+  "Workit: the user is back, and their catch-up could not be shown on their screen.";
+const TEXT_COMMAND = "workit catch-up";
 /** After the last try: one line on the screen; or, when that does not arrive either, the agent says it. */
 const failedOverview = (host: HookInput["host"]): OwedOverview => {
-  const command = host === "opencode" ? `/${CATCH_UP_COMMAND}` : "workit catch-up";
+  const command = host === "opencode" ? `/${CATCH_UP_COMMAND}` : TEXT_COMMAND;
   return {
     state: null,
     text: wordsFor(configuredLocale()).failedToShow(command),
     note: `Workit: the catch-up could not be shown, and a line on the user's screen says so; ${MORE}`,
-    take: () => () =>
-      `Workit: the user is back, and their catch-up could not be shown on their screen. Tell them in one line: ${command} shows it.`,
+    take: () => () => `${COULD_NOT} Tell them in one line: ${command} shows it.`,
     expire: () => null,
   };
 };
@@ -230,7 +235,13 @@ const findOwed = (
     return { ...overviewOf(news, input.host), state: news, name, isReturn: true };
   }
   // Without news what waited before still waits. Only a session that told its own since the look, and asks nothing newer, has nothing to say.
-  const looked = left === undefined ? Number.POSITIVE_INFINITY : Date.parse(left);
+  // What an agent had to say is said once, not at each return: there it costs a part of their answer.
+  const looked =
+    left !== undefined
+      ? Date.parse(left)
+      : told && drawsNothing(input)
+        ? told
+        : Number.POSITIVE_INFINITY;
   const isTold =
     told >= looked && mine.needsYou.every((ask) => Date.parse(ask.saidAt ?? ask.at) < looked);
   const since = isTold ? null : (came ?? (wasAway ? Date.parse(away.from) : null));
@@ -278,7 +289,7 @@ export function overviewOwed(
         return failed()?.take()?.() ?? null;
       };
     };
-    return { ...overview, take, expire: failed, owed: { name, isWhole } };
+    return { ...overview, take, expire: failed, owed: { name, isWhole }, isLast };
   } catch {
     return null;
   }
@@ -290,13 +301,27 @@ export const settleSaid = (input: HookInput): void => {
   if (said) settleTold(input, said.at, said.owed);
 };
 
+/** The agent left it out three times: with the next message one line says so, as elsewhere. */
+const askToSayLess = (input: HookInput): Overview | null => {
+  if (input.event.kind !== "context.turn" || !typedByPerson(input, input.event.prompt)) return null;
+  const one = takeUnsaid(input);
+  // The tries of a session's own questions are over by now; those of a return say whether another told it.
+  if (!one || !(one.at.isLater || isUntold(input, one.at)) || !giveUp(input, one.at)) return null;
+  return { text: "", note: `${COULD_NOT} Tell them in one line: ${TEXT_COMMAND} shows it.` };
+};
+
 /** In an app that draws nothing of a hook the agent says it, and until it did, it is owed. */
-const askToSay = (input: HookInput, at: PersonHere, options: ShowOptions): Overview | null => {
+const askToSay = (
+  input: HookInput,
+  at: PersonHere | null,
+  options: ShowOptions,
+): Overview | null => {
   settleSaid(input);
+  if (!at) return askToSayLess(input);
   const overview = isUntold(input, at) ? overviewOwed(input, at, options) : null;
   if (!overview) return null;
-  const { text, owed, take } = overview;
-  if (owed) keepSaying(input, { text, at, owed });
+  const { text, owed, take, isLast = false } = overview;
+  if (owed) keepSaying(input, { text, at, owed, isLast });
   else if (!take()) return null;
   return { text: "", note: toSay(text) };
 };
@@ -310,7 +335,7 @@ export function overviewOnReturn(
   try {
     const asked = askedInThread(input);
     if (asked) return asked;
-    if (at && drawsNothing(input)) return askToSay(input, at, options);
+    if (drawsNothing(input)) return askToSay(input, at, options);
     // Before it counts as a try: there are only three.
     if (at && mayStillCome(input, at)) return null;
     const owed = overviewOwed(input, at, options);
@@ -383,7 +408,7 @@ export const catchUpNow = (input: HookInput, running: RunningReader): Overview |
 };
 
 /** The text goes to the screen right away, in an app that has nothing else for it. Null when it cannot be read. */
-export const textNow = (input: HookInput): Overview | null => {
+const textNow = (input: HookInput): Overview | null => {
   const found = catchUpNow(input, runningChecks);
   if (found) settleAsked(input);
   return found;
@@ -398,9 +423,10 @@ export const asksInThread = ({ event, host }: HookInput): boolean =>
 
 /**
  * What that gives. Codex has no command of a plugin there, so the words come as
- * a message. Null for any other one, and for a catch-up that cannot be read: the agent has the words.
+ * a message; the mod of Claude Code asks for its command (src/catch-up.ts there). Null for any other
+ * one, and for a catch-up that cannot be read: the agent has the words.
  */
-const askedInThread = (input: HookInput): Overview | null => {
+export const askedInThread = (input: HookInput): Overview | null => {
   if (!asksInThread(input)) return null;
   const card = catchUpNow(input, runningChecks)?.card?.();
   const note = card ? askForAsked(input, card) : null;

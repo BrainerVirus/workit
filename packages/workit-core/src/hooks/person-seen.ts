@@ -7,6 +7,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { AWAY_MS, shownStamp } from "../catch-up";
 import { lastAgentEnd, readAway, typedWhileAway, type Away } from "../catch-up-away";
+import { hostCommand } from "../core/live-session";
 import { pidAlive } from "../core/proc-tree";
 import { stateDir } from "../core/workit-paths.mjs";
 import { appendHookObserved } from "../ledger";
@@ -24,13 +25,18 @@ const HOST_BLOCK = new RegExp(String.raw`^\s*<${HOST_TAG}[\s>]`);
 /** A slash command (`/review 12`), never a path (`/tmp/x`). */
 const COMMAND = /^\s*\/[\w:-]+(?:\s|$)/;
 
+/** `-p`, `--print` or `--prompt` among its options, each with one value at most: what comes after is the prompt. */
+const AGY_PRINT =
+  /^\S*agy(?:\s+(?!--?(?:i|prompt-interactive)\b)--?[\w-]+(?:[=\s][^-\s]\S*)?)*?\s+--?(?:p|print|prompt)(?=[=\s]|$)/u;
 /** Enough for all that Codex writes between the start of a turn and its prompt hook. */
 const TURN_BYTES = 256 * 1024;
 /**
  * `codex exec`: its event is that of a typed prompt, but the transcript says who began this turn, also
  * where the person goes on with such a session. Without one (`--ephemeral`) nobody can tell.
+ * `agy -p`: only its own command line says it.
  */
 const byProgram = ({ host, transcriptPath }: HookInput): boolean => {
+  if (host === "antigravity_cli") return AGY_PRINT.test(hostCommand());
   if (host !== "codex_cli" || !transcriptPath) return false;
   try {
     for (const line of tail(transcriptPath, fs.statSync(transcriptPath).size, TURN_BYTES)

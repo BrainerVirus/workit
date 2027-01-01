@@ -1,12 +1,31 @@
 // What Workit does in the threads of T3 Code that have no card, and in the terminal of the same app. The payloads came from
-// the real app (test/fixtures/antigravity); the wrapping is the one of T3 Code's source.
-import { afterAll, afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+// the real app (test/fixtures/antigravity), with what T3 Code puts around a message.
+import {
+  afterAll,
+  afterEach,
+  beforeEach,
+  describe,
+  expect,
+  setSystemTime,
+  spyOn,
+  test,
+} from "bun:test";
+import {
+  appendFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { useConfigHome, type ConfigHome } from "@/test/shared/grant-home";
 import { handleAntigravityHook } from "@/packages/workit-antigravity/hooks/workit-hook";
 import { readAway, setAway } from "@/packages/workit-core/src/catch-up-away";
+import { liveProbe } from "@/packages/workit-core/src/core/live-session";
+import { withoutT3Guidance } from "@/packages/workit-core/src/hooks/prompt-text";
 import fixture from "../../fixtures/t3-code/not-the-person.json";
 import { MINUTE, ask, clockAt, merged, repo, roots, seen } from "./catch-up-fixture";
 import { antigravityFixture } from "./hook-fixtures";
@@ -31,15 +50,17 @@ afterAll(() => {
 });
 
 const QUESTION = "Pick a color";
+const wrapped = (name: string) => (text: string) =>
+  String(antigravityFixture(`agy-1.6.7/${name}`, "/").lastUserInput).replace(
+    "(the user's message)",
+    () => text,
+  );
 const GUIDED = {
-  "up to 0.1.18": (text: string) =>
-    `<t3_code_instructions>\nT3 Code's guidance\n</t3_code_instructions>\n\n<user_request>\n${text}\n</user_request>`,
-  later: (text: string) =>
-    String(antigravityFixture("agy-1.6.7/pre-invocation-t3-code", "/").lastUserInput).replace(
-      "(the user's message)",
-      () => text,
-    ),
+  "up to 0.1.18": wrapped("pre-invocation-t3-code"),
+  later: wrapped("pre-invocation-t3-code-later"),
 };
+/** What it writes behind the message, where the agent has the guidance already. */
+const RUNTIME = /<runtime_info>[^]*$/u.exec(GUIDED["up to 0.1.18"](""))![0];
 /** The first message of a thread: what the agent reads beside it. */
 const sends = (cwd: string, lastUserInput: string): string =>
   JSON.stringify(
@@ -78,16 +99,31 @@ describe("Given the first message of an Antigravity thread, which T3 Code wraps 
       );
     });
   }
+  test("When only the block about what it runs on stands behind it, Then the message is taken as it was typed", () => {
+    for (const between of ["", "\n"])
+      expect(withoutT3Guidance(`/wk-catch-up${between}${RUNTIME}`)).toBe("/wk-catch-up");
+  });
+  test("When the person quotes that block and writes on, Then nothing is taken away", () => {
+    const quoted = `${RUNTIME}\n\nWhat is this?`;
+    expect(withoutT3Guidance(quoted)).toBe(quoted);
+    for (const guided of Object.values(GUIDED)) {
+      expect(withoutT3Guidance(guided(quoted))).toBe(quoted);
+      const more = `${guided("x")}\n\nWhat is this?`;
+      expect(withoutT3Guidance(more)).toBe(more);
+    }
+  });
 });
 
 /** A conversation of `agy`, whose transcript is in `app`. */
+const TALK = "00000000-0000-4000-8000-00000000000a";
 const talk = (cwd: string, app = "antigravity-cli") => {
   const transcriptPath = path.join(process.env.WORKIT_STATE_DIR!, app, "transcript_full.jsonl");
   mkdirSync(path.dirname(transcriptPath), { recursive: true });
   const wrote = (type: string, content: string) => {
     // As the app has it, in whole seconds.
     const created_at = `${new Date().toISOString().slice(0, 19)}Z`;
-    appendFileSync(transcriptPath, `${JSON.stringify({ type, created_at, content })}\n`);
+    const line = { ...antigravityFixture("agy-1.6.7/transcript-answer", cwd), type, created_at };
+    appendFileSync(transcriptPath, `${JSON.stringify({ ...line, content })}\n`);
   };
   const send = (name: string, extra: object) =>
     handleAntigravityHook({
@@ -137,6 +173,60 @@ describe("Given the person is back in an app that draws nothing of a hook", () =
     wrote("PLANNER_RESPONSE", types("I am back").block!);
     expect(types("go on").block).toBeUndefined();
   });
+  test("When the run ends after the agent has said it, Then it counts as told at once, also for another session", () => {
+    const cwd = back();
+    const { types, wrote, stops } = talk(cwd);
+    wrote("PLANNER_RESPONSE", types("I am back").block!);
+    const back0 = path.join(process.env.WORKIT_STATE_DIR!, "person.back");
+    expect(readFileSync(back0, "utf8")).not.toBe("");
+    stops();
+    expect(readFileSync(back0, "utf8")).toBe("");
+  });
+  test("When the agent leaves it out three times, Then the person's next message brings one line that says so, once", () => {
+    const { types } = talk(back());
+    for (const text of ["I am back", "go on", "and now?"])
+      expect(types(text).block).toContain(QUESTION);
+    expect(types(LABEL).answer).not.toContain("could not be shown");
+    const { answer, block } = types("still there?");
+    expect(block).toBeUndefined();
+    expect(answer).toContain("could not be shown on their screen. Tell them in one line");
+    expect(types("fine").answer).not.toContain("could not be shown");
+  });
+  test("When this session's own question was told, Then hours later it is not asked anew, but a newer one is", () => {
+    const own = repo([seen(300), ask(280, QUESTION, TALK)]);
+    const { types, wrote } = talk(own);
+    wrote("PLANNER_RESPONSE", types("I am back").block!);
+    expect(types("go on").block).toBeUndefined();
+    setSystemTime(new Date(Date.now() + 300 * MINUTE));
+    expect(types("here again").answer).not.toContain("their app shows them nothing");
+    const store = path.join(own, ".git", "workit", "ledger", "ledger.jsonl");
+    const [, row] = readFileSync(store, "utf8").split("\n");
+    const at = new Date().toISOString();
+    const newer = { ...JSON.parse(row), id: "row-9", at, item: "b1b2c3d4e5f6", text: "Ship it?" };
+    appendFileSync(store, `${JSON.stringify(newer)}\n`);
+    setSystemTime(new Date(Date.now() + 300 * MINUTE));
+    expect(types("once more").block).toContain("Ship it?");
+  });
+  test("When a script sends the prompt (`agy -p`), Then its output has no catch-up, and the person is still away", () => {
+    const cwd = waiting();
+    const { types } = talk(cwd);
+    const host = spyOn(liveProbe, "run");
+    const platform = liveProbe.platform;
+    liveProbe.platform = "test";
+    try {
+      const script = ["agy --model gemini-helium-low -p Say blue.", "/opt/bin/agy --print=x"];
+      for (const command of script) {
+        host.mockReturnValue(` 1 ${command}\n`);
+        expect(types("I am back").answer).not.toContain(QUESTION);
+        expect(readAway()).not.toBeNull();
+      }
+      host.mockReturnValue(" 1 agy --model gemini-helium-low -i what does the -p option do\n");
+      expect(types("I am back").block).toContain(QUESTION);
+    } finally {
+      liveProbe.platform = platform;
+      host.mockRestore();
+    }
+  });
   test("When it is an app that was not tried, Then it is shown as before", () => {
     const { answer, block } = talk(back(), "antigravity").types("I am back");
     expect(block).toBeUndefined();
@@ -147,15 +237,21 @@ describe("Given the person is back in an app that draws nothing of a hook", () =
 describe("Given the worktree of a thread, which T3 Code made and whose branch is merged", () => {
   afterEach(reset);
   /** In the folder that T3 Code has by itself, or in the one of its settings. */
-  const thread = (place: "own" | "chosen" | "chosen before", depth = ["proj", "t3-1a2b3c4d"]) => {
+  const thread = (
+    place: "own" | "chosen" | "chosen before" | "beside",
+    depth = ["proj", "t3-1a2b3c4d"],
+  ) => {
     const world = setup();
+    const beside = path.dirname(world.main);
+    if (place === "beside") depth = [`${path.basename(world.main)}-wt`, "x"];
     const base = path.join(world.root, "t3");
     Object.assign(world.env, { T3CODE_HOME: base });
-    const chosen = path.join(world.root, "trees");
+    const chosen = place === "beside" ? beside : path.join(world.root, "trees");
     mkdirSync(path.join(base, "userdata"), { recursive: true });
     const settings = {
       own: {},
       chosen: { worktreesDirectory: chosen },
+      beside: { worktreesDirectory: chosen },
       "chosen before": { worktreesDirectory: "", previousWorktreesDirectories: [chosen] },
     }[place];
     writeFileSync(path.join(base, "userdata", "settings.json"), JSON.stringify(settings));
@@ -181,6 +277,16 @@ describe("Given the worktree of a thread, which T3 Code made and whose branch is
       );
       expect(existsSync(dir)).toBe(true);
     });
+  test("When the thread has several repositories, which stand one level deeper, Then they stay", () => {
+    const { world, dir } = thread("own", ["proj", "feature-x-0123456789abcdef", "api"]);
+    sweep(world);
+    expect(existsSync(dir)).toBe(true);
+  });
+  test("When the person chose the parent of our old `<repo>-wt` folder, Then gc takes ours as before", () => {
+    const { world, dir } = thread("beside");
+    sweep(world);
+    expect(existsSync(dir)).toBe(false);
+  });
   test("When another worktree stands in the folder that the person chose, Then gc treats it as before", () => {
     const { world, dir } = thread("chosen", ["mine"]);
     sweep(world);
