@@ -119,6 +119,8 @@ const setup = async () => {
         WORKIT_CONFIG_DIR: dir,
         WORKIT_SESSION_ID: LEAD,
         WORKIT_HOST: "opencode",
+        // `workit handoff` would start one in the background, in the folder that is removed.
+        WORKIT_AUTO_GC: "0",
       };
       const io = { cwd: root, env, stdout: (text: string) => void (out += text), stderr: () => {} };
       expect(await main(args, io)).toBe(0);
