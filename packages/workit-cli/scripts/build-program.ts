@@ -11,7 +11,7 @@
 import { mkdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { pageHtml } from "@workit-dev/mcp/src/card/page";
+import { pageHtml } from "../../workit-mcp/src/card/page";
 import { programModules, unknownLoads } from "./program-loads";
 
 const { values, positionals } = parseArgs({
