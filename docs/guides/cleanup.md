@@ -512,6 +512,8 @@ and whether a running process uses it.
 - One whose owner is **unknown** is packed after 7 days too. It is **never**
   deleted, unless you end it with `--end`. An agent cannot do that: it gets the
   command to hand to you.
+- A session whose process still runs keeps its folder however idle it is. On
+  OpenCode that is the server, so its sessions' folders wait until it stops.
 - Folders owned by an active session (including the caller's session family),
   holding a `KEEP` file, or backed by a worktree that still exists on disk are
   always kept. So is the folder of an open slice whose worktree is gone.
@@ -541,11 +543,25 @@ workit gc --restore <name>             # put a folder back in its place
 - A folder goes only after the packed file was written, read back and compared
   with it, byte for byte. A kill or a full disk in the middle loses nothing, and
   the next sweep finishes. A file that changed meanwhile stays.
-- What a command makes again is not packed: `node_modules`, folders with a
-  `CACHEDIR.TAG` (as cargo's `target`), download caches, and build output that
-  git ignores. In doubt it is packed: whatever git tracks, and a folder with a
-  repository or an `.env` in it.
+- A folder inside is left out only when the tool that made it left its own mark
+  there: a `node_modules` with the state file of npm, pnpm or yarn, a folder with
+  a valid `CACHEDIR.TAG` (cargo's `target`), a Python environment with its
+  `pyvenv.cfg`, and the temp folder of a Workit test run. Bun leaves no mark, so
+  in its `node_modules` a package is left out when `bun.lock` names it with that
+  version. A name such as `build`, `dist` or `.cache` proves nothing, nor does
+  that git ignores it: all that is packed. So is a marked folder that git tracks,
+  or that holds a repository or an `.env`. What you changed by hand inside a
+  package is not noticed.
+- The index names each folder that was left out, with its files and size;
+  `--packed`, `--apply` and `--json` show it, also when there was nothing else.
 - Links are kept as links and never followed.
+- Files come back with their content, mode and time. Folders get the time of the
+  restore, and two names of one file (hard links) come back as two files.
+- First lines and what a search finds are shown with secrets masked. The packed
+  file has them as they were, readable only by you.
+- A folder stays, with the reason, when it holds a git worktree of a repository
+  outside it (or a repository with a worktree outside), a file of another user,
+  or a name or link target that is not UTF-8.
 - `--find` looks at names and first lines, and opens the packed files only when
   these say nothing or with `--all`.
 - A restore keeps the packed file. It changes nothing when something else has
@@ -558,8 +574,13 @@ workit gc --restore <name>             # put a folder back in its place
   all of them together are over 5 GB packed, the oldest go first.
 - Anything is deleted only when its work is on the trunk or you ended it with
   `--end`, no question about it waits for you, nothing [keeps](#keeping-things)
-  it, and a hook told you a week before. `--packed` says until when each one is
-  kept. Work nobody has a record of stays.
+  it, and a week has gone since you saw a notice. `--packed` says until when each
+  one is kept. Work nobody has a record of stays.
+- The notice comes with a message that you type. Where the app draws no line of a
+  hook (Antigravity's terminal, an OpenCode or Antigravity thread of T3 Code) the
+  agent is asked to say it, and it counts only once its answer has it. A Claude
+  Code or Codex thread of T3 Code does not show it: it waits until you write in
+  another window, and nothing is deleted before.
 - Listing with `--packed`, a search that finds a folder, and a restore count as
   use: the 400 days begin again.
 - A folder that cannot be packed stays as it is, is named with the reason, and
