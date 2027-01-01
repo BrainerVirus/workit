@@ -513,3 +513,27 @@ test("given each lockfile, then the frozen install is the one its package manage
   expect(frozenInstall(dir({ "bun.lockb": "" }))?.bin).toBe("bun");
   expect(frozenInstall(dir({ "README.md": "no lockfile" }))).toBeNull();
 });
+
+test("Given a slice that is made again after its scratch folder left, Then the output names the one that is kept, and the command brings it back into the new one", async () => {
+  const cwd = await repo();
+  const make = async () => {
+    const made = await run(cwd, ["fanout", "worktree", "create", "a", "--deps", "link", "--json"]);
+    expect(made.code, made.stderr + made.stdout).toBe(0);
+    return made.json().data as Made & { scratch: string };
+  };
+  const first = await make();
+  expect(first.notes.join("\n")).not.toContain("--restore");
+  writeFileSync(path.join(first.scratch, "findings.md"), "what the worker found\n");
+  const released = await run(cwd, ["fanout", "worktree", "release", "a", "--json"]);
+  expect(released.code, released.stderr + released.stdout).toBe(0);
+
+  const again = await make();
+  expect(again.scratch).toBe(first.scratch);
+  expect(existsSync(path.join(again.scratch, "findings.md"))).toBe(false);
+  const name = /workit gc --restore (\S+)$/mu.exec(again.notes.join("\n"))?.[1] ?? "";
+  const back = await run(cwd, ["gc", "--restore", name]);
+  expect(back.code, back.stderr + back.stdout).toBe(0);
+  expect(readFileSync(path.join(again.scratch, "findings.md"), "utf8")).toBe(
+    "what the worker found\n",
+  );
+});

@@ -63,10 +63,16 @@ import {
   type LinkedDependencies,
 } from "./worktree-deps";
 import { heldWithin, stopProcesses } from "./core/procs";
+import { packedFrom } from "./core/old-notes-back";
 import { handOver } from "./core/old-notes-store";
 import { personStepsIn } from "./core/person-command";
 import { removeTree } from "./core/remove-tree";
-import { SCRATCH_DIR, SCRATCH_MARK, SCRATCH_OWNER_FILE } from "./core/scratch-names";
+import {
+  INSTALL_LOG,
+  OWN_SCRATCH_FILES,
+  SCRATCH_DIR,
+  SCRATCH_OWNER_FILE,
+} from "./core/scratch-names";
 import { recordBranchBase } from "./core/release-tracks";
 import { stateDir } from "./core/workit-paths.mjs";
 import { FANOUT_DEPS_MODES, workspaceFanoutDeps, type FanoutDepsMode } from "./core/workspaces";
@@ -790,9 +796,6 @@ export function resolveDependencyOptions(
   return { ok: true, options: { choice, env, timeoutMs }, notes };
 }
 
-/** The install log, in the worker's scratch dir (outside the worktree). */
-const INSTALL_LOG = "deps-install.log";
-
 /** Equal content once CRLF is read as LF (git's autocrlf rewrites checkouts). */
 const sameText = (a: Buffer, b: Buffer): boolean =>
   a.equals(b) ||
@@ -1234,10 +1237,6 @@ export function workerScratchesOf(
   return [...out];
 }
 
-/** What Workit itself puts at the top of a scratch dir; nobody's note. */
-const OWN_SCRATCH_FILES = (): ReadonlySet<string> =>
-  new Set([SCRATCH_OWNER_FILE, SCRATCH_MARK, INSTALL_LOG]);
-
 /**
  * End a worker's out-of-tree scratch dir: only a real directory this user owns
  * under the scratch root, reached through no symlink. One that holds anything
@@ -1251,11 +1250,10 @@ export function endWorkerScratch(
 ): boolean {
   if (scratchProblem(dir, env) || !fs.existsSync(dir)) return false;
   const root = path.resolve(scratchRoot(env));
-  const ours = OWN_SCRATCH_FILES();
   try {
     // Only files of ours, and the directory only when nothing else is or came into it.
     const names = fs.readdirSync(dir);
-    if (names.some((name) => !ours.has(name))) throw new Error("it holds something");
+    if (names.some((name) => !OWN_SCRATCH_FILES.has(name))) throw new Error("it holds something");
     for (const name of names) fs.unlinkSync(path.join(dir, name));
     fs.rmdirSync(dir);
   } catch {
@@ -1404,6 +1402,7 @@ function makeSliceWorktree(
       );
     const loose = looseCommit(cwd, owned.admin);
     excludeScratch(cwd);
+    const packed = packedFrom(scratch);
     const kept = ensureScratch(scratch, cwd);
     if (kept instanceof Error) return scratchBlocked(kept);
     const deps = worktreeDependencies(
@@ -1433,6 +1432,7 @@ function makeSliceWorktree(
                 `${target} is on the commit ${loose.slice(0, 12)}, which is on no branch; keep it with git -C ${target} branch ${slice.branch}`,
               ]
             : []),
+          ...(packed ? [packed] : []),
           ...deps.notes,
         ],
       },
@@ -1583,6 +1583,8 @@ function makeSliceWorktree(
     } else if (recorded) notes.push(`${recorded.error}; record it with: ${recorded.unblock}`);
   }
   excludeScratch(cwd);
+  const packed = packedFrom(scratch);
+  if (packed) notes.push(packed);
   const made = ensureScratch(scratch, cwd);
   if (made instanceof Error) return scratchBlocked(made);
   if (begun) dropModules(cwd, target, token);

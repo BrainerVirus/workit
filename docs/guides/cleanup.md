@@ -512,8 +512,10 @@ and whether a running process uses it.
 - One whose owner is **unknown** is packed after 7 days too. It is **never**
   deleted, unless you end it with `--end`. An agent cannot do that: it gets the
   command to hand to you.
-- A session whose process still runs keeps its folder however idle it is. On
-  OpenCode that is the server, so its sessions' folders wait until it stops.
+- A session whose process still runs keeps its folder however idle it is. Where
+  one process runs many sessions (OpenCode's server, a shared Codex process) that
+  proves nothing: there a session counts as over 14 days after it was last at
+  work, by the host's own record and Workit's. When neither says, it stays.
 - Folders owned by an active session (including the caller's session family),
   holding a `KEEP` file, or backed by a worktree that still exists on disk are
   always kept. So is the folder of an open slice whose worktree is gone.
@@ -561,7 +563,16 @@ workit gc --restore <name>             # put a folder back in its place
   file has them as they were, readable only by you.
 - A folder stays, with the reason, when it holds a git worktree of a repository
   outside it (or a repository with a worktree outside), a file of another user,
-  or a name or link target that is not UTF-8.
+  or a name or link target that is not UTF-8. When that other side is gone, the
+  folder is packed if it lay in your home or a temp folder, and the index says
+  so. Elsewhere it stays: the disk may only not be connected.
+- When a session goes on whose folder was packed meanwhile, its agent gets one
+  line with the folder and the `workit gc --restore` command: when the session
+  starts or is resumed, after a compaction, and with your first message after a
+  week. `workit fanout worktree create` names the earlier folder of a slice the
+  same way. Nothing is unpacked unasked, since that can take gigabytes. The
+  command also works when an empty folder was made in that place since; it never
+  writes over one that holds anything.
 - `--find` looks at names and first lines, and opens the packed files only when
   these say nothing or with `--all`.
 - A restore keeps the packed file. It changes nothing when something else has

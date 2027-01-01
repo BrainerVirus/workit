@@ -28,6 +28,7 @@ import { createV2Lifecycle } from "./lifecycle";
 import { createAway } from "./catch-up-away";
 import { createCompactions, roomIn } from "./catch-up-compaction";
 import { CATCH_UP_COMMAND } from "@workit-dev/core/src/hooks/catch-up-show";
+import { packedOfSession } from "@workit-dev/core/src/core/old-notes-back";
 import { holdReturn } from "@workit-dev/core/src/hooks/person-seen";
 import { oldNotesFor, toldOldNotes } from "@workit-dev/core/src/hooks/old-notes-told";
 import { createAsked } from "./catch-up-asked";
@@ -514,6 +515,14 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
       return { ...overview, notes: [heard, overview?.note], isDrawn: Boolean(heard) };
     return { notes: [heard, drawn.note], isDrawn: true };
   };
+  /** When the person last wrote in a session, as far as this server knows. */
+  const lastPrompts = new Map<string, number>();
+  /** The scratch folders of a session that is back after a week or more, which may have been packed. */
+  const packedSince = ({ id, parentID }: V2Session): string | null => {
+    const last = lastPrompts.get(id) ?? 0;
+    lastPrompts.set(id, Date.now());
+    return parentID || Date.now() - last < 7 * 24 * 60 * 60_000 ? null : packedOfSession(id);
+  };
   type Overview = Awaited<ReturnType<typeof showOverview>>;
   /** What is deleted in a week, beside no other line: OpenCode Desktop folds all but the first one. */
   const withOldNotes = (
@@ -611,6 +620,7 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
       const isInT3 = said.isLast(sessionID);
       const caughtUp = point === "hold" ? undefined : await showOverview(sessionID, isInT3);
       const quotes = point === "hold" ? undefined : quoteNotes.get(sessionID);
+      const packed = prompt && point === "prompt" ? packedSince(session) : null;
       // Taken before it is sent: two tools may end at once.
       if (quotes) quoteNotes.delete(sessionID);
       const absent =
@@ -624,7 +634,7 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
       if (!claude.serves(sessionID, session.model?.providerID)) {
         // A message of its own: a changed system prompt would cost the provider's prompt cache.
         const told = point === "prompt" ? asks : null;
-        const text = [told, quotes, ...(overview?.notes ?? []), absent?.text]
+        const text = [told, quotes, packed, ...(overview?.notes ?? []), absent?.text]
           .filter(Boolean)
           .join("\n");
         const isTold =
@@ -639,13 +649,18 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
             overview?.lost,
           ));
         if (quotes && !isTold) quoteNotes.set(sessionID, quotes);
+        if (packed && !isTold) lastPrompts.delete(sessionID);
         if (absent && !isTold) away.lost(sessionID, absent.line);
         if (asks && !(isTold && point === "prompt")) notTold(root, session);
         return;
       }
-      const notes: SystemPart[] = [asks, quotes, ...(overview?.notes ?? []), absent?.text].flatMap(
-        (text) => (text ? [{ type: "text", text }] : []),
-      );
+      const notes: SystemPart[] = [
+        asks,
+        quotes,
+        packed,
+        ...(overview?.notes ?? []),
+        absent?.text,
+      ].flatMap((text) => (text ? [{ type: "text", text }] : []));
       injectNotes(session, modelKey(session.model), notes);
       injectStaleWarning(notes);
       await claude.update(
@@ -676,6 +691,8 @@ const setup = async (ctx: Context): Promise<() => Promise<void>> => {
     const session = await sessionFacts(ctx, sessionID);
     if (!session || !sameWorkspace(root, session.directory)) return;
     compactions.ended(session, summary, native);
+    // The summary may not say that its folder was packed.
+    lastPrompts.delete(sessionID);
     away.lost(sessionID);
   };
   /** The session at the top of the family of `sessionID`: a subagent may have its own subagents. */

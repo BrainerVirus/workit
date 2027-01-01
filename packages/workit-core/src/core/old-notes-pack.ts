@@ -6,6 +6,7 @@
 // the packed file, or both. Links are kept as links and never followed.
 import { createHash } from "node:crypto";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { Writable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -28,6 +29,7 @@ import {
   packedFile,
   packedName,
   updateNote,
+  type GoneGit,
   type LeftOut,
   type NoteHead,
   type OldNote,
@@ -105,52 +107,88 @@ export type Scan = {
   again: { path: string; files: number; bytes: number; in?: string }[];
   /** Sockets, pipes and the trash's own mark: they hold nothing. */
   empty: string[];
+  /** What git named elsewhere and is gone for good. */
+  gone: GoneGit["first"];
 };
 
 const own = typeof process.getuid === "function" ? process.getuid() : null;
 
 class Unfit extends Error {}
 
-/** A repository outside the folder that `at` (a `.git` in it) belongs to, or that works in it; null without one. */
-const outsideRepository = (root: string, at: string): string | null => {
-  const isOutside = (target: string) => {
-    const rel = path.relative(fs.realpathSync.native(root), target);
-    return rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel);
-  };
-  const real = (target: string) => {
-    try {
-      return fs.realpathSync.native(target);
-    } catch {
-      return path.resolve(target);
+/** Where `target`, which nothing has, would lie, its links followed; null when it is there. Throws when that cannot be told. */
+const missingPlace = (target: string): string | null => {
+  const split = (at: string) => at.split(path.sep).filter(Boolean);
+  let { root: at } = path.parse(path.resolve(target));
+  let parts = split(path.relative(at, path.resolve(target)));
+  for (let links = 0; parts.length;) {
+    const next = path.join(at, parts[0]);
+    const stat = fs.lstatSync(next, { throwIfNoEntry: false });
+    if (!stat) return path.join(fs.realpathSync.native(at), ...parts);
+    parts = parts.slice(1);
+    if (!stat.isSymbolicLink()) {
+      at = next;
+      continue;
     }
-  };
-  if (!fs.lstatSync(at).isDirectory()) {
-    const given = /^gitdir:\s*(.+)$/mu.exec(textOf(at) ?? "")?.[1]?.trim();
-    const target = given && real(path.resolve(path.dirname(at), given));
-    return target && isOutside(target) ? target : null;
-  }
-  const trees = path.join(at, "worktrees");
-  for (const name of fs.existsSync(trees) ? fs.readdirSync(trees) : []) {
-    const given = textOf(path.join(trees, name, "gitdir"))?.trim();
-    const target = given && real(path.dirname(path.resolve(trees, name, given)));
-    if (target && fs.existsSync(target) && isOutside(target)) return target;
+    links += 1;
+    if (links > 40) throw new Error(`too many links on the way to ${target}`);
+    const to = path.resolve(at, fs.readlinkSync(next));
+    at = path.parse(to).root;
+    parts = [...split(path.relative(at, to)), ...parts];
   }
   return null;
 };
 
-/** A folder that git works with from elsewhere loses commits, or breaks them there, when it goes. */
-const refuseTied = (root: string, at: string): void => {
-  const other = outsideRepository(root, at);
-  if (other)
-    throw new Unfit(
-      `${path.dirname(at)} is a git worktree tied to ${other}, outside this folder; remove it with git worktree remove first`,
-    );
+const isIn = (dir: string, target: string): boolean => {
+  const rel = path.relative(dir, target);
+  return rel !== ".." && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+};
+
+/** Whether what is missing at `place` is gone for good: elsewhere a disk may only not be connected now. */
+const isNearby = (place: string): boolean =>
+  [os.homedir(), os.tmpdir(), ...(process.platform === "win32" ? [] : ["/tmp", "/var/tmp"])].some(
+    (dir) => {
+      if (!fs.existsSync(dir)) return false;
+      const real = fs.realpathSync.native(dir);
+      return real !== path.parse(real).root && isIn(real, place);
+    },
+  );
+
+/** What the `.git` at `at` names of git elsewhere: the repository that it belongs to, or the worktrees of its own. */
+const gitElsewhere = (at: string): string[] => {
+  if (!fs.lstatSync(at).isDirectory()) {
+    const given = /^gitdir:\s*(.+)$/mu.exec(textOf(at) ?? "")?.[1]?.trim();
+    return given ? [path.resolve(path.dirname(at), given)] : [];
+  }
+  const trees = path.join(at, "worktrees");
+  return (fs.existsSync(trees) ? fs.readdirSync(trees) : []).flatMap((name) => {
+    const given = textOf(path.join(trees, name, "gitdir"))?.trim();
+    return given ? [path.dirname(path.resolve(trees, name, given))] : [];
+  });
+};
+
+/** A folder that git works with from elsewhere loses commits, or breaks them there, when it goes. What is gone for good ties nothing: `gone` gets it. */
+const refuseTied = (root: string, at: string, gone: GoneGit["first"]): void => {
+  for (const target of gitElsewhere(at)) {
+    const place = missingPlace(target);
+    if (isIn(fs.realpathSync.native(root), place ?? fs.realpathSync.native(target))) continue;
+    const dir = path.dirname(at);
+    if (place === null)
+      throw new Unfit(
+        `${dir} is a git worktree tied to ${target}, outside this folder; remove it with git worktree remove first`,
+      );
+    if (!isNearby(place))
+      throw new Unfit(
+        `git in ${dir} points to ${target}, which is not there now; it may be on a disk that is not connected`,
+      );
+    gone.push({ path: path.relative(root, at).replaceAll(path.sep, "/"), target });
+  }
 };
 
 /** Size of `dir`; null when it holds a repository, an `.env` or another user's file: somebody's, whatever mark it has. */
 const sizeOfAgain = (
   root: string,
   dir: string,
+  gone: GoneGit["first"],
   /** What a package or a test brought along is theirs. */
   { env = false, git = false },
 ): { files: number; bytes: number } | null => {
@@ -162,7 +200,7 @@ const sizeOfAgain = (
       const file = path.join(at, entry.name);
       if (entry.name === ".git") {
         if (!git) return null;
-        refuseTied(root, file);
+        refuseTied(root, file, gone);
       }
       if (!env && /^\.env(?:\.|$)/u.test(entry.name)) return null;
       const { size, uid } = fs.lstatSync(file);
@@ -188,7 +226,7 @@ const isTracked = (parent: string, name: string): boolean => {
 
 /** Everything in `root`; an Unfit error says why it must stay as it is. */
 const scan = (root: string): Scan => {
-  const out: Scan = { items: [], again: [], empty: [] };
+  const out: Scan = { items: [], again: [], empty: [], gone: [] };
   const proven = new Set<string>();
   const pending = [""];
   while (pending.length) {
@@ -208,7 +246,7 @@ const scan = (root: string): Scan => {
         mtimeMs: stat.mtimeMs,
         ino: stat.ino,
       };
-      if (name === ".git") refuseTied(root, full);
+      if (name === ".git") refuseTied(root, full, out.gone);
       if (stat.isSymbolicLink()) {
         const link = fs.readlinkSync(full, { encoding: "buffer" });
         const text = link.toString("utf8");
@@ -223,7 +261,8 @@ const scan = (root: string): Scan => {
         const isDeps = name === "node_modules";
         const isInGit = () => isTracked(path.join(root, dir), name);
         const allow = { env: isDeps, git: isTestHome(full, name) };
-        const size = isProven(full, name) && !isInGit() ? sizeOfAgain(root, full, allow) : null;
+        const size =
+          isProven(full, name) && !isInGit() ? sizeOfAgain(root, full, out.gone, allow) : null;
         if (size) {
           out.again.push({ path: rel, ...size });
           continue;
@@ -232,7 +271,7 @@ const scan = (root: string): Scan => {
         pending.push(rel);
         if (!isDeps || isInGit()) continue;
         for (const one of bunPackages(root, full)) {
-          const found = sizeOfAgain(root, path.join(full, one), { env: true });
+          const found = sizeOfAgain(root, path.join(full, one), out.gone, { env: true });
           if (!found) continue;
           proven.add(`${rel}/${one}`);
           out.again.push({ path: `${rel}/${one}`, ...found, in: rel });
@@ -358,7 +397,7 @@ const notPacked = async (root: string, now: Scan, packed: Packed): Promise<strin
 /** What the index says of the files. */
 type Contents = Pick<
   OldNote,
-  "format" | "parts" | "files" | "bytes" | "scripts" | "leftOut" | "notes"
+  "format" | "parts" | "files" | "bytes" | "scripts" | "leftOut" | "goneGit" | "notes"
 >;
 
 /** What was left out, each `node_modules` of Bun as one. */
@@ -380,6 +419,7 @@ export const leftOutOf = ({ again }: Scan): LeftOut[] => {
   return out.toSorted((a, b) => b.bytes - a.bytes);
 };
 
+const GONE_SHOWN = 20;
 const WRITE_SIZE = 1024 * 1024;
 
 /**
@@ -440,6 +480,9 @@ export const packFolder = async (
       bytes: sum(files),
       scripts: { files: scripts.length, bytes: sum(scripts) },
       leftOut: leftOutOf(now),
+      ...(now.gone.length
+        ? { goneGit: { count: now.gone.length, first: now.gone.slice(0, GONE_SHOWN) } }
+        : {}),
       notes: headsOf(root, before.items),
     },
   };

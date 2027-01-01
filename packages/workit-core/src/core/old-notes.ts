@@ -21,6 +21,7 @@ import {
   type ScratchEntry,
   type ScratchJudge,
 } from "./cleanup-scratch";
+import { isBareScratch } from "./old-notes-back";
 import {
   isAllIn,
   leftOutOf,
@@ -50,7 +51,7 @@ import {
   type OldNote,
 } from "./old-notes-store";
 import { removeTree } from "./remove-tree";
-import { SCRATCH_OWNER_FILE } from "./scratch-names";
+import { OWN_SCRATCH_FILES, SCRATCH_OWNER_FILE } from "./scratch-names";
 import { worktreesDir } from "./workit-paths.mjs";
 
 /** No new folder is begun after this much of a background run; the next run goes on. */
@@ -213,7 +214,8 @@ const packOne = async (
       name,
       from,
       ...workOf(judge, dir, env),
-      session: readScratchOwner(dir.path)?.session ?? null,
+      session: readScratchOwner(dir.path)?.session ?? dir.impliedSession,
+      ...(dir.origin ? { released: true } : {}),
       ...(isEnded ? { ended: new Date(now).toISOString() } : {}),
       packedAt: new Date(now).toISOString(),
       used,
@@ -414,9 +416,15 @@ const placeOf = (
   const to = isWorkerScratch(from, env) ? from : path.join(scratchRoot(env), ...name.split("/"));
   const problem = scratchProblem(to, env);
   if (problem) return { error: problem };
-  return fs.lstatSync(to, { throwIfNoEntry: false })
-    ? { error: `${to} is there already; move it away first` }
-    : to;
+  return !isBareScratch(to) ? { error: `${to} is there already; move it away first` } : to;
+};
+
+/** Free the place of a folder that comes back: only files of Workit itself go, and the directory only when it is empty then. */
+const freePlace = (to: string): void => {
+  fs.mkdirSync(path.dirname(to), { recursive: true, mode: 0o700 });
+  if (!fs.lstatSync(to, { throwIfNoEntry: false })) return;
+  for (const name of OWN_SCRATCH_FILES) fs.rmSync(path.join(to, name), { force: true });
+  fs.rmdirSync(to);
 };
 
 /** A folder that was not packed yet: one rename, and it counts as used now. */
@@ -426,7 +434,7 @@ const bringWaiting = (one: Waiting, env: NodeJS.ProcessEnv): Back => {
   try {
     const to = placeOf(one.origin.from, nameOf(one), env);
     if (typeof to !== "string") return to;
-    fs.mkdirSync(path.dirname(to), { recursive: true, mode: 0o700 });
+    freePlace(to);
     fs.utimesSync(one.path, new Date(), new Date());
     fs.renameSync(one.path, to);
     dropWaiting(one.path);
@@ -454,7 +462,7 @@ const bringPacked = async (note: OldNote, env: NodeJS.ProcessEnv, now: number): 
     if (!fresh) throw new Error("its index is gone or cannot be read");
     fs.mkdirSync(draft, { mode: 0o700 });
     await unpackInto(root, fresh, draft);
-    fs.mkdirSync(path.dirname(to), { recursive: true, mode: 0o700 });
+    freePlace(to);
     fs.renameSync(draft, to);
     return { path: to, note: shown(note) };
   } catch (error) {

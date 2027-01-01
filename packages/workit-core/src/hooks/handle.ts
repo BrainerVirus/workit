@@ -5,6 +5,7 @@ import {
   sessionContextText,
   turnContextText,
 } from "./context";
+import fs from "node:fs";
 import path from "node:path";
 import type { ShellDialect } from "./shell-words";
 import type { HostDescriptor, Support } from "./descriptor";
@@ -90,6 +91,8 @@ import { workitAt } from "../core/person-command";
 import { HOOK_GIT_MS, judgeWithGit } from "./git-stopped";
 import { whenAnswered, withGitBudget } from "../git/run";
 import { stopDecision } from "./stop";
+import { packedOfSession } from "../core/old-notes-back";
+import { activityFile } from "../core/procs-stamp";
 import { endLiveSession, hostPid, liveOwner } from "../core/live-session";
 import { forgetActivity, stampActivity } from "../core/procs-activity";
 import { liveNote, liveTargets, shellGate, writeGate } from "./write-gate";
@@ -425,6 +428,16 @@ const noteActivity = ({ event, session }: HookInput, decision: HookDecision): vo
   });
 };
 
+/** Nothing happened in the session for 7 days, so its folder may have been packed: its last stamp is `noteActivity`'s. */
+const sleptLong = (session: string): boolean => {
+  try {
+    const { mtimeMs } = fs.statSync(activityFile(process.env, session, null));
+    return Date.now() - mtimeMs >= 7 * 24 * 60 * 60 * 1000;
+  } catch {
+    return false;
+  }
+};
+
 /** The session in which the person said it hears no prompt after: its answer's end shows the line. */
 const withAwayShown = (input: HookInput, decision: HookDecision): HookDecision => {
   if (decision.kind !== "none" && decision.kind !== "continue") return decision;
@@ -466,6 +479,7 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
       const text = [
         sessionContextText(input, descriptor, { offer, addendum }),
         ...(recap ? [`<workit-recap>\n${recap}\n</workit-recap>`] : []),
+        whenAnswered(() => packedOfSession(input.session.id)),
         takeAutoGcNotice(),
         awayNote(input, { again: true }),
       ]
@@ -506,6 +520,10 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
       const old = typed ? showOldNotes(input, typed) : {};
       const decision = [
         old.note ?? null,
+        // A host that runs on for weeks names no start when somebody goes on in an old session.
+        typed && sleptLong(input.session.id)
+          ? whenAnswered(() => packedOfSession(input.session.id))
+          : null,
         asks,
         comments && quotedAsksNote(input, comments),
         overview?.note ?? null,

@@ -1,7 +1,15 @@
 // `/wk-catch-up` in OpenCode Desktop and the terminal: the registered command puts the text of
 // `workit catch-up` on the screen, starts no model turn, and what it told does not come by itself.
 import { afterEach, beforeEach, expect, setDefaultTimeout, setSystemTime, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
@@ -365,4 +373,26 @@ test("Given a thread of T3 Code, which shows only what the agent writes, Then th
   await host.prompt("go on", "msg_t3_turn_2");
   await answers(host, `Hello.\n\n${NOTES}\n\nDone.`);
   expect(oldNotesToldAt()).not.toBeNull();
+});
+
+test("Given a session whose folder was packed, When the person goes on in it, Then the agent hears how to have it back, once, and again after a compaction", async () => {
+  const { host } = await setup(undefined, MODEL);
+  const store = path.join(process.env.WORKIT_STATE_DIR!, "old-notes", "proj");
+  const at = new Date().toISOString();
+  mkdirSync(store, { recursive: true });
+  writeFileSync(path.join(store, "x.tar.zst"), "x");
+  const note = { name: "proj/x", from: path.join(dir, "x"), session: LEAD, packedAt: at, used: at };
+  writeFileSync(
+    path.join(store, "x.json"),
+    JSON.stringify({ ...note, format: "zstd", file: "x.tar.zst", parts: [1, 0, 0] }),
+  );
+  const told = () =>
+    host.state.sent.filter(({ text }) => text.includes("workit gc --restore proj/x")).length;
+  await host.prompt("go on", "msg_1");
+  await host.prompt("and now", "msg_2");
+  expect(told()).toBe(1);
+  await host.emit("session.compaction.ended", { sessionID: LEAD, text: "a summary" });
+  await Bun.sleep(100);
+  await host.prompt("go on", "msg_3");
+  expect(told()).toBe(2);
 });

@@ -735,6 +735,13 @@ const leftOutLines = (all: readonly LeftOut[]): string[] => [
     : []),
 ];
 
+const goneGitLines = ({ goneGit }: OldNote): string[] =>
+  goneGit
+    ? [
+        `  git in ${goneGit.first[0].path} pointed to ${goneGit.first[0].target}, which was gone${goneGit.count > 1 ? `; ${goneGit.count - 1} more like it` : ""}`,
+      ]
+    : [];
+
 /** `--restore` of a packed folder; null when none is called `name`. */
 const restoreNote = async (io: Io, name: string): Promise<number | null> => {
   const back = await restoreOldNotes(name, { env: io.env });
@@ -745,7 +752,7 @@ const restoreNote = async (io: Io, name: string): Promise<number | null> => {
     note
       ? `restored ${dir} (packed ${note.packedAt.slice(0, 10)}); the packed file stays`
       : `restored ${dir}; it was not packed yet`,
-    ...(note ? leftOutLines(note.leftOut) : []),
+    ...(note ? [...leftOutLines(note.leftOut), ...goneGitLines(note)] : []),
   ]);
 };
 
@@ -766,6 +773,7 @@ const packedLines = ({ notes, strays, waiting }: ReturnType<typeof listOldNotes>
       .slice(0, HEADS_SHOWN)
       .map((head) => `  ${head.path}${head.lines[0] ? `: ${head.lines[0]}` : ""}`),
     ...leftOutLines(note.leftOut),
+    ...goneGitLines(note),
   ]),
   ...waiting.map((one) => `${one.name}: waits to be packed, readable at ${one.path}`),
   ...strays.map((file) => `${file}: its index is missing; tar -xf opens it`),

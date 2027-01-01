@@ -40,7 +40,8 @@ import {
 import { leaseDir, parseLease, staleReason } from "./resources";
 import { SCRATCH_DIR, SCRATCH_MARK, SCRATCH_OWNER_FILE } from "./scratch-names";
 import { stateDir, worktreesDir } from "./workit-paths.mjs";
-import { workspaceCleanup } from "./workspaces";
+import { lastActiveAt } from "./session-activity";
+import { hostFamily, workspaceCleanup } from "./workspaces";
 
 export { writeScratchOwner };
 
@@ -562,6 +563,36 @@ const stillRuns = (
   (!marker.machine || marker.machine === machine) &&
   !markerPidVerifiedDead(marker, alive, machine);
 
+/** Without work for this long a session that shares its process counts as over. */
+const SHARED_SESSION_MS = 14 * DAY_MS;
+
+/** The host of a session whose process runs others as well, so that it proves nothing for this one; else null. */
+const sharedHost = (
+  session: string,
+  marker: ScratchOwnerMarker | null,
+  liveMarkers: readonly LiveMarker[],
+  live: LiveIndex,
+): string | null => {
+  const host = marker?.host ?? liveMarkers[0]?.host ?? (session.startsWith("ses_") && "opencode");
+  if (!host) return null;
+  const family = hostFamily(host);
+  if (family === "opencode") return host;
+  // One at a time there: another session of that process is the one before a /clear.
+  if (family === "claude_code") return null;
+  const isShared = liveMarkers.some(
+    (one) =>
+      one.pid !== null &&
+      [...live.byCheckout.values()].some(
+        (other) =>
+          other.pid === one.pid &&
+          other.pidStart === one.pidStart &&
+          other.machine === one.machine &&
+          !sameSessionFamily(other.session, session),
+      ),
+  );
+  return isShared ? host : null;
+};
+
 const judgeOwner = (
   candidate: ScratchDir,
   ageMs: number,
@@ -573,6 +604,7 @@ const judgeOwner = (
     idleMs: number;
     alive: (pid: number) => boolean;
     machine: string;
+    env: NodeJS.ProcessEnv;
   },
 ): { ownerSession: string | null; ownerState: ScratchOwnerState; detail: string } => {
   const marker = readScratchOwner(candidate.path);
@@ -599,7 +631,26 @@ const judgeOwner = (
     ...(live.bySession.get(ownerSession) ?? []),
     ...(live.bySession.get(leadOf(ownerSession)) ?? []),
   ];
-  // However idle: a session may stay open for weeks. On OpenCode all sessions have the server's process.
+  const shared = sharedHost(ownerSession, marker, liveMarkers, live);
+  if (shared) {
+    const last = lastActiveAt(options.env, ownerSession, shared, liveMarkers);
+    const days = last === null ? null : Math.floor((options.now - last) / DAY_MS);
+    if (last !== null && options.now - last >= SHARED_SESSION_MS)
+      return {
+        ownerSession,
+        ownerState: "ended",
+        detail: `owner session ${ownerSession} did nothing for ${days} days`,
+      };
+    return {
+      ownerSession,
+      ownerState: "active",
+      detail:
+        days === null
+          ? `nothing says when owner session ${ownerSession} was last at work`
+          : `owner session ${ownerSession} was at work in the last 14 days`,
+    };
+  }
+  // However idle: a session may stay open for weeks.
   if ([...liveMarkers, ...(marker ? [marker] : [])].some((one) => stillRuns(one, options)))
     return {
       ownerSession,
@@ -776,6 +827,7 @@ export const scratchJudge = (cwd: string, options: Omit<ScratchSweepOptions, "ap
           idleMs,
           alive: options.alive ?? processAlive,
           machine: options.machine ?? os.hostname(),
+          env,
         });
     const unusedMs = ageMs >= READS_COUNT_MS ? ageMs : Math.max(0, snap.now - stats.newestUseMs);
     const as = (action: ScratchEntry["action"], reason: string): ScratchEntry => ({

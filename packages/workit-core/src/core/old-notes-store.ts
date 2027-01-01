@@ -40,6 +40,9 @@ export type NoteHead = { path: string; lines: string[] };
 /** `packages`: only so many packages in it, each proven by itself; the rest was packed. */
 export type LeftOut = { path: string; files: number; bytes: number; packages?: number };
 
+/** `.git` files in it, or worktrees of a repository in it, whose other side is gone; `first` names some. */
+export type GoneGit = { count: number; first: { path: string; target: string }[] };
+
 export type OldNote = {
   version: 1;
   /** `<repo>/<slice>`; a later folder of that name gets an ending. */
@@ -52,6 +55,8 @@ export type OldNote = {
   landed: boolean;
   /** The session that the folder was made in. */
   session: string | null;
+  /** Its slice had ended, or its worktree had left the trash, before it was packed. */
+  released?: true;
   /** When a person said that this work is over. */
   ended?: string;
   packedAt: string;
@@ -68,6 +73,7 @@ export type OldNote = {
   scripts: { files: number; bytes: number };
   /** Each folder that a tool made, as its own mark proves, and that was not packed. */
   leftOut: LeftOut[];
+  goneGit?: GoneGit;
   notes: NoteHead[];
   /** What goes in a week (old-notes-expire.ts): all of it for its age, or its scripts and logs for the size limit. */
   notice?: { what: "age" | "size"; at: string; seen?: string };

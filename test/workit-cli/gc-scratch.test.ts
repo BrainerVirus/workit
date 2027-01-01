@@ -117,7 +117,7 @@ test("Given ended-session, active-session, KEEP, in-use, unknown-owner, and chec
   // Record an ended session and an active session in live-sessions.
   claimLiveSession(
     main,
-    { host: "opencode", session: "sess-ended", leads: ["sess-ended"], pid: () => null },
+    { host: "claude_code", session: "sess-ended", leads: ["sess-ended"], pid: () => null },
     { now: new Date(now - 2 * 3_600_000) },
   );
   endLiveSession("sess-ended", { state: stateDirPath, now: new Date(now - 3_600_000) });
@@ -126,7 +126,7 @@ test("Given ended-session, active-session, KEEP, in-use, unknown-owner, and chec
   execFileSync("git", ["init", "-q", "-b", "main", otherRepo], { timeout: 10_000 });
   claimLiveSession(
     otherRepo,
-    { host: "opencode", session: "sess-active", leads: ["sess-active"], pid: () => null },
+    { host: "claude_code", session: "sess-active", leads: ["sess-active"], pid: () => null },
     { now: new Date(now - 60_000) },
   );
 
@@ -240,7 +240,7 @@ test("Given a recently modified scratch folder whose live-session marker was jus
   // Simulate a Turn-1 Stop hook setting endedAt on a shared-PID host (pid: null).
   claimLiveSession(
     main,
-    { host: "opencode", session: "sess-turn1", leads: ["sess-turn1"], pid: () => null },
+    { host: "claude_code", session: "sess-turn1", leads: ["sess-turn1"], pid: () => null },
     { now: new Date(now - 30_000) },
   );
   endLiveSession("sess-turn1", { state: stateDirPath, now: new Date(now - 5_000) });

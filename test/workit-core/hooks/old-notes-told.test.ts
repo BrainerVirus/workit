@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import os from "node:os";
@@ -22,6 +23,7 @@ import {
   oldNotesLine,
   oldNotesToldAt,
 } from "@/packages/workit-core/src/hooks/old-notes-told";
+import { activityFile } from "@/packages/workit-core/src/core/procs-stamp";
 import { useConfigHome, type ConfigHome } from "@/test/shared/grant-home";
 import { repo, roots, seen } from "./catch-up-fixture";
 import { antigravityFixture } from "./hook-fixtures";
@@ -59,13 +61,22 @@ const HOSTS = [
   { adapter: codexAdapter, file: "codex", start: "session-start" },
 ] as const;
 type Host = (typeof HOSTS)[number];
-const fire = (host: Host, event: string, cwd: string, extra: object = {}) => {
-  const captured = readFileSync(
+const payload = (host: Host, event: string): string =>
+  readFileSync(
     path.join(import.meta.dir, `../../fixtures/hooks/${host.file}/${event}.json`),
     "utf8",
   );
-  const out = dispatchHook(host.adapter, { ...JSON.parse(captured), cwd, ...extra }, {});
+const dispatched = (host: Host, event: string, cwd: string, extra: object = {}) => {
+  const out = dispatchHook(
+    host.adapter,
+    { ...JSON.parse(payload(host, event)), cwd, ...extra },
+    {},
+  );
   expect(out.error).toBeNull();
+  return out;
+};
+const fire = (host: Host, event: string, cwd: string, extra: object = {}) => {
+  const out = dispatched(host, event, cwd, extra);
   return String(out.json.systemMessage ?? "");
 };
 const types = (host: Host, cwd: string, prompt: string) =>
@@ -96,6 +107,47 @@ for (const host of HOSTS) {
     expect(oldNotesLine()).toBe(LINE);
   });
 }
+
+/** An index of a packed folder of `session`, and its file. */
+const packedFor = (session: string): string => {
+  const dir = path.join(state, "old-notes", "proj");
+  const at = new Date().toISOString();
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(dir, "x.tar.zst"), "x");
+  writeFileSync(
+    path.join(dir, "x.json"),
+    JSON.stringify({
+      version: 1,
+      name: "proj/x",
+      from: path.join(state, "scratch", "proj", "x"),
+      session,
+      packedAt: at,
+      used: at,
+      format: "zstd",
+      file: "x.tar.zst",
+      parts: [1, 0, 0],
+    }),
+  );
+  return "workit gc --restore proj/x";
+};
+
+for (const host of HOSTS)
+  test(`${host.file}: Given a session whose folder was packed, When it starts again or somebody goes on in it after a week, Then the agent hears how to have it back, once`, () => {
+    const cwd = repo([seen(1)]);
+    const { session_id: session } = JSON.parse(payload(host, host.start)) as { session_id: string };
+    const command = packedFor(session);
+    const hears = (event: string, extra: object = {}) =>
+      JSON.stringify(dispatched(host, event, cwd, { session_id: session, ...extra })).split(command)
+        .length - 1;
+    expect(hears(host.start)).toBe(1);
+    expect(hears(host.start, { session_id: "another" })).toBe(0);
+    // It was just at work.
+    expect(hears("user-prompt-submit", { prompt: "go on" })).toBe(0);
+    setSystemTime(new Date(Date.now() + 8 * 24 * 60 * 60 * 1000));
+    expect(hears("user-prompt-submit", { prompt: "go on" })).toBe(1);
+    utimesSync(activityFile(process.env, session, null), new Date(), new Date());
+    expect(hears("user-prompt-submit", { prompt: "and now" })).toBe(0);
+  });
 
 test("Given Antigravity's terminal, which draws nothing of a hook, Then the agent is asked once to say it, and it counts only when the answer has it", () => {
   const cwd = repo([seen(1)]);

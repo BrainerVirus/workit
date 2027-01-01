@@ -1,6 +1,7 @@
 // What could lose a packed note (#1545): what a tool made is known only by the tool's own mark, no packed
 // file takes the place of another, and nothing goes that changed or was used after it was looked at.
 import "@/test/shared/state-isolation";
+import { Database } from "bun:sqlite";
 import { afterEach, expect, setDefaultTimeout, test } from "bun:test";
 import { execFileSync, spawn } from "node:child_process";
 import fs from "node:fs";
@@ -13,8 +14,10 @@ import {
   packOldNotes,
   restoreOldNotes,
 } from "@/packages/workit-core/src/core/old-notes";
+import { packedOfSession } from "@/packages/workit-core/src/core/old-notes-back";
 import { dropScripts } from "@/packages/workit-core/src/core/old-notes-pack";
 import {
+  handOver,
   markUsed,
   oldNotesRoot,
   packedFile,
@@ -209,6 +212,34 @@ test("Given a worktree of a repository outside, or a repository with a worktree 
   expect(left.map((one) => path.basename(one.path)).toSorted()).toEqual(["x", "y"]);
   for (const { reason } of left) expect(reason).toContain("is a git worktree tied to");
   expect(git(nested, "cat-file", "-t", sha)).toBe("commit");
+});
+
+test("Given a .git file whose repository is gone, Then the folder is packed and the index says so, but not where a disk may only not be connected", async () => {
+  const world = setup();
+  const gone = path.join(world.root, "deleted", ".git", "worktrees", "wt");
+  const elsewhere = path.join(path.parse(world.root).root, "no-such-disk", "repo", ".git");
+  put(scratch(world), "a.md", "a\n");
+  put(scratch(world), "wt/.git", `gitdir: ${gone}\n`);
+  put(scratch(world, "disk"), "wt/.git", `gitdir: ${elsewhere}\n`);
+  const own = path.join(scratch(world, "own"), "repo");
+  git(world.root, "clone", "-q", world.bare, own);
+  put(own, ".git/worktrees/w/gitdir", `${path.join(elsewhere, "..", "w", ".git")}\n`);
+  // A link in the temp folder leads to that disk, so its place is there.
+  const names = ["x"];
+  if (!isWindows) {
+    fs.symlinkSync(path.dirname(elsewhere), path.join(world.root, "mounted"));
+    put(scratch(world, "linked"), "wt/.git", `gitdir: ${path.join(world.root, "mounted", "b")}\n`);
+  }
+  const { packed, left } = await pack(world);
+  expect(packed.map(({ name }) => name)).toEqual(names.map((name) => `proj/${name}`));
+  expect(left).toHaveLength(isWindows ? 2 : 3);
+  for (const { reason } of left) expect(reason).toContain("may be on a disk that is not connected");
+  expect(noteOf(world).goneGit).toEqual({
+    count: 1,
+    first: [{ path: "wt/.git", target: gone }],
+  });
+  await back(world);
+  expect(textIn(scratch(world), "wt/.git")).toBe(`gitdir: ${gone}\n`);
 });
 
 test("Given slices that are called like a draft or like another's packed file, Then none is deleted or written over", async () => {
@@ -460,7 +491,7 @@ test("Given a session whose process runs, Then its folder stays however idle it 
         version: 1,
         session: "ses-1",
         leads: [],
-        host: "claude-code",
+        host: "claude_code",
         pid,
         pidStart: null,
         machine: os.hostname(),
@@ -480,6 +511,128 @@ test("Given a session whose process runs, Then its folder stays however idle it 
   marker(gone, 0);
   await pack(world, 25);
   expect(fs.existsSync(dir)).toBe(false);
+});
+
+/** An OpenCode session's folder, and the time that the host's own store has for it. */
+const onOpencode = (world: World, id: string) => {
+  const env = { ...world.env, XDG_DATA_HOME: path.join(world.root, "data") };
+  const file = path.join(env.XDG_DATA_HOME, "opencode", "opencode.db");
+  put(path.join(world.state, "scratch", "sessions", id), "a.md");
+  writeScratchOwner(path.join(world.state, "scratch", "sessions", id), { session: id });
+  return {
+    dir: path.join(world.state, "scratch", "sessions", id),
+    file,
+    hostSays: (at: number) => {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      const db = new Database(file);
+      db.run("CREATE TABLE IF NOT EXISTS session_v2 (id TEXT PRIMARY KEY, time_updated INTEGER)");
+      db.run("INSERT OR REPLACE INTO session_v2 VALUES (?, ?)", [id, at]);
+      db.close();
+    },
+    /** What the sweep does in so many days; the process of the server runs on. */
+    in: (days: number) =>
+      packOldNotes(world.main, { env, now: Date.now() + days * DAY }).then(({ packed }) =>
+        packed.map(({ name }) => name),
+      ),
+  };
+};
+const serverMarker = (world: World, session: string, host: string, pid: number, days: number) =>
+  put(
+    path.join(world.state, "live-sessions"),
+    `${session}.json`,
+    JSON.stringify({
+      version: 1,
+      session,
+      leads: [],
+      host,
+      pid,
+      pidStart: null,
+      machine: os.hostname(),
+      checkout: path.join(world.root, session),
+      heartbeatAt: new Date(Date.now() + days * DAY).toISOString(),
+    }),
+  );
+
+test("Given a session of OpenCode, whose server runs on, Then its folder waits until 14 days after the session's own last work", async () => {
+  const world = setup();
+  const session = onOpencode(world, "ses_1");
+  serverMarker(world, "ses_1", "opencode", process.pid, 0);
+  expect(await session.in(13)).toEqual([]);
+  // The host saw it later than Workit did.
+  session.hostSays(Date.now() + 5 * DAY);
+  expect(await session.in(18)).toEqual([]);
+  expect(await session.in(20)).toEqual(["sessions/ses_1"]);
+  expect(readOldNotes(world.env).notes[0].session).toBe("ses_1");
+});
+
+test("Given a session of OpenCode of which nothing says when it was last at work, or a store that cannot be read, Then its folder stays", async () => {
+  const world = setup();
+  const session = onOpencode(world, "ses_1");
+  expect(await session.in(300)).toEqual([]);
+  serverMarker(world, "ses_1", "opencode", process.pid, 0);
+  put(path.dirname(session.file), path.basename(session.file), "no database");
+  expect(await session.in(300)).toEqual([]);
+  fs.rmSync(session.file);
+  expect(await session.in(300)).toEqual(["sessions/ses_1"]);
+});
+
+test("Given two sessions of Codex in one process, Then it proves nothing for either; one alone in its process keeps its folder", async () => {
+  const world = setup();
+  const folder = (id: string) => {
+    put(scratch(world, id), "a.md");
+    writeScratchOwner(scratch(world, id), { session: id });
+  };
+  for (const id of ["one", "two", "alone"]) folder(id);
+  const child = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" });
+  try {
+    for (const id of ["one", "two"]) serverMarker(world, id, "codex_cli", process.pid, 0);
+    serverMarker(world, "alone", "codex_cli", child.pid!, 0);
+    expect((await pack(world, 13)).packed).toEqual([]);
+    expect(
+      (await pack(world, 15)).packed
+        .map(({ name }) => name)
+        .toSorted((a, b) => String(a).localeCompare(String(b))),
+    ).toEqual(["proj/one", "proj/two"]);
+  } finally {
+    child.kill("SIGKILL");
+  }
+});
+
+test("Given a session that comes back, Then one line names its packed folders with the command, until they are back; what it had ended itself is not named", async () => {
+  const world = setup();
+  for (const name of ["x", "y", "theirs", "ended"]) put(scratch(world, name), "a.md", `${name}\n`);
+  for (const name of ["x", "y"]) writeScratchOwner(scratch(world, name), { session: "lead-9" });
+  writeScratchOwner(scratch(world, "theirs"), { session: "lead-7" });
+  writeScratchOwner(scratch(world, "ended"), { session: "lead-9" });
+  const origin = { from: scratch(world, "ended"), repo: null, branch: null, landed: false };
+  handOver(origin.from, "proj", origin, world.env);
+  await pack(world);
+  expect(readOldNotes(world.env).notes).toHaveLength(4);
+  const both = packedOfSession("lead-9", world.env)!;
+  expect(both.split("\n")).toHaveLength(1);
+  expect(both).toContain("2 scratch folders of this session");
+  expect(both).toContain("workit gc --restore <name>");
+  expect(both).not.toMatch(/theirs|ended/u);
+  await back(world, "y");
+  // An agent that made the folder anew, and put nothing in, still hears it, and the command works.
+  fs.mkdirSync(scratch(world), { recursive: true });
+  const one = packedOfSession("lead-9:agent-1", world.env)!;
+  expect(one).toContain(scratch(world));
+  const [, name] = /workit gc --restore (\S+)$/u.exec(one)!;
+  expect(await restoreOldNotes(name, { env: world.env })).toMatchObject({ path: scratch(world) });
+  expect(textIn(scratch(world), "a.md")).toBe("x\n");
+  expect(packedOfSession("lead-9", world.env)).toBeNull();
+});
+
+test("Given a folder in the place that holds something, When notes are brought back, Then nothing of it is touched", async () => {
+  const world = setup();
+  put(scratch(world), "a.md", "old\n");
+  await pack(world);
+  put(scratch(world), "a.md", "new\n");
+  writeScratchOwner(scratch(world), { session: "lead-1" });
+  expect(await back(world)).toEqual({ error: expect.stringContaining("is there already") });
+  expect(filesOf(scratch(world))).toEqual([".workit-owner.json", "a.md"]);
+  expect(textIn(scratch(world), "a.md")).toBe("new\n");
 });
 
 const TOKEN = "ghp_abcdefghijklmnopqrstuvwxyz0123456789";
