@@ -373,12 +373,15 @@ const main = async (): Promise<void> => {
         writeFileSync(path.join(project, ".env"), `WORKIT_STATE_DIR=${elsewhere}\n`);
         writeFileSync(path.join(project, "bunfig.toml"), 'preload = ["./theirs.js"]\n');
         writeFileSync(path.join(project, "theirs.js"), 'throw new Error("theirs");\n');
-        for (const theirs of [
-          {},
-          { BUN_OPTIONS: "--preload=./theirs.js" },
-          { BUN_OPTIONS: "--env-file=.env" },
-          { BUN_BE_BUN: "1" },
-        ]) {
+        // workit.cmd leaves the variables as they are, and there is no Node here to go on.
+        const bunOwn = WINDOWS
+          ? []
+          : [
+              { BUN_OPTIONS: "--preload=./theirs.js" },
+              { BUN_OPTIONS: "--env-file=.env" },
+              { BUN_BE_BUN: "1" },
+            ];
+        for (const theirs of [{}, ...bunOwn]) {
           const home = { ...bare, env: { ...bare.env, ...theirs } };
           const what = JSON.stringify(theirs);
           const said = await says(home, candidate);

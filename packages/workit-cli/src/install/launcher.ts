@@ -73,10 +73,7 @@ const programCmd = (program: string): string[] => [
   'for %%F in ("%WORKIT_EXE%") do set "WORKIT_SIZE=%%~zF"',
   'if exist "%WORKIT_EXE%.size" set /p WORKIT_WANT=<"%WORKIT_EXE%.size"',
   'if not "%WORKIT_SIZE%"=="%WORKIT_WANT%" goto noprogram',
-  // As in the POSIX launcher: Bun reads both before the program does.
-  `if defined BUN_OPTIONS set "${KEPT_BUN_OPTIONS}=%BUN_OPTIONS%"`,
-  'set "BUN_OPTIONS="',
-  'set "BUN_BE_BUN="',
+  // With BUN_OPTIONS as the person has it: the last line ends this file, which would bring it back.
   '"%WORKIT_EXE%" --program-version >nul 2>&1',
   // Not `if errorlevel`: a crash ends in a negative code, which that takes for a good one.
   'if "%ERRORLEVEL%"=="0" (',

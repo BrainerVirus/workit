@@ -51,7 +51,7 @@ date thus costs one command; Node does the next and says so. `workit.cmd` on Win
 
 Bun reads `BUN_OPTIONS` and `BUN_BE_BUN` before any code of the program, and some of their values end it. So
 `workit` and `start.sh` start it without them, and a check or a server that Workit starts gets the person's
-`BUN_OPTIONS` back (`personEnv`). Git's hooks under `workit git` do not. A project's `.env` and `bunfig.toml`
+`BUN_OPTIONS` back (`personEnv`). `workit.cmd` cannot: where such a value ends the program, Node goes on. Git's hooks under `workit git` do not. A project's `.env` and `bunfig.toml`
 are not read.
 
 ## Hooks and MCP servers without Node
