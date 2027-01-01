@@ -5,6 +5,7 @@
 // behind the stale-install comparison (CA-04) and fail-open provider CLI
 // identity probes. Credentials are handled by gh/glab; token values never enter
 // the report, any fix text, or any log event.
+import antigravityHooks from "../../../workit-antigravity/hooks.json" with { type: "json" };
 import {
   antigravityWorkitPluginDir,
   antigravityWorkitVersion,
@@ -2929,9 +2930,13 @@ export const countHookSkips = (
 const checkHookDeadline = (res: Resolved): DoctorCheck => {
   const file = path.join(res.hookStateDir, HOOK_SKIPS_FILE);
   const { skip, deny, judged, late } = countHookSkips(res.hookStateDir, Date.now() - DAY_MS);
+  const unused = res.env.WORKIT_HOOK_DEADLINE_MS
+    ? "; WORKIT_HOOK_DEADLINE_MS is set but no longer used"
+    : "";
   const lateText = [
     judged > 0 ? `; ${judged} tool call${judged === 1 ? "" : "s"} judged after a late start` : "",
     late > 0 ? `; ${late} answered past it in full` : "",
+    unused,
   ].join("");
   const counted =
     deny > 0
@@ -2942,9 +2947,9 @@ const checkHookDeadline = (res: Resolved): DoctorCheck => {
       id: "hook_deadline",
       status: "warn",
       detail: `${counted} past the hook deadline in the last day (host under load: Workit context, gates and nudges were not applied)${lateText} (${file})`,
-      fix: "Lower the machine load: run heavy commands through `workit check` (the lease serializes them) and fewer parallel agents. A call denied unjudged (a raw merge, push, forge API write or ytrack call, a write naming a Workit registry, a confined subagent's write) is retried once, else run the workit verb (`workit pr merge`). WORKIT_HOOK_DEADLINE_MS sets the deadline and the hard limit together",
+      fix: "Lower the machine load: run heavy commands through `workit check` (the lease serializes them) and fewer parallel agents. A call denied unjudged (a raw merge, push, forge API write or ytrack call, a write naming a Workit registry, a confined subagent's write) is retried once, else run the workit verb (`workit pr merge`)",
     };
-  if (judged + late > 0)
+  if (judged + late > 0 || unused)
     return {
       id: "hook_deadline",
       status: "info",
@@ -4199,9 +4204,8 @@ const agyVersion = (bin: string | null, env: NodeJS.ProcessEnv): { says: string;
   };
 };
 
-/** What every hook of the plugin runs: hooks.json in packages/workit-antigravity (a test holds them equal). */
-export const ANTIGRAVITY_HOOK_COMMAND =
-  "/usr/bin/env -u SHELLOPTS -u BASHOPTS -u OPTIND /bin/sh ./bin/start.sh antigravity || node ./dist/workit-hook.js || agy-node ./dist/workit-hook.js";
+/** What every hook of the plugin runs, from the plugin's own file as this Workit was built with it. */
+export const ANTIGRAVITY_HOOK_COMMAND = antigravityHooks.workit.SessionStart[0].command;
 
 /** Whether each hook of the installed plugin runs that command: doctor runs its own, never one it read. */
 const antigravityCommandsAreOurs = (plugin: string): boolean => {

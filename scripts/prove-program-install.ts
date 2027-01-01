@@ -284,11 +284,7 @@ const main = async (): Promise<void> => {
       // starts the program once by itself.
       await run(both.env, kept, ["--program-version"]);
       const guarded = GUARDED;
-      const wanted = await hook(
-        { ...both, env: { ...both.env, WORKIT_PROGRAM_BIN: kept } },
-        plugin,
-        guarded,
-      );
+      const wanted = await hook(both, plugin, guarded);
       await step("switch on: a guarded command is refused", () => {
         need(
           /"permissionDecision":"(?:deny|ask)"/.test(wanted.stdout),

@@ -22,6 +22,8 @@ pub type Doubt = &'static str;
 const MAX_SEGMENTS: usize = 1024;
 /// The words of a loop, and the lines one line with loop names stands for.
 const MAX_LINES: usize = 16;
+/// Each heredoc is looked for in the whole text, so past this many the text is long too.
+const MAX_HEREDOCS: usize = 64;
 /// The longest text a known name stands for.
 const MAX_VALUE: usize = 4096;
 
@@ -448,7 +450,7 @@ impl Reader<'_> {
                 '$' => {
                     let (name, end) = name_of(after);
                     typed.push('$');
-                    typed.push_str(after.strip_suffix(end).unwrap_or(""));
+                    typed.push_str(after.get(..after.len() - end.len()).unwrap_or(""));
                     rest = end;
                     // Only a name that ends here is known.
                     let known = values.get(name).filter(|_| !end.starts_with(['[', ':']));
@@ -649,7 +651,11 @@ fn known_signs(text: &str) -> Result<(), Doubt> {
         let (before, after) = text.split_at(at);
         !before.ends_with('<') && !after.starts_with("<<<")
     };
-    for (at, _) in text.match_indices("<<").filter(|(at, _)| is_heredoc(*at)) {
+    let heredocs = || text.match_indices("<<").filter(|(at, _)| is_heredoc(*at));
+    if heredocs().nth(MAX_HEREDOCS).is_some() {
+        return Err("doubt_long");
+    }
+    for (at, _) in heredocs() {
         if !known_heredoc(text, text.get(at + 2..).unwrap_or("")) {
             return Err("doubt_heredoc");
         }
@@ -807,6 +813,11 @@ fn lines_of(words: &[Vec<Word>]) -> Result<Vec<Vec<Word>>, Doubt> {
     for texts in words {
         if lines.len() * texts.len() > MAX_LINES {
             return Err("doubt_loop");
+        }
+        // The usual word is one text: the lines only get longer, none is copied.
+        if let [word] = texts.as_slice() {
+            lines.iter_mut().for_each(|line| line.push(word.clone()));
+            continue;
         }
         lines = lines
             .iter()

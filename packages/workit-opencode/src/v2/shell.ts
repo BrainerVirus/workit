@@ -7,6 +7,7 @@
 // hook can only deny, so a nudge rides on the result the model reads). A dev
 // server is rewritten the same way to `workit run --bg -- <cmd>` (#328), and a
 // background process's RSS notice for the session rides the next result, once.
+import { withLookups } from "@workit-dev/core/src/core/lookups";
 import path from "node:path";
 import {
   callKey,
@@ -69,7 +70,9 @@ export type ShellBeforeEvent = { tool: string; sessionID: string; id: string; in
  * The lease rewrite of a simple heavy command, or null: only when the gates
  * the permission hook runs (the raw-git deny, the write gate) all pass on the original command.
  */
-const leaseRewrite = (input: HookInput): string | null => {
+const leaseRewrite = (input: HookInput): string | null => withLookups(() => leasedForm(input));
+
+const leasedForm = (input: HookInput): string | null => {
   if (input.event.kind !== "shell.pre") return null;
   const { command } = input.event;
   // The plan first: it has no side effects, and most commands stop here. The
@@ -172,7 +175,7 @@ export const observeShellResult = (
     if (!shell) return;
     const input = hookInput(root, String(event.sessionID), String(event.id), shell);
     rawGitPost(input, shell.command, callKey(String(event.id), shell.command));
-    const nudge = rawGitPre(input, shell.command);
+    const nudge = withLookups(() => rawGitPre(input, shell.command));
     const result = event.result;
     if (!result) return;
     const repeated = repeatedCliFailure(

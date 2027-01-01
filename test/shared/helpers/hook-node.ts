@@ -18,6 +18,17 @@ export const scratchDir = (prefix = "wk-hook-node-"): string => {
   return dir;
 };
 
+/**
+ * Has the plugin copied to `plugin` read what only tests set (TEST_VARIABLES of
+ * core/program-bin.mjs), as one in Workit's checkout does: the sources of the core lie beside it.
+ */
+export const asInCheckout = (plugin: string): string => {
+  const core = path.join(plugin, "..", "workit-core", "src", "hooks");
+  mkdirSync(core, { recursive: true });
+  writeFileSync(path.join(core, "index.ts"), "");
+  return plugin;
+};
+
 const MANAGER_VARS = new Set([
   "WORKIT_NODE",
   "WORKIT_HOOK_REEXEC",

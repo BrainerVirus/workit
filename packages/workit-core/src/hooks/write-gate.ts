@@ -1,6 +1,6 @@
 // The write gates: the registry guard (issued-session state, approvals, grants
 // and Workit ledgers) and the live-session note (#274, #1514).
-import { existsSync, readlinkSync, realpathSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readlinkSync, realpathSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import {
@@ -15,7 +15,9 @@ import { grantsDir } from "../autonomy";
 import { resolveConfigDir } from "../core/config";
 import { SEAL_FILE } from "../core/grant-seal";
 import { resolveStateDir } from "../core/logger";
+import { lookup, withLookups } from "../core/lookups";
 import { isRepoDirKind, repoDirPath } from "../core/repo-paths";
+import { INSTALL_MARK } from "../core/program-bin.mjs";
 import { workitDir } from "../core/workit-paths.mjs";
 import { workspaceLiveSessionGuard } from "../core/workspaces";
 import type { HookDecision } from "./protocol";
@@ -27,6 +29,8 @@ import {
   type RawInvocation,
   unreadable,
 } from "./raw-git";
+import { withKnown } from "./known-values";
+import { settingsEnvGate } from "./settings-env";
 import { MAX_SCRIPT_DEPTH, ScriptDepthError } from "./shell-wrappers";
 import { segmentsOf, type Segment, type ShellDialect } from "./shell-words";
 import {
@@ -35,6 +39,8 @@ import {
   inStateStore,
   reachDirs,
   reachTests,
+  standsFor,
+  STATE_STORES,
   unknownReach,
   type ValueOf,
   valueIn,
@@ -43,18 +49,35 @@ import { unlessStopped } from "../git/run";
 
 const NONE: HookDecision = { kind: "none" };
 
+const realOrNull = (file: string): string | null => {
+  try {
+    return realpathSync.native(file);
+  } catch {
+    return null;
+  }
+};
+
 /** The real path of absolute, normalized `file`'s nearest existing ancestor, plus the rest. */
 const realOf = (file: string): string => {
   let rest = "";
   for (let dir = file; ; dir = path.dirname(dir)) {
-    try {
-      return path.join(realpathSync.native(dir), rest);
-    } catch {
-      if (path.dirname(dir) === dir) return file;
-      rest = rest ? path.join(path.basename(dir), rest) : path.basename(dir);
-    }
+    const real = lookup(`real ${dir}`, () => realOrNull(dir));
+    if (real !== null) return path.join(real, rest);
+    if (path.dirname(dir) === dir) return file;
+    rest = rest ? path.join(path.basename(dir), rest) : path.basename(dir);
   }
 };
+
+/** Where the symlink `file` leads, null for any other file, undefined where nothing can be seen. */
+const linkAt = (file: string): string | null | undefined =>
+  lookup(`link ${file}`, () => {
+    try {
+      const found = lstatSync(file, { throwIfNoEntry: false });
+      return found && (found.isSymbolicLink() ? readlinkSync(file) : null);
+    } catch {
+      return undefined;
+    }
+  });
 
 /**
  * Where a write to `file` lands: walked one component at a time as the OS
@@ -62,37 +85,40 @@ const realOf = (file: string): string => {
  * applies, so `link/../y` is judged beside the link's target. Parts that do
  * not exist yet are kept as spelled.
  */
-export const canonical = (file: string, hops = { chain: 40, total: 1000 }): string => {
+export const canonical = (file: string): string =>
+  lookup(`canonical ${file}`, () => walked(file, { chain: 40, total: 1000 }));
+
+const walked = (file: string, hops: { chain: number; total: number }): string => {
   const start = path.isAbsolute(file) ? file : `${process.cwd()}${path.sep}${file}`;
   const { root } = path.parse(start);
   let at = root;
-  let missing = false;
-  for (const part of start.slice(root.length).split(/[\\/]+/)) {
+  const parts = start.slice(root.length).split(/[\\/]+/);
+  for (const [index, part] of parts.entries()) {
     if (part === "" || part === ".") continue;
     if (part === "..") {
       at = path.dirname(at);
       continue;
     }
     const next = path.join(at, part);
-    let link: string | null = null;
-    if (!missing)
-      try {
-        link = readlinkSync(next);
-      } catch (error) {
-        missing = (error as NodeJS.ErrnoException).code !== "EINVAL";
-      }
+    const link = linkAt(next);
+    if (link === undefined) {
+      // Nothing below it can be seen either: only the folder it would be in has a real path.
+      const spelled = path.resolve(next, `./${parts.slice(index + 1).join("/")}`);
+      const below = path.relative(at, spelled);
+      return below.startsWith("..") ? realOf(spelled) : path.join(realOf(at), below);
+    }
     // A chain of links is capped at 40 like the OS's; the total bounds cycles through real dirs.
     if (link === null) {
       at = next;
       hops.chain = 40;
     } else if (hops.chain-- > 0 && hops.total-- > 0)
-      at = canonical(path.isAbsolute(link) ? link : `${at}${path.sep}${link}`, hops);
+      at = walked(path.isAbsolute(link) ? link : `${at}${path.sep}${link}`, hops);
     else return path.resolve(file);
   }
   return realOf(at);
 };
 
-const PREFIXES = new Set(["sudo", "command", "env", "nohup", "time", "exec", "xargs", "busybox"]);
+const PREFIXES = new Set(["sudo", "command", "env", "nohup", "time", "exec", "busybox"]);
 const operands = (words: string[]) => words.filter((item) => !item.startsWith("-"));
 
 const SCRIPT_SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh"]);
@@ -120,33 +146,35 @@ const pastOptions = (
 };
 
 /**
- * The command past leading assignments, PREFIXES (up to an `xargs`) and
- * wrappers (`timeout 5`, `nice -n 5`, `setsid`, `stdbuf -o0`, `ionice -c3`,
+ * The command past leading assignments, PREFIXES and
+ * wrappers (`timeout 5`, `xargs -0`, `nice -n 5`, `setsid`, `stdbuf -o0`, `ionice -c3`,
  * `chrt -f 1`, `taskset -c 0-2`, `npx`, `!`), with `env`'s options: `-u NAME` and `-C DIR`
  * take a value (also in a cluster, `-iu NAME`), and `-S '<line>'`, `-iS'<line>'` or
  * `--split-string[=]<line>` split the line into the command.
  */
 const pastLead = (input: readonly string[]): string[] => {
-  let words = [...input];
-  for (let env = false; words.length && words[0] !== "xargs";) {
-    const [word, next = ""] = words;
+  let words = input;
+  // Where the command is looked for: cutting `words` at each step would copy them each time.
+  let from = 0;
+  for (let env = false; from < words.length;) {
+    const [word, next = ""] = words.slice(from, from + 2);
     const name = word.split(/[\\/]/).at(-1) ?? "";
     const split = env ? /^(?:-[^-S]*S|--split-string=?)(.*)$/s.exec(word) : null;
-    let at = 1;
-    if (split)
+    if (split) {
       words = [
         ...(split[1] || next).split(/\s+/).filter(Boolean),
-        ...words.slice(split[1] ? 1 : 2),
+        ...words.slice(from + (split[1] ? 1 : 2)),
       ];
-    else if (env && word.startsWith("-"))
-      words = words.slice(/^-[^-]*[uC]$|^--(?:unset|chdir)$/.test(word) ? 2 : 1);
+      from = 0;
+    } else if (env && word.startsWith("-"))
+      from += /^-[^-]*[uC]$|^--(?:unset|chdir)$/.test(word) ? 2 : 1;
     else if (name !== "env" && WRAPPERS[name] !== undefined)
-      words = words.slice(pastOptions(words, at, WRAPPERS[name]));
-    else if (PREFIXES.has(word) || /^\w+\+?=/.test(word)) words = words.slice(1);
+      from = pastOptions(words, from + 1, WRAPPERS[name]);
+    else if (PREFIXES.has(word) || /^\w+\+?=/.test(word)) from++;
     else break;
     env = name === "env" || (env && word.startsWith("-"));
   }
-  return words;
+  return words.slice(from);
 };
 
 /**
@@ -165,11 +193,115 @@ const wrappedScript = (input: string[]): string | null => {
   return tail.argv.map(quoteWord).join(" ");
 };
 
+const DELETES = new Set(["rm", "unlink", "shred"]);
+
+/** The command a word names. */
+const nameOf = (word = ""): string => (word.split(/[\\/]/).at(-1) ?? "").toLowerCase();
+
+/** Whether `rm` with `args` takes a folder with all it holds. */
+const recursive = (args: readonly string[]) => args.some((arg) => /^--?r|^-[a-z]*r/i.test(arg));
+
+/** The word after each `option` of a `find` that it does not negate (`! -name .git`). */
+const asked = (args: readonly string[], option: RegExp): string[] =>
+  args.filter(
+    (_, at) => option.test(args[at - 1] ?? "") && !/^(?:!|-not)$/.test(args[at - 2] ?? ""),
+  );
+
+/**
+ * What `find` with `args` finds, as patterns in its folders: the names it asks for, else all.
+ * Nothing for one that asks only for links or for what is empty, which is no store, and for one
+ * that leaves a part out by its path, which is not read.
+ */
+const foundBy = (args: readonly string[]): string[] => {
+  if (args.some((arg) => /^-(?:i?(?:path|wholename|regex)|prune)$/.test(arg))) return [];
+  const only = !args.some((arg) => /^-or?$/.test(arg));
+  const links = asked(args, /^-x?type$/).includes("l");
+  if (only && (links || args.includes("-empty"))) return [];
+  const rest = args.slice(args.findIndex((arg) => !/^-[HLP]$/.test(arg)));
+  const end = rest.findIndex((arg) => /^[-(!]/.test(arg));
+  const folders = rest.slice(0, end < 0 ? undefined : end);
+  const names = asked(args, /^-i?name$/);
+  return (folders.length ? folders : ["."]).flatMap((folder) =>
+    (names.length ? names : ["*"]).map((name) => `${folder}/${name}`),
+  );
+};
+
+/** A `find` that deletes what it finds: its files, or with `whole` (`rm -r`) its folders too. */
+type Find = {
+  args: readonly string[];
+  whole: boolean;
+  /** What its `-name`, `-type` and `-maxdepth` ask for. */
+  names: readonly string[];
+  types: string;
+  most: number;
+};
+const findOf = (args: readonly string[], whole: boolean): Find => ({
+  args,
+  whole,
+  names: asked(args, /^-i?name$/),
+  types: asked(args, /^-x?type$/).join(),
+  most: Number(asked(args, /^-maxdepth$/)[0] ?? Infinity),
+});
+
+/** How `find` with `args` deletes what it finds (`-delete`, `-exec rm`), or null. */
+const findDeletes = (args: readonly string[]): Find | null => {
+  const runs = args.flatMap((arg, at) => {
+    if (!/^-(?:exec|ok)(?:dir)?$/.test(arg)) return [];
+    const [verb, ...rest] = pastLead(args.slice(at + 1));
+    return DELETES.has(nameOf(verb)) ? [recursive(rest)] : [];
+  });
+  return runs.length || args.includes("-delete") ? findOf(args, runs.includes(true)) : null;
+};
+
+/**
+ * Whether `find` takes `file`, or with `whole` a folder that holds it, from `folder`, which is
+ * where its names, `-type` and `-maxdepth` say.
+ */
+const findTakes = ({ names, types, most, whole }: Find, folder: string, file: string): boolean => {
+  const below = path.relative(folder, file);
+  if (below.startsWith("..") || path.isAbsolute(below)) return false;
+  return [path.basename(folder), ...below.split(path.sep)].some((name, at, { length }) => {
+    const last = at === length - 1;
+    // A step that stands for any name is read only beside the folder: deeper, it would be a guess.
+    const called = (want: string) => standsFor(want, name) || (name === "*" && at === 1);
+    return (
+      at <= most &&
+      (last || whole) &&
+      (types === "" || types.includes(last ? "f" : "d")) &&
+      (names.length === 0 || names.some(called))
+    );
+  });
+};
+
+/** `segments`, each with the `find` it deletes for, and for `xargs rm` the names printed to it. */
+const withPiped = (segments: Segment[]): Array<Segment & { find?: Find }> =>
+  segments.map((segment, at) => {
+    if (!segment.words.some((word) => /(?:find|xargs)$/i.test(word))) return segment;
+    const [verb, ...args] = pastLead(commandWords(segment.words));
+    if (nameOf(verb) === "find") return { ...segment, find: findDeletes(args) ?? undefined };
+    const before = segments[at - 1];
+    if (!before?.pipe || !DELETES.has(nameOf(verb))) return segment;
+    const [by, ...from] = pastLead(commandWords(before.words));
+    const words = operands(from);
+    const printed: Record<string, () => string[]> = {
+      find: () => foundBy(from),
+      echo: () => words,
+      printf: () => words,
+      // `ls <folder>` prints names without their folder.
+      ls: () => (words.length ? words.filter((word) => /[*?[]/.test(word)) : ["*"]),
+    };
+    return {
+      ...segment,
+      words: segment.words.concat(printed[nameOf(by)]?.() ?? []),
+      ...(nameOf(by) === "find" && { find: findOf(from, recursive(args)) }),
+    };
+  });
+
 /** The files one simple command edits: [] none, null unknown. */
 const editsOf = (input: string[]): string[] | null => {
   const words = pastLead(input);
   const [verb, ...args] = words;
-  const name = (verb?.split(/[\\/]/).at(-1) ?? "").toLowerCase();
+  const name = nameOf(verb);
   if (!name || name === "workit" || (name === "npx" && args.some((item) => /workit/.test(item))))
     return [];
   switch (name) {
@@ -181,7 +313,28 @@ const editsOf = (input: string[]): string[] | null => {
     case "sponge":
     case "mv":
     case "truncate":
+    case "unlink":
+    case "shred":
       return operands(args);
+    case "find":
+      return findDeletes(args) ? foundBy(args) : [];
+    // Its last operand, a file or a folder it writes into, unless on another machine or a dry run.
+    case "rsync": {
+      const files = operands(args);
+      const dry = args.some((arg) => /^-[a-zA-Z]*n|^--dry-run$/.test(arg));
+      return dry || files.length < 2
+        ? []
+        : files.slice(-1).flatMap((to) => (/^[^/\\]{2,}:/.test(to) ? [] : [to, `${to}/*`]));
+    }
+    case "tar": {
+      const into = valueOf(args, /^(?:-C|--directory=?)(.*)$/s) ?? ".";
+      const has = (mode: RegExp) =>
+        args.some((arg, at) => (at === 0 || arg.startsWith("-")) && mode.test(arg));
+      const prints = has(/^(?:-?[a-zA-Z]*O|--to-stdout$)/);
+      return has(/^(?:-?[a-zA-Z]*x|--(?:extract|get)$)/) && !prints ? [`${into}/*`] : [];
+    }
+    case "sort":
+      return [valueOf(args, /^(?:-[a-zA-Z]*o|--output=?)(.*)$/s) ?? []].flat();
     case "cp":
     case "ln":
     case "install": {
@@ -262,6 +415,7 @@ const editsOf = (input: string[]): string[] | null => {
  */
 const WRAPPERS: Record<string, string> = {
   sudo: "ugCDhpRrTtU",
+  xargs: "EILPadns",
   doas: "uC",
   env: "uCS",
   nice: "n",
@@ -289,7 +443,7 @@ const shellScript = (words: readonly string[]): string | null => {
   for (let index = 1; index < words.length; index++) {
     const word = words[index];
     if (/^-[a-z]*c[a-z]*$/.test(word)) return words[index + 1] ?? null;
-    if (/^[-+][oO]$/.test(word)) index++;
+    if (/^[-+][a-zA-Z]*[oO]$/.test(word)) index++;
     else if (!/^[-+]/.test(word)) return null;
   }
   return null;
@@ -306,8 +460,6 @@ const namedOutputs = (input: readonly string[]): string[] => {
   const [verb = "", ...args] = pastLead(input);
   const files = operands(args);
   switch (verb.split(/[\\/]/).at(-1)) {
-    case "unlink":
-    case "shred":
     case "mkfifo":
       return files;
     case "chmod":
@@ -421,13 +573,23 @@ export const gitBashPaths = (
 const takenBy = (input: readonly string[]): string[] => {
   const [verb = "", ...args] = pastLead(input);
   const flag = (option: RegExp) => args.some((arg) => option.test(arg));
-  const name = (verb.split(/[\\/]/).at(-1) ?? "").toLowerCase();
-  if (name === "rm" || name === "remove-item")
-    return flag(/^--?r|^-[a-z]*r/i) ? operands(args) : [];
+  const name = nameOf(verb);
+  if (name === "rm" || name === "remove-item") return recursive(args) ? operands(args) : [];
+  if (name === "rsync" && flag(/^--del/)) return editsOf([...input]) ?? [];
   // `mv -t <dir> …`: which operand stays is not read.
   if (name === "mv" || name === "move-item")
     return flag(/^-[a-z]*t$/) ? [] : operands(args).slice(0, -1);
   return [];
+};
+
+/** The names `command` gives a value: `X=`, `for X in` and each word after a `read`. */
+const namesSet = (command: string, dialect: ShellDialect): Set<string> => {
+  const given = dialect === "powershell" ? /\b\w+(?=\s*\+?=|\s+in\b)/g : /\b\w+(?=\+?=|\s+in\b)/g;
+  const read = command.split(/[;&|\n]/).flatMap((part) => {
+    const at = part.search(/\bread\b/);
+    return at < 0 ? [] : [...part.slice(at + "read".length).matchAll(/(?<![${])\b\w+/g)];
+  });
+  return new Set([...command.matchAll(given), ...read].map(([name]) => name));
 };
 
 /**
@@ -435,19 +597,45 @@ const takenBy = (input: readonly string[]): string[] => {
  * for one the command sets itself (`X=`, `for X in`, `read X`), whose value is not read.
  */
 const valuesOf = (command: string, dialect: ShellDialect, outer: ValueOf): ValueOf => {
-  const gap = dialect === "powershell" ? "\\s*" : "";
-  const sets = (name: string) =>
-    new RegExp(
-      `\\b${name}${gap}\\+?=|\\b${name}\\s+in\\b|\\bread\\b[^;&|\\n]*(?<![\${])\\b${name}\\b`,
-    ).test(command);
+  let own: Set<string> | null = null;
+  const sets = (name: string) => (own ??= namesSet(command, dialect)).has(name);
   return (name) => (/^\d/.test(name) || sets(name) ? null : outer(name));
 };
 
-/** A write whose words alone do not tell its file: a pattern, a folder taken whole, an unknown variable. */
-type WideWrite = { file: string; takes: boolean };
+/**
+ * A write whose words alone do not tell its file: a pattern, a folder taken whole, an unknown
+ * variable, or the folder a `find` deletes in.
+ */
+type WideWrite = { file: string; takes: boolean; find?: Find };
 
 /** The most directories a command's moves are followed to; the latest are kept. */
-const MAX_DIRS = 64;
+const MAX_DIRS = 32;
+/** A folder's path longer than this is kept by the folder it leads to. */
+const MAX_PATH = 1024;
+/** The same for one that is not there: no guarded folder is below it. */
+const MAX_GONE = 256;
+
+/**
+ * `dir` in a form short enough to read again for each word after it: a long path that exists is
+ * the folder it leads to (links and `..` can spell any folder long), one that does not is its
+ * plain reading, and null past MAX_PATH or MAX_GONE, where no guarded folder is.
+ */
+const shortDir = (dir: string): string | null => {
+  if (dir.length <= MAX_GONE) return dir;
+  // Nothing is below a folder that is not there: many moves share the one above them.
+  const above = path.dirname(dir);
+  const real = lookup(`real ${above}`, () => realOrNull(above)) && realOrNull(dir);
+  const plain = real ?? path.resolve(dir);
+  return plain.length <= (real ? MAX_PATH : MAX_GONE) ? plain : null;
+};
+
+/** Whether `file` is the ledger of a checkout on trial: not there yet, or in no folder the person works in. */
+const trialLedger = (file: string): boolean => {
+  const real = canonical(file);
+  const git = /^.*[\\/]\.git(?=[\\/]workit(?:[\\/]|$)|$)/s.exec(real)?.[0];
+  const under = (dir: string) => !path.relative(canonical(dir), real).startsWith("..");
+  return !!git && !(existsSync(git) && under(homeExpanded("~")) && !under(resolveStateDir()));
+};
 
 /**
  * The literal files `command` writes, each in every directory of `dirs` and in
@@ -472,54 +660,75 @@ export const literalWrites = (
   // One file by `~` is in the hook's home whatever the command does to HOME, as before; a
   // pattern or a folder taken whole (`whole`) is read only where the command leaves HOME alone.
   const spelled = (file: string, whole = false) => {
-    const home = whole ? value("HOME") : process.env.HOME || os.homedir();
+    // A script whose HOME the command around it sets has another one.
+    const set = whole || outer("HOME") === null;
+    const home = set ? value("HOME") : process.env.HOME || os.homedir();
     const text = expandPath(file, value);
     return home ? fromTilde(text, home) : text;
   };
+  // Agents name the folder of a repository they try something in: its ledger is free to them.
+  let named = new Set<string>();
+  const kept = (files: string[], word?: string) =>
+    files.filter((file) => {
+      const by = word ?? file;
+      return !(named.has(by) || named.has(path.dirname(by))) || !trialLedger(file);
+    });
   const under = (file: string, from: string[], collapse = false, whole = false): string[] => {
     const text = spelled(file, whole);
     if (/[$`]/.test(text)) return [];
-    if (p.isAbsolute(text)) return [win ? driveForm(text) : text];
-    return from.map((dir) => (collapse ? p.resolve(dir, text) : resolvedUnder(dir, text, p)));
+    if (p.isAbsolute(text)) return kept([win ? driveForm(text) : text], file);
+    const at = (dir: string) => (collapse ? p.resolve(dir, text) : resolvedUnder(dir, text, p));
+    return kept(from.map(at), file);
   };
   const literal = (file: string, collapse = false) => under(file, dirs, collapse);
   return readings.flatMap((reading) => {
     let here: string | null = dirs[0] ?? null;
     const groups: Array<string | null> = [];
-    return segmentsOf(reading, dialect).flatMap((segment) => {
+    const segments = withKnown(segmentsOf(reading, dialect), reading, value);
+    return withPiped(segments).flatMap((segment) => {
+      named = new Set(segment.named);
       if (segment.group === "open") groups.push(here);
       else if (segment.group === "close") here = groups.pop() ?? null;
       const words = commandWords(segment.words);
       const [verb = "", ...args] = pastLead(words);
-      const name = (verb.split(/[\\/]/).at(-1) ?? "").toLowerCase();
+      const name = nameOf(verb);
       if (CD.has(name) || PUSHD.has(name)) {
         const to = args.find((arg) => !arg.startsWith("-")) ?? "~";
         here = args.includes("-")
           ? null
           : (under(to, here === null ? [] : [here], false, true)[0] ?? null);
-        dirs.push(...literal(to, !args.includes("-P")).filter((dir) => !dirs.includes(dir)));
+        dirs.push(
+          ...literal(to, !args.includes("-P"))
+            .flatMap((dir) => shortDir(dir) ?? [])
+            .filter((dir) => !dirs.includes(dir)),
+        );
         dirs.splice(0, dirs.length - MAX_DIRS);
       } else if (POPD.has(name)) here = null;
-      const inner = deeper(wrappedScript(words), depth);
+      const inner = deeper(wrappedScript(words) ?? shellScript(pastLead(words)), depth);
+      // The script starts where the command stands.
+      const from = here === null ? dirs : [here, ...dirs.filter((dir) => dir !== here)];
       const runs = (dir: string) => workitRunDir(dir, words, (to) => literal(to));
       const files = writtenIn(segment, words).known;
       const taken = new Set(takenBy(words));
+      const found = new Set(segment.find ? foundBy(segment.find.args) : []);
+      for (const folder of new Set([...found].map((file) => path.dirname(file))))
+        for (const at of under(folder, here === null ? [] : [here], false, true))
+          wide.push({ file: at, takes: false, find: segment.find });
       for (const file of files) {
         const takes = taken.has(file);
         const text = spelled(file, true);
         const unknown = /\$\{?(?:env:)?(\w+)[^$]*$/i.exec(text)?.[1];
         if (unknown) {
           if (value(unknown) === undefined) wide.push({ file: text, takes });
-        } else if (takes || /[*?[]/.test(text))
+        } else if (!found.has(file) && (takes || /[*?[]/.test(text)))
           for (const at of under(file, here === null ? [] : [here], false, true))
             wide.push({ file: at, takes });
       }
-      return [
-        ...(inner === null
+      const nested =
+        inner === null
           ? []
-          : literalWrites(inner, "posix", dirs.flatMap(runs), platform, depth + 1, wide, value)),
-        ...files.flatMap((file) => literal(file)),
-      ];
+          : literalWrites(inner, "posix", from.flatMap(runs), platform, depth + 1, wide, value);
+      return [...kept(nested), ...files.flatMap((file) => literal(file))];
     });
   });
 };
@@ -967,8 +1176,8 @@ const homeExpanded = (file: string): string => {
  * Per top-level segment, the files it writes (redirects, `touch`, `rm`,
  * `sed -i`…) and `workit git commit|branch|stage|unstage`, resolved against the
  * directory that segment runs in (`cd`, `pushd`/`popd`, `( … )` groups). A
- * relative target in an unknown directory is skipped. `confined` (a
- * subagent's confinement) also reads one `sh -c '…'` script and the output
+ * relative target in an unknown directory is skipped. One `sh -c '…'` script is
+ * read too. `confined` (a subagent's confinement) also reads the output
  * files of a few more commands (`chmod`, `curl -o`).
  */
 const segmentTargets = (
@@ -982,7 +1191,9 @@ const segmentTargets = (
   const targets: string[] = [];
   let dir: string | undefined = cwd;
   let stack: Array<string | undefined> = [];
-  const segments = segmentsOf(command, dialect);
+  const read = segmentsOf(command, dialect);
+  // A subagent's fence keeps its own reading of names.
+  const segments = withPiped(confined ? read : withKnown(read, command, valueIn(reachDirs())));
   const untrusted = untrustedVars(segments);
   let vars = new Map(
     untrusted.all ? [] : [...inherited].filter(([key]) => !untrusted.names.has(key)),
@@ -1140,7 +1351,7 @@ const segmentTargets = (
       continue;
     }
     const inner = deeper(
-      wrappedScript(words) ?? (confined && depth === 0 ? shellScript(pastLead(words)) : null),
+      wrappedScript(words) ?? (depth === 0 ? shellScript(pastLead(words)) : null),
       depth,
     );
     const unPwd = () => new Map([...vars].filter(([key]) => key !== "PWD"));
@@ -1368,7 +1579,7 @@ const registryTarget = (
 ): { file: string; registry: Registry } | null => {
   const state = resolveStateDir();
   const configs = configDirs();
-  for (const target of targets) {
+  for (const target of new Set(targets)) {
     const file = homeExpanded(target);
     const registry =
       underRegistry(state, cwd, file, process.platform, canonical) ??
@@ -1381,15 +1592,74 @@ const registryTarget = (
   return null;
 };
 
+/** A file of each of STATE_STORES, below the state dir: itself or, for a folder, one in it. */
+const STORE_FILES = STATE_STORES.flatMap((store) => {
+  const name = store.replace(/(?<=\w)\*/, "").replaceAll("#", "1");
+  return name.includes(".") || name === INSTALL_MARK
+    ? [name]
+    : [`${name}/store.json`, `${name}/store.jsonl`];
+});
+const REPO_FILES = STORE_FILES.filter((file) => file.startsWith("folders/")).map((file) =>
+  file.replace("folders/*", "workit"),
+);
+
+/** What a command reached: a guarded registry, and for a `find` how to leave it out. */
+type Reached = { file: string; registry: Registry; instead?: string };
+
+/** Each folder a `find` may not reach into, with the guarded files in it. */
+const below = (dir: string, files: readonly string[]) => ({
+  dir,
+  files: files.map((file) => path.join(dir, file)),
+});
+const guardedFolders = () => [
+  below(canonical(resolveStateDir()), STORE_FILES),
+  ...configDirs().map((dir) => below(canonical(dir), CONFIG_FILES)),
+];
+
+/** What `find` takes of a registry from `folder`, or null; `dirs` are guardedFolders. */
+const foundRegistry = (
+  folder: string,
+  find: Find,
+  dirs: ReturnType<typeof guardedFolders>,
+): Reached | null => {
+  const from = canonical(folder);
+  const inGit = /^.*?[\\/]\.git(?=[\\/]|$)/.exec(from)?.[0];
+  const git = inGit ?? path.join(from, ".git");
+  // Emptying a whole checkout is free, as `rm -rf` on it is: from above, only names count.
+  const named = find.names.length > 0 && existsSync(path.join(git, "workit"));
+  const guards = [...dirs, ...(inGit || named ? [below(git, REPO_FILES)] : [])];
+  for (const { dir, files } of guards) {
+    const taken = files.find((file) => findTakes(find, from, file));
+    const registry = taken && registryTarget(from, [taken])?.registry;
+    if (!registry) continue;
+    // `find` prints each path from its folder on, so this holds however the folder is written.
+    const rel = path.relative(from, dir).replaceAll("\\", "/");
+    const out =
+      rel && !/^\.\.|^\/|:/.test(rel)
+        ? `add \`-not -path '*/${rel}${find.whole ? "" : "/"}*'\` to the find, or `
+        : "";
+    return {
+      file: folder,
+      registry,
+      instead: `To delete other files, ${out}start it in a narrower folder.`,
+    };
+  }
+  return null;
+};
+
 /** The first of `wide` that can reach a guarded registry, with it. */
-const wideTarget = (wide: readonly WideWrite[]): { file: string; registry: Registry } | null => {
+const wideTarget = (wide: readonly WideWrite[]): Reached | null => {
   if (wide.length === 0) return null;
   const { covers } = reachTests({
     ...reachDirs(),
     state: resolveStateDir(),
     configs: configDirs(),
   });
-  for (const { file, takes } of wide) {
+  const dirs = guardedFolders();
+  for (const { file, takes, find } of wide) {
+    const found = find ? foundRegistry(file, find, dirs) : null;
+    if (found) return found;
+    if (find) continue;
     const store = file.includes("$") ? unknownReach(file) : covers(file, takes);
     if (store === null) continue;
     const registry = store.startsWith("issued")
@@ -1494,11 +1764,9 @@ const REGISTRY_DENY: Record<Registry, { label: string; what: string; unblock: st
   },
 };
 
-const registryDeny = (
-  { file, registry }: { file: string; registry: Registry },
-  how = "is under",
-): HookDecision => {
-  const { label, what, unblock } = REGISTRY_DENY[registry];
+const registryDeny = ({ file, registry, instead }: Reached, how = "is under"): HookDecision => {
+  const { label, what, unblock: only } = REGISTRY_DENY[registry];
+  const unblock = instead ? `${only} ${instead}` : only;
   return {
     kind: "deny",
     reason: `workit ${label}: ${file} ${how} ${what}. ${unblock}`,
@@ -1536,7 +1804,7 @@ export function shellGate(
   deps?: LiveDeps,
 ): HookDecision {
   try {
-    return shellGates(cwd, command, owner, dialect, deps);
+    return withLookups(() => shellGates(cwd, command, owner, dialect, deps));
   } catch (error) {
     if (error instanceof ScriptDepthError) return unreadable(error, command, null);
     throw error;
@@ -1556,5 +1824,8 @@ function shellGates(
   if (forged) return registryDeny(forged);
   const reached = wideTarget(wide);
   if (reached) return registryDeny(reached, "reaches");
+  const files = written.map((file) => canonical(resolvedUnder(cwd, homeExpanded(file))));
+  const steered = settingsEnvGate(files, command);
+  if (steered.kind === "deny") return steered;
   return owner ? noteAndClaim(owner, shellMutationTargets(cwd, command, dialect), deps) : NONE;
 }

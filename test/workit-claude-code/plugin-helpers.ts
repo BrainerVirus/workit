@@ -5,6 +5,7 @@ import { cpSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import Ajv from "ajv";
+import { asInCheckout } from "../shared/helpers/hook-node";
 
 export const PLUGIN_DIR = path.resolve(import.meta.dir, "../../packages/workit-claude-code");
 const BUILD = path.join(PLUGIN_DIR, "scripts", "build.ts");
@@ -26,6 +27,18 @@ export const installedPlugin = (): string => {
   // Shared by every suite in this test process; removed when it exits.
   process.once("exit", () => rmSync(path.dirname(dir), { recursive: true, force: true }));
   return dir;
+};
+
+let steerable: string | null = null;
+
+/** A copy of its own of that plugin, which reads what only tests set (`asInCheckout`). */
+export const steerablePlugin = (): string => {
+  if (steerable) return steerable;
+  const dir = mkdtempSync(path.join(tmpdir(), "workit-claude-steerable-"));
+  process.once("exit", () => rmSync(dir, { recursive: true, force: true }));
+  const plugin = path.join(dir, "workit");
+  cpSync(installedPlugin(), plugin, { recursive: true });
+  return (steerable = asInCheckout(plugin));
 };
 
 export type HookRun = { status: number | null; stdout: string; stderr: string; json: unknown };

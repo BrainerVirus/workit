@@ -6,16 +6,19 @@
 // to the same answers. Free of the runtime, so a launcher's quiet path stays small.
 import { maybeHeavy, stateDir } from "../core/heavy-words";
 import { configDir } from "../core/workit-paths.mjs";
-import { guardedForms, hasTaskStore, mayReach } from "./write-reach";
+import { guardedForms, hasTaskStore, mayReach, TAKES } from "./write-reach";
 import { unquoted } from "./ytrack-word";
 
 const RAW_TOOLS = /\b(?:git|gh|glab)\b/;
 /** A writer verb or a redirect. */
 const MAY_WRITE =
   /\b(?:git|gh|glab)\b|>|\b(?:tee|sponge|touch|mkdir|rm|rmdir|mv|cp|truncate|install|ln|patch|dd|sed|perl|set-content|add-content|out-file|new-item|ni|remove-item|del|copy-item|move-item)\b/i;
-/** Redirects that write no file: an fd duplication (`2>&1`, `>&2`) or a device (`>/dev/null`). */
+/**
+ * Redirects that write no file: an fd duplication (`2>&1`, `>&2`) or a device (`>/dev/null`).
+ * A stream's number is short: taking any run of digits would read a long one again from each digit.
+ */
 const NO_FILE_REDIRECT =
-  /\d*>&(?:\d+|-)(?![^\s;&|()<>])|[\d&]*>>?\s*\/dev\/(?:null|stdout|stderr|tty)(?![^\s;&|()<>])/g;
+  /\d{0,9}>&(?:\d+|-)(?![^\s;&|()<>])|[\d&]{0,9}>>?\s*\/dev\/(?:null|stdout|stderr|tty)(?![^\s;&|()<>])/g;
 const REGISTRY = /issued|approvals|agent-stamps|workspaces\.json|\.config\/workit|state\/workit/;
 
 /**
@@ -32,10 +35,18 @@ export const namesGuarded = (text: string, env: NodeJS.ProcessEnv = process.env)
 
 const mayWrite = (text: string): boolean => MAY_WRITE.test(text.replace(NO_FILE_REDIRECT, " "));
 
-/** A write after a move to another directory: its relative path may be a guarded one. */
+/** Whether `bare` moves to another directory, by `cd`, `--cwd`, `env --chdir` or `env -C`. */
+const moves = (bare: string): boolean =>
+  /\b(?:cd|chdir|pushd)\b|--cwd\b/.test(bare) || (/\benv\b/.test(bare) && /\s-\w*C/.test(bare));
+/** Whether `bare` reads a name (`$D`) it may give a value itself (`D=…`, `for D in …`). */
+const readsOwn = (bare: string): boolean =>
+  /\w=|\bfor\b/.test(bare) && /\$\{?(?!HOME\b)\w/.test(bare);
+
+/** A write after a move, or through a name the command sets: its path may be a guarded one. */
 const movesAndWrites = (text: string): boolean => {
   const bare = unquoted(text);
-  return /\b(?:cd|chdir|pushd)\b|--cwd\b/.test(bare) && mayWrite(bare);
+  const writes = mayWrite(bare);
+  return (writes && moves(bare)) || ((writes || TAKES.test(bare)) && readsOwn(bare));
 };
 
 /**

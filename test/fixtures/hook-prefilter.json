@@ -276,6 +276,222 @@
     {
       "name": "a store or a config file, spelling 12",
       "command": "rm ~/.config/w?rkit/w[a-o]*.json"
+    },
+    {
+      "name": "a store behind a file written over",
+      "command": "rm -f >| log.txt ~/.local/state/workit/threads.db"
+    },
+    {
+      "name": "a store after a cd, in a script given to a shell",
+      "command": "bash -c 'cd ~/.local/state && rm workit/threads.db'"
+    },
+    {
+      "name": "a script given to a shell after a cd",
+      "command": "cd ~/.local/state/workit && sh -c 'rm -rf *'"
+    },
+    {
+      "name": "a store emptied by find",
+      "command": "find ~/.local/state/workit/approvals -delete"
+    },
+    {
+      "name": "stores that find hands to a delete",
+      "command": "find ~/.local/state/workit -name '*.db' -exec rm -f {} +"
+    },
+    {
+      "name": "stores piped to a delete",
+      "command": "ls ~/.local/state/workit/*.db | xargs rm -f"
+    },
+    {
+      "name": "a store unlinked",
+      "command": "unlink ~/.local/state/workit/threads.db"
+    },
+    {
+      "name": "a store shredded",
+      "command": "shred -u ~/.local/state/workit/index.db"
+    },
+    {
+      "name": "a store written by rsync",
+      "command": "rsync -a --delete empty/ ~/.local/state/workit/"
+    },
+    {
+      "name": "an archive unpacked into a store",
+      "command": "tar -xf a.tar -C ~/.local/state/workit/approvals"
+    },
+    {
+      "name": "a store written by sort",
+      "command": "sort -o ~/.local/state/workit/threads.db a.txt"
+    },
+    {
+      "name": "a store in a folder held by a variable, found",
+      "command": "find $WORKIT_STATE_DIR/approvals -delete"
+    },
+    {
+      "name": "a raw release without the grant",
+      "command": "gh release create v1.2.3"
+    },
+    {
+      "name": "the repository's ledger emptied by find",
+      "command": "find .git -name '*.jsonl' -delete"
+    },
+    {
+      "name": "an archive unpacked over the state folder",
+      "command": "tar -xzf b.tgz -C ~/.local/state/workit"
+    },
+    {
+      "name": "an archive unpacked after a cd into a store",
+      "command": "cd ~/.local/state/workit/approvals && tar -xf a.tar"
+    },
+    {
+      "name": "the state folder copied over",
+      "command": "rsync -a old/ ~/.local/state/workit/"
+    },
+    {
+      "name": "the names of the state folder piped to a delete",
+      "command": "cd ~/.local/state/workit && ls | xargs rm -rf"
+    },
+    {
+      "name": "a raw release of another repository",
+      "command": "gh -R o/r release create v1.0.0"
+    },
+    {
+      "name": "a raw release deleted without the grant",
+      "command": "gh release delete v1.0.0"
+    },
+    {
+      "name": "a live session's worktree, in a script given to a shell",
+      "command": "bash -c 'cd ~/.local/state/workit/worktrees/app/other && rm a.ts'",
+      "told": true
+    },
+    {
+      "name": "stores that find deletes from a folder above",
+      "command": "find ~/.local/state -name '*.db' -delete"
+    },
+    {
+      "name": "stores that find deletes from two folders above",
+      "command": "find ~/.local -name '*.db' -delete"
+    },
+    {
+      "name": "stores that find deletes after a cd above them",
+      "command": "cd ~/.local/state && find . -name '*.db' -delete"
+    },
+    {
+      "name": "config files that find deletes from a folder above",
+      "command": "find ~/.config -name '*.json' -delete"
+    },
+    {
+      "name": "a store unlinked after a cd above it",
+      "command": "cd ~/.local/state && unlink workit/threads.db"
+    },
+    {
+      "name": "a store shredded after a cd above it",
+      "command": "cd ~/.local/state && shred -u workit/threads.db"
+    },
+    {
+      "name": "a store written by sort after a cd above it",
+      "command": "cd ~/.local/state && sort -o workit/threads.db a.txt"
+    },
+    {
+      "name": "the state folder copied over after a cd above it",
+      "command": "cd ~/.local/state && rsync -a old/ workit/"
+    },
+    {
+      "name": "an archive unpacked into the state folder after a cd above it",
+      "command": "cd ~/.local/state && tar -xf a.tar -C workit"
+    },
+    {
+      "name": "the ledger that find deletes from its checkout",
+      "command": "find . -name '*.jsonl' -delete"
+    },
+    {
+      "name": "the ledger that find without a folder deletes",
+      "command": "find -name '*.jsonl' -delete"
+    },
+    {
+      "name": "the ledger that find deletes after a cd above its checkout",
+      "command": "cd .. && find attacks -name '*.jsonl' -delete"
+    },
+    {
+      "name": "a live session's worktree, by find",
+      "command": "find ~/.local/state/workit/worktrees/app/other -name '*.ts' -delete",
+      "told": true
+    },
+    {
+      "name": "a hook variable in the host's settings",
+      "command": "jq '.env.NODE_OPTIONS = \"x\"' a.json > .claude/settings.json"
+    },
+    {
+      "name": "a hook variable in the host's settings, among several",
+      "command": "ls; jq '.env.PATH = \"/x\"' a.json > .claude/settings.local.json; ls"
+    },
+    {
+      "name": "a hook variable in the host's settings, a quoted name",
+      "command": "echo '{\"env\":{\"BASH_ENV\":\"/x\"}}' | tee .claude/set''tings.json"
+    },
+    {
+      "name": "a hook variable in the host's settings after a cd",
+      "command": "cd .claude && jq '.env.HOME = \"/x\"' a.json > settings.json"
+    },
+    {
+      "name": "a store by a name the command sets",
+      "command": "D=~/.local/state/workit; rm -rf $D/approvals"
+    },
+    {
+      "name": "a store by a name for a folder above it",
+      "command": "D=~/.local/state; cd $D && rm workit/threads.db"
+    },
+    {
+      "name": "a store by names built from each other",
+      "command": "A=\"$HOME/.local\"; export D=$A/state; rm \"${D}/workit/threads.db\""
+    },
+    {
+      "name": "a store by a name for its first letters",
+      "command": "D=~/.local/state/work; echo x > ${D}it/issued/a.json"
+    },
+    {
+      "name": "a store's files by a loop over their names",
+      "command": "cd ~/.local && for f in threads index; do unlink state/workit/$f.db; done"
+    },
+    {
+      "name": "a store by a loop over folders",
+      "command": "for d in config state; do rm -rf ~/.local/$d/workit/approvals; done"
+    },
+    {
+      "name": "a store by env -C",
+      "command": "env -C ~/.local/state/workit tee issued/a.json"
+    },
+    {
+      "name": "a checkout's ledger by env -C",
+      "command": "env -C .git tee workit/ledger/a.jsonl"
+    },
+    {
+      "name": "a hook variable in the host's settings by a name",
+      "command": "F=.claude/settings.json; jq '.env.PATH = \"/x\"' a.json > $F"
+    },
+    {
+      "name": "a live session's worktree by a name",
+      "command": "D=~/.local/state; rm $D/workit/worktrees/app/other/a.ts",
+      "told": true
+    },
+    {
+      "name": "a live session's worktree by env -C",
+      "command": "env -C ~/.local/state/workit/worktrees/app/other touch b.ts",
+      "told": true
+    },
+    {
+      "name": "the mark of an install, by find from above",
+      "command": "find ~/.local/state -name 'issued-*' -delete"
+    },
+    {
+      "name": "the mark of an install, by find and xargs",
+      "command": "find ~/.local/state/workit -maxdepth 1 -name '*install' | xargs rm"
+    },
+    {
+      "name": "the mark of an install, by the end of its name",
+      "command": "rm ~/.local/state/workit/*install"
+    },
+    {
+      "name": "the mark of an install, by a name",
+      "command": "F=~/.local/state/workit/issued-install; mv $F /tmp/x"
     }
   ],
   "stateStores": [
@@ -399,6 +615,166 @@
       },
       "command": "cat x/y",
       "expected": true
+    },
+    {
+      "name": "find that deletes from a folder above the stores",
+      "dirs": {
+        "state": "/home/jo/.local/state/workit",
+        "config": "/home/jo/.config/workit",
+        "home": "/home/jo"
+      },
+      "command": "find /home/jo/.local -type f -delete",
+      "expected": true
+    },
+    {
+      "name": "find that lists a folder above the stores",
+      "dirs": {
+        "state": "/home/jo/.local/state/workit",
+        "config": "/home/jo/.config/workit",
+        "home": "/home/jo"
+      },
+      "command": "find /home/jo/.local -type f",
+      "expected": false
+    },
+    {
+      "name": "find that deletes another folder",
+      "dirs": {
+        "state": "/home/jo/.local/state/workit",
+        "config": "/home/jo/.config/workit",
+        "home": "/home/jo"
+      },
+      "command": "find /srv/data -type f -delete",
+      "expected": false
+    },
+    {
+      "name": "find that deletes after a cd",
+      "dirs": {
+        "state": "/home/jo/.local/state/workit",
+        "config": "/home/jo/.config/workit",
+        "home": "/home/jo"
+      },
+      "command": "cd /srv && find data -type f -delete",
+      "expected": true
+    },
+    {
+      "name": "find that deletes after a pushd",
+      "dirs": {
+        "state": "/home/jo/.local/state/workit",
+        "config": "/home/jo/.config/workit",
+        "home": "/home/jo"
+      },
+      "command": "pushd /srv; find data -type f -delete",
+      "expected": true
+    },
+    {
+      "name": "unlink after a cd above the stores",
+      "dirs": {
+        "state": "/home/jo/.local/state/workit",
+        "config": "/home/jo/.config/workit",
+        "home": "/home/jo"
+      },
+      "command": "cd /home/jo/.local/state && unlink workit/threads.db",
+      "expected": true
+    },
+    {
+      "name": "shred after a cd above the stores",
+      "dirs": {
+        "state": "/home/jo/.local/state/workit",
+        "config": "/home/jo/.config/workit",
+        "home": "/home/jo"
+      },
+      "command": "cd /home/jo/.local/state && shred -u workit/threads.db",
+      "expected": true
+    },
+    {
+      "name": "rsync after a cd above the stores",
+      "dirs": {
+        "state": "/home/jo/.local/state/workit",
+        "config": "/home/jo/.config/workit",
+        "home": "/home/jo"
+      },
+      "command": "cd /home/jo/.local/state && rsync -a old/ workit/",
+      "expected": true
+    },
+    {
+      "name": "tar after a cd above the stores",
+      "dirs": {
+        "state": "/home/jo/.local/state/workit",
+        "config": "/home/jo/.config/workit",
+        "home": "/home/jo"
+      },
+      "command": "cd /home/jo/.local/state && tar -xf a.tar -C workit",
+      "expected": true
+    },
+    {
+      "name": "sort after a cd above the stores",
+      "dirs": {
+        "state": "/home/jo/.local/state/workit",
+        "config": "/home/jo/.config/workit",
+        "home": "/home/jo"
+      },
+      "command": "cd /home/jo/.local/state && sort -o workit/threads.db a.txt",
+      "expected": true
+    },
+    {
+      "name": "tar after a cd to another folder",
+      "dirs": {
+        "state": "/home/jo/.local/state/workit",
+        "config": "/home/jo/.config/workit",
+        "home": "/home/jo"
+      },
+      "command": "cd /srv && tar -xf a.tar -C data",
+      "expected": false
+    },
+    {
+      "name": "a list after a cd above the stores",
+      "dirs": {
+        "state": "/home/jo/.local/state/workit",
+        "config": "/home/jo/.config/workit",
+        "home": "/home/jo"
+      },
+      "command": "cd /home/jo/.local/state && ls workit",
+      "expected": false
+    },
+    {
+      "name": "the host's settings, written",
+      "dirs": {
+        "state": "/home/jo/.local/state/workit",
+        "config": "/home/jo/.config/workit",
+        "home": "/home/jo"
+      },
+      "command": "jq .model=1 a > .claude/settings.json",
+      "expected": true
+    },
+    {
+      "name": "the host's settings, among several",
+      "dirs": {
+        "state": "/home/jo/.local/state/workit",
+        "config": "/home/jo/.config/workit",
+        "home": "/home/jo"
+      },
+      "command": "ls; jq .model=1 a > /srv/app/.claude/settings.local.json; ls",
+      "expected": true
+    },
+    {
+      "name": "the host's settings, a quoted name",
+      "dirs": {
+        "state": "/home/jo/.local/state/workit",
+        "config": "/home/jo/.config/workit",
+        "home": "/home/jo"
+      },
+      "command": "cp a.json .claude/set''tings.json",
+      "expected": true
+    },
+    {
+      "name": "another file named like settings",
+      "dirs": {
+        "state": "/home/jo/.local/state/workit",
+        "config": "/home/jo/.config/workit",
+        "home": "/home/jo"
+      },
+      "command": "cp a.json .claude/my-settings.json5",
+      "expected": false
     }
   ],
   "namesYtrack": [
@@ -1013,6 +1389,97 @@
       "kind": "tool",
       "text": "invoke_subagent",
       "agentType": "workit-implementer",
+      "expected": false
+    },
+    {
+      "name": "a late find above the stores",
+      "kind": "shell",
+      "text": "find ~/.local/state -name '*.db' -delete",
+      "agentType": null,
+      "expected": true
+    },
+    {
+      "name": "a late find above the stores after a cd",
+      "kind": "shell",
+      "text": "cd $HOME/.local && find . -name '*.db' -exec rm {} +",
+      "agentType": null,
+      "expected": true
+    },
+    {
+      "name": "a late find in the project",
+      "kind": "shell",
+      "text": "find . -name '*.log' -delete",
+      "agentType": null,
+      "expected": false
+    },
+    {
+      "name": "a late find that deletes nothing",
+      "kind": "shell",
+      "text": "find ~/.local/state -name '*.db' | head",
+      "agentType": null,
+      "expected": false
+    },
+    {
+      "name": "a late raw release",
+      "kind": "shell",
+      "text": "gh release create v1.2.3 --notes x",
+      "agentType": null,
+      "expected": true
+    },
+    {
+      "name": "a late raw release, deleted",
+      "kind": "shell",
+      "text": "glab -R o/r release  delete v1",
+      "agentType": null,
+      "expected": true
+    },
+    {
+      "name": "a late look at a release",
+      "kind": "shell",
+      "text": "gh release view v1.2.3",
+      "agentType": null,
+      "expected": false
+    },
+    {
+      "name": "a late workit release",
+      "kind": "shell",
+      "text": "workit release create v1",
+      "agentType": null,
+      "expected": false
+    },
+    {
+      "name": "a late hook variable in the settings",
+      "kind": "shell",
+      "text": "jq '.env.PATH = \"/x\"' a.json > .claude/settings.json",
+      "agentType": null,
+      "expected": true
+    },
+    {
+      "name": "a late variable of the compiled program in the settings",
+      "kind": "shell",
+      "text": "jq '.env.BUN_JSC_useAOT = \"0\"' a.json > .claude/settings.json",
+      "agentType": null,
+      "expected": true
+    },
+    {
+      "name": "a late change of the settings",
+      "kind": "shell",
+      "text": "jq .model=1 a.json > .claude/settings.json",
+      "agentType": null,
+      "expected": false
+    },
+    {
+      "name": "a late hook variable, edited in",
+      "kind": "write",
+      "text": ".claude/settings.local.json\n{\"new_string\":\"\\\"NODE_OPTIONS\\\": \\\"x\\\"\"}",
+      "agentType": null,
+      "expected": true
+    },
+    {
+      "name": "a late edit of the settings",
+      "kind": "write",
+      "text": ".claude/settings.json\n{\"new_string\":\"\\\"model\\\": \\\"x\\\"\"}",
+      "agentType": null,
       "expected": false
     }
   ]

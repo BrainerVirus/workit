@@ -19,6 +19,7 @@ import os from "node:os";
 import path from "node:path";
 import { resolveStore } from "../store/paths";
 import { resolveStateDir } from "./logger";
+import { existingOf, lookup } from "./lookups";
 import { leadOf } from "./procs-stamp";
 import { processStartOf } from "./store-lock";
 
@@ -169,18 +170,16 @@ export const liveOwner = (
 
 /** Resolve existing ancestor symlinks and normalize `..` without throwing on missing tails. */
 const canonicalTarget = (target: string): string => {
-  let dir = path.resolve(target);
-  const tail: string[] = [];
-  while (!fs.existsSync(dir) && path.dirname(dir) !== dir) {
-    tail.unshift(path.basename(dir));
-    dir = path.dirname(dir);
-  }
-  try {
-    dir = fs.realpathSync.native(dir);
-  } catch {
-    // keep resolved spelling
-  }
-  return tail.length ? path.join(dir, ...tail) : dir;
+  const file = path.resolve(target);
+  const dir = existingOf(file);
+  const real = lookup(`real ${dir}`, () => {
+    try {
+      return fs.realpathSync.native(dir);
+    } catch {
+      return null;
+    }
+  });
+  return path.join(real ?? dir, file.slice(dir.length));
 };
 
 const PER_CLONE_WORK_DIR = /[\\/]workit[\\/](?:notes|handoffs|plans|retros)(?=[\\/]|$)/g;
@@ -214,9 +213,12 @@ export const isLiveGuardExempt = (target: string, checkout?: string | null): boo
 
 /** The checkout (worktree top level) holding `target`; null outside git. */
 const checkoutOf = (target: string): string | null => {
-  let dir = path.resolve(target);
-  // A path that does not exist yet: its nearest existing ancestor.
-  while (!fs.existsSync(dir) && path.dirname(dir) !== dir) dir = path.dirname(dir);
+  const at = existingOf(path.resolve(target));
+  return lookup(`checkout ${at}`, () => checkoutAt(at));
+};
+
+/** The checkout that holds `dir`, a file or folder that exists. */
+const checkoutAt = (dir: string): string | null => {
   if (fs.existsSync(dir) && !fs.statSync(dir).isDirectory()) dir = path.dirname(dir);
   // Inside a `.git` directory: the checkout it belongs to.
   const parts = dir.split(path.sep);

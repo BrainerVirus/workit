@@ -103,8 +103,9 @@ function copyCoreSources(stub: string) {
   // doctor-check.ts runs the real doctor, whose import graph grows with every
   // row: copy the whole source trees rather than a hand-kept file list (three
   // CI breaks on 2026-11-04 came from a new import missing from that list).
-  for (const pkg of ["workit-core", "workit-cli"])
-    cpSync(path.join(repoRoot, "packages", pkg, "src"), path.join(stub, "packages", pkg, "src"), {
+  // Doctor also reads the Antigravity plugin's hooks.
+  for (const part of ["workit-core/src", "workit-cli/src", "workit-antigravity/hooks.json"])
+    cpSync(path.join(repoRoot, "packages", part), path.join(stub, "packages", part), {
       recursive: true,
     });
   cpSync(

@@ -30,8 +30,9 @@ import { workerContextFor } from "@/packages/workit-opencode/src/runtime";
 import definition from "@/packages/workit-opencode/src/v2/plugin";
 import { useConfigHome, type ConfigHome } from "../shared/grant-home";
 import { scope, taskStartRequest } from "../workit-core/task-fixtures";
+import { spawnHeavyTimeout } from "@/test/shared/timeouts";
 
-setDefaultTimeout(30_000);
+setDefaultTimeout(spawnHeavyTimeout());
 
 let configHome: ConfigHome;
 beforeAll(() => {

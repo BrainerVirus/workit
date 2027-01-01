@@ -14,7 +14,7 @@ import path from "node:path";
 export const START = {
   command: "/usr/bin/env",
   args: [
-    ..."-u SHELLOPTS -u BASHOPTS -u OPTIND /bin/sh -c".split(" "),
+    ..."-u SHELLOPTS -u BASHOPTS -u OPTIND -u POSIXLY_CORRECT /bin/sh -c".split(" "),
     'unset -f echo test; if test -f "$0"; then . "$0"; fi; echo "[workit] the hooks are off in this session: $0 is gone; start a new session" >&2; exit 1',
     "${CLAUDE_PLUGIN_ROOT}/bin/start.sh",
     "claude-code",

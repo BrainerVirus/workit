@@ -13,7 +13,7 @@ use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
 use serde_json::{Value, json};
-use wk_core::hook::prefilter::{STATE_STORES, is_js_whitespace, is_store_name};
+use wk_core::hook::prefilter::{self, STATE_STORES, is_js_whitespace, is_store_name};
 use wk_core::sha256;
 use wk_core::store_dir::{self, Platform};
 use wk_store::account_home::account_home;
@@ -413,7 +413,7 @@ pub fn mentions_guarded_dirs(text: &str, dirs: &HookDirs) -> bool {
                 .strip_prefix(r"\\?\")
                 .or_else(|| raw.strip_prefix("//?/"))
                 .unwrap_or(&raw);
-            let full = wk_core::hook::prefilter::normalize_guarded_slashes(stripped);
+            let full = prefilter::normalize_guarded_slashes(stripped);
             let trimmed = full.trim_end_matches('/');
             let mut parts = trimmed.rsplit('/');
             let last = parts.next().unwrap_or("");
@@ -426,7 +426,7 @@ pub fn mentions_guarded_dirs(text: &str, dirs: &HookDirs) -> bool {
         })
         .filter(|s| !s.is_empty())
         .collect();
-    wk_core::hook::prefilter::guarded_forms(text)
+    prefilter::guarded_forms(text)
         .iter()
         .any(|hay| needles.iter().any(|needle| hay.contains(needle.as_str())))
 }
@@ -446,7 +446,18 @@ pub fn file_reaches(file: &str, cwd: &Path, dirs: &HookDirs) -> bool {
         return true;
     }
     let target = canon(&cwd.join(file));
-    is_guarded_canonical(&target, &dirs.state_canon, &dirs.configs_canon)
+    is_host_settings(Path::new(file))
+        || is_host_settings(&target)
+        || is_guarded_canonical(&target, &dirs.state_canon, &dirs.configs_canon)
+}
+
+/// A host's settings by its name: what steers the hooks is the person's (`hooks/settings-env.ts`).
+fn is_host_settings(file: &Path) -> bool {
+    file.file_name().is_some_and(|name| {
+        ["settings.json", "settings.local.json"]
+            .iter()
+            .any(|settings| name.eq_ignore_ascii_case(settings))
+    })
 }
 
 /// Whether shell `command` run in `cwd` may write a guarded path (`write-reach.ts` `mayReachWith`).
@@ -475,11 +486,16 @@ pub fn may_reach_shell(command: &str, cwd: &Path, dirs: &HookDirs) -> bool {
         return true;
     }
     // A write to a variable's or a pattern's path: the launcher and the judge resolve it.
-    let writes = wk_core::hook::prefilter::maybe_gated(&bare);
+    let writes = prefilter::maybe_gated(&bare) || prefilter::takes_folder(&bare);
     if writes && (names_variable(&bare) || bare.contains(['*', '?', '['])) {
         return true;
     }
-    let mut words = HashSet::new();
+    // The folder of a `find` after a `cd` is the judge's to resolve; without one it starts here.
+    let finds = prefilter::find_takes(&bare);
+    if finds == Some(true) {
+        return true;
+    }
+    let mut words: HashSet<&str> = finds.map(|_| ".").into_iter().collect();
     for word in bare.split(is_reach_break).filter(|w| !w.is_empty()) {
         words.insert(word);
         if words.len() > MAX_REACH_WORDS {
@@ -489,7 +505,9 @@ pub fn may_reach_shell(command: &str, cwd: &Path, dirs: &HookDirs) -> bool {
     let home_str = dirs.home.to_string_lossy();
     let reaches = |word: &str| {
         let expanded = expand_leading_home(word, &home_str);
-        file_reaches(&expanded, cwd, dirs) || (writes && holds_guarded(&expanded, cwd, dirs))
+        file_reaches(&expanded, cwd, dirs)
+            || (writes && holds_guarded(&expanded, cwd, dirs))
+            || (finds.is_some() && cwd.join(&expanded).join(".git/workit").exists())
     };
     words.into_iter().any(|word| {
         if reaches(word) {
@@ -1290,6 +1308,32 @@ mod tests {
                 case["name"]
             );
         }
+    }
+
+    #[test]
+    fn given_a_checkout_workit_works_in_when_find_deletes_there_then_it_may_reach_the_ledger() {
+        let root = env::temp_dir().join(format!("workit-find-takes-{}", std::process::id()));
+        fs::create_dir_all(root.join("app/.git/workit")).unwrap();
+        let dir = |name: &str| Path::new("/home/jo").join(name);
+        let dirs = HookDirs {
+            state: dir("state"),
+            config: dir("config"),
+            configs: vec![dir("config")],
+            home: dir(""),
+            state_canon: canon(&dir("state")),
+            configs_canon: vec![canon(&dir("config"))],
+        };
+        let app = root.join("app");
+        let named = format!("find {} -type f -delete", app.display());
+        let reads = [
+            ("find -type f -delete", &app),
+            ("find . -type f -delete", &app),
+            (named.as_str(), &root),
+            ("find . -type f", &app),
+        ]
+        .map(|(command, cwd)| may_reach_shell(command, cwd, &dirs));
+        fs::remove_dir_all(&root).unwrap();
+        assert_eq!(reads, [true, true, true, false]);
     }
 
     #[test]

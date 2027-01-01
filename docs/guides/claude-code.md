@@ -59,8 +59,8 @@ export CLAUDE_CODE_PLUGIN_DIRS="$HOME/path/to/workit/packages/workit-claude-code
 ```
 
 Disable the marketplace copy while pinned (`claude plugin disable
-workit@workit`) so both do not load. `WORKIT_CLAUDE_RUNTIME=source|dist`
-forces one runtime; `WORKIT_SHIM_TRACE=1 workit …` prints which entry ran.
+workit@workit`) so both do not load. `WORKIT_CLAUDE_RUNTIME=dist` runs
+the built plugin in place of the sources; `WORKIT_SHIM_TRACE=1 workit …` prints which entry ran.
 
 ## What it registers
 
@@ -106,8 +106,7 @@ until a 12 second hard limit. Past it, a call only the hook gates (a raw
 denied with `workit: host under load, this call was not judged. Retry once…`;
 retry it once, and if it repeats, run the workit verb (`workit pr merge`).
 Every other call goes through. `workit doctor` counts these skips and denies
-over the last day in its `hook_deadline` row. To change the deadline and the
-hard limit together, set `WORKIT_HOOK_DEADLINE_MS`.
+over the last day in its `hook_deadline` row. Neither limit can be changed.
 
 ## The catch-up above the prompt
 

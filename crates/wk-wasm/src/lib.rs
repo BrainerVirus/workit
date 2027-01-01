@@ -685,12 +685,20 @@ fn raw_action_to_json(action: &RawAction) -> Value {
                 map.insert("repo".to_owned(), json!(r));
             }
         }
-        RawAction::Forge { forge, grant, repo } => {
+        RawAction::Forge {
+            forge,
+            grant,
+            repo,
+            makes,
+        } => {
             map.insert("kind".to_owned(), json!("forge"));
             map.insert("forge".to_owned(), json!(forge.as_str()));
             map.insert("grant".to_owned(), json!(grant.as_str()));
             if let Some(r) = repo {
                 map.insert("repo".to_owned(), json!(r));
+            }
+            if *makes {
+                map.insert("makes".to_owned(), json!(true));
             }
         }
         RawAction::PrRead { forge } => {

@@ -37,9 +37,13 @@ export const dropCallStamps = (
   }
 };
 
-/** Text that may run `workit`: the runtime stamps the call with its calling thread. */
+/**
+ * Text that may run `workit`: the runtime stamps the call with its calling thread. A slash before
+ * the word is enough, as every path starts somewhere: looking for that start reads it again from
+ * each sign on the way.
+ */
 export const mayRunWorkit = (text: string): boolean =>
-  [text, unquoted(text)].some((form) => /(?:^|[\s;&|(])(?:\S*[\\/])?workit(?:\s|$)/u.test(form));
+  [text, unquoted(text)].some((form) => /(?:^|[\s;&|(\\/])workit(?:\s|$)/u.test(form));
 
 /**
  * The Codex and Antigravity launchers' PostToolUse: a finished `workit` call's

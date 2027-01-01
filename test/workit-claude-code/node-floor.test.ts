@@ -22,8 +22,13 @@ const PRE_TOOL = JSON.stringify({
   cwd: HOOK_CWD,
 });
 const SESSION_START = JSON.stringify({ hook_event_name: "SessionStart", session_id: "s1" });
-const run = (version: string, env: Record<string, string> = {}, input = PRE_TOOL) =>
-  spawnSync("node", [LAUNCHER], {
+const run = (
+  version: string,
+  env: Record<string, string> = {},
+  input = PRE_TOOL,
+  args: string[] = [],
+) =>
+  spawnSync("node", [LAUNCHER, ...args], {
     input,
     encoding: "utf8",
     env: bareNodeEnv({ WORKIT_HOOK_NODE_VERSION: version, ...env }),
@@ -44,7 +49,8 @@ test("Given Node 24, When the launcher runs, Then the floor message is not writt
 
 test("Given Node 20 on PATH and a Node 24 resolved, When the hook fires, Then the launcher re-runs on it with stdin, stdout, stderr and the exit code passed through", () => {
   const node = fakeNode();
-  const child = run("20.11.1", { WORKIT_NODE: node });
+  // The variable stops no re-run.
+  const child = run("20.11.1", { WORKIT_NODE: node, WORKIT_HOOK_REEXEC: "1" });
   expect(child.status).toBe(3);
   expect(child.stdout).toContain(`ARGV ${LAUNCHER}`);
   expect(child.stdout).toContain(PRE_TOOL);
@@ -53,8 +59,8 @@ test("Given Node 20 on PATH and a Node 24 resolved, When the hook fires, Then th
   expect(child.stderr).not.toContain("hook unavailable");
 });
 
-test("Given the re-exec guard is already set, When the PATH node is still too old, Then the launcher fails open instead of looping", () => {
-  const child = run("20.11.1", { WORKIT_NODE: fakeNode(), WORKIT_HOOK_REEXEC: "1" });
+test("Given a launcher that was re-run already, When the PATH node is still too old, Then the launcher fails open instead of looping", () => {
+  const child = run("20.11.1", { WORKIT_NODE: fakeNode() }, PRE_TOOL, ["--again"]);
   expect(child.status).toBe(0);
   expect(JSON.parse(child.stdout)).toEqual({});
   expect(child.stderr).toContain("needs Node >=24, found 20.11.1");

@@ -351,7 +351,13 @@ const HOOK_ENTRIES = [
 // wrapping of a message take core run from 856,345 B to 859,991 B (+3,646 B). The ceiling is that plus 2 KiB.
 // What the review of it asked for (#1580, 2027-01-01, Bun 1.5.0): all that T3 Code writes around a message, the line after
 // three tries and `agy -p` take core run from 861,265 B to 862,352 B (+1,087 B). The ceiling is that plus 2 KiB.
-const BUDGET = 864_400;
+// The write guard reads more commands, a long one in time (2027-01-01, Bun 1.5.0): hooks/write-gate.ts and its
+// readers take core run from 862,352 B to 869,532 B (+7,180 B). The ceiling is that plus 2 KiB.
+// An agent's write to the host's settings that steers its hooks (2027-01-01, Bun 1.5.0): hooks/settings-env.ts takes
+// core run from 869,532 B to 871,238 B (+1,706 B). The ceiling is that plus 2 KiB.
+// The values a command sets to plain text (2027-01-01, Bun 1.5.0): hooks/known-values.ts takes core run
+// from 871,258 B to 875,159 B (+3,901 B), with what joins the compiled program. The ceiling is that plus 2 KiB.
+const BUDGET = 877_200;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");

@@ -7,7 +7,7 @@
 //     the monorepo sources sit next to this package, so the TypeScript entry
 //     runs from source with bun: edits apply without a rebuild;
 //   - installed package (npm/marketplace): dist/workit-hook.js is imported.
-// WORKIT_CLAUDE_RUNTIME=source|dist forces one.
+// WORKIT_CLAUDE_RUNTIME=dist forces the second.
 // Fail-open, never silent: when the runtime cannot start (a Node below the
 // floor, no bun for the pin, a missing or unloadable dist/, a crash), the
 // launcher exits 0 with one `[workit] Claude Code hook unavailable: …` line on
@@ -47,6 +47,7 @@ import {
 import {
   askProgram,
   CANNOT_JUDGE_EXIT,
+  dropTestVariables,
   isHookAnswer,
   programFailedLine,
   programLimitMs,
@@ -71,14 +72,14 @@ const self = !compiled
     ? realpathSync(process.argv[1])
     : process.argv[1];
 const root = path.resolve(path.dirname(self), "..");
+dropTestVariables(root);
 const source = path.join(root, "src", "run.ts");
 const dist = path.join(root, "dist", "workit-hook.js");
 const mode = process.env.WORKIT_CLAUDE_RUNTIME;
 const fromSource =
-  mode === "source" ||
-  (mode !== "dist" &&
-    existsSync(source) &&
-    existsSync(path.join(root, "..", "workit-core", "src", "hooks", "index.ts")));
+  mode !== "dist" &&
+  existsSync(source) &&
+  existsSync(path.join(root, "..", "workit-core", "src", "hooks", "index.ts"));
 
 const stateDir = () => workitStateDir(process.env);
 
@@ -161,10 +162,10 @@ try {
 // A Node below this package's own engines minimum cannot load dist. The launcher
 // then looks for a Node that can (bin/node-resolve.mjs: $WORKIT_NODE, the node
 // `workit setup` recorded, a version-manager scan) and re-runs itself on it with
-// stdin, stdout, stderr and the exit code passed through; WORKIT_HOOK_REEXEC
+// stdin, stdout, stderr and the exit code passed through; `--again`
 // stops a second hop. With none found it fails open with one clear line, and a
 // SessionStart tells the agent once that the hooks are off.
-// WORKIT_HOOK_NODE_VERSION stands in for process.versions.node (tests). An
+// WORKIT_HOOK_NODE_VERSION stands in for process.versions.node (tests in a checkout). An
 // unreadable minimum never blocks.
 const nodeFloor = () => {
   try {
@@ -363,7 +364,9 @@ const unquoted = (text) => text.replace(/\\\r?\n|['"\\]/g, "");
 const says = (word, command) => word.test(command) || word.test(unquoted(command));
 const RAW_TOOLS = /\b(?:git|gh|glab)\b/;
 // A subagent's `workit` call gets its agent stamp in the runtime (src/agent-stamp.ts, #883).
-const WORKIT_CALL = /(?:^|[\s;&|(])(?:\S*[\\/])?workit(?:\s|$)/;
+// A slash before the word is enough, as every path starts somewhere: looking for that start reads
+// it again from each sign on the way (stamp-hint.ts mayRunWorkit).
+const WORKIT_CALL = /(?:^|[\s;&|(\\/])workit(?:\s|$)/;
 // A lead's `workit` call goes too while a subagent's stamp waits to be claimed
 // (its call at a permission prompt, say): the runtime stamps the lead's call,
 // so one argv from two actors is ambiguous and neither claims the other's id.
@@ -391,12 +394,12 @@ const WORKIT_REORDER = /^\s*(?:cd\s[^;|&]*&&\s*workit\s|workit\s+(?:--json\s+)*-
 // request or denies a wrapped call, PostToolUse records the grant. Anchored at
 // the verb, after any global option: `release notes approve` is not it.
 const WORKIT_APPROVE =
-  /(?:^|[\s;&|(`])(?:\S*[\\/])?workit(?:-cli)?(?:\s+(?:--json|--(?:cwd|session|token)[\s=]\S+))*\s+approve\b/;
+  /(?:^|[\s;&|(`\\/])workit(?:-cli)?(?:\s+(?:--json|--(?:cwd|session|token)[\s=]\S+))*\s+approve\b/;
 // A `workit youtrack` write is asked on the call itself (#864, workit-core
 // approvals/inline.ts): PreToolUse goes to the runtime, which asks with the
 // full text and runs the call with its ticket.
 const WORKIT_INLINE_ASK =
-  /(?:^|[\s;&|(`'"])(?:\S*[\\/])?workit(?:-cli)?(?:\s+(?:--json|--(?:cwd|session)[\s=]\S+))*\s+youtrack\s+(?:note|time|meeting|update|create)\b/;
+  /(?:^|[\s;&|(`'"\\/])workit(?:-cli)?(?:\s+(?:--json|--(?:cwd|session)[\s=]\S+))*\s+youtrack\s+(?:note|time|meeting|update|create)\b/;
 // Only the hook's own rewrite puts a ticket on a call: any tool input naming
 // one (quotes and backslashes removed) goes to the runtime, which denies it.
 const namesTicket = (input) =>
@@ -418,13 +421,17 @@ const MAYBE_GATED =
 // Redirects that write no file, as the write gate reads them (write-gate.ts
 // shellWrites): an fd duplication (`2>&1`, `>&2`, `>&-`) or a device.
 const NO_FILE_REDIRECT =
-  /\d*>&(?:\d+|-)(?![^\s;&|()<>])|[\d&]*>>?\s*\/dev\/(?:null|stdout|stderr|tty)(?![^\s;&|()<>])/g;
+  /\d{0,9}>&(?:\d+|-)(?![^\s;&|()<>])|[\d&]{0,9}>>?\s*\/dev\/(?:null|stdout|stderr|tty)(?![^\s;&|()<>])/g;
 const maybeGated = (command) => MAYBE_GATED.test(command.replace(NO_FILE_REDIRECT, " "));
-// A write after a move to another directory: its relative path may be a guarded
-// one (hooks/prefilter.ts movesAndWrites).
+// A write after a move to another directory, or through a name the command sets:
+// its path may be a guarded one (hooks/prefilter.ts movesAndWrites).
+const moves = (bare) =>
+  /\b(?:cd|chdir|pushd)\b|--cwd\b/.test(bare) || (/\benv\b/.test(bare) && /\s-\w*C/.test(bare));
+const readsOwn = (bare) => /\w=|\bfor\b/.test(bare) && /\$\{?(?!HOME\b)\w/.test(bare);
 const movesAndWrites = (command) => {
   const bare = unquoted(command);
-  return /\b(?:cd|chdir|pushd)\b|--cwd\b/.test(bare) && maybeGated(bare);
+  const writes = maybeGated(bare);
+  return (writes && moves(bare)) || ((writes || TAKES.test(bare)) && readsOwn(bare));
 };
 // A user-only Workit call (`workit setup`, `workit grant set`, …) goes to the
 // runtime, which asks: a copy of workit-core hooks/delivery-verbs.ts
@@ -594,6 +601,7 @@ const hasTaskStore = (cwd) => {
  */
 const STATE_STORES = [
   "issued*",
+  "issued-install",
   "approvals",
   "verdicts",
   "agent-stamps",
@@ -727,6 +735,8 @@ const reachTests = (dirs) => {
   // rest; a dangling symlink on the way is followed to the file a write creates,
   // a relative one from its directory's real path.
   const canon = (file) => {
+    // No system opens a longer path, and each of its folders would be looked up.
+    if (file.length > 4096) return fold(path.resolve(file));
     let dir = path.resolve(file);
     let rest = "";
     for (let hops = 0; ;) {
@@ -813,12 +823,18 @@ const reachTests = (dirs) => {
 /** A `..` after a named step: from a symlink it climbs to another place than the text says. */
 const climbs = (file) => /\/\.\.(?:\/|$)/.test(file.replace(/^(?:\.{1,2}\/+)+/, ""));
 
+/** A host's settings by its name: what steers the hooks is the person's (hooks/settings-env.ts). */
+const HOST_SETTINGS = /(?:^|[\\/])settings(?:\.local)?\.json$/i;
+
 /** Whether an edit of `file` reaches a guarded path, by name or through a symlink. */
 const fileReaches = (file, cwd, dirs) => {
   const { canon, at } = reachTests(dirs);
-  return climbs(file) || at(canon(path.resolve(cwd, file)));
+  const real = canon(path.resolve(cwd, file));
+  return climbs(file) || HOST_SETTINGS.test(file) || HOST_SETTINGS.test(real) || at(real);
 };
 
+/** A command that deletes, moves or writes over what is in a folder, as write-gate.ts editsOf reads it. */
+const TAKES = /\b(?:rm|mv|unlink|shred|rsync|tar|sort)\b|\s-delete\b/;
 /** Whether shell `text` run in `cwd` may write a guarded path: one of its words names one. */
 const mayReachWith = (text, cwd, dirs) => {
   const { canon, at, covers } = reachTests(dirs);
@@ -830,22 +846,32 @@ const mayReachWith = (text, cwd, dirs) => {
   const BREAKS = /[\s;&|()<>=:,]/;
   if (
     /\$['"]/.test(text) ||
-    /(?<!\$)\{[^\s{}]*,[^\s{}]*\}/.test(bare) ||
+    /(?<!\$)\{[^\s{},]*,[^\s{}]*\}/.test(bare) ||
     [dirs.state, ...dirs.configs].some((dir) =>
       /^(?:[a-z]:|\\)/i.test(dir) ? /[\\/~]/.test(joined) : BREAKS.test(dir) && /[/~]/.test(bare),
     )
   )
     return true;
   const expanded = expandPath(bare, valueIn(dirs));
-  // A folder counts too where it goes with a delete or a move.
-  const takes = /\b(?:rm|mv)\b/.test(bare);
+  // A folder counts too where it goes with a delete or a move, or the files named are below it.
+  const takes = TAKES.test(bare);
+  const finds = takes && /\bfind\b/.test(bare);
   const words = new Set(expanded.split(/[\s;&|()<>=:,]+/).filter(Boolean));
+  // The folder of a `find` after a `cd` is the judge's to resolve.
+  if (finds && /\b(?:cd|chdir|pushd)\b/.test(bare)) return true;
   if (words.size > 64) return true;
   const home = dirs.env.HOME || dirs.home;
   const reaches = (word) => {
     if (climbs(word) || unknownReach(word)) return true;
     const file = path.resolve(cwd, fromTilde(word, home));
-    return at(canon(file)) || covers(file, takes) !== null;
+    const real = canon(file);
+    return (
+      HOST_SETTINGS.test(word) ||
+      HOST_SETTINGS.test(real) ||
+      at(real) ||
+      covers(file, takes) !== null ||
+      (finds && existsSync(path.join(file, ".git", "workit")))
+    );
   };
   // `-t<dir>`, `-o<file>`: a path glued to its option is read too.
   return [...words].some(
@@ -992,12 +1018,14 @@ const parsed = (() => {
 const LATE_DENY_REASON =
   "workit: host under load, this call was not judged. Retry once; if it repeats, stop and report (lead: run the workit verb, e.g. workit pr merge).";
 
-/** A `workit` call, from its segment start (after any `NAME=value` prefix) to the next separator. */
+/**
+ * A `workit` call, from its segment start (after any `NAME=value` prefix) to the next separator.
+ * Only where a word begins is it read whole, and of a prefix only so much: from each sign in
+ * them, they would be read again.
+ */
 const WORKIT_SEGMENT =
-  /(^|[;&|(`\n]|\$\()(\s*(?:\w+=\S*\s+)*)(?:\S*[\\/])?workit(?:-cli)?(?:\.exe|\.cmd)?(?=\s|$)[^;&|`)\n]*/g;
-const RAW_MERGE = /\bgh\b[^\n;&|]*\bpr\s+merge\b|\bglab\b[^\n;&|]*\bmr\s+merge\b/i;
-const RAW_PUSH = /\bgit\b[^\n;&|]*\bpush\b/i;
-const FORGE_API = /\b(?:gh|glab)\b[^\n;&|]*\bapi\b[^\n;&|]*/gi;
+  /(^|[;&|(`\n]|\$\()([^\S\n]*(?:\w+=\S{0,999}[^\S\n]+){0,32})(?:(?<=^|\s)\S*[\\/]|[^\s;&|(`]*[\\/])?workit(?:-cli)?(?:\.exe|\.cmd)?(?=\s|$)[^;&|`)\n]*/g;
+const FORGE = /\b(?:gh|glab)\b/i;
 const API_WRITE =
   /\s(?:-X\s*|--method[\s=]+)(?!GET\b)\w|\s-[a-zA-Z]*[fF](?=\s|$|=)|\s--(?:field|raw-field|input)\b/i;
 const YTRACK = /ytrack(?![\w/-]|\.(?!exe|cmd))/i;
@@ -1015,10 +1043,20 @@ const REGISTRY = new RegExp(
 );
 // A shell command that may write or run a script (launcher MAYBE_GATED and IMPLEMENTER_GATED).
 const FD_ONLY_REDIRECT =
-  /\d*>&(?:\d+|-)(?![^\s;&|()<>])|[\d&]*>>?\s*\/dev\/(?:null|stdout|stderr|tty)(?![^\s;&|()<>])/g;
+  /\d{0,9}>&(?:\d+|-)(?![^\s;&|()<>])|[\d&]{0,9}>>?\s*\/dev\/(?:null|stdout|stderr|tty)(?![^\s;&|()<>])/g;
 const MAY_WRITE =
-  />|\b(?:git|gh|glab|tee|sponge|touch|mkdir|rm|rmdir|mv|cp|truncate|install|ln|patch|dd|sed|perl|set-content|add-content|out-file|new-item|ni|remove-item|del|copy-item|move-item|unlink|chmod|chown|chgrp|shred|chattr|setfacl|rsync|find|xargs|g?awk|python[\d.]*|node|bunx?|deno|npx|tsx|ruby|php|sh|bash|zsh|dash|ksh|pwsh|powershell|mkfifo|wget|curl|tar|unzip|eval|source|exec)\b|\$\(|`|<\(|\/dev\/(?:stdin|fd)|(?:^|[;&|(\n])\s*(?:\.\s+\S|\.{0,2}\/)/i;
+  />|\b(?:git|gh|glab|tee|sponge|touch|mkdir|rm|rmdir|mv|cp|truncate|install|ln|patch|dd|sed|perl|set-content|add-content|out-file|new-item|ni|remove-item|del|copy-item|move-item|unlink|chmod|chown|chgrp|shred|chattr|setfacl|rsync|find|xargs|g?awk|python[\d.]*|node|bunx?|deno|npx|tsx|ruby|php|sh|bash|zsh|dash|ksh|pwsh|powershell|mkfifo|wget|curl|tar|unzip|eval|source|exec)\b|\$\(|`|<\(|\/dev\/(?:stdin|fd)|(?:^|[;&|(\n])[^\S\n]*(?:\.\s+\S|\.{0,2}\/)/i;
 const CONFINED = /(?:^|[:/-])(?:implementer|verifier|reviewer)$/i;
+
+/** Each part of `text` between two separators, from its first `tool` on: read once, however many there are. */
+const callsOf = (text, tool) =>
+  text.split(/[\n;&|]/).flatMap((part) => {
+    const at = part.search(tool);
+    return at < 0 ? [] : [part.slice(at)];
+  });
+
+/** `text` with `pr` and `merge` in one part, also where a line ends between them. */
+const mergeInOne = (text) => text.replace(/\b([pm]r)\s+merge\b/gi, "$1 merge");
 
 /** The command with every `workit …` call blanked, as written and with quotes and backslashes gone. */
 const spellings = (text) => {
@@ -1028,6 +1066,23 @@ const spellings = (text) => {
   );
 };
 
+/** How the folders that hold a store, and the files of a host's settings, are named. */
+const PLACES = ["~", "HOME", "/home/", "/Users/", ".local", ".config", ".git"];
+/** Some of what hooks/settings-env.ts guards, as it stands where it gets a value. */
+const HOOK_VARIABLES = [
+  "NODE_OPTIONS",
+  "BUN_OPTIONS",
+  "BUN_BE_BUN",
+  "JSC_",
+  "BASH_ENV",
+  "WORKIT_",
+  "XDG_",
+  "LD_",
+].concat(['"', ".", "{"].flatMap((mark) => [`${mark}PATH`, `${mark}HOME`]));
+const holdsOne = (text, words) => words.some((word) => text.includes(word));
+const setsHooks = (text) =>
+  holdsOne(text, ["settings.json", "settings.local.json"]) && holdsOne(text, HOOK_VARIABLES);
+
 /**
  * Whether a tool call past the hard limit is denied unjudged: `kind` the call
  * (shell, write, other tool), `text` its command or, for a write, its paths
@@ -1035,13 +1090,18 @@ const spellings = (text) => {
  */
 const deniedUnjudged = (kind, text, agentType) => {
   const confined = typeof agentType === "string" && CONFINED.test(agentType);
-  if (kind === "write") return confined || REGISTRY.test(text);
+  if (kind === "write") return confined || REGISTRY.test(text) || setsHooks(text);
   if (kind !== "shell") return false;
   return spellings(text).some(
     (form) =>
-      RAW_MERGE.test(form) ||
-      RAW_PUSH.test(form) ||
-      [...form.matchAll(FORGE_API)].some(([call]) => API_WRITE.test(call)) ||
+      callsOf(mergeInOne(form), /\bgh\b/i).some((call) => /\bpr merge\b/i.test(call)) ||
+      callsOf(mergeInOne(form), /\bglab\b/i).some((call) => /\bmr merge\b/i.test(call)) ||
+      callsOf(form, /\bgit\b/i).some((call) => /\bpush\b/i.test(call)) ||
+      callsOf(form, FORGE).some((call) => /\bapi\b/i.test(call) && API_WRITE.test(call)) ||
+      callsOf(form, FORGE).some((call) => /\brelease\s+(?:create|delete)\b/i.test(call)) ||
+      (holdsOne(form, PLACES) &&
+        callsOf(form, /\bfind\b/i).some((call) => /-delete|\brm\b/i.test(call))) ||
+      setsHooks(form) ||
       YTRACK.test(form) ||
       YTRACK.test(form.replace(/`/g, "")) ||
       REGISTRY.test(form) ||
@@ -1201,7 +1261,7 @@ const fastAllow = (() => {
     }
     // An edit goes to the runtime with a task store, for a confined agent, on
     // Windows, or when its file may reach a guarded path (a name the check
-    // above missed, a symlink).
+    // above missed, a symlink), or is one of the host's settings (hooks/settings-env.ts).
     if (!EDITS.has(value.tool_name)) return false;
     const cwd = String(value.cwd ?? ".");
     const input = value.tool_input ?? {};

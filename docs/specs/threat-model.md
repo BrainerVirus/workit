@@ -141,14 +141,18 @@ Each one answers a mistake seen in real work:
 
 | Deny | Incident |
 |---|---|
-| Raw gate bypasses: `gh pr merge`, `glab mr merge`, a push onto a protected branch or of a release tag, a forge API ref write (a routine `git push` or `gh pr create` gets a nudge toward the `workit` verb, or a deny when the workspace lacks the push or pr grant) | deepseek ran `env -u GH_TOKEN gh pr create`; 135 raw writes passed OpenCode's advisory hook. Kept on every role, not only weak-model roles: `raw-git.ts` has no role branch, and the lead's rate is 3.35 denials per 1k tool calls. |
+| Raw gate bypasses: `gh pr merge`, `glab mr merge`, a push onto a protected branch or of a release tag, a forge API ref write, a forge release made or deleted without the release grant (a routine `git push` or `gh pr create` gets a nudge toward the `workit` verb, or a deny when the workspace lacks the push or pr grant) | deepseek ran `env -u GH_TOKEN gh pr create`; 135 raw writes passed OpenCode's advisory hook. Kept on every role, not only weak-model roles: `raw-git.ts` has no role branch, and the lead's rate is 3.35 denials per 1k tool calls. |
 | A raw `git commit`, `cherry-pick`, `revert`, `am` or `merge` on a protected branch of a real checkout | A raw `cherry-pick` put a commit on `main` and a release push followed it (#1176). |
 | A subagent's write to a literal path outside its worktree (implementer) or scratch dir (verifier, reviewer) | An implementer edits the lead's checkout. |
-| An edit tool, or a shell write, on a ledger, a store, the state registries or the user's grants file. A shell write counts in each spelling of the path that Workit resolves | The CLI is the only writer; the refusal names the command to use. The ledger's hash chain shows a changed row (`workit ledger verify-integrity`). |
+| An edit tool, or a shell write, on a ledger, a store, the state registries or the user's grants file. A shell write counts in each spelling of the path that Workit resolves, in one script given to a shell too, through a name the command itself surely sets to plain text, and by the everyday commands that delete or write files | The CLI is the only writer; the refusal names the command to use. The ledger's hash chain shows a changed row (`workit ledger verify-integrity`). |
+| A write to Claude Code's settings files that gives a new value to a variable its hooks start with (`hooks/settings-env.ts`) | How the hooks start is the person's to set. |
 | An unquoted heredoc whose body runs a command substitution, from a verifier or reviewer | 2026-11-10: a verifier's heredoc in `$HOME` ran `sed -i` over eight of the user's files; one could not be restored. |
 | An implementer's lead-owned git operations (`git worktree remove`, `branch -D`, `update-ref`, a delete push) | The lead owns topology; a worker that removes a worktree loses work. |
 | In a real checkout, a raw git command that skips the repository's hooks: `-c core.hooksPath=…` however spelled, `--no-verify` on `commit`, `merge`, `push`, `pull` or `rebase`, `-n` on `commit`, and a `git config` write of `core.hooksPath` in any scope (`--unset` passes); a push that skips them and a `git config` write of `core.hooksPath` also in a throwaway repository | Agents skipped the commit-msg and pre-commit hooks with `-c core.hooksPath=/dev/null` (#1200); the #1206 verifier found that a `git config core.hooksPath` write left a lasting bypass, and that `pull` and `rebase` run hooks too (#1204). |
 | A raw push that sends tags nobody named: `--tags` or a refspec for every tag, `--mirror`, `--follow-tags` | A fixture script pushed four test tags to the real origin (#1229). |
+
+The guard on stores and config files reads what an agent writes by mistake, not every program that can
+write.
 
 What costs time but loses nothing only advises (#1514): a write in a checkout another
 live session works in, heavy work in a chain, a branch name off the policy, a raw

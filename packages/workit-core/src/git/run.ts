@@ -15,6 +15,7 @@
 // - withGitBudget bounds all git calls of one hook together: a host kills a
 //   hook at its own limit and OpenCode runs them in its own process.
 import { spawnSync, type SpawnSyncOptions, type SpawnSyncReturns } from "node:child_process";
+import { lookup } from "../core/lookups";
 
 /** Default bounds (ms) for git subprocesses; every network helper takes an override. */
 export const GIT_TIMEOUTS = { local: 20_000, worktree: 120_000, network: 15_000 } as const;
@@ -211,12 +212,21 @@ const answer = <Out>(
   error: error ? error.message : null,
 });
 
-/** Run git; a call stopped at its limit is `stopped`, never an empty answer. */
+/**
+ * Run git; a call stopped at its limit is `stopped`, never an empty answer. While a hook judges
+ * one call (withLookups), the same read gets the answer it had: a command may hold many pushes.
+ */
 export function callGit(
   cwd: string | undefined,
   args: readonly string[],
   options: GitOptions = {},
 ): GitCall {
+  return changesRepository(args)
+    ? runGit(cwd, args, options)
+    : lookup(`git ${JSON.stringify([cwd, args, options])}`, () => runGit(cwd, args, options));
+}
+
+function runGit(cwd: string | undefined, args: readonly string[], options: GitOptions): GitCall {
   const done = spawned(cwd, args, options, "utf8");
   // A temporary index (GIT_INDEX_FILE) is nobody's.
   if (

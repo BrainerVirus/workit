@@ -327,7 +327,7 @@ pub fn maybe_heavy_word(command: &str, extra_patterns: &[&str]) -> bool {
 pub fn denied_unjudged(kind: CallKind, text: &str, agent_type: Option<&str>) -> bool {
     let confined = agent_type.is_some_and(is_confined_agent);
     match kind {
-        CallKind::Write => confined || mentions_registry(text),
+        CallKind::Write => confined || mentions_registry(text) || sets_hooks(text),
         CallKind::Tool => false,
         CallKind::Shell => {
             let joined = strip_backslash_newlines(text);
@@ -338,6 +338,9 @@ pub fn denied_unjudged(kind: CallKind, text: &str, agent_type: Option<&str>) -> 
                     has_raw_merge(&form)
                         || has_raw_push(&form)
                         || has_forge_api_write(&form)
+                        || has_raw_release(&form)
+                        || has_find_delete(&form)
+                        || sets_hooks(&form)
                         || has_ytrack_word(&form)
                         || has_ytrack_word(&form.replace('`', ""))
                         || mentions_registry(&form)
@@ -850,6 +853,57 @@ fn has_word_space_word(chunk: &str, from: usize, first: &str, second: &str) -> b
     false
 }
 
+fn has_raw_release(form: &str) -> bool {
+    form.split(['\n', ';', '&', '|']).any(|chunk| {
+        ["gh", "glab"].iter().any(|tool| {
+            find_ascii_word_from(chunk, tool, 0, true).is_some_and(|at| {
+                let from = at + tool.len();
+                has_word_space_word(chunk, from, "release", "create")
+                    || has_word_space_word(chunk, from, "release", "delete")
+            })
+        })
+    })
+}
+
+/// How the folders that hold a store are named.
+const PLACES: [&str; 7] = [
+    "~", "HOME", "/home/", "/Users/", ".local", ".config", ".git",
+];
+/// Some of what `hooks/settings-env.ts` guards, as it stands where it gets a value.
+const HOOK_VARIABLES: [&str; 14] = [
+    "NODE_OPTIONS",
+    "BUN_OPTIONS",
+    "BUN_BE_BUN",
+    "JSC_",
+    "BASH_ENV",
+    "WORKIT_",
+    "XDG_",
+    "LD_",
+    "\"PATH",
+    "\"HOME",
+    ".PATH",
+    ".HOME",
+    "{PATH",
+    "{HOME",
+];
+
+fn has_find_delete(form: &str) -> bool {
+    PLACES.iter().any(|place| form.contains(place))
+        && form.split(['\n', ';', '&', '|']).any(|chunk| {
+            find_ascii_word_from(chunk, "find", 0, true).is_some_and(|at| {
+                let call = chunk.get(at..).unwrap_or("");
+                call.to_ascii_lowercase().contains("-delete") || has_ascii_word(call, "rm", true)
+            })
+        })
+}
+
+fn sets_hooks(text: &str) -> bool {
+    ["settings.json", "settings.local.json"]
+        .iter()
+        .any(|file| text.contains(file))
+        && HOOK_VARIABLES.iter().any(|name| text.contains(name))
+}
+
 fn has_raw_push(form: &str) -> bool {
     for chunk in form.split(['\n', ';', '&', '|']) {
         if let Some(git) = find_ascii_word_from(chunk, "git", 0, true)
@@ -1009,6 +1063,7 @@ fn mentions_registry(text: &str) -> bool {
 /// `hooks/write-reach.ts` (`hook-prefilter-fixture.test.ts` compares them).
 pub const STATE_STORES: &[&str] = &[
     "issued*",
+    "issued-install",
     "approvals",
     "verdicts",
     "agent-stamps",
@@ -1064,6 +1119,15 @@ fn strip_fd_only_redirects(text: &str) -> String {
         if let Some(end) = match_fd_only_redirect(text, i) {
             out.push(' ');
             i = end;
+            continue;
+        }
+        // No redirect after a run of digits: none after the rest of the run either.
+        let digits = text.get(i..).map_or(0, |rest| {
+            rest.bytes().take_while(u8::is_ascii_digit).count()
+        });
+        if digits > 0 {
+            out.push_str(text.get(i..i + digits).unwrap_or(""));
+            i += digits;
             continue;
         }
         if let Some(ch) = text.get(i..).and_then(|s| s.chars().next()) {
@@ -1189,7 +1253,29 @@ fn has_python_token(lower: &str) -> bool {
 fn moves_and_writes(command: &str) -> bool {
     let bare = unquoted(command);
     let moves = ["cd", "chdir", "pushd", "--cwd"];
-    moves.iter().any(|word| has_ascii_word(&bare, word, false)) && maybe_gated(&bare)
+    // `env -C DIR cmd`.
+    let in_folder = |word: &str| word.starts_with('-') && word.contains('C');
+    (moves.iter().any(|word| has_ascii_word(&bare, word, false))
+        || (has_ascii_word(&bare, "env", false) && bare.split_whitespace().any(in_folder)))
+        && maybe_gated(&bare)
+}
+
+/// Whether `command` deletes, moves or writes over what is in a folder (`write-reach.ts` `TAKES`).
+#[must_use]
+pub fn takes_folder(command: &str) -> bool {
+    let verbs = [
+        "rm", "mv", "unlink", "shred", "rsync", "tar", "sort", "-delete",
+    ];
+    verbs
+        .iter()
+        .any(|word| has_ascii_word(command, word, false))
+}
+
+/// Whether what `find` finds may be deleted, and whether that is after a move to another folder.
+#[must_use]
+pub fn find_takes(command: &str) -> Option<bool> {
+    let has = |word: &&str| has_ascii_word(command, word, false);
+    (has(&"find") && takes_folder(command)).then(|| ["cd", "chdir", "pushd"].iter().any(has))
 }
 
 /// Whether `command` holds a writer verb or a redirect to a file.

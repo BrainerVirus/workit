@@ -32,6 +32,7 @@
 // - Protected-branch pushes stay denied by the git verbs (except the git-flow
 //   release push above), and the host
 //   permission prompt applies in addition: a host deny always wins.
+import { lookup } from "./core/lookups";
 import { closeSync, existsSync, openSync } from "node:fs";
 import path from "node:path";
 import { grantsHome } from "./core/account-home";
@@ -110,7 +111,7 @@ export { grantsHome };
  * answers (core/account-home.ts): then no grants are read at all.
  */
 const accountHomeDir = (): string | null => {
-  const home = grantsHome.resolve();
+  const home = lookup("account home", () => grantsHome.resolve());
   return home === null ? null : workitConfigDir({ HOME: home });
 };
 
@@ -136,7 +137,7 @@ const deniedFile = (dir: string): string | null => {
 /** The account's config dir when its files can be read; null otherwise. */
 const accountDir = (): string | null => {
   const dir = accountHomeDir();
-  return dir === null || deniedFile(dir) !== null ? null : dir;
+  return dir === null || lookup(`denied ${dir}`, () => deniedFile(dir)) !== null ? null : dir;
 };
 
 /**
@@ -178,19 +179,27 @@ type Source = {
 };
 
 const fileSource = (dir: string | null = accountDir()): Source => ({
-  resolve: (cwd, name) => (dir === null ? null : resolveWorkspaceFrom(cwd, dir, name)),
+  resolve: (cwd, name) =>
+    dir === null
+      ? null
+      : lookup(`workspace ${JSON.stringify([cwd, dir, name])}`, () =>
+          resolveWorkspaceFrom(cwd, dir, name),
+        ),
   entries: () => entriesIn(dir),
 });
 
 const sealedSource = (entries: WorkspaceConfig[]): Source => ({
-  resolve: (cwd, name) => resolveWorkspaceFromEntries(cwd, entries, name, true),
+  resolve: (cwd, name) =>
+    lookup(`sealed workspace ${JSON.stringify([cwd, name])}`, () =>
+      resolveWorkspaceFromEntries(cwd, entries, name, true),
+    ),
   entries: () => entries,
 });
 
 /** The account's seal (#819); none without an account home. */
 const sealOf = (): SealCheck => {
   const dir = accountDir();
-  return dir === null ? { state: "none" } : checkSeal(dir);
+  return dir === null ? { state: "none" } : lookup(`seal ${dir}`, () => checkSeal(dir));
 };
 
 /** The unblock of a value a broken seal, or an identity that differs from the sealed one, lowered. */

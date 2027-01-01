@@ -4,7 +4,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { isCompiled, ownFile } from "@workit-dev/core/src/core/compiled";
-import { programOn, takeAsked } from "@workit-dev/core/src/core/program-bin.mjs";
+import { dropTestVariables, programOn, takeAsked } from "@workit-dev/core/src/core/program-bin.mjs";
 
 // An exit code other than 0 says "no answer": bin/start.sh then gives one, and the app must
 // not get two. What fails after the answer changes nothing for the app.
@@ -12,12 +12,13 @@ process.once("exit", () => {
   if (process.stdout.bytesWritten > 0) process.exitCode = 0;
 });
 
+const pluginRoot = path.resolve(path.dirname(ownFile(import.meta.url)), "..");
+dropTestVariables(pluginRoot);
 const foundNode = process.env.WORKIT_HOOK_NODE_VERSION || process.versions.node;
 const nodeFloor = (): { range: string; floor: number[] } | null => {
   try {
-    const root = path.resolve(path.dirname(ownFile(import.meta.url)), "..");
     const range = (
-      JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")) as {
+      JSON.parse(readFileSync(path.join(pluginRoot, "package.json"), "utf8")) as {
         engines?: { node?: string };
       }
     ).engines?.node;

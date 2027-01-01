@@ -34,6 +34,8 @@ export type Segment = {
   expands?: number[];
   /** Command substitutions in its words (`$(…)`, `` `…` ``, `<(…)`), run with it. */
   subs?: string[];
+  /** Its words and redirects in which a name was read as the value the command gave it (known-values.ts). */
+  named?: string[];
   /** The command could not be analyzed (too deeply nested): why. The only segment then. */
   unanalyzable?: string;
   /**
@@ -477,20 +479,14 @@ export const segmentsOf = (
   }
 };
 
-/** Whether the next word is still `env`'s: after `env` and only its options and assignments. */
-const afterEnv = (words: readonly string[]): boolean => {
-  const at = words.map((word) => word.split(/[\\/]/).at(-1)).lastIndexOf("env");
-  return (
-    at >= 0 &&
-    words
-      .slice(at + 1)
-      .every(
-        (word, index, rest) =>
-          /^-|=/.test(word) ||
-          /^-[^-]*[uCS]$|^--(?:unset|chdir|split-string)$/.test(rest[index - 1] ?? ""),
-      )
-  );
-};
+/**
+ * Whether the word after `word` is still `env`'s, given `open`, the same for `word` itself, and
+ * `before` it: after `env` and only its options and assignments. Told word by word, so many
+ * assignments cost one look each.
+ */
+const envGoesOn = (open: boolean, word: string, before = ""): boolean =>
+  word.split(/[\\/]/).at(-1) === "env" ||
+  (open && (/^-|=/.test(word) || /^-[^-]*[uCS]$|^--(?:unset|chdir|split-string)$/.test(before)));
 
 /** Segments read from `start` on in the command: their spans moved by `start`. */
 const shifted = (segments: Segment[], start: number): Segment[] => {
@@ -514,6 +510,18 @@ const tokenize = (
   let current: Segment = { words: [], redirects: [] };
   let word = "";
   let inWord = false;
+  // The word's last piece, and whether it holds an OPEN: asking the whole word would read it again each time.
+  let last = "";
+  let braced = false;
+  const add = (text: string) => {
+    word += text;
+    last = text || last;
+    braced ||= text.includes(OPEN);
+    inWord = true;
+  };
+  const afterDollar = () => inWord && last.endsWith("$");
+  // Whether the next word is still `env`'s.
+  let env = false;
   // Where the word being read starts, and the index the loop is at (a flush ends the word there).
   let wordStart = -1;
   let cursor = 0;
@@ -546,9 +554,12 @@ const tokenize = (
       const at0 = current.words.length;
       // `env` sets any `NAME=value` word before its command, whatever the name (`env 'A b=1' rm`):
       // the name is respelled as a word, so every reader skips it as an assignment.
-      if (/^[^=-][^=]*=/.test(word) && afterEnv(current.words))
+      if (/^[^=-][^=]*=/.test(word) && env)
         word = word.replace(/^[^=]*/, (name) => name.replace(/\W/g, "_"));
-      current.words.push(...(MARKERS.test(word) ? expandBraces(word) : [word]));
+      for (const made of MARKERS.test(word) ? expandBraces(word) : [word]) {
+        env = envGoesOn(env, made, current.words.at(-1));
+        current.words.push(made);
+      }
       if (spans) (current.spans ??= []).push(...current.words.slice(at0).map(() => span));
       if (expanding || (!posix && word.startsWith("@")))
         (current.expands ??= []).push(...current.words.slice(at0).map((_, i) => at0 + i));
@@ -556,6 +567,8 @@ const tokenize = (
     pending = null;
     duplicate = false;
     word = "";
+    last = "";
+    braced = false;
     inWord = false;
     wordStart = -1;
     expanding = false;
@@ -567,6 +580,7 @@ const tokenize = (
       segments.push(current);
     }
     current = { words: [], redirects: [] };
+    env = false;
   };
   const group = (kind: "open" | "close") => {
     flushSegment();
@@ -577,8 +591,7 @@ const tokenize = (
   const substitution = (inner: string, text: string) => {
     (current.subs ??= []).push(inner);
     expanding = true;
-    word += text;
-    inWord = true;
+    add(text);
   };
   /**
    * PowerShell: each `$( … )` in the expandable string body at `[from, from + length)`
@@ -616,8 +629,7 @@ const tokenize = (
     const run = plain.exec(command);
     if (run) {
       if (wordStart < 0) wordStart = index;
-      word += run[0];
-      inWord = true;
+      add(run[0]);
       if (EXPANDING_RUN.test(run[0])) expanding = true;
       index += run[0].length - 1;
       continue;
@@ -635,8 +647,7 @@ const tokenize = (
       index = end < 0 ? command.length : end + 1;
     } else if (posix && char === "$" && next === "'") {
       const { text, end } = ansiC(command, index + 1);
-      word += text;
-      inWord = true;
+      add(text);
       index = end;
     } else if (posix && char === "$" && next === '"') {
       if (wordStart < 0) wordStart = index;
@@ -644,13 +655,12 @@ const tokenize = (
     } else if (!posix && (char === "'" || char === '"') && hereString(command, index, nesting)) {
       const here = hereString(command, index, nesting)!;
       const body = command.slice(here.from, here.to);
-      word = word.slice(0, -1);
+      word = last = "";
       if (char === '"') {
         subexpressions(here.from, body.length);
         if (expandsInQuotes(body, dialect)) expanding = true;
       }
-      word += char === '"' ? unquote(body, char, dialect) : body;
-      inWord = true;
+      add(char === '"' ? unquote(body, char, dialect) : body);
       index = here.end;
     } else if (char === "'" || char === '"') {
       const end = closingQuote(command, index, dialect, nesting);
@@ -661,8 +671,7 @@ const tokenize = (
         (current.subs ??= []).push(...substitutions(body));
       if (!posix && char === '"') subexpressions(index + 1, body.length);
       if (char === '"' && expandsInQuotes(body, dialect)) expanding = true;
-      word += unquote(body, char, dialect);
-      inWord = true;
+      add(unquote(body, char, dialect));
       index = end;
     } else if (posix && char === "`") {
       const end = backtickEnd(command, index);
@@ -670,28 +679,35 @@ const tokenize = (
       substitution(inner.replace(/\\(.)/g, "$1"), `\`${inner}\``);
       index = end;
     } else if (char === escape && index + 1 < command.length) {
-      word += command[++index];
-      inWord = true;
+      add(command[++index]);
     } else if (char === "\n") {
       flushSegment();
       afterOperator = false;
       // Each heredoc body, up to its delimiter line, is its command's stdin.
       while (heredocs.length) {
         const { delimiter, owner, expands } = heredocs.shift()!;
-        const lines = command.slice(index + 1).split("\n");
-        const at = lines.findIndex((line) => line.trim() === delimiter);
-        const body = (at < 0 ? lines : lines.slice(0, at)).join("\n");
+        const from = index + 1;
+        let line = from;
+        let end = command.length;
+        for (; line <= command.length; line = end + 1) {
+          step();
+          const newline = command.indexOf("\n", line);
+          end = newline < 0 ? command.length : newline;
+          if (command.slice(line, end).trim() === delimiter) break;
+        }
+        // Without its delimiter line the body runs to the end.
+        const body = command.slice(from, Math.max(from, line - 1));
         (owner.stdin ??= []).push(body);
         // An unquoted delimiter's body runs its substitutions before the command does.
         const runs = expands && /\$\(|`/.test(body) ? substitutions(body) : [];
         if (runs.length) {
           (owner.subs ??= []).push(...runs);
-          if (!segments.includes(owner)) segments.push(owner);
+          if (segments.lastIndexOf(owner) < 0) segments.push(owner);
         }
-        index += (at < 0 ? lines : lines.slice(0, at + 1)).join("\n").length + 1;
+        index = end;
       }
     } else if (/\s/.test(char)) flushWord();
-    else if (posix && char === "(" && inWord && word.endsWith("$")) {
+    else if (posix && char === "(" && afterDollar()) {
       // `$( … )` stays part of its word (`"$(…)"`, `x$(…)y`); its command is read apart.
       const end = substitutionEnd(command, index);
       const inner = command.slice(index + 1, end);
@@ -712,8 +728,9 @@ const tokenize = (
       index = arithmeticEnd(command, index);
     } else if (char === "(" || char === ")") {
       // PowerShell `$(`: the `$` is not a word.
-      if (char === "(" && inWord && word.endsWith("$")) {
+      if (char === "(" && afterDollar()) {
         word = word.slice(0, -1);
+        last = "";
         inWord = word !== "";
         if (!inWord) {
           expanding = false;
@@ -723,8 +740,8 @@ const tokenize = (
       group(char === "(" ? "open" : "close");
     } else if (!posix && (char === "{" || char === "}")) {
       // A script block's commands run (`& { … }`, `Invoke-Command { … }`, `% { … }`).
-      if (char === "{" && inWord && word.endsWith("@")) {
-        word += char;
+      if (char === "{" && inWord && last.endsWith("@")) {
+        add(char);
         continue;
       }
       flushSegment();
@@ -748,13 +765,15 @@ const tokenize = (
     } else if (char === ">") {
       // `2>`, `&>`: the fd digit is not a word.
       if (inWord && /^\d$/.test(word)) {
-        word = "";
+        word = last = "";
         inWord = false;
         wordStart = -1;
       } else flushWord();
       if (command[index + 1] === ">") index++;
       duplicate = command[index + 1] === "&";
       if (duplicate) index++;
+      // `>|`, zsh's `>&|`: the file is written over, nothing is piped.
+      if (posix && command[index + 1] === "|") index++;
       pending = "redirect";
     } else if (char === "<" && posix) {
       flushWord();
@@ -765,15 +784,12 @@ const tokenize = (
         index++;
         pending = "heredoc";
       } else pending = "input";
-    } else if (posix && char === "{" && !word.endsWith("$")) {
-      word += OPEN;
-      inWord = true;
-    } else if (posix && char === "," && word.includes(OPEN)) word += COMMA;
-    else if (posix && char === "}" && word.includes(OPEN)) word += CLOSE;
+    } else if (posix && char === "{" && !afterDollar()) add(OPEN);
+    else if (posix && char === "," && braced) add(COMMA);
+    else if (posix && char === "}" && braced) add(CLOSE);
     else {
       if (char === "$") expanding = true;
-      word += char;
-      inWord = true;
+      add(char);
     }
     if (inWord && wordStart < 0) wordStart = cursor;
   }
