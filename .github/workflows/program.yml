@@ -68,11 +68,6 @@ on:
       - ".github/workflows/program.yml"
   workflow_call:
   workflow_dispatch:
-    inputs:
-      measure:
-        description: "Only measure how Claude Code's hooks start on Windows"
-        type: boolean
-        default: false
 
 permissions: {}
 
@@ -82,57 +77,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  measure:
-    name: measure ${{ matrix.runner }}, ${{ matrix.first }} first
-    if: ${{ inputs.measure }}
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 25
-    permissions:
-      contents: read
-    strategy:
-      fail-fast: false
-      matrix:
-        runner: [windows-latest, windows-11-arm]
-        first: [node, powershell, bash, exe]
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version-file: package.json
-      - uses: actions/setup-node@v7
-        with:
-          node-version-file: .node-version
-      - name: Prepare
-        shell: bash
-        run: |
-          bun install --frozen-lockfile
-          bun run build
-          mkdir -p measure/claude measure/published
-          arch=x64; if [[ "$RUNNER_ARCH" == ARM64 ]]; then arch=arm64; fi
-          npm="https://registry.npmjs.org"
-          curl -fsSL "$npm/@anthropic-ai/claude-code-win32-$arch/-/claude-code-win32-$arch-2.1.358.tgz" | tar xz -C measure/claude
-          curl -fsSL "$npm/@workit-dev/claude-code/-/claude-code-5.1.0.tgz" | tar xz -C measure/published
-          ls measure/claude/package measure/published/package
-          cat > measure/launch.rs <<'RS'
-          fn main() {
-              let code = std::process::Command::new("node").args(std::env::args_os().skip(1)).status();
-              std::process::exit(code.ok().and_then(|end| end.code()).unwrap_or(1));
-          }
-          RS
-          rustc -C opt-level=z -C panic=abort -C strip=symbols -C target-feature=+crt-static -o measure/launch.exe measure/launch.rs
-          ls -l measure/launch.exe
-      - name: Measure
-        shell: cmd
-        run: bun scripts/measure-windows-hooks.ts ${{ matrix.first }}
-      - name: The scanner
-        shell: powershell
-        run: Get-MpComputerStatus | Select-Object AMServiceEnabled, RealTimeProtectionEnabled, IsTamperProtected | Format-List
-
   program:
     name: program ${{ matrix.name }}
-    if: ${{ !inputs.measure }}
     runs-on: ${{ matrix.runner }}
     # A release waits for it; it takes 4 to 14 minutes.
     timeout-minutes: 20
