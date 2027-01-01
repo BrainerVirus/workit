@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [5.2.0] - 2027-01-01
+
 ### Fixed
 
 - Workit's guards answer more evenly on every host, protect its own files and your settings better from an agent's slip, and keep you waiting less on a big command; the hooks' time limit can no longer be changed
@@ -2746,7 +2748,8 @@ acquire --actor <id>` binds a writer to a Codex session the hook matches,
 
 - Hardened workflow boundaries, repository mutations, changelog roots, branch contracts, handoff selection, runtime safety, and time-log validation.
 
-[Unreleased]: https://github.com/BrainerVirus/workit/compare/workit-dev-v5.1.0...HEAD
+[Unreleased]: https://github.com/BrainerVirus/workit/compare/workit-dev-v5.2.0...HEAD
+[5.2.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v5.1.0...workit-dev-v5.2.0
 [5.1.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v5.0.1...workit-dev-v5.1.0
 [5.0.1]: https://github.com/BrainerVirus/workit/compare/workit-dev-v5.0.0...workit-dev-v5.0.1
 [5.0.0]: https://github.com/BrainerVirus/workit/compare/workit-dev-v4.4.1...workit-dev-v5.0.0
