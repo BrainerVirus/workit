@@ -11,6 +11,8 @@
 # the session is told. With it on, a tool call is refused: nobody judged it.
 # On Windows Node goes first and alone. Claude Code sources this file, so it has no $0 there; every
 # name starts with wk_, since an assignment would change a variable of the host that is exported.
+# macOS reads it with bash 3.2, which ends $( ) at the `)` of a case pattern without its `(`, and
+# takes an apostrophe of a comment in there for a quote.
 
 wk_host=$1
 wk_what=${2:-hook}
@@ -64,6 +66,7 @@ wk_install=${WORKIT_INSTALL_ROOT:-$wk_install}
 wk_packages=$wk_install/current/node_modules/@workit-dev
 
 # wk_wait <seconds>: how the last background process ended; past the limit it is killed (137).
+# The clock holds no file of the host: a `sleep` left over would keep the host waiting.
 wk_wait() {
   wk_child=$!
   (
@@ -72,7 +75,7 @@ wk_wait() {
     sleep "$1" &
     wk_sleep=$!
     wait $wk_sleep && kill -9 $wk_child
-  ) >/dev/null 2>&1 &
+  ) </dev/null >/dev/null 2>&1 3<&- 4>&- &
   wk_watch=$!
   wait $wk_child
   wk_end=$?
@@ -80,12 +83,12 @@ wk_wait() {
   return $wk_end
 }
 
-# wk_ask <seconds> <command…>: gives it the payload and keeps what it prints in $wk_out.
+# wk_ask <seconds> <command…>: gives it the payload and keeps what it prints in $wk_out. Its own
+# words go out through 4; what the shell says when it crashes goes nowhere.
 wk_ask() {
   wk_secs=$1
   shift
   wk_out=$(
-    # 4: where the command's own words go. The shell's, on a crash, go nowhere.
     exec 4>&2 2>/dev/null
     printf '%s' "$wk_payload" | "$@" 2>&4 4>&- &
     wk_wait "$wk_secs"
@@ -201,7 +204,7 @@ wk_nodes() {
       for wk_dir in "${wk_spec%%|*}"/*; do
         wk_v=${wk_dir##*/}
         wk_v=${wk_v#v}
-        case "${wk_v%%.*}" in '' | *[!0-9]*) continue ;; esac
+        case "${wk_v%%.*}" in ('' | *[!0-9]*) continue ;; esac
         if [ "${wk_v%%.*}" -ge "$wk_floor" ] && [ -x "$wk_dir/${wk_spec#*|}" ]; then
           printf '%s %s\n' "$wk_v" "$wk_dir/${wk_spec#*|}"
         fi
@@ -307,6 +310,7 @@ esac
 exec 3<&-
 
 wk_asked=
+wk_spent=0
 
 # --- 1. The Rust binary ----------------------------------------------------------------------------
 # It answers here only what it says nothing about, word for word; any other output is no answer.
@@ -374,6 +378,7 @@ if [ -n "$wk_native" ] && wk_lead; then
     *) wk_row native_fallback "workit-native $(wk_ended "$wk_end")" ;;
   esac
   wk_asked=native
+  if [ "$wk_end" = 137 ]; then wk_spent=2; fi
 fi
 
 # --- 2. The compiled program -----------------------------------------------------------------------
@@ -411,11 +416,7 @@ if wk_find_program && ! wk_from_source; then
   else
     wk_failed="$wk_program $(wk_ended "$wk_end")"
   fi
-  # What it took counts for the time the launcher has (STARTED_ENV of core/program-bin.mjs).
-  if [ "$wk_end" = 137 ]; then
-    WORKIT_PROGRAM_STARTED=$((($(date +%s) - wk_limit) * 1000))
-    export WORKIT_PROGRAM_STARTED
-  fi
+  if [ "$wk_end" = 137 ]; then wk_spent=$((wk_spent + wk_limit)); fi
   wk_row program_fallback "$wk_failed"
   wk_asked="$wk_asked program"
 fi
@@ -425,6 +426,11 @@ if [ -n "$wk_asked" ]; then
   # So that the launcher does not ask them again (takeAsked in core/program-bin.mjs).
   WORKIT_HOOK_ASKED=$wk_asked
   export WORKIT_HOOK_ASKED
+  # What a stuck one took counts for the launcher's time (STARTED_ENV of core/program-bin.mjs).
+  if [ "$wk_spent" -gt 0 ]; then
+    WORKIT_PROGRAM_STARTED=$((($(date +%s) - wk_spent) * 1000))
+    export WORKIT_PROGRAM_STARTED
+  fi
 fi
 
 # After a Node failed: one that starts has run the hook, so its end counts and no other judges the

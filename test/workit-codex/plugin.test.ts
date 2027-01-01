@@ -1,8 +1,18 @@
 import { expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { OPERATION_FAMILIES } from "@/packages/workit-core/src/core";
 import { codexCapabilities, detectCodexSurface } from "@/packages/workit-codex/hooks/workit-hook";
+
+/**
+ * What a person trusts in Codex: a change of `command` asks them again on Linux and macOS, one of
+ * `commandWindows` on Windows. So neither names what answers: bin/start.sh decides that.
+ */
+const HOOK = {
+  type: "command",
+  command: 'test -f "${PLUGIN_ROOT}/bin/start.sh" && /bin/sh "${PLUGIN_ROOT}/bin/start.sh" codex',
+  commandWindows: "node ${PLUGIN_ROOT}/dist/workit-hook.js",
+};
 
 const packageRoot = path.resolve(import.meta.dir, "../../packages/workit-codex");
 
@@ -28,14 +38,14 @@ test("Codex plugin ships the current manifest layout and the canonical method sk
     expect(hooks.hooks[event]).toEqual([
       {
         matcher: "*",
-        hooks: [{ type: "command", command: "node ${PLUGIN_ROOT}/dist/workit-hook.js" }],
+        hooks: [HOOK],
       },
     ]);
   // PreToolUse matches mutating tools only (never "*", which would spawn Node on every read-only tool).
   expect(hooks.hooks.PreToolUse).toEqual([
     {
       matcher: "Bash|unified-exec|apply_patch|Edit|Write",
-      hooks: [{ type: "command", command: "node ${PLUGIN_ROOT}/dist/workit-hook.js" }],
+      hooks: [HOOK],
     },
   ]);
   expect(hooks.hooks.PreToolUse[0].matcher).not.toBe("*");
@@ -43,11 +53,15 @@ test("Codex plugin ships the current manifest layout and the canonical method sk
   // (20 s, above the hook's own 8 s deadline, #309).
   expect(hooks.hooks.Stop).toEqual([
     {
-      hooks: [{ type: "command", command: "node ${PLUGIN_ROOT}/dist/workit-hook.js", timeout: 20 }],
+      hooks: [{ ...HOOK, timeout: 20 }],
     },
   ]);
   const mcp = JSON.parse(readFileSync(path.join(packageRoot, ".mcp.json"), "utf8"));
-  expect(mcp.mcpServers.workit).toMatchObject({ args: ["bin/launch-mcp.mjs"], cwd: "." });
+  expect(mcp.mcpServers.workit).toEqual({ command: "./bin/launch-mcp", args: [], cwd: "." });
+  // Windows finds the other by PATHEXT; without the bit no other system starts the first.
+  expect(existsSync(path.join(packageRoot, "bin/launch-mcp.cmd"))).toBe(true);
+  if (process.platform !== "win32")
+    expect(statSync(path.join(packageRoot, "bin/launch-mcp")).mode & 0o111).toBe(0o111);
 });
 
 test("Codex MCP capabilities are conservative and surface detection is diagnostic only", () => {

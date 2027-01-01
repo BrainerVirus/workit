@@ -15,7 +15,7 @@ import {
   syncManifests,
 } from "@/packages/workit-core/scripts/sync-release-manifests";
 import { WORKER_ORDERS } from "@/packages/workit-core/src/worker-orders";
-import { installedPlugin, PLUGIN_DIR } from "./plugin-helpers";
+import { HOOK_COMMAND, installedPlugin, PLUGIN_DIR } from "./plugin-helpers";
 
 const REPO = path.resolve(PLUGIN_DIR, "..", "..");
 const json = (file: string) => JSON.parse(readFileSync(file, "utf8"));
@@ -78,7 +78,7 @@ test("the root marketplace installs the published npm package and pins no versio
   expect(entry.version).toBeUndefined();
 });
 
-test("hooks.json registers the designed events through the exec-form launcher, never a shell", () => {
+test("hooks.json registers the designed events through one command, that of start.sh", () => {
   const hooks = json(path.join(PLUGIN_DIR, "hooks", "hooks.json")).hooks as Record<
     string,
     Array<{
@@ -111,8 +111,9 @@ test("hooks.json registers the designed events through the exec-form launcher, n
     for (const group of groups)
       for (const hook of group.hooks) {
         expect(hook.type, event).toBe("command");
-        expect(hook.command, event).toBe("node");
-        expect(hook.args, event).toEqual(["${CLAUDE_PLUGIN_ROOT}/bin/workit-hook.mjs"]);
+        // One line for three shells; test/workit-core/start-sh.test.ts runs it.
+        expect(hook.command, event).toBe(HOOK_COMMAND);
+        expect(hook.args, event).toBeUndefined();
       }
   expect(hooks.SessionStart[0].matcher).toBe("startup|resume|clear|compact|fork");
   // Every Bash command: branch policy on git forms and the before-write gate

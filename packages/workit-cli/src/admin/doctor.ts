@@ -715,6 +715,9 @@ const installedHookEntries = (res: Resolved, cwd: string): HookEntry[] => {
   return entries;
 };
 
+/** How bin/start.sh begins the failure it records when nothing here can run a hook. */
+const NO_NODE = "no Node ";
+
 /** Why one hook run is not a valid answer, or null when it is. */
 const hookRunProblem = (run: ReturnType<typeof spawnSync>, failures: HookRun[]): string | null => {
   if (failures.length > 0) return failures.map((f) => f.failure).join("; ");
@@ -741,9 +744,10 @@ const hookRunProblem = (run: ReturnType<typeof spawnSync>, failures: HookRun[]):
 };
 
 /**
- * Runs each installed hook launcher once, as the host would: the PATH `node`
- * started in the doctor's working directory (where a version manager picks
- * the repo's pinned Node), one harmless event on stdin, and a scratch state
+ * Runs each installed hook launcher once, as the host would: bin/start.sh, or the
+ * PATH `node` on Windows and for an older plugin, started in the doctor's working
+ * directory (where a version manager picks the repo's pinned Node), one harmless
+ * event on stdin, the Rust binary left out, and a scratch state
  * dir (holding only the recorded node.json) so the probe writes nothing real.
  * A hook that records a failure row, exits other than 0 or 2, or answers
  * anything but a JSON object did not run.
@@ -768,7 +772,15 @@ const runInstalledHooks = (res: Resolved): { ran: string[]; failed: string[] } =
       };
       delete env.CLAUDE_ENV_FILE;
       delete env.WORKIT_HOOK_REEXEC;
-      const run = spawnSync("node", [hook.entry, ...hook.args], {
+      const start = path.join(path.dirname(path.dirname(hook.entry)), "bin", "start.sh");
+      const byShell = process.platform !== "win32" && existsSync(start);
+      // The Rust binary answers this event itself: that would say nothing about the rest.
+      if (byShell) env.WORKIT_NATIVE_HOOK = "0";
+      if (hook.host === "claude_code") env.CLAUDE_PLUGIN_ROOT = path.dirname(path.dirname(start));
+      const [command, args] = byShell
+        ? ["/bin/sh", [start, hook.host.replace("_", "-")]]
+        : ["node", [hook.entry, ...hook.args]];
+      const run = spawnSync(command, args, {
         cwd: res.cwd,
         input: JSON.stringify(hook.payload),
         encoding: "utf8",
@@ -781,6 +793,8 @@ const runInstalledHooks = (res: Resolved): { ran: string[]; failed: string[] } =
       const failures = readHookRuns(state).filter(
         (row) => row.failure !== undefined && row.event !== PROGRAM_FALLBACK,
       );
+      // The same from start.sh, which then found neither a Node nor the compiled program.
+      if (failures.some((row) => row.failure?.startsWith(NO_NODE))) return;
       const problem = hookRunProblem(run, failures);
       if (problem) out.failed.push(`${hook.host} ${hook.entry}: ${problem}`);
       else out.ran.push(hook.host);
@@ -791,7 +805,8 @@ const runInstalledHooks = (res: Resolved): { ran: string[]; failed: string[] } =
   return out;
 };
 
-// Claude Code and Codex start their hooks with the PATH `node`. Below the
+// Claude Code and Codex start their hooks with the PATH `node`, after the Rust
+// binary and the compiled program (bin/start.sh), which need none. Below the
 // floor the launchers look for a newer one themselves (a recorded node, then a
 // version-manager scan); with none they fail open and every verdict fails with
 // no_session, so this is the one place that says so. Then each installed hook
@@ -809,6 +824,13 @@ const checkHookNode = (res: Resolved): DoctorCheck => {
         "Reinstall the hosts' plugins with `workit upgrade`, then re-run `workit doctor` from this directory",
     };
   if (hooks.ran.length === 0) return base;
+  // Without a Node they ran all the same: on the compiled program.
+  if (base.status === "warn")
+    return {
+      id: "hook_node",
+      status: "pass",
+      detail: `no Node ${SUPPORT_MATRIX.node.minimum}+ here, and none is needed: installed hooks ran on the compiled program: ${hooks.ran.join(", ")}`,
+    };
   return {
     ...base,
     detail: `${base.detail}; installed hooks ran: ${hooks.ran.join(", ")}`,
@@ -1130,15 +1152,20 @@ const snakeEvent = (event: string): string =>
  * checked against: the doctor then only checks that a trust entry exists.
  */
 const codexHookHash = (event: string, matcher: unknown, handler: Record<string, unknown>) => {
+  // Codex hashes the command of its own system, as `command` (codex-rs/hooks discovery.rs).
+  const command =
+    process.platform === "win32" ? (handler.commandWindows ?? handler.command) : handler.command;
   if (
     handler.type !== "command" ||
-    typeof handler.command !== "string" ||
-    Object.keys(handler).some((k) => !["type", "command", "timeout", "async"].includes(k))
+    typeof command !== "string" ||
+    Object.keys(handler).some(
+      (k) => !["type", "command", "commandWindows", "timeout", "async"].includes(k),
+    )
   )
     return null;
   const hook = {
     async: handler.async ?? false,
-    command: handler.command,
+    command,
     timeout: handler.timeout ?? 600,
     type: "command",
   };
@@ -4156,7 +4183,7 @@ const agyVersion = (bin: string | null, env: NodeJS.ProcessEnv): { says: string;
 
 /** What every hook of the plugin runs: hooks.json in packages/workit-antigravity (a test holds them equal). */
 export const ANTIGRAVITY_HOOK_COMMAND =
-  "sh ./bin/start.sh antigravity || node ./dist/workit-hook.js || agy-node ./dist/workit-hook.js";
+  "/bin/sh ./bin/start.sh antigravity || node ./dist/workit-hook.js || agy-node ./dist/workit-hook.js";
 
 /** Whether each hook of the installed plugin runs that command: doctor runs its own, never one it read. */
 const antigravityCommandsAreOurs = (plugin: string): boolean => {
@@ -4601,7 +4628,7 @@ const checkProgram = (res: Resolved): DoctorCheck | null => {
   return {
     id,
     status: "pass",
-    detail: `${said} runs the command and, started by Node, the hooks`,
+    detail: `${said} runs the command and${res.platform === "win32" ? ", started by Node," : ""} the hooks`,
   };
 };
 

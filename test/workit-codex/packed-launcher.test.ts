@@ -47,11 +47,14 @@ const startPackedMcp = (workspaceRoot: string) => {
   const packed = packCodex();
   const config = JSON.parse(readFileSync(path.join(packed.root, ".mcp.json"), "utf8"));
   const server = config.mcpServers.workit;
-  if (server.command !== "node") throw new Error(`unexpected MCP command: ${server.command}`);
+  // Codex resolves the command against `cwd`, on Windows with PATHEXT (rmcp-client program_resolver.rs).
+  const windows = process.platform === "win32";
+  const command = path.resolve(packed.root, server.cwd, server.command) + (windows ? ".cmd" : "");
   // The launcher copies agents into $CODEX_HOME/agents: a scratch home keeps
   // it away from the developer's real ~/.codex.
   const home = mkdtempSync(path.join(tmpdir(), "workit-codex-home-"));
-  const child = spawn(server.command, server.args, {
+  const child = spawn(windows ? `"${command}"` : command, server.args, {
+    shell: windows,
     cwd: path.resolve(packed.root, server.cwd),
     env: {
       ...process.env,
@@ -108,7 +111,7 @@ const startPackedMcp = (workspaceRoot: string) => {
   return { child, stop, responses, request, getStderr: () => stderr };
 };
 
-test("packed Codex launcher uses the shipped node command and lists read-only families once", async () => {
+test("packed Codex launcher starts as its .mcp.json says and lists read-only families once", async () => {
   const launcher = startPackedMcp(initializedRoot());
   try {
     await launcher.request(1, "initialize", {

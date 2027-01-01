@@ -3,14 +3,14 @@
     "SessionStart": [
       {
         "type": "command",
-        "command": "sh ./bin/start.sh antigravity || node ./dist/workit-hook.js || agy-node ./dist/workit-hook.js",
+        "command": "/bin/sh ./bin/start.sh antigravity || node ./dist/workit-hook.js || agy-node ./dist/workit-hook.js",
         "timeout": 25
       }
     ],
     "PreInvocation": [
       {
         "type": "command",
-        "command": "sh ./bin/start.sh antigravity || node ./dist/workit-hook.js || agy-node ./dist/workit-hook.js",
+        "command": "/bin/sh ./bin/start.sh antigravity || node ./dist/workit-hook.js || agy-node ./dist/workit-hook.js",
         "timeout": 25
       }
     ],
@@ -20,7 +20,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh ./bin/start.sh antigravity || node ./dist/workit-hook.js || agy-node ./dist/workit-hook.js",
+            "command": "/bin/sh ./bin/start.sh antigravity || node ./dist/workit-hook.js || agy-node ./dist/workit-hook.js",
             "timeout": 25
           }
         ]
@@ -32,7 +32,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "sh ./bin/start.sh antigravity || node ./dist/workit-hook.js || agy-node ./dist/workit-hook.js",
+            "command": "/bin/sh ./bin/start.sh antigravity || node ./dist/workit-hook.js || agy-node ./dist/workit-hook.js",
             "timeout": 25
           }
         ]
@@ -41,7 +41,7 @@
     "Stop": [
       {
         "type": "command",
-        "command": "sh ./bin/start.sh antigravity || node ./dist/workit-hook.js || agy-node ./dist/workit-hook.js",
+        "command": "/bin/sh ./bin/start.sh antigravity || node ./dist/workit-hook.js || agy-node ./dist/workit-hook.js",
         "timeout": 20
       }
     ]
