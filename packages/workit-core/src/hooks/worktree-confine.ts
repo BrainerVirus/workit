@@ -181,6 +181,8 @@ export const boundWorktree = (input: HookInput): string | null => {
 };
 
 const bind = (input: HookInput, worktree: string): void => {
+  // It may not be an implementer: its first write after its role is known binds it.
+  if (input.session.openTypes) return;
   const agentId = input.session.agentId!;
   const file = bindingFile(input.session.id, agentId);
   const binding: Binding = {

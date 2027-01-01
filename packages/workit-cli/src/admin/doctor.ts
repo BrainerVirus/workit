@@ -576,7 +576,13 @@ const spawnable = (bin: string, args: string[], env: NodeJS.ProcessEnv): [string
 };
 
 const versionOf = (bin: string, env: NodeJS.ProcessEnv, timeout?: number): string | null => {
-  const r = spawnSync(...spawnable(bin, ["--version"], env), { encoding: "utf8", env, timeout });
+  const r = spawnSync(...spawnable(bin, ["--version"], env), {
+    encoding: "utf8",
+    env,
+    timeout,
+    // A program that ignores the polite signal would hold doctor for as long as it runs.
+    killSignal: "SIGKILL",
+  });
   if (r.error) return null;
   return (r.stdout ?? "").trim();
 };
@@ -4123,14 +4129,18 @@ const checkHookRuns = (res: Resolved): DoctorCheck => {
 /**
  * The oldest `agy` the plugin works in, from its changelog: 1.5.30 stops
  * refusing a call that a hook answers with `{}`, as Workit answers each one it
- * lets run; 1.5.29 stops failing on `user_markdown`, which every catch-up carries.
+ * lets run; 1.5.29 stops failing on `user_markdown`, which every catch-up carries
+ * (https://github.com/google-antigravity/antigravity-cli/issues/1845).
  */
 const AGY_MINIMUM = "1.5.30";
 
 /** What to say of the installed `agy`; `fix` when it is too old or does not tell its version. */
 const agyVersion = (bin: string | null, env: NodeJS.ProcessEnv): { says: string; fix?: string } => {
   if (!bin) return { says: `no agy found; it must be ${AGY_MINIMUM} or newer` };
-  const installed = /\d+\.\d+\.\d+/.exec(versionOf(bin, env, 5_000) ?? "")?.[0];
+  // The line that is the version, with or without a name before it: a build date is one more x.y.z.
+  const installed = /^(?:agy |antigravity )?(?:version )?v?(\d+\.\d+\.\d+)(?![\d.])/im.exec(
+    versionOf(bin, env, 5_000) ?? "",
+  )?.[1];
   const fix = `Run \`agy update\` (Workit needs agy ${AGY_MINIMUM} or newer), then start a new session`;
   if (!installed)
     return {
@@ -4142,6 +4152,58 @@ const agyVersion = (bin: string | null, env: NodeJS.ProcessEnv): { says: string;
     says: `agy ${installed} is older than ${AGY_MINIMUM}: it refuses calls that Workit lets run, and before 1.5.29 it loses what a hook says with a catch-up`,
     fix,
   };
+};
+
+/** What every hook of the plugin runs: hooks.json in packages/workit-antigravity (a test holds them equal). */
+export const ANTIGRAVITY_HOOK_COMMAND =
+  "node ./dist/workit-hook.js || sh ./bin/run-node.sh ./dist/workit-hook.js || agy-node ./dist/workit-hook.js";
+
+/** Whether each hook of the installed plugin runs that command: doctor runs its own, never one it read. */
+const antigravityCommandsAreOurs = (plugin: string): boolean => {
+  const commands: unknown[] = [];
+  JSON.stringify(readJson(path.join(plugin, "hooks.json")), (key, value: unknown) => {
+    if (key === "command") commands.push(value);
+    return value;
+  });
+  return commands.length > 0 && commands.every((command) => command === ANTIGRAVITY_HOOK_COMMAND);
+};
+
+/**
+ * What a hook of the plugin meets in an app that has no `node` on its PATH, as one started from
+ * a desktop menu can be: its command runs once with the system PATH only and a scratch state dir
+ * that holds the recorded node.json. Null when it answers, and on Windows, where the command runs
+ * in cmd.exe and only the PATH and the app's own Node count.
+ */
+const antigravityBareStart = (dir: string, res: Resolved): string | null => {
+  if (process.platform === "win32") return null;
+  const state = mkdtempSync(path.join(os.tmpdir(), "workit-doctor-agy-"));
+  try {
+    const record = path.join(res.hookStateDir, "node.json");
+    if (existsSync(record)) copyFileSync(record, path.join(state, "node.json"));
+    const env: NodeJS.ProcessEnv = { ...res.env, HOME: res.home, WORKIT_STATE_DIR: state };
+    env.PATH = "/usr/bin:/bin";
+    const run = spawnSync("/bin/sh", ["-c", ANTIGRAVITY_HOOK_COMMAND], {
+      cwd: dir,
+      input: JSON.stringify({
+        hookEventName: "SessionStart",
+        conversationId: "workit-doctor-probe",
+        rootConversationId: "workit-doctor-probe",
+        cwd: state,
+      }),
+      encoding: "utf8",
+      env,
+      timeout: 40_000,
+      killSignal: "SIGKILL",
+    });
+    return hookRunProblem(
+      run,
+      readHookRuns(state).filter(
+        (row) => row.failure !== undefined && row.event !== PROGRAM_FALLBACK,
+      ),
+    );
+  } finally {
+    rmSync(state, { recursive: true, force: true });
+  }
 };
 
 const checkAntigravityPlugin = (res: Resolved): DoctorCheck => {
@@ -4175,11 +4237,20 @@ const checkAntigravityPlugin = (res: Resolved): DoctorCheck => {
       fix: ["workit install --hosts=antigravity --yes", agy.fix].filter(Boolean).join("; "),
     };
   }
+  const ours = antigravityCommandsAreOurs(canonical);
+  const bare = ours ? antigravityBareStart(canonical, res) : null;
+  const fixes = [
+    agy.fix,
+    ours ? undefined : "workit install --hosts=antigravity --yes",
+    bare
+      ? "Run `workit setup` in a terminal that has Node 24 or newer: it records that Node for the hooks"
+      : undefined,
+  ].filter((fix) => fix !== undefined);
   return {
     id: "antigravity_plugin",
-    status: agy.fix ? "warn" : "pass",
-    detail: `Antigravity plugin ${ver ?? "(unknown)"} installed${t3Dirs.length > 0 ? ` (+${t3Dirs.length} T3 Code provider link(s))` : ""}; ${agy.says}`,
-    ...(agy.fix ? { fix: agy.fix } : {}),
+    status: fixes.length > 0 ? "warn" : "pass",
+    detail: `Antigravity plugin ${ver ?? "(unknown)"} installed${t3Dirs.length > 0 ? ` (+${t3Dirs.length} T3 Code provider link(s))` : ""}; ${agy.says}${ours ? "" : "; its hooks.json is not the one of this Workit"}${bare ? `; its hooks do not run where the app has no \`node\` on its PATH: ${bare}` : ""}`,
+    ...(fixes.length > 0 ? { fix: fixes.join("; ") } : {}),
   };
 };
 

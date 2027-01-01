@@ -290,7 +290,8 @@ const unjudged = (
   const past = overran || budget.now() - budget.startedAt > hardMs;
   const parsed = past ? parsedEvent(adapter, raw, env) : null;
   const call = parsed && PRE_TOOL.has(parsed.event) ? deadlineCall(parsed.input) : null;
-  if (!call || !deniedUnjudged(call.kind, call.text, call.agentType))
+  const types = [call?.agentType ?? null, ...(parsed?.input?.session.openTypes ?? [])];
+  if (!call || !types.some((type) => deniedUnjudged(call.kind, call.text, type)))
     return skippedHook(adapter, raw, env, budget, "dispatch");
   const { native } = note(adapter, raw, env, budget, "deny", "dispatch");
   return {

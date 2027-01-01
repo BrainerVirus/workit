@@ -6,6 +6,12 @@ import path from "node:path";
 import { isCompiled, ownFile } from "@workit-dev/core/src/core/compiled";
 import { programOn } from "@workit-dev/core/src/core/program-bin.mjs";
 
+// An exit code other than 0 says "no answer": hooks.json then starts bin/run-node.sh, and the
+// app must not get two. What fails after the answer changes nothing for the app.
+process.once("exit", () => {
+  if (process.stdout.bytesWritten > 0) process.exitCode = 0;
+});
+
 const foundNode = process.env.WORKIT_HOOK_NODE_VERSION || process.versions.node;
 const nodeFloor = (): { range: string; floor: number[] } | null => {
   try {
@@ -67,6 +73,7 @@ if (tooOld) {
   const { namesYtrack } = await import("@workit-dev/core/src/hooks/ytrack-word");
   const { dropPostToolStamps, mayRunWorkit } =
     await import("@workit-dev/core/src/hooks/stamp-hint");
+  const { helperIsDue } = await import("@workit-dev/core/src/hooks/antigravity-helpers");
   const { readLauncherStdin } = await import("@workit-dev/core/src/hooks/launcher-stdin");
 
   // Bound stdin below the shortest host timeout (Stop: 20 s; deadline 16 s) so a stalled pipe fails open first.
@@ -75,6 +82,23 @@ if (tooOld) {
     defaultMs: 16_000,
   });
   const payload = rawPayload ?? "";
+
+  // The app names a helper's lead to its hooks in the payload only; the Rust binary and the
+  // compiled program read it where a helper's shell has it.
+  const isHelperTurn = ((): boolean => {
+    try {
+      const { conversationId, rootConversationId, hookEventName } = JSON.parse(payload) as Record<
+        string,
+        unknown
+      >;
+      if (typeof rootConversationId !== "string" || !rootConversationId.trim()) return false;
+      process.env.ANTIGRAVITY_ROOT_CONVERSATION_ID = rootConversationId;
+      if (typeof conversationId !== "string" || conversationId === rootConversationId) return false;
+      return hookEventName === "Stop" || helperIsDue(rootConversationId, conversationId);
+    } catch {
+      return false;
+    }
+  })();
 
   const SHELL_TOOLS = new Set(["run_command", "bash", "shell"]);
   const WRITE_TOOLS = new Set(["editfile", "writefile", "edit", "write", "applypatch"]);
@@ -113,7 +137,7 @@ if (tooOld) {
         typeof value.invocationNum === "number" &&
         value.invocationNum > 0
       ) {
-        if (isT3Subagent) return null;
+        if (isT3Subagent || isHelperTurn) return null;
         if (cwd && leadId && standingPending(cwd, leadId, agentId)) return null;
         if (leadId && existsSync(procNoticeFile(process.env, leadId))) return null;
         return event;
@@ -154,6 +178,8 @@ if (tooOld) {
     process.stdout.write("{}\n");
   } else if (
     !isCompiled() &&
+    // The binary does not know a judge that is done, nor a helper that has not read its orders.
+    !isHelperTurn &&
     !/^(?:0|false|off|no)$/iu.test(hookFlag || (process.env.WORKIT_NATIVE?.trim() ?? ""))
   ) {
     const { runNativeHookFastPath } = await import("@workit-dev/core/src/core/native-bin");

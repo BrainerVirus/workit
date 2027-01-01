@@ -23,6 +23,7 @@ const SCRIPTS = path.join(REPO_ROOT, "packages", "workit-core", "scripts");
 const PLUGINS = [
   "packages/workit-codex/.codex-plugin/plugin.json",
   "packages/workit-claude-code/.claude-plugin/plugin.json",
+  "packages/workit-antigravity/plugin.json",
 ];
 const MANIFESTS = [...RELEASE_PACKAGES.map((pkg) => `packages/${pkg}/package.json`), ...PLUGINS];
 const RELEASED = "99.1.0";
