@@ -48,25 +48,28 @@ test("Given Claude Code's launcher, which can import no bundle, Then its copy of
   );
 });
 
-test("Given the installed plugin on Linux or macOS, Then every hook starts through start.sh and nothing else in the file changes", () => {
-  for (const platform of ["linux", "darwin"] as const) {
-    const at = installed();
-    expect(startWithoutNode(at.root, platform)).toBe(true);
-    for (const { command, args } of hooksIn(at.text())) expect({ command, args }).toEqual(START);
-    const back = JSON.parse(at.text(), (_key, value) => {
-      if (value?.command !== START.command) return value;
-      const args = ["${CLAUDE_PLUGIN_ROOT}/bin/workit-hook.mjs"];
-      return { ...value, command: "node", args };
-    });
-    expect(back).toEqual(JSON.parse(shipped));
-    const changed = at.text();
-    expect(startWithoutNode(at.root, platform)).toBe(false);
-    expect(at.text()).toBe(changed);
-    expect(readdirSync(path.join(at.root, "hooks")).toSorted()).toEqual(
-      readdirSync(path.join(PLUGIN_DIR, "hooks")).toSorted(),
-    );
-  }
-});
+test.if(process.platform !== "win32")(
+  "Given the installed plugin on Linux or macOS, Then every hook starts through start.sh and nothing else in the file changes",
+  () => {
+    for (const platform of ["linux", "darwin"] as const) {
+      const at = installed();
+      expect(startWithoutNode(at.root, platform)).toBe(true);
+      for (const { command, args } of hooksIn(at.text())) expect({ command, args }).toEqual(START);
+      const back = JSON.parse(at.text(), (_key, value) => {
+        if (value?.command !== START.command) return value;
+        const args = ["${CLAUDE_PLUGIN_ROOT}/bin/workit-hook.mjs"];
+        return { ...value, command: "node", args };
+      });
+      expect(back).toEqual(JSON.parse(shipped));
+      const changed = at.text();
+      expect(startWithoutNode(at.root, platform)).toBe(false);
+      expect(at.text()).toBe(changed);
+      expect(readdirSync(path.join(at.root, "hooks")).toSorted()).toEqual(
+        readdirSync(path.join(PLUGIN_DIR, "hooks")).toSorted(),
+      );
+    }
+  },
+);
 
 test("Given Windows, a checkout, a release without start.sh or a file that cannot be read, Then the hooks start as they did", () => {
   const windows = installed();
