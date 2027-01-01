@@ -193,6 +193,7 @@ export const uninstallWords = (plan: UninstallPlan, home: string | undefined): s
         case "forget-ownership":
           return [];
         case "edit-json-remove":
+        case "remove-rules":
           return [`${hostWords([host])}: take Workit's entries out of ${file}`];
         case "host-command":
           return [`${hostWords([host])}: run ${[action.command, ...action.args].join(" ")}`];

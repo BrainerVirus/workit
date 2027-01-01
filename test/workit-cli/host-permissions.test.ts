@@ -273,8 +273,7 @@ const FORBIDDEN = [
   "workit check -- rm -rf x",
   "workit check --name test -- rm -rf x",
   "workit lock run -- rm -rf x",
-  "workit grant set work merge=true",
-  "workit grant unset work merge",
+  "workit grant raise work merge",
   "workit gc --prune-recovery --yes",
   "workit test-audit run",
   'workit feedback "t" --body-file - --post --account me',
@@ -1339,6 +1338,77 @@ test("Given Codex rules where the user removed a rule by hand, When upgrade refr
   expect(legacyDeletedRefresh.changes).toEqual([]);
   expect(existsSync(file)).toBe(false);
   expect(existsSync(path.join(stateDir, "host-permissions.json.lock"))).toBe(false);
+});
+
+const WINDOW_RULES = [
+  "workit grant set",
+  "workit workspace seal",
+  "workit approve",
+  "workit setup",
+  "workit uninstall",
+  "workit grant unset",
+];
+
+test.each([["a record that lists what was offered"], ["a record from before that list"]])(
+  "Given a block of an older setup and %s, When upgrade refreshes, Then the rules of the window calls come, the person's own stay, and a removed file stays away",
+  async (kind) => {
+    const { env, home, settings } = sandbox();
+    mkdirSync(path.join(home, ".codex"), { recursive: true });
+    const before = `${JSON.stringify({ permissions: { allow: ["Bash(workit setup *)"], ask: ["Bash(workit grant set*)"] } }, null, 4)}\n`;
+    writeFileSync(settings, before);
+    const hosts = ["claude-code", "codex"];
+    expect((await cli(["setup", "--hosts=claude-code,codex", "--yes"], env)).code).toBe(0);
+    const whole = [readFileSync(settings, "utf8"), codexRulesText()];
+    // What the older setup left: all but the new rules.
+    const isNew = (rule: string) =>
+      WINDOW_RULES.some((call) => rule === `Bash(${call} *)`) && rule !== "Bash(workit setup *)";
+    const value = JSON.parse(whole[0] ?? "");
+    value.permissions.allow = value.permissions.allow.filter((rule: string) => !isNew(rule));
+    writeFileSync(settings, `${JSON.stringify(value, null, 4)}\n`);
+    const rules = path.join(home, ".codex", "rules", "workit.rules");
+    const blocks = codexRulesText().split("\nprefix_rule(");
+    writeFileSync(rules, blocks.slice(0, -WINDOW_RULES.length).join("\nprefix_rule("));
+    editRecord(env, (record) => {
+      for (const host of hosts) {
+        const { owned, offered } = record.hosts[host];
+        const list = "permissions.allow";
+        if (owned.lists[list])
+          owned.lists[list] = owned.lists[list].filter((rule: string) => !isNew(rule));
+        if (kind.endsWith("before that list")) delete record.hosts[host].offered;
+        else if (host === "codex") offered.rules = offered.rules.slice(0, -WINDOW_RULES.length);
+        else
+          offered[list] = offered[list].filter(
+            (rule: string) => !isNew(rule) && rule !== "Bash(workit setup *)",
+          );
+      }
+    });
+    const refresh = () =>
+      planHostPermissions({ home, env, hosts, refreshOnly: true, shell: false });
+    expect(applyHostPermissions(refresh(), { home, env }).map((e) => e.status)).toEqual([
+      "written",
+      "written",
+    ]);
+    const allow = JSON.parse(readFileSync(settings, "utf8")).permissions.allow as string[];
+    expect(allow.toSorted()).toEqual(
+      (JSON.parse(whole[0] ?? "").permissions.allow as string[]).toSorted(),
+    );
+    expect(readFileSync(rules, "utf8")).toBe(codexRulesText());
+    expect(refresh().changes).toEqual([]);
+
+    applyUninstall(planUninstall({ home, env }), { home, env });
+    expect(readFileSync(settings, "utf8")).toBe(before);
+    expect(existsSync(rules)).toBe(false);
+  },
+);
+
+test("Given Codex rules that the person deleted, When a later version offers new ones, Then upgrade writes no file", async () => {
+  const { env, home } = sandbox();
+  mkdirSync(path.join(home, ".codex"), { recursive: true });
+  expect((await cli(["setup", "--hosts=codex", "--yes"], env)).code).toBe(0);
+  rmSync(path.join(home, ".codex", "rules", "workit.rules"));
+  editRecord(env, (record) => void record.hosts.codex.offered.rules.pop());
+  const plan = planHostPermissions({ home, env, hosts: ["codex"], refreshOnly: true });
+  expect(plan.changes).toEqual([]);
 });
 
 test("Given another live process holds the host-permissions lock, When applyHostPermissions runs, Then it fails cleanly without modifying host config or ownership record (#1444)", () => {

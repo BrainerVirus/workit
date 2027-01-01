@@ -16,16 +16,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- `workit pr land` goes on when another merge makes only the changelog conflict
-- `workit sessions search` finds what you wrote below a pasted line of Claude Code
-- On a slow Windows machine the lookup of the PATH no longer gives up
-- In the terminals of Antigravity and T3 Code agents Workit no longer offers its update, and commits of an Antigravity session name that session (#1567)
 - On Antigravity the start of a helper is judged in both forms of the call, and `workit doctor` names the `agy` version and warns below 1.5.30
 - On Claude Code, Codex and OpenCode Workit's checks also judge a call whose folder no longer exists
 - In T3 Code a message from another agent or a scheduled task no longer ends `workit away`, and the catch-up reaches you in OpenCode threads
 - `workit install` and `workit upgrade` work when an old Node comes first in the terminal, and say in one line when there is no Node 24
 - On Antigravity the questions of an agent are kept and closed by their answer, a helper has the orders and limits of its role, and the hooks start where the app has no `node` on its path
 - Several `workit gc --unstaged --apply` at once no longer give way to each other until all give up
+- `workit pr land` goes on when another merge makes only the changelog conflict
+- `workit sessions search` finds what you wrote below a pasted line of Claude Code
+- On a slow Windows machine the lookup of the PATH no longer gives up
+- In the terminals of Antigravity and T3 Code agents Workit no longer offers its update, and commits of an Antigravity session name that session (#1567)
 
 ### Added
 
@@ -33,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- `workit setup` allows the commands that ask in Workit's own window in Claude Code and Codex, so you get one question; `workit upgrade` does it for an earlier setup
 - `workit git commit` refreshes Workit's own commit hook, so `workit doctor --fix` is no longer needed for it
 
 ## [5.1.0] - 2026-12-31

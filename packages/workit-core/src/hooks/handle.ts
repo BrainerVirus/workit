@@ -573,7 +573,9 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
       // option before the verb, so the words are read here.
       const userOnly = userOnlyWorkitCall(event.command, event.dialect);
       // Where the call asks the person in a window itself, the host does not ask too.
-      if (userOnly && !asksInWindow(event.command, event.dialect)) {
+      // After one `cd <dir> &&` it is judged as the `--cwd <dir>` call it becomes.
+      const oneCall = userOnly ? (cwdRewrite(event.command) ?? verbFirst(event.command)) : null;
+      if (userOnly && !asksInWindow(oneCall ?? event.command, event.dialect)) {
         if (input.host === "claude_code" || isAntigravityHost(input.host))
           return {
             kind: "ask",
@@ -586,6 +588,20 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
             unblock: null,
           };
       }
+      // Codex's sandbox lets no window open, and a rule takes a call out of it
+      // only without the `cd`, with the verb first and no pipe or redirect: name that call.
+      if (
+        oneCall &&
+        !/[|>]/u.test(oneCall) &&
+        userOnly?.[0] !== "approve" &&
+        canDeny &&
+        ["codex_cli", "codex_desktop"].includes(input.host)
+      )
+        return {
+          kind: "deny",
+          reason: `Run \`${oneCall}\`: in this form a window can ask the user.`,
+          unblock: oneCall,
+        };
       // `workit feedback` (#777) is always the user's yes: host rules ask on
       // its plain spelling; an option or env prefix before it is read here.
       const askedRead = deepest(input, () => askedWorkitCall(event.command, event.dialect));
