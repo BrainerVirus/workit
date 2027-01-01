@@ -1,7 +1,7 @@
 // The mod's engine test for the catch-up above the prompt, run by
 // test/workit-claude-code/catch-up-band.test.ts through `claude plugin test`, as
 // sessions-pane.tsx is.
-import { expect, test } from "claude-code/testing";
+import { expect, mock, test } from "claude-code/testing";
 
 const absence = { away: { from: "2026-12-25T08:00:00.000Z" }, view: "session" };
 const item = (id: string, sign: string, text: string, more = {}) => ({ id, sign, text, ...more });
@@ -39,15 +39,23 @@ const DATA = {
 };
 const TEXT = "You were away 2 h.\n\nNeeds you\n  1. Question 0?";
 
-type World = { files: Map<string, string>; asked: any[]; logged: string[]; opened: string[] };
+type World = {
+  files: Map<string, string>;
+  asked: any[];
+  logged: string[];
+  opened: string[];
+  sent: string[];
+};
 /** What is beneath the mod; its prompt hook leaves `left` when the mod says that the band shows. */
 const world = (on: never, { answer = JSON.stringify(DATA), left = "" } = {}): World => {
   const files = new Map<string, string>();
   const asked: any[] = [];
   const logged: string[] = [];
   const opened: string[] = [];
+  const sent: string[] = [];
   const hook = on as (event: string, handler: (_: unknown, e: any) => unknown) => void;
   hook("prompt.submit", async (_, e) => {
+    sent.push(e.text);
     // The hook is a process of its own, which takes its time to start.
     for (let nth = 0; nth < 50 && files.size === 0; nth++) await Promise.resolve();
     const seen = [...files].find(([file]) => file.endsWith(".seen.json"));
@@ -96,7 +104,7 @@ const world = (on: never, { answer = JSON.stringify(DATA), left = "" } = {}): Wo
     opened.push(e.id);
     return { value: { isPlaced: true } };
   });
-  return { files, asked, logged, opened };
+  return { files, asked, logged, opened, sent };
 };
 
 const band = (surface: "terminal" | "desktop" | "vscode", more = {}) =>
@@ -208,6 +216,18 @@ test("the command: an app that cannot show a pane gets the text, and no pane ope
   const ran = await $.command.run({ command: "wk-catch-up", args: "" });
   expect(ran).toMatchObject({ text: "Needs you (1)" });
   expect(asked[0].isAsked).toBe(true);
+  expect(opened).toEqual([]);
+});
+
+test("the command in an app that draws the card: the agent gets what asks for it, once the command is over", async ($, on) => {
+  const clock = mock.clock(on);
+  const { opened, sent } = world(on as never, { answer: '{"prompt":"Workit: draw it"}' });
+  await settle($);
+  const ran = await $.command.run({ command: "wk-catch-up", args: "" });
+  expect(ran).toMatchObject({ text: "The catch-up comes as a card." });
+  expect(sent).not.toContain("Workit: draw it");
+  await clock.advance(50);
+  expect(sent.filter((text) => text === "Workit: draw it")).toHaveLength(1);
   expect(opened).toEqual([]);
 });
 

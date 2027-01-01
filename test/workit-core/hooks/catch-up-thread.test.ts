@@ -472,8 +472,31 @@ test("claude_code: Given the person runs /wk-catch-up in a thread, Then the mod 
   const runs = () =>
     catchUpStep({ cwd: root, session_id: "s-a", last: null, isAsked: true }) as { text?: string };
   expect(runs()).toHaveProperty("tabs");
-  inT3(CLAUDE);
+  put(MARKS.claude_code);
   expect(runs().text).toContain(PUBLISH);
+  const next = types(root);
+  expect(next.screen).toBeUndefined();
+  expect(asked(CLAUDE, next)).toBe(false);
+});
+
+test("claude_code: Given an app that draws the card, When they run /wk-catch-up, Then the mod gets what asks the agent for it, which is no message of theirs, and the card tells it once", async () => {
+  inT3(CLAUDE);
+  const root = away();
+  const { prompt = "", ...rest } = catchUpStep({
+    cwd: root,
+    session_id: "s-a",
+    last: null,
+    isAsked: true,
+  }) as { prompt?: string };
+  expect(rest).toEqual({});
+  expect(prompt).toContain(`Your only action this turn is one call to ${TOOL.claude_code}.`);
+  const sent = types(root, "s-a", { prompt });
+  expect(sent.screen).toBeUndefined();
+  expect(asked(CLAUDE, sent)).toBe(false);
+  const { show, fetch } = await app(CLAUDE, root);
+  const { data } = await show();
+  expect(data.card.asks.map(({ text }: { text: string }) => text)).toEqual([PUBLISH]);
+  await fetch(data.id);
   const next = types(root);
   expect(next.screen).toBeUndefined();
   expect(asked(CLAUDE, next)).toBe(false);

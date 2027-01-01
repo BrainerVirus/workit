@@ -108,12 +108,13 @@ export const createBandFlow = () => {
       else band = null;
       port.redraw();
     },
-    /** All of it, as of now: as text for an app that cannot show a pane. */
-    all: async (port: BandPort): Promise<BandData | string | null> => {
+    /** All of it, as of now: for an app that cannot show a pane as text, or as what makes the agent draw the card. */
+    all: async (port: BandPort): Promise<BandData | string | { prompt: string } | null> => {
       const session = await port.session();
       const own = band?.session === session ? band.data.absence : null;
       const answer = await port.ask(own, "isAsked").catch(() => null);
-      const text = (answer as { text?: unknown } | null)?.text;
+      const { text, prompt } = (answer ?? {}) as { text?: unknown; prompt?: unknown };
+      if (typeof prompt === "string") return { prompt };
       return typeof text === "string" ? text : parseBand(answer);
     },
   };

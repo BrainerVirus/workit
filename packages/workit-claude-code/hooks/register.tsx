@@ -80,6 +80,14 @@ const openSessions = async ($: EngineInterface): Promise<{ text?: string }> => {
 const openAll = async ($: EngineInterface): Promise<{ text?: string }> => {
   const found = await catchUp.all(bandPort($));
   if (typeof found === "string") return { text: found };
+  if (found && "prompt" in found) {
+    // After this command: a prompt waits for the end of it.
+    $.clock.after(
+      10,
+      () => void $.prompt.submit({ text: found.prompt, asUser: true }).catch(() => {}),
+    );
+    return { text: "The catch-up comes as a card." };
+  }
   whole = found;
   if (!whole) return { text: "The catch-up could not be read." };
   const { isPlaced } = await $.ui.open({
