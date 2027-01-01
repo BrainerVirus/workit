@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { isCompiled } from "@workit-dev/core/src/core/compiled";
 import { INSTALL_MARK } from "@workit-dev/core/src/core/program-bin.mjs";
-import { stateDir } from "@workit-dev/core/src/core/workit-paths.mjs";
+import { stateDir, userHome } from "@workit-dev/core/src/core/workit-paths.mjs";
 import { mkdtempSync, renameSync, rmSync, rmdirSync, unlinkSync } from "../admin/guarded-fs";
 import { isOwnedLauncher } from "./owned";
 import { ownedPaths, packageDirOf, packageVersion, realpathOr } from "./paths";
@@ -126,10 +126,7 @@ const noVersion = (versions: string, kept: string[]) =>
 /** Where bin/start.sh looks for the mark of an install, which one that was deleted by hand leaves. */
 const marks = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string[] => {
   // The account's own too, whatever a variable names.
-  const { HOME, USERPROFILE, LOCALAPPDATA } = env;
-  const dirs = new Set(
-    [env, { HOME, USERPROFILE, LOCALAPPDATA }].map((one) => stateDir(one, platform)),
-  );
+  const dirs = new Set([env, { HOME: userHome(env) }].map((one) => stateDir(one, platform)));
   return [...dirs].map((dir) => path.join(dir, INSTALL_MARK));
 };
 /** Once it is gone, a plugin that stays is one without Workit: without a Node its hooks are off. */

@@ -30,6 +30,7 @@ import {
   programPackage,
   programTarget,
 } from "@/packages/workit-core/src/core/program-bin.mjs";
+import { runCheckCommand } from "@/packages/workit-core/src/checks";
 import { recordHookFailure } from "@/packages/workit-core/src/hooks/hook-runs";
 
 const scratch = mkdtempSync(path.join(tmpdir(), "wk-program-install-"));
@@ -117,8 +118,8 @@ test("Given no program installed, Then the launcher of either system says nothin
   expect(launcherScript(options)).not.toMatch(/program/);
   expect(launcherCmd(options)).not.toMatch(/program/);
   const sh = launcherScript({ ...options, program: "/r/p" });
-  expect(sh.indexOf('exec "$program" "$entry" "$@"')).toBeGreaterThan(0);
-  expect(sh.indexOf('exec "$program"')).toBeLessThan(sh.indexOf('exec "$pick"'));
+  expect(sh.indexOf('become "$entry" "$@"')).toBeGreaterThan(0);
+  expect(sh.indexOf('become "$entry"')).toBeLessThan(sh.indexOf('exec "$pick"'));
   const cmd = launcherCmd({ ...options, program: "/r/p" });
   const start = cmd.indexOf('"%WORKIT_EXE%" --program-version >nul 2>&1');
   expect(start).toBeGreaterThan(0);
@@ -195,6 +196,44 @@ test.if(process.platform !== "win32")(
     );
   },
   60_000,
+);
+
+test.if(process.platform !== "win32")(
+  "Given Bun's own variables in the person's environment, Then the program starts without them, and a check and Node get the one that is theirs",
+  async () => {
+    const root = path.join(scratch, "bun-options");
+    const program = path.join(root, "bin/workit-program");
+    const entry = path.join(root, "current/node_modules/@workit-dev/cli/dist/index.js");
+    const node = path.join(root, "node");
+    const launcher = path.join(root, "workit");
+    const print = 'echo "${BUN_OPTIONS-none} ${BUN_BE_BUN-none} ${WORKIT_BUN_OPTIONS-none}"';
+    const put = (file: string, text: string) => {
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, `#!/bin/sh\n${text}\n`, { mode: 0o755 });
+    };
+    put(entry, "");
+    put(
+      program,
+      `[ "$BUN_OPTIONS$BUN_BE_BUN" ] && exit 9\n[ "$1" = --program-version ] && echo 'workit-program 9.0.0' && exit\n${print}`,
+    );
+    put(node, print);
+    writeFileSync(launcher, launcherScript({ root, installNode: node, program }), { mode: 0o755 });
+    const run = (extra: Record<string, string>) =>
+      spawnSync(launcher, ["list"], {
+        env: { HOME: root, PATH: "/usr/bin:/bin", WORKIT_NODE: node, ...extra },
+        encoding: "utf8",
+        timeout: 30_000,
+      }).stdout;
+    const theirs = { BUN_OPTIONS: "--preload ./theirs.js", BUN_BE_BUN: "1" };
+    expect(run({})).toBe("none none none\n");
+    expect(run(theirs)).toBe("none none --preload ./theirs.js\n");
+    expect(run({ ...theirs, WORKIT_PROGRAM: "0" })).toBe("--preload ./theirs.js 1 none\n");
+    const check = await runCheckCommand(["/bin/sh", "-c", print], {
+      cwd: root,
+      env: { PATH: "/usr/bin:/bin", WORKIT_BUN_OPTIONS: "--smol" },
+    });
+    expect(check.log).toBe("--smol none none\n");
+  },
 );
 
 test("Given an install whose launcher does not name its program, When an upgrade is planned, Then it is written once, an apostrophe in the path or not", () => {

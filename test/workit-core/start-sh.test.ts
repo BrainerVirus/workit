@@ -269,6 +269,15 @@ for (const host of HOSTS) {
       const at = machine(host);
       const file = at.script(path.join(at.home, "program"), ANSWERS);
       const on = { WORKIT_PROGRAM: "1", WORKIT_PROGRAM_BIN: file };
+      // Bun reads these before the program does, and some of their values end it.
+      const bun = at.script(
+        path.join(at.home, "bun"),
+        ANSWERS.replace("\n", '\n[ "$BUN_OPTIONS$BUN_BE_BUN" ] && exit 9\n'),
+      );
+      const theirs = { BUN_OPTIONS: "--preload ./theirs.js", BUN_BE_BUN: "1" };
+      expect((await at.run({ ...on, ...theirs, WORKIT_PROGRAM_BIN: bun })).stdout).toBe(
+        `${ANSWER}\n`,
+      );
       const blocked = at.script(path.join(at.home, "a file"), "");
       const cases: Record<string, Record<string, string | undefined>> = {
         nothing: {},

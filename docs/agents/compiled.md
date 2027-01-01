@@ -46,8 +46,10 @@ program fills it as soon as it runs. When it is empty, or older than the program
 again. A program that a system blocks later, its file unchanged, or that is replaced by a file of an older
 date thus costs one command; Node does the next and says so. `workit.cmd` on Windows still starts it twice.
 
-`BUN_OPTIONS` with `--preload` in the user's environment stops the program at its start (Bun
-refuses it there), so Node runs Workit for them.
+Bun reads `BUN_OPTIONS` and `BUN_BE_BUN` before any code of the program, and some of their values end it. So
+`workit` and `start.sh` start it without them, and a check or a server that Workit starts gets the person's
+`BUN_OPTIONS` back (`personEnv`). Git's hooks under `workit git` do not. A project's `.env` and `bunfig.toml`
+are not read.
 
 ## Hooks and MCP servers without Node
 

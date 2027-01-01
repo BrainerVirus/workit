@@ -3,6 +3,7 @@
 // recorded, then the version-manager installs), never just whichever Node the
 // shell's version manager put first, and runs <install root>/current.
 import { STATE_DIR_SH } from "@workit-dev/core/src/core/workit-paths.mjs";
+import { KEPT_BUN_OPTIONS } from "@workit-dev/core/src/core/compiled";
 import { PROGRAM_ENV, STARTED_SUFFIX } from "@workit-dev/core/src/core/program-bin.mjs";
 import { LAUNCHER_MARKER, entryOf } from "./paths";
 import { INSTALL_SH } from "./program";
@@ -32,13 +33,20 @@ export const programLine = (program: string, platform: NodeJS.Platform): string 
 const programSh = (program: string): string => `${programLine(program, "linux")}
 started=$program${STARTED_SUFFIX}
 lost=
+# Bun reads both variables before any code of the program. The commands that Workit starts get the
+# first one back (core/compiled.ts).
+become() {
+  if [ -n "\${BUN_OPTIONS:-}" ]; then ${KEPT_BUN_OPTIONS}=$BUN_OPTIONS; export ${KEPT_BUN_OPTIONS}; fi
+  unset BUN_OPTIONS BUN_BE_BUN
+  exec "$program" "$@"
+}
 case \${${PROGRAM_ENV}:-} in 0|false|off|no) ;; *)
   if [ -s "$started" ] && [ "$started" -nt "$program" ] && [ -x "$program" ] && { true >"$started"; } 2>/dev/null; then
-    exec "$program" "$entry" "$@"
+    become "$entry" "$@"
   fi
-  # The braces keep the shell's own word on a crash off the screen too.
-  case $({ "$program" --program-version; } 2>/dev/null) in
-    "workit-program "*) { true >"$started"; } 2>/dev/null; exec "$program" "$entry" "$@";;
+  # The braces, and a command after it in them, keep the shell's own word on a crash off the screen.
+  case $({ (become --program-version); true; } 2>/dev/null) in
+    "workit-program "*) { true >"$started"; } 2>/dev/null; become "$entry" "$@";;
   esac
   lost="the compiled program $program does not start";;
 esac
