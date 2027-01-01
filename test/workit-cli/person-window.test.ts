@@ -178,14 +178,26 @@ test("Given a test run that brings no stand-in, Then no program is found, on any
 
 const SMALL = { yes: false, why: null } as const;
 test.each([
-  ["many lines", Array.from({ length: 31 }, (_, line) => `line ${line}`)],
-  ["many empty lines", Array.from({ length: 31 }, () => "")],
+  ["many lines", Array.from({ length: 14 }, (_, line) => `line ${line}`)],
+  ["many empty lines", Array.from({ length: 21 }, () => "")],
   ["one very long line", ["word ".repeat(500)]],
   ["one very long word", ["a".repeat(2100)]],
   ["wide letters", ["W".repeat(1200)]],
 ])("Given %s, Then nothing opens: a yes is never to what is off the screen", async (_, change) => {
   expect(await ask({}, {}, { ...ASK, change })).toEqual(SMALL);
   expect(opened()).toBeNull();
+});
+
+test("Given text that just fits, Then the window opens; with one line more it does not", async () => {
+  const lines = (length: number) => Array.from({ length }, (_, line) => `line ${line}`);
+  expect(await ask({}, {}, { ...ASK, change: lines(13) })).toEqual({ yes: true });
+  expect(shownRows().split("\n")).toHaveLength(20);
+  expect(await ask({}, {}, { ...ASK, change: lines(14) })).toEqual(SMALL);
+});
+
+test("Given many marks on one letter, Then two stay and the others show as what they are", async () => {
+  await ask({}, {}, { ...ASK, title: `allow e\u0323\u0302${"\u0301".repeat(3)} in shop?` });
+  expect(shownText()).toContain("e\u0323\u0302\uFFFD\uFFFD\uFFFD in shop");
 });
 
 test("Given a word longer than the window, Then it is broken into rows, and nothing of it is left out", async () => {
@@ -275,8 +287,8 @@ const kept = () =>
   ) as { open?: { pid: number } };
 const isOpen = (pid: number): boolean => {
   try {
-    // A zombie has no command line any more.
-    return process.kill(pid, 0) && fs.readFileSync(`/proc/${pid}/cmdline`, "utf8") !== "";
+    // Not by its command line: that is empty for a moment while it turns into another program.
+    return !/\) [ZX] /u.test(fs.readFileSync(`/proc/${pid}/stat`, "utf8"));
   } catch {
     return false;
   }
@@ -772,6 +784,8 @@ test.each([
   ["workit workspace seal", true],
   ["env -u CLAUDECODE workit grant set shop merge=true", false],
   ["workit grant set shop merge=true && workit ledger void x", false],
+  ["workit --session s2 grant set shop merge=true", false],
+  ["workit --session=s2 grant set shop merge=true", false],
   ["workit ledger void x", true],
   ["workit release notes approve 1.0.0", false],
   ["workit install --yes", false],

@@ -94,10 +94,27 @@ refused.
   Windows the buttons say Yes and No.
 - An allowed answer is a row in the ledger (`person.allowed`) with who asked.
 
-Workit adds no question of its own before the window. An older `workit setup`
-wrote rules that made Claude Code and Codex ask first; `workit upgrade` removes
-the ones Workit wrote and leaves yours. A host that you set to ask about every
-command still asks about these.
+So that you are asked once, `workit setup` lets Claude Code and Codex run these
+calls without a question of their own, as they are written here:
+
+| Call | Claude Code | Codex |
+| --- | --- | --- |
+| `workit grant set`, `workspace seal`, `setup`, `uninstall` | the window asks | the window asks |
+| `workit grant unset` | the window asks when it raises a grant; lowering one asks nobody | the same |
+| `workit approve`, `pr merge --unreported-ok` | Claude Code asks, and no window opens | the window asks |
+| `workit ledger void` | the window asks | the window asks |
+| `workit workspace add`, `set`, `rm` | no rule, because some settings need no yes: Claude Code asks first, then the window where it is needed | no rule: refused in Codex's sandbox |
+| The calls of the first two rows after one `cd <dir> &&`, or with `--cwd <dir>` before the verb | the window asks: Workit runs them as `workit grant set --cwd <dir> …` | refused, naming that call to run instead |
+| One of these with `--session`, `env` or another command around it | the host decides | the host decides |
+
+- Where no window can open, Claude Code asks or the command refuses; Codex
+  refuses. Nothing is changed.
+- Codex runs a command in a sandbox that no window can open from. A command
+  that a rule allows runs outside it, so there the window needs these rules.
+- `workit upgrade` brings the rules to you if you ran `workit setup` before,
+  and removes the older ones that made the host ask first. It shows every line.
+  Your own rules stay: with your `ask` rule for `workit grant set` the host
+  still asks too. `workit uninstall` takes Workit's rules out.
 
 ## Remotes
 
@@ -448,10 +465,10 @@ under `NO_COLOR` and in pipes).
 
 That check keeps a cooperating agent out; it is a deterrent, not a boundary, because an
 agent could hide its markers and fake a terminal. The host's prompt is what stops a
-determined one. `workit setup` writes it for you: Claude Code `ask` rules (also in auto
-mode) and Codex `prompt` rules for `workit grant set|raise` and
-`workit release notes approve`. OpenCode asks, since its plugin never auto-allows these calls;
-a yes there still meets the CLI's own refusal, so a grant changes only from your terminal.
+determined one. For `workit grant set` that prompt is replaced by [the window](#when-a-window-asks-you);
+if you want the host's too, write your own `ask` rule (Claude Code) or `prompt` rule (Codex)
+for it: setup and upgrade keep it. Without a window OpenCode asks; a yes there still meets the
+CLI's own refusal, so a grant changes only from your terminal.
 
 On OpenCode a merge the workspace does not grant needs no grant change: the
 agent runs `workit pr merge` as its own plain call, and OpenCode's prompt
@@ -611,8 +628,8 @@ neither sealed nor write-guarded. The hard boundary is your
 host's permission prompt: deny or ask on `workit grant set` and on edits under
 `~/.config/workit`, and allowlist only read verbs (such as `workit pr status`
 and `workit grant show`). The block `workit setup` writes follows that rule:
-it allows Workit's gated delivery verbs, never `workit grant`, and asks for
-`--unverified`. On Claude Code and OpenCode it also writes the host's
+it allows Workit's gated delivery verbs and the calls that ask you
+[in a window](#when-a-window-asks-you), and asks for `--unverified`. On Claude Code and OpenCode it also writes the host's
 own deny rules for `workspaces.json` and its seal, which hold even when a
 hook cannot load (`workit doctor` row `native_deny`;
 [hosts](hosts.md#host-permissions-workit-setup)).

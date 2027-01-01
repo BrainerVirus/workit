@@ -51,7 +51,8 @@ export const WORKIT_BYPASS_FLAGS = ["--unverified", "--overwrite-unintegrated"] 
  * `install` and `workspace seal` as whole verbs, `--preview` and `--dry-run` included,
  * because they write host config, grants or seals). The CLI's TTY and agent-marker check
  * deters a cooperating agent; the host's prompt is what stops a determined
- * one, so no host rule or hook allow may cover these. `release` is an allowed
+ * one, so no host rule or hook allow may cover these, but for the ones that
+ * ask in a window themselves (WINDOW_CALLS). `release` is an allowed
  * verb and `release notes approve` is inside it, so each host also asks or
  * denies these words explicitly.
  */
@@ -311,6 +312,18 @@ export const WINDOW_CALLS: ReadonlySet<string> = new Set([
   "uninstall",
 ]);
 
+/**
+ * The calls a host runs unasked because each one asks the user in a window
+ * itself, refuses without a yes, or only shows or lowers something
+ * (the CLI's person-window.ts). Each rule starts with the whole call, so `--session` or
+ * anything else before the verb meets none of them. Left out: `ledger void`,
+ * which the `ledger` rule covers, and `workspace add|set|rm`, which write some
+ * settings with no question at all.
+ */
+export const WINDOW_PREFIXES: readonly (readonly string[])[] = [...WINDOW_CALLS, "grant unset"]
+  .filter((call) => call !== "ledger void")
+  .map((call) => call.split(" "));
+
 /** Where each system keeps a program that can ask, by absolute path. */
 const windowPrograms = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string[] => {
   if (platform === "linux") return ["/usr/bin/zenity", "/usr/bin/kdialog"];
@@ -341,20 +354,28 @@ export const windowProgram = (
 /**
  * Whether `command` is one user-only call that asks in a window here, so the
  * host asks no second time. Only the call itself, at most after one `cd <path> &&`:
- * with anything else before it (`env -u …`) the host still decides.
+ * with anything else before it (`env -u …`), or as another session
+ * (`--session`), the host still decides.
  */
 export const asksInWindow = (
   command: string,
   dialect: ShellDialect = "posix",
   program?: string | null,
-): boolean =>
+): boolean => {
   // First what costs least: this runs on every shell call.
-  mayRunUserOnly(command) &&
-  (program === undefined ? windowProgram() : program) !== null &&
-  segmentsOf(command, dialect).filter(({ words }) => words[0] !== "cd" && words.some(isWorkitWord))
-    .length === 1 &&
-  WINDOW_CALLS.has(userOnlyWorkitCall(command, dialect)?.join(" ") ?? "") &&
-  typeof userOnlyArgs(command, dialect)?.from("/") === "string";
+  if (!mayRunUserOnly(command)) return false;
+  if ((program === undefined ? windowProgram() : program) === null) return false;
+  const calls = segmentsOf(command, dialect).filter(
+    ({ words }) => words[0] !== "cd" && words.some(isWorkitWord),
+  );
+  if (calls.length !== 1) return false;
+  if (!WINDOW_CALLS.has(userOnlyWorkitCall(command, dialect)?.join(" ") ?? "")) return false;
+  const args = userOnlyArgs(command, dialect);
+  return (
+    typeof args?.from("/") === "string" &&
+    !args.rest.some((word) => /^--session(?:=|$)/u.test(word))
+  );
+};
 
 /**
  * The asked verb (`WORKIT_ASKED_VERBS`) a Workit call in `command` runs, with

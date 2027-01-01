@@ -35,6 +35,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - `workit git commit` refreshes Workit's own commit hook, so `workit doctor --fix` is no longer needed for it
+- `workit setup` allows the commands that ask in Workit's own window in Claude Code and Codex, so you get one question; `workit upgrade` does it for an earlier setup
 
 ## [5.1.0] - 2026-12-31
 
