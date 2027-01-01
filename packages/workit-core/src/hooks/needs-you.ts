@@ -79,9 +79,9 @@ const fitted = (text: string, max: number): string => {
   return `${letters.join("").replace(/\s+\S{0,60}$/u, "")}…`;
 };
 
-/** The same by the words alone: "Which…" may begin any question, and dots alone are in each. */
+/** The same by the words alone: "Which…" may begin any question, and marks alone are in each. */
 const isCutOf = (part: string, text: string): boolean =>
-  part.length > 20 && askKey(part) !== "" && isShortOf(part, text);
+  part.length > 20 && /[\p{L}\p{N}]/u.test(part) && isShortOf(part, text);
 const isSame = (one: string, two: string): boolean =>
   askKey(one) === askKey(two) || isCutOf(one, two) || isCutOf(two, one);
 

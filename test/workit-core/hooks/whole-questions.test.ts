@@ -302,11 +302,13 @@ test("Given other words behind the id, also fewer, or another recommendation, Th
   ]);
 });
 
-test("Given a comment on a quote of dots alone, Then it is of no open question", async () => {
+test("Given a comment on a quote of dots or dashes alone, Then it is of no open question", async () => {
   const { input } = await setup();
   recordAnswerAsks(input, list(LONG));
-  const comments = [{ type: "quote", text: "... ".repeat(8), comment: "why?" }];
-  expect(quotedAsksNote(input, { comments })).toBeNull();
+  for (const text of ["... ".repeat(8), `… ${"—".repeat(24)}`]) {
+    const comments = [{ type: "quote", text, comment: "why?" }];
+    expect(quotedAsksNote(input, { comments })).toBeNull();
+  }
 });
 
 test("Given two questions that begin alike, When the question tool asks with the short form of both, Then its answer closes neither", async () => {
