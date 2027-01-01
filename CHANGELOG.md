@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `workit pr land` goes on when another merge makes only the changelog conflict
+- `workit sessions search` finds what you wrote below a pasted line of Claude Code
+- On a slow Windows machine the lookup of the PATH no longer gives up
 - In the terminals of Antigravity and T3 Code agents Workit no longer offers its update, and commits of an Antigravity session name that session; a repository that already has Workit's commit hook needs `workit doctor --fix` once (#1567)
 - On Antigravity the start of a helper is judged in both forms of the call, and `workit doctor` names the `agy` version and warns below 1.5.30
 - On Claude Code, Codex and OpenCode Workit's checks also judge a call whose folder no longer exists
@@ -27,6 +30,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Where Workit cannot tell you from an agent, as in T3 Code's terminal, it asks you in a small window of your system instead of refusing; an agent can ask you there too
+
+### Changed
+
+- `workit git commit` refreshes Workit's own commit hook, so `workit doctor --fix` is no longer needed for it
 
 ## [5.1.0] - 2026-12-31
 
