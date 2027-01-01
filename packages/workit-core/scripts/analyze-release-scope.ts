@@ -45,9 +45,17 @@ const RUST_SHARED = [
   ".cargo/",
   "crates/wk-core/",
 ] as const;
+/** What doctor compares an installed plugin with (workit-cli src/admin/doctor.ts). */
+const ANTIGRAVITY_HOOKS = "packages/workit-antigravity/hooks.json";
 export const BUNDLED_SOURCES: Partial<Record<ReleasePackage, readonly string[]>> = {
   "workit-mcp": [CORE],
-  "workit-cli": [CORE, ...RUST_SHARED, "crates/wk-store/", "crates/workit-native/"],
+  "workit-cli": [
+    CORE,
+    ANTIGRAVITY_HOOKS,
+    ...RUST_SHARED,
+    "crates/wk-store/",
+    "crates/workit-native/",
+  ],
   // The plugin inlines the canonical Claude Code agent bodies (src/v2/agents.ts)
   // and bundles assets/wk_wasm.wasm compiled from wk-wasm.
   "workit-opencode": [
@@ -58,7 +66,7 @@ export const BUNDLED_SOURCES: Partial<Record<ReleasePackage, readonly string[]>>
   ],
   "workit-codex": [CORE, ...MCP],
   "workit-antigravity": [CORE, ...MCP],
-  "workit-claude-code": [CORE, ...CLI],
+  "workit-claude-code": [CORE, ...CLI, ANTIGRAVITY_HOOKS],
 };
 
 /**

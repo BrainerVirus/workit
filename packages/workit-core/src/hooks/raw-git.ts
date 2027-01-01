@@ -2129,7 +2129,16 @@ const adviceFor = (command: string, dialect: ShellDialect): Advice => {
   let written: Set<string> | undefined;
   const literal = (text: string) =>
     (written ??= expandingWords(command, dialect, new Set(), 0, false)).has(text);
-  return (text, what) => (/[$`]/.test(text) && !literal(text) ? `<${what}>` : shellWord(text));
+  // A word of a loop is another one each time round.
+  let looped: Set<string> | undefined;
+  const changes = (text: string) =>
+    (looped ??= new Set(
+      withKnown(segmentsOf(command, dialect), command, homeOnly).flatMap(
+        (segment) => segment.looped ?? [],
+      ),
+    )).has(text);
+  return (text, what) =>
+    (/[$`]/.test(text) && !literal(text)) || changes(text) ? `<${what}>` : shellWord(text);
 };
 const PLACEHOLDER = /<[a-z][\w-]*>/;
 
@@ -2251,8 +2260,9 @@ const mergeRetry = (
       );
     const number = url?.[2] ?? /^[#!]?(\d+)$/.exec(selector)?.[1];
     if (url) repos.push(url[1]);
-    if (number) pr.push("--pr", number);
-    else if (/\$[A-Za-z_{]/.test(selector)) pr.push("--pr", advice(selector, "number"));
+    const told = advice(selector, "number");
+    if (number || /\$[A-Za-z_{]/.test(selector))
+      pr.push("--pr", PLACEHOLDER.test(told) ? told : (number ?? told));
     else if (selector !== repo.branch) return null;
   }
   const env = invocation.env ?? {};

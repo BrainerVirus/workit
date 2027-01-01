@@ -120,7 +120,17 @@ export const withKnown = (segments: Segment[], command: string, outer: ValueOf):
       const redirects = segment.redirects.map((file) => put(file, own));
       const had = [...words, ...segment.redirects];
       const changed = [...texts, ...redirects].filter((text, at) => text !== had[at]);
-      const read = { ...segment, words: texts, redirects, named: changed };
+      const reads = (word: string) =>
+        [...word.matchAll(READ)].some((found) => (found[1] ?? found[2]) === spread);
+      const looped =
+        typeof value === "string" ? [value, ...texts.filter((_, at) => reads(words[at]))] : null;
+      const read = {
+        ...segment,
+        words: texts,
+        redirects,
+        named: changed,
+        ...(looped && { looped }),
+      };
       return piped ? [read] : inFolder(read, plain);
     });
   });

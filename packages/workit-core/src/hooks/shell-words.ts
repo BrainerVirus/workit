@@ -36,6 +36,8 @@ export type Segment = {
   subs?: string[];
   /** Its words and redirects in which a name was read as the value the command gave it (known-values.ts). */
   named?: string[];
+  /** One of its copies, each with another word of a loop: that word, and the words it was read in. */
+  looped?: string[];
   /** The command could not be analyzed (too deeply nested): why. The only segment then. */
   unanalyzable?: string;
   /**
