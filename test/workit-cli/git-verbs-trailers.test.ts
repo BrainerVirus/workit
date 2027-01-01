@@ -1,13 +1,15 @@
 import { afterAll, afterEach, beforeAll, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
 import type { Io } from "@/packages/workit-cli/src/output";
 import { fixSessionHook, runDoctor } from "@/packages/workit-cli/src/admin/doctor";
 import { invariantBootstrap } from "@/packages/workit-core/src/core/methods";
 import {
+  SESSION_HOOK_MARKER,
   SESSION_HOOK_SCRIPT,
+  SESSION_TRAILER_SCRIPT,
   installSessionHook,
   manualTrailerLine,
 } from "@/packages/workit-core/src/git/session-hook";
@@ -466,3 +468,58 @@ test("Given trailers: false, When an isolated implementer starts, Then its git t
   expect(on).toContain('`git commit --trailer "Workit-Session=<your session>"`');
   expect(on).not.toContain("trailers: false");
 });
+
+/** The repository's `prepare-commit-msg` and helper hold these texts when `workit git commit` runs. */
+const commitOver = async (hook: string | null, helper: string | null, entry = {}) => {
+  const repo = setup(entry);
+  // The fixture has its hooks outside the repository, where Workit writes none.
+  repo.git("config", "--unset", "core.hooksPath");
+  const hooks = path.join(repo.cwd, ".git", "hooks");
+  const files = [
+    path.join(hooks, "prepare-commit-msg"),
+    path.join(repo.cwd, ".git", "workit", "session-trailer.sh"),
+  ];
+  installSessionHook(repo.cwd);
+  [hook, helper].forEach((text, i) => {
+    if (text === null) rmSync(files[i], { force: true });
+    else writeFileSync(files[i], text, { mode: 0o755 });
+  });
+  repo.write("a.txt", "a\n");
+  const result = await run(["git", "commit", "-m", "feat: a", "--", "a.txt"], repo.cwd);
+  expect(result.code, result.stderr).toBe(0);
+  for (const file of files)
+    if (existsSync(path.dirname(file)))
+      expect(readdirSync(path.dirname(file)).filter((name) => name.includes("new"))).toEqual([]);
+  return files.map((file) => (existsSync(file) ? readFileSync(file, "utf8") : null));
+};
+const OLD_HELPER = "#!/bin/sh\n# an earlier Workit\nexit 0\n";
+const OLD_HOOK = `#!/bin/sh\n${SESSION_HOOK_MARKER} v3\nexit 0\n`;
+
+test("Given Workit's own hook and helper in an older text, When workit commits, Then both have the current one", async () => {
+  expect(await commitOver(SESSION_HOOK_SCRIPT, OLD_HELPER)).toEqual([
+    SESSION_HOOK_SCRIPT,
+    SESSION_TRAILER_SCRIPT,
+  ]);
+  expect(await commitOver(OLD_HOOK, OLD_HELPER)).toEqual([
+    SESSION_HOOK_SCRIPT,
+    SESSION_TRAILER_SCRIPT,
+  ]);
+});
+
+test("Given another tool's hook that runs Workit's helper, When workit commits, Then the helper is current and the hook keeps its bytes", async () => {
+  const theirs = `#!/bin/sh\necho mine >/dev/null\n${manualTrailerLine()}\n`;
+  expect(await commitOver(theirs, OLD_HELPER)).toEqual([theirs, SESSION_TRAILER_SCRIPT]);
+});
+
+test.each([
+  ["no hook and no helper", null, null, {}],
+  ["another tool's hook alone", "#!/bin/sh\nexit 0\n", null, {}],
+  ["Workit's hook with a line of the person's", `${SESSION_HOOK_SCRIPT}true\n`, null, {}],
+  ["the hook of a newer Workit", `#!/bin/sh\n${SESSION_HOOK_MARKER} v99\nexit 0\n`, OLD_HELPER, {}],
+  ["a workspace with trailers: false", OLD_HOOK, OLD_HELPER, { trailers: false }],
+] as const)(
+  "Given %s, When workit commits, Then it writes nothing there",
+  async (_name, hook, helper, entry) => {
+    expect(await commitOver(hook, helper, entry)).toEqual([hook, helper]);
+  },
+);
