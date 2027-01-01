@@ -360,10 +360,15 @@ test("Given a pathological repeated-flag command like 'bun' + ' -a'.repeat(50) +
     "AGENTS.md": ["# Commands", "", "```sh", evilNoRun, evilWithRun, "```", ""].join("\n"),
   });
 
+  auditRules(mkRepo({ "AGENTS.md": "# Commands\n" }));
+  // Its own CPU time, without git's, which alone can take half a second on Windows. A regular
+  // expression that backtracks gives up after about a second and then finds nothing wrong.
+  const before = process.cpuUsage();
   const report = auditRules(root);
+  const { user, system } = process.cpuUsage(before);
   expect(report.findings.map((f) => [f.rule, f.line])).toEqual([["dead-script", 5]]);
   expect(report.findings[0].message).toContain("ghost-script");
-  // Backtracking over 50 flags would take years; git alone can take half a second on Windows.
+  expect((user + system) / 1000).toBeLessThan(500);
 }, 15_000);
 
 test("Given an outside-root symlinked AGENTS.md or ../ escape path, When auditRules runs, Then outside files are skipped and ../ escapes are rejected as dead-path", () => {
