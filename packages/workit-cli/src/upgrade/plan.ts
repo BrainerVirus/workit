@@ -34,6 +34,8 @@ import {
   claudeRegistryProblem,
   claudeStaleWorkitRecords,
   claudeWorkitInstalls,
+  oldNodeProblem,
+  ownNodeCommand,
 } from "../admin/host-install";
 import { planHostOnlyInstall } from "../admin/setup";
 import { OPENCODE_V1_FIX } from "../admin/doctor";
@@ -301,39 +303,45 @@ export function previewUpgrade(
         });
         continue;
       }
+      const oldNode = oldNodeProblem({ home, env });
+      if (oldNode) {
+        plan.failed.push({
+          host: "antigravity",
+          status: "failed",
+          reason: oldNode,
+          fix: fixFor("antigravity"),
+        });
+        continue;
+      }
       const target = antigravityWorkitPluginDir(home, env);
       const links = t3AntigravityPluginDirs(home, env).flatMap((dir) => {
         const linkPath = path.join(dir, "workit");
         return isSameAntigravityPath(linkPath, target) ? [] : ["--link", linkPath];
       });
       const explicitLocal = env.WORKIT_ANTIGRAVITY_DIR?.trim();
-      const commands: Command[] = explicitLocal
+      const [name, args]: [string, string[]] = explicitLocal
         ? [
-            {
-              command: "node",
-              args: [
-                path.join(explicitLocal, "bin", "install-plugin.mjs"),
-                "--target",
-                target,
-                ...links,
-              ],
-              purpose: "Refresh the Workit Antigravity & T3 Code plugin",
-            },
+            "node",
+            [path.join(explicitLocal, "bin", "install-plugin.mjs"), "--target", target, ...links],
           ]
         : [
-            {
-              command: "npx",
-              args: [
-                "-y",
-                `--package=${ANTIGRAVITY_PACKAGE}@${latest}`,
-                "workit-antigravity-install",
-                "--target",
-                target,
-                ...links,
-              ],
-              purpose: "Refresh the Workit Antigravity & T3 Code plugin",
-            },
+            "npx",
+            [
+              "-y",
+              `--package=${ANTIGRAVITY_PACKAGE}@${latest}`,
+              "workit-antigravity-install",
+              "--target",
+              target,
+              ...links,
+            ],
           ];
+      // Resolved here, so the plan prints the very command that runs.
+      const commands: Command[] = [
+        {
+          ...(ownNodeCommand(name, args) ?? { command: name, args }),
+          purpose: "Refresh the Workit Antigravity & T3 Code plugin",
+        },
+      ];
       plan.entries.push({
         host: "antigravity",
         selector: source.selector,

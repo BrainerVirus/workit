@@ -47,6 +47,11 @@ const ALLOW: Allow[] = [
     match: "Application Support/fnm",
     why: NODE_SCAN,
   },
+  {
+    file: "packages/workit-antigravity/bin/run-node.sh",
+    match: "Application Support/fnm",
+    why: NODE_SCAN,
+  },
   { file: "packages/workit-cli/src/install/launcher.ts", match: "/fnm", why: NODE_SCAN },
   ...[
     "packages/workit-cli/src/admin/antigravity-install.ts",

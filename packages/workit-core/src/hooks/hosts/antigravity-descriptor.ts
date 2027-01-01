@@ -25,13 +25,15 @@ export const ANTIGRAVITY_DESCRIPTOR: HostDescriptor = {
     "tool.pre": { support: "native", native: "PreToolUse" },
     "write.pre": { support: "native", native: "PreToolUse" },
     "shell.post": { support: "native", native: "PostToolUse" },
-    // agy 1.6.7 has the answer as text in PostToolUse `result`; hooks.json does not ask for it.
-    "question.post": { support: "none", native: null },
+    // agy 1.6.7 has the answer as text in `result`: a line `A1: Blue` for each question.
+    "question.post": { support: "native", native: "PostToolUse" },
     // Native subagents carry ANTIGRAVITY_ROOT_CONVERSATION_ID != ANTIGRAVITY_CONVERSATION_ID in
-    // their shell; in agy 1.6.7 their hooks have it only as the payload's `rootConversationId`.
+    // their shell; in agy 1.6.7 their hooks have it only as the payload's `rootConversationId`,
+    // and their role only from the lead's call (hooks/antigravity-helpers.ts).
     // T3 delegated children carry lineage.relationshipToParent === "subagent" in statev2.sqlite.
     "subagent.start": { support: "native", native: "SessionStart" },
-    "subagent.stop": { support: "none", native: null },
+    // A helper's own Stop.
+    "subagent.stop": { support: "native", native: "Stop" },
     "prompt.submit": { support: "native", native: "PreInvocation" },
     "compact.pre": { support: "none", native: null },
     "compact.post": { support: "none", native: null },
@@ -64,7 +66,7 @@ export const ANTIGRAVITY_DESCRIPTOR: HostDescriptor = {
     agentIdOnTool: "native",
     postToolObserve: "native",
   },
-  interaction: { questions: "none", writeBoundary: "partial" },
+  interaction: { questions: "native", writeBoundary: "partial" },
   stopControl: "native",
   shellAvailable: "native",
   perEventCost: "low",

@@ -63,6 +63,7 @@ import {
   recordQuestions,
 } from "./needs-you";
 import { spawnDecision } from "./spawn-gate";
+import { helperRole, helperRoles, helperTold, noteHelperCall } from "./antigravity-helpers";
 import {
   agentFailed,
   agentGoesOn,
@@ -193,6 +194,34 @@ const agentRole = (input: HookInput, descriptor: HostDescriptor): WorkitRole | n
   input.session.agentId && input.session.agentType !== null
     ? workitRole(descriptor, input.session.agentType)
     : null;
+
+/**
+ * What the confinement of a subagent's role says of its call. While the host has not said which
+ * of several roles it has, the call must pass each one: a moment later it is judged by its own.
+ */
+const confinedBy = (
+  input: HookInput,
+  descriptor: HostDescriptor,
+  confine: Record<WorkitRole, () => HookDecision>,
+): HookDecision => {
+  const role = agentRole(input, descriptor);
+  if (role) return confine[role]();
+  const open = new Set((input.session.openTypes ?? []).map((type) => workitRole(descriptor, type)));
+  for (const [may, name] of [
+    ["judge", "a verifier or reviewer"],
+    ["implementer", "an implementer"],
+  ] as const)
+    if (open.has(may) && confine[may]().kind === "deny") {
+      const unblock =
+        "Try the same call again in a few seconds: your role is known by then. If it stays refused, tell the lead.";
+      return {
+        kind: "deny",
+        reason: `Workit does not know your role yet: several helpers were started at once, and one of them is ${name}, who may not write there.\n${unblock}`,
+        unblock,
+      };
+    }
+  return NONE;
+};
 
 /**
  * W2.19: a subagent that stops on a provider usage limit marks that provider
@@ -592,14 +621,13 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
         };
       // An implementer stays in its Workit worktree (#310), a judge in its scratch dir (#790).
       const role = canDeny ? agentRole(input, descriptor) : null;
-      if (role) {
-        const confined = (role === "implementer" ? confineImplementerShell : confineJudgeShell)(
-          named,
-          event.command,
-          event.dialect,
-        );
-        if (confined.kind === "deny") return confined;
-      }
+      const confined = canDeny
+        ? confinedBy(input, descriptor, {
+            implementer: () => confineImplementerShell(named, event.command, event.dialect),
+            judge: () => confineJudgeShell(named, event.command, event.dialect),
+          })
+        : NONE;
+      if (confined.kind === "deny") return confined;
       // After confinement: an implementer outside its worktree first hears where to work.
       const raw = canDeny ? rawGitPre(named, event.command, { nudge: false }) : NONE;
       if (raw.kind === "deny") return raw;
@@ -725,14 +753,12 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
         return { kind: "deny", reason: TICKET_DENY, unblock: null };
       const named = asNamed(input);
       const role = agentRole(input, descriptor);
-      if (role) {
-        const targets = liveTargets(named.cwd, event.paths);
-        const confined =
-          role === "implementer"
-            ? confineImplementer(named, targets)
-            : confineJudge(named, targets);
-        if (confined.kind === "deny") return confined;
-      }
+      const targets = () => liveTargets(named.cwd, event.paths);
+      const confined = confinedBy(input, descriptor, {
+        implementer: () => confineImplementer(named, targets()),
+        judge: () => confineJudge(named, targets()),
+      });
+      if (confined.kind === "deny") return confined;
       return writeGate(
         named.cwd,
         event.paths,
@@ -754,6 +780,8 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
       const session = { ...input.session, agentId: event.agentId };
       const away = awayNote({ ...input, session }, { again: true });
       const text = subagentStartText(input, descriptor, event);
+      if (isAntigravityHost(input.host) && helperRole(input.session.id, event.agentId))
+        helperTold(input.session.id, event.agentId);
       return { kind: "context", text: away ? `${text}\n${away}` : text };
     }
     case "compact.pre": {
@@ -779,7 +807,11 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
           input.permissionMode,
           input.session.id,
         );
-        if (decision.kind !== "deny") agentSpawned(input, event.agentInput);
+        if (decision.kind !== "deny") {
+          agentSpawned(input, event.agentInput);
+          if (event.agentInput.spawn_tool === "invoke_subagent")
+            noteHelperCall(input.session.id, event.toolUseId ?? "", helperRoles(event.agentInput));
+        }
         return decision;
       }
       return NONE;

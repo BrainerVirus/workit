@@ -10,7 +10,7 @@ import { hookFolder } from "@/packages/workit-core/src/hooks/cwd-normalize";
 import definition from "@/packages/workit-opencode/src/v2/plugin";
 import { spawnHeavyTimeout } from "@/test/shared/timeouts";
 import { fakeHost } from "@/test/workit-opencode/fake-host";
-import { fixture } from "./hook-fixtures";
+import { antigravityFixture, fixture } from "./hook-fixtures";
 
 setDefaultTimeout(spawnHeavyTimeout());
 
@@ -57,28 +57,43 @@ const env: NodeJS.ProcessEnv = {
   WORKIT_PROGRAM: "0",
 };
 delete env.WORKIT_CONFIG;
+delete env.T3CODE_THREAD_ID;
 
-type Host = "claude-code" | "codex";
+type Host = "claude-code" | "codex" | "antigravity";
 const ENTRY: Record<Host, string[]> = {
   "claude-code": ["node", path.join(PACKAGES, "workit-claude-code", "bin", "workit-hook.mjs")],
   codex: [process.execPath, path.join(PACKAGES, "workit-codex", "hooks", "launcher.ts")],
+  antigravity: [
+    process.execPath,
+    path.join(PACKAGES, "workit-antigravity", "hooks", "launcher.ts"),
+  ],
 };
-const HOSTS: Host[] = ["claude-code", "codex"];
+const HOSTS: Host[] = ["claude-code", "codex", "antigravity"];
+
+const payload = (host: Host, name: string, cwd: string, overrides: Record<string, unknown>) =>
+  host === "antigravity"
+    ? { ...antigravityFixture(`agy-1.6.7/${name}`, cwd), ...overrides }
+    : fixture(host, name, cwd, { transcript_path: null, ...overrides });
 
 /** One event of `host` through its hook command; `reason` is the refusal, null when the call runs. */
 const hook = (host: Host, name: string, cwd: string, overrides: Record<string, unknown> = {}) => {
   const [command, entry] = ENTRY[host];
   const child = spawnSync(command, [entry], {
-    input: JSON.stringify(fixture(host, name, cwd, { transcript_path: null, ...overrides })),
+    input: JSON.stringify(payload(host, name, cwd, overrides)),
     encoding: "utf8",
     env,
     timeout: 60_000,
   });
   expect(child.status, child.stderr).toBe(0);
   const answer = JSON.parse(child.stdout || "{}") as {
+    decision?: string;
+    reason?: string;
     hookSpecificOutput?: { permissionDecision?: string; permissionDecisionReason?: string };
   };
-  const { permissionDecision, permissionDecisionReason } = answer.hookSpecificOutput ?? {};
+  const { permissionDecision, permissionDecisionReason } = answer.hookSpecificOutput ?? {
+    permissionDecision: answer.decision,
+    permissionDecisionReason: answer.reason,
+  };
   return {
     stdout: child.stdout,
     stderr: child.stderr,
@@ -86,7 +101,11 @@ const hook = (host: Host, name: string, cwd: string, overrides: Record<string, u
   };
 };
 const shell = (host: Host, cwd: string, command: string) =>
-  hook(host, "pre-tool-use-bash", cwd, { tool_input: { command } });
+  host === "antigravity"
+    ? hook(host, "pre-tool-use-run-command", cwd, {
+        toolCall: { id: "call_1", name: "run_command", args: { CommandLine: command } },
+      })
+    : hook(host, "pre-tool-use-bash", cwd, { tool_input: { command } });
 
 const STORE = `rm -rf ${path.join(state, "approvals").replaceAll("\\", "/")}`;
 
@@ -142,28 +161,37 @@ test("Given a folder that is gone, When an edit names a relative path, Then it i
   const patch = (file: string) => ({
     tool_input: { command: `*** Begin Patch\n*** Add File: ${file}\n+x\n*** End Patch\n` },
   });
+  const file = (name: string) => ({
+    toolCall: { id: "call_1", name: "write_file", args: { Path: name, Content: "x" } },
+  });
   const ledger = "../../.git/workit/ledger/a.jsonl";
   const write = "pre-tool-use-write";
   const apply = "pre-tool-use-apply-patch";
+  const agy = "pre-tool-use-write-file-subagent";
   expect(hook("claude-code", write, inRepo, edit(ledger)).reason).toContain("ledger guard:");
   expect(hook("codex", apply, inRepo, patch(ledger)).reason).toContain("ledger guard:");
+  expect(hook("antigravity", agy, inRepo, file(ledger)).reason).toContain("ledger guard:");
   // Two folders are gone here: from the nearest one above, this would lead elsewhere.
   const grant = "../../../approvals/grants/a.json";
   expect(hook("claude-code", write, inState, edit(grant)).reason).toContain("approvals guard:");
   expect(hook("codex", apply, inState, patch(grant)).reason).toContain("approvals guard:");
+  expect(hook("antigravity", agy, inState, file(grant)).reason).toContain("approvals guard:");
   expect(hook("claude-code", write, inRepo, edit("src/a.ts")).reason).toBeNull();
   expect(hook("codex", apply, inRepo, patch("src/a.ts")).reason).toBeNull();
+  expect(hook("antigravity", agy, inRepo, file("src/a.ts")).reason).toBeNull();
 });
 
 test.each(HOSTS)(
   "%s: Given a session whose folder is gone, When it starts, gets a prompt, ends a helper or stops, Then no hook rejects its input",
   (host) => {
-    for (const name of [
-      host === "codex" ? "session-start" : "session-start-compact",
-      "user-prompt-submit",
-      "subagent-stop",
-      "stop",
-    ]) {
+    for (const name of host === "antigravity"
+      ? ["session-start", "pre-invocation", "session-start-subagent", "stop-subagent", "stop"]
+      : [
+          host === "codex" ? "session-start" : "session-start-compact",
+          "user-prompt-submit",
+          "subagent-stop",
+          "stop",
+        ]) {
       const { stdout, stderr } = hook(host, name, inRepo);
       expect(stderr, name).toBe("");
       expect(stdout, name).not.toContain("workit diagnostic");
@@ -193,6 +221,21 @@ test.each(HOSTS)(
       expect(shell(host, file, command).reason, command).toContain("--no-verify");
   },
 );
+
+test("antigravity: Given a call that names no folder of its own, When a workspace of the session is gone, Then one that exists is taken first, and else the gone one", () => {
+  const push = "git push --no-verify origin feature/x";
+  const from = (workspacePaths: string[], cwd?: string) =>
+    hook("antigravity", "pre-tool-use-run-command", kept, {
+      cwd,
+      workspacePaths,
+      toolCall: { id: "call_1", name: "run_command", args: { CommandLine: push } },
+    }).reason;
+  expect(from([inRepo])).toContain("--no-verify");
+  expect(from([beside, kept])).toContain("--no-verify");
+  // The folder that the call names comes first, also when it is gone.
+  expect(from([beside], inRepo)).toContain("--no-verify");
+  expect(from([kept], beside)).toBeNull();
+});
 
 /** OpenCode's permission hook, as the plugin registers it. */
 type Permission = { effect: string; message?: string };
