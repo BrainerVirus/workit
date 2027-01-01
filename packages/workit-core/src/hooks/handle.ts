@@ -54,7 +54,7 @@ import { compactionRequest, recapAfterCompaction, recordCompaction } from "./com
 import { asksInThread, overviewOnReturn, settleSaid } from "./catch-up-show";
 import { commentsIn } from "./catch-up-thread";
 import { awayNote, awayShown, leavingNote, parkQuestions } from "./away";
-import { recordPersonSeen } from "./person-seen";
+import { noteTypedMeanwhile, recordPersonSeen } from "./person-seen";
 import {
   forgetNote,
   openAsksNote,
@@ -437,6 +437,7 @@ const withAwayShown = (input: HookInput, decision: HookDecision): HookDecision =
 function decide(input: HookInput, deps: HookDeps): HookDecision {
   const { descriptor } = deps;
   const event = input.event;
+  if (event.kind !== "context.turn") noteTypedMeanwhile(input);
   switch (event.kind) {
     case "session.start": {
       // Orphans of dead sessions go, once per interval per user (#328).

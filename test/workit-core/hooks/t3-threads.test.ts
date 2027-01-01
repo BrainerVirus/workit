@@ -152,7 +152,17 @@ const talk = (cwd: string, app = "antigravity-cli") => {
       const answer = JSON.stringify(send("pre-invocation", { lastUserInput }));
       return { answer, block: /```\\n(.*?)\\n```/u.exec(answer)?.[1].replaceAll("\\n", "\n") };
     },
-    stops: () => void send("stop", {}),
+    stops: (extra = {}) => void send("stop", extra),
+    /** A message that the app takes while the agent works: only its transcript has it. */
+    typesMeanwhile: (text: string) => {
+      const line = antigravityFixture("agy-1.6.7/transcript-typed-while-working", cwd);
+      wrote(
+        "USER_INPUT",
+        String(line.content).replace("(the user's message)", () => text),
+      );
+    },
+    /** The next call to the model in the same run. */
+    goesOn: () => void send("pre-invocation", { invocationNum: 1 }),
   };
 };
 const back = () => repo([seen(300), merged(50), ask(50, QUESTION)]);
@@ -262,6 +272,42 @@ describe("Given the person is back in an app that draws nothing of a hook", () =
     const { answer, block } = talk(back(), "antigravity").types("I am back");
     expect(block).toBeUndefined();
     expect(answer).toContain(`"user_markdown":"`);
+  });
+});
+
+describe("Given the person left while the agent works in Antigravity", () => {
+  const leaves = () => {
+    const world = talk(repo([seen(1), ask(50, QUESTION)]));
+    world.types("I am off to lunch, go on without me");
+    setAway(process.env, null);
+    const later = (minutes: number) => setSystemTime(new Date(Date.now() + minutes * MINUTE));
+    return { ...world, later };
+  };
+  for (const hook of ["goesOn", "stops"] as const)
+    test(`When they write before the run is over, Then the next hook that runs (${hook}) ends the absence, and their next message brings the catch-up`, () => {
+      const { later, typesMeanwhile, types, [hook]: runs } = leaves();
+      later(40);
+      runs();
+      expect(readAway()).not.toBeNull();
+      typesMeanwhile("I am back");
+      runs();
+      expect(readAway()).toBeNull();
+      later(1);
+      expect(types("go on").block).toContain(QUESTION);
+    });
+  test("When they wrote within the half hour after they left, or another agent did, or it is a helper's own run, Then it goes on", () => {
+    const { later, typesMeanwhile, stops } = leaves();
+    later(5);
+    typesMeanwhile("one more thing");
+    later(60);
+    typesMeanwhile(LABEL);
+    stops();
+    expect(readAway()).not.toBeNull();
+    typesMeanwhile("the lead's words to its helper");
+    stops({ conversationId: "00000000-0000-4000-8000-00000000000b" });
+    expect(readAway()).not.toBeNull();
+    stops();
+    expect(readAway()).toBeNull();
   });
 });
 

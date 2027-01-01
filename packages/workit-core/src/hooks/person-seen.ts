@@ -14,8 +14,9 @@ import { appendHookObserved } from "../ledger";
 import type { HookInput } from "./protocol";
 import { sessionMarkerFile } from "./session-marker";
 import { resolveStore } from "../store/paths";
+import { writtenSince } from "./catch-up-say";
 import { tail } from "./model-limit";
-import { HOST_TAG, ownWords, relayedMessage, workitPrompt } from "./prompt-text";
+import { HOST_TAG, ownWords, relayedMessage, withoutT3Guidance, workitPrompt } from "./prompt-text";
 
 const EVERY_MS = 60_000;
 /** So long without the person on this machine, and the catch-up shows by itself. */
@@ -455,3 +456,23 @@ export function recordPersonSeen(
   }
   return back;
 }
+
+/**
+ * A message typed while `agy` works reaches the model without a hook of its own; only the transcript
+ * has it. The next hook that runs ends an announced absence by it, as its own hook would have.
+ */
+export const noteTypedMeanwhile = (input: HookInput): void => {
+  try {
+    const away = input.host.startsWith("antigravity") && !input.session.agentId && readAway();
+    if (!away) return;
+    const since = Date.parse(away.since) + AWAY_MS;
+    for (const text of writtenSince(input, since, "USER_INPUT")) {
+      const own = /^<USER_REQUEST>\n([^]*)\n<\/USER_REQUEST>\n<ADDITIONAL_METADATA>/u.exec(
+        text,
+      )?.[1];
+      if (readAway()) recordPersonSeen(input, withoutT3Guidance(own ?? text));
+    }
+  } catch {
+    // Their next message ends it.
+  }
+};

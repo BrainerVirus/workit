@@ -9,6 +9,8 @@
   `pre-invocation-t3-code-later` is the same payload with the text that the next T3 Code sends: made by
   its own `t3AcpPromptWithInstructions` and `buildRuntimeInstructions` (commit b091998a), not captured.
   `transcript-answer` is the line of an answer in the transcript that the payload names.
+  `transcript-typed-while-working` is the line there of a message that the person typed while a command ran;
+  no hook names that message.
 - `documented/`: not captured. The common fields are those of the real payload; the arguments are
   written from the vendor's list of tools, <https://antigravity.google/docs/hooks> (read
   2026-12-31): `invoke_subagent` takes `Subagents`, an array with `Prompt`, `Role`, `TypeName` and
