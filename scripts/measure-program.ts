@@ -40,7 +40,7 @@ import {
 
 const { values, positionals } = parseArgs({
   allowPositionals: true,
-  options: { runs: { type: "string", default: "15" } },
+  options: { runs: { type: "string", default: "25" } },
 });
 if (!positionals[0] || process.platform === "win32") {
   console.error(

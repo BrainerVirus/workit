@@ -149,6 +149,11 @@ jobs:
         if: ${{ !cancelled() }}
         run: bun scripts/prove-program-install.ts "$EXE"
 
+      # A mirror without the package, a home where no file may start, Alpine, quarantine on macOS.
+      - name: What can go wrong
+        if: ${{ !cancelled() && runner.os != 'Windows' }}
+        run: bun scripts/prove-program-failures.ts "$EXE"
+
       # By hand alone: what it gives a person (docs/agents/compiled.md#what-a-person-gets).
       - name: Measure against Node
         if: ${{ !cancelled() && inputs.measure && runner.os != 'Windows' }}

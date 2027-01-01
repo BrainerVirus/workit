@@ -40,6 +40,7 @@ import {
   pathKey,
   programDir,
   programIn,
+  REFUSED,
   registered,
   removeBase,
   run,
@@ -246,9 +247,7 @@ const main = async (): Promise<void> => {
       await npxUpgrade(both, previous);
       await says(both, previous);
       on.release();
-      // The old release writes the old launcher; its successor's own upgrade writes the new one.
       await must("workit upgrade", run(both.env, both.workit, ["upgrade", "--cli", "--yes"]));
-      await npxUpgrade(both);
       await says(both, candidate);
       need(existsSync(programIn(both)), "no compiled program was installed");
       need((await runtime(both)) === "program", "Node still runs it");

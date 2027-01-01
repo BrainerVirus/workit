@@ -16,6 +16,7 @@ import { createProgress } from "./progress";
 import { createStyle } from "./style";
 import { agentHostMarker } from "./update-check";
 import { cliVersionOnDisk } from "./update-settings";
+import { nameProgram } from "./install/owned";
 import { newTerminalPath, applyUpgrade } from "./upgrade/apply";
 import { runUpdateCheck, runSetUpdates } from "./upgrade/check";
 import { planCli, previewUpgrade, probedRunner } from "./upgrade/plan";
@@ -234,6 +235,7 @@ async function upgradeOnce(
     continued || !reexec ? { removeCopies } : { handoff, removeCopies },
   );
   if (result.handedOff !== undefined) return result.handedOff;
+  if (continued) nameProgram(env);
   if (continued?.length) {
     result.hosts.unshift(...continued);
     if (continued.some((row) => row.status === "failed")) result.ok = false;

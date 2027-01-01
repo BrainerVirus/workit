@@ -626,11 +626,13 @@ const resolveBun = (env: NodeJS.ProcessEnv): string | null => {
 const checkRuntime = (res: Resolved): DoctorCheck => {
   if (isCompiled()) {
     const node = versionOf("node", res.env);
+    // On Linux and macOS the hooks start without one too (bin/start.sh).
+    const missed = node === null && res.platform === "win32";
     return {
       id: "runtime",
-      status: node === null ? "warn" : "pass",
-      detail: `workit runs in its compiled program, without Node; ${node === null ? "no node is on PATH, and host hooks need one" : `node on PATH is ${node}`}`,
-      ...(node === null
+      status: missed ? "warn" : "pass",
+      detail: `workit runs in its compiled program, without Node; ${node === null ? `no node is on PATH${missed ? ", and host hooks need one" : ""}` : `node on PATH is ${node}`}`,
+      ...(missed
         ? { fix: `Put Node ${SUPPORT_MATRIX.node.minimum}+ on PATH (host hooks launch \`node\`)` }
         : {}),
     };

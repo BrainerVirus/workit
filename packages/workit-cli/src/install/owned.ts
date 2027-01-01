@@ -24,7 +24,7 @@ import {
 import { retryTransient } from "@workit-dev/core/src/store/event-log";
 import { takeMoveLock } from "@workit-dev/core/src/store/folder-store";
 import { CURRENT_OLD, launcherCmd, launcherScript, programLine } from "./launcher";
-import { type InstallNode } from "./node";
+import { NPM_STAND_IN, resolveInstallNode, type InstallNode } from "./node";
 import {
   CLI_PACKAGE_NAME,
   LAUNCHER_MARKER,
@@ -191,6 +191,17 @@ export const writeLaunchers = (context: {
   return { launcher: paths.launcher, linked: paths.linked, foreign: null };
 };
 
+/**
+ * After an older CLI installed this one: it wrote its own launcher, which knows of no compiled
+ * program, so the command would stay on Node until the next upgrade.
+ */
+export const nameProgram = (env: NodeJS.ProcessEnv): void => {
+  const { launcher } = ownedPaths(env);
+  if (!isOwnedLauncher(launcher) || !lacksProgram(launcher, env)) return;
+  const node = resolveInstallNode(env);
+  if (node) writeLaunchers({ env, installNode: node.npmCli === NPM_STAND_IN ? "" : node.node });
+};
+
 /** Replace `linked` with a link to `launcher` (a temp link renamed over it). */
 export const linkLauncher = (launcher: string, linked: string): void => {
   mkdirSync(path.dirname(linked), { recursive: true });
@@ -286,6 +297,11 @@ export const installOwned = async (
   removeStaleStaging(paths.versions);
   const staging = path.join(paths.versions, `${STAGING}${version}-${process.pid}`);
   mkdirSync(staging, { recursive: true });
+  // npm never empties its cache, and each version's program would leave some 45 MB there. npx has
+  // just put this one in it.
+  const cache = path.join(staging, ".npm");
+  const ownCache =
+    programOn(context.env, programTarget(platform)) && context.env.npm_command !== "exec";
   const install = await context.run(context.node.node, [
     context.node.npmCli,
     "install",
@@ -294,8 +310,10 @@ export const installOwned = async (
     "--no-audit",
     "--no-fund",
     "--omit=dev",
+    ...(ownCache ? ["--cache", cache] : []),
     `${CLI_PACKAGE_NAME}@${version}`,
   ]);
+  rmSync(cache, { recursive: true, force: true });
   const staged = packageVersion(packageDirOf(staging));
   if (install.status !== 0 || staged !== version) {
     rmSync(staging, { recursive: true, force: true });

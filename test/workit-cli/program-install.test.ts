@@ -40,6 +40,8 @@ const packed = (name: string, version: string): Buffer => {
   return readFileSync(path.join(dir, "one.tgz"));
 };
 
+/** What the registry says of the program, where not the truth. */
+let odd: "gone" | "unnamed" | null = null;
 let server: ReturnType<typeof Bun.serve>;
 let env: NodeJS.ProcessEnv;
 beforeAll(() => {
@@ -52,6 +54,7 @@ beforeAll(() => {
     port: 0,
     fetch: (request) => {
       const at = decodeURIComponent(new URL(request.url).pathname).slice(1);
+      if (odd === "gone" && at === PROGRAM) return new Response("{}", { status: 404 });
       if (at.endsWith(".tgz")) return new Response(new Uint8Array(files[at.slice(0, -4)]));
       if (!files[at]) return new Response("{}", { status: 404 });
       const sum = createHash("sha512")
@@ -63,7 +66,7 @@ beforeAll(() => {
         ...(at === "@workit-dev/cli"
           ? {
               optionalDependencies: {
-                [PROGRAM]: "9.0.0",
+                ...(odd === "unnamed" ? {} : { [PROGRAM]: "9.0.0" }),
                 "@workit-dev/program-other-cpu": "9.0.0",
               },
             }
@@ -95,6 +98,14 @@ test("Given a download that is not the registry's file, or a release that is not
     expect(await npmStandIn(["install", "--prefix", prefix, spec], env), spec).not.toBe(0);
     expect(existsSync(path.join(prefix, "node_modules")), spec).toBe(false);
   }
+});
+
+test("Given no npm and a release whose program is not there or not named, Then the install fails: nothing else could run it", async () => {
+  for (odd of ["gone", "unnamed"] as const) {
+    const prefix = path.join(scratch, odd);
+    expect(await npmStandIn(["install", "--prefix", prefix, "@workit-dev/cli@9.0.0"], env)).toBe(1);
+  }
+  odd = null;
 });
 
 test("Given no program installed, Then the launcher of either system says nothing of one; with one, it starts first", () => {

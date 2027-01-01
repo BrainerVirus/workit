@@ -37,10 +37,13 @@ main() {
     mkdir -p "$into"
     curl -fsSL -o "$temp/$name.tgz" "$registry/@workit-dev/$name/-/$name-$version.tgz" ||
       fail "$registry has no @workit-dev/$name@$version. $with_node"
-    tar -xzf "$temp/$name.tgz" -C "$into" --strip-components=1
+    tar -xzf "$temp/$name.tgz" -C "$into" --strip-components=1 2>/dev/null ||
+      fail "what $registry serves as @workit-dev/$name@$version is no package. $with_node"
   done
-  "$temp/node_modules/@workit-dev/program-$os-$cpu/bin/workit-program" \
-    "$temp/node_modules/@workit-dev/cli/dist/index.js" upgrade --cli --hosts=none --yes
+  program="$temp/node_modules/@workit-dev/program-$os-$cpu/bin/workit-program"
+  "$program" --program-version >/dev/null 2>&1 ||
+    fail "the compiled program does not start in $temp: this system blocks it, or no file may start there (TMPDIR names another folder). $with_node"
+  "$program" "$temp/node_modules/@workit-dev/cli/dist/index.js" upgrade --cli --hosts=none --yes
 }
 
 # Last, so that a download cut short runs nothing.
