@@ -7,6 +7,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { createMcpServer } from "@/packages/workit-mcp/src/index";
 import { serveCard } from "@/packages/workit-mcp/src/card/serve";
 import { recordAnswerAsks } from "@/packages/workit-core/src/hooks/index";
+import { noteDraws } from "@/packages/workit-core/src/hooks/catch-up-thread";
 import { asksInSession } from "@/packages/workit-core/src/needs-you";
 import {
   ask,
@@ -25,24 +26,24 @@ import { tempRoot } from "./hook-fixtures";
 
 const [CLAUDE, CODEX] = HOSTS as readonly Host[];
 const MARKS = {
-  claude_code: { CLAUDE_CODE_ENTRYPOINT: "t3-code", CLAUDE_CODE_MCP_APPS_HOST: "1" },
+  claude_code: { CLAUDE_CODE_ENTRYPOINT: "t3-code" },
   codex_cli: { CODEX_INTERNAL_ORIGINATOR_OVERRIDE: "T3 Code" },
 };
 const TOOL = {
   claude_code: "mcp__plugin_workit_workit__workit_card",
   codex_cli: "mcp__workit__workit_card",
 };
-const NAMES = [
-  "CLAUDE_CODE_ENTRYPOINT",
-  "CLAUDE_CODE_MCP_APPS_HOST",
-  "CODEX_INTERNAL_ORIGINATOR_OVERRIDE",
-  "WORKIT_STATE_DIR",
-];
+const NAMES = ["CLAUDE_CODE_ENTRYPOINT", "CODEX_INTERNAL_ORIGINATOR_OVERRIDE", "WORKIT_STATE_DIR"];
 const before = Object.fromEntries(NAMES.map((name) => [name, process.env[name]]));
 const put = (values: Record<string, string | undefined>) => {
   for (const [name, value] of Object.entries(values))
     if (value === undefined) delete process.env[name];
     else process.env[name] = value;
+};
+/** A thread of the app, where the server of the plugin has started before. */
+const inT3 = (host: Host) => {
+  put(MARKS[host.host]);
+  noteDraws(host.host);
 };
 beforeEach(() => {
   clockAt(15);
@@ -102,7 +103,7 @@ const app = async ({ host }: Host, cwd: string, { draws = true, session = "s-a" 
 
 for (const host of [CLAUDE, CODEX]) {
   test(`${host.host}: Given the person is back in a thread of T3 Code, When they write, Then the agent is asked for the card in the measured words and no notice shows`, () => {
-    put(MARKS[host.host]);
+    inT3(host);
     const shown = types(away(), "s-a", {}, host);
     expect(shown.screen).toBeUndefined();
     expect(shown.model).toContain(
@@ -111,7 +112,7 @@ for (const host of [CLAUDE, CODEX]) {
   });
 
   test(`${host.host}: Given the page fetched the card, When the person writes again, Then nothing comes`, async () => {
-    put(MARKS[host.host]);
+    inT3(host);
     const root = away();
     types(root, "s-a", {}, host);
     const { show, fetch } = await app(host, root);
@@ -129,7 +130,7 @@ for (const host of [CLAUDE, CODEX]) {
     ["the tool ran but no page fetched the card", true],
   ] as const)
     test(`${host.host}: Given ${what}, When the person writes again, Then the notice comes, once`, async () => {
-      put(MARKS[host.host]);
+      inT3(host);
       const root = away();
       types(root, "s-a", {}, host);
       if (calls) await (await app(host, root)).show();
@@ -148,7 +149,7 @@ for (const host of [CLAUDE, CODEX]) {
   });
 
   test(`${host.host}: Given T3 Code, Then the card's tool is always loaded and the page's own is hidden from the model`, async () => {
-    put(MARKS[host.host]);
+    inT3(host);
     const root = away();
     const [card, data] = await (await app(host, root)).tools();
     expect(card).toMatchObject({
@@ -164,15 +165,25 @@ for (const host of [CLAUDE, CODEX]) {
     expect(await (await app(host, root, { draws: false })).tools()).toEqual([]);
   });
 
+  for (const draws of [true, false])
+    test(`${host.host}: Given the app ${draws ? "draws" : "does not draw"} pages, Then the ${draws ? "card" : "notice"} comes`, async () => {
+      put(MARKS[host.host]);
+      const root = away();
+      await (await app(host, root, { draws })).tools();
+      const shown = types(root, "s-a", {}, host);
+      expect(asked(host, shown)).toBe(draws);
+      expect(shown.screen === undefined).toBe(draws);
+    });
+
   test(`${host.host}: Given the person was not away, Then nothing comes`, () => {
-    put(MARKS[host.host]);
+    inT3(host);
     const shown = types(repo([seen(5), ...work(4, 1)]), "s-a", {}, host);
     expect(shown.screen).toBeUndefined();
     expect(asked(host, shown)).toBe(false);
   });
 
   test(`${host.host}: Given the page opens again after a second absence, Then that one is still owed`, async () => {
-    put(MARKS[host.host]);
+    inT3(host);
     const root = away();
     types(root, "s-a", {}, host);
     const { show, fetch } = await app(host, root);
@@ -186,7 +197,7 @@ for (const host of [CLAUDE, CODEX]) {
   });
 
   test(`${host.host}: Given a comment from the card, When it arrives as the person's message, Then the agent is told its id and its line closes the question`, () => {
-    put(MARKS[host.host]);
+    inT3(host);
     const root = repo([seen(20)]);
     const at = { ...input(root), host: host.host };
     recordAnswerAsks(
@@ -211,7 +222,7 @@ for (const host of [CLAUDE, CODEX]) {
 }
 
 test("Given words of an agent with markup, Then the page has them as data that ends no element", async () => {
-  put(MARKS.claude_code);
+  inT3(CLAUDE);
   const text = "Keep </script><img src=x onerror=alert(1)> in the page?";
   const root = repo([seen(300), ...work(295, 200), ask(190, text)]);
   types(root);

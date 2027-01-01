@@ -25,10 +25,6 @@ export const inThread = (host: HookInput["host"], env: NodeJS.ProcessEnv): boole
   host === "claude_code"
     ? env.CLAUDE_CODE_ENTRYPOINT === "t3-code"
     : host === "codex_cli" && env.CODEX_INTERNAL_ORIGINATOR_OVERRIDE === "T3 Code";
-/** Claude Code says itself whether its app draws pages. Codex tells only the server, which then offers no tool. */
-const draws = (host: HookInput["host"], env: NodeJS.ProcessEnv): boolean =>
-  inThread(host, env) && (host !== "claude_code" || env.CLAUDE_CODE_MCP_APPS_HOST === "1");
-
 /** The name under which it shows once, and whether it is the whole absence. */
 export type CardOwed = { name: string; isWhole: boolean };
 type CatchUpWords = ReturnType<typeof wordsFor>["card"];
@@ -70,6 +66,20 @@ export const cardById = (id: string): ThreadCard | null => {
   return card?.id === id ? card : null;
 };
 
+/**
+ * Both hosts tell only the server of the tool whether the app draws pages, and not the hook (tried in
+ * the app on 2026-12-31). So the server leaves this mark each time that it offers the tool.
+ */
+const drawsMark = (host: HookInput["host"]): string => path.join(folder(), `${host}.draws`);
+export const noteDraws = (host: HookInput["host"]): void => {
+  try {
+    fs.mkdirSync(folder(), { recursive: true, mode: 0o700 });
+    fs.writeFileSync(drawsMark(host), "", { mode: 0o600 });
+  } catch {
+    // The notice comes, as in an app that draws nothing.
+  }
+};
+
 /** In one step, only for the person: it has the words of their questions. */
 export const keepCard = (
   card: Omit<ThreadCard, "id" | "words"> & Partial<ThreadCard>,
@@ -99,7 +109,8 @@ const isSame = (card: ThreadCard | null, at: PersonHere, owed: CardOwed): boolea
 
 /**
  * The line that asks the agent for the card, once for each thing that is owed; null where the notice
- * comes: another app, no moment from which it is owed, or a card that no page fetched. The words are
+ * comes: another app, one that draws no pages, no moment from which it is owed, or a card that no page
+ * fetched. The words are
  * those with which a small model called the tool first on 12 of 12 messages: change them only with a
  * new measurement.
  */
@@ -114,7 +125,8 @@ export const askForCard = (
 ): string | null => {
   const { state, card: drawn, owed } = overview;
   const tool = CALLED[input.host];
-  if (!tool || !draws(input.host, process.env)) return null;
+  if (!tool || !inThread(input.host, process.env) || !fs.existsSync(drawsMark(input.host)))
+    return null;
   if (!state || !drawn || !owed || at.came === undefined) return null;
   try {
     if (isSame(cardFor(input.host, at.session), at, owed)) return null;

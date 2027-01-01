@@ -5,7 +5,12 @@
 // copy for each call: so a card still draws after the process of its thread ended.
 import type { CallToolResult, ClientCapabilities, Tool } from "@modelcontextprotocol/sdk/types.js";
 import { cardFetched, cardToShow } from "@workit-dev/core/src/hooks/catch-up-thread-page";
-import { CARD_TOOL, inThread, type ThreadCard } from "@workit-dev/core/src/hooks/catch-up-thread";
+import {
+  CARD_TOOL,
+  inThread,
+  noteDraws,
+  type ThreadCard,
+} from "@workit-dev/core/src/hooks/catch-up-thread";
 import html from "./page.html" with { type: "text" };
 
 const UI = "io.modelcontextprotocol/ui";
@@ -51,8 +56,11 @@ export const cardsFor = (host: CardHost, env: NodeJS.ProcessEnv) => {
   let last: ThreadCard | null = null;
   return {
     /** The tools, in a thread whose app draws pages; none elsewhere. */
-    tools: (client: ClientCapabilities | undefined): Tool[] =>
-      inThread(host, env) && client?.extensions?.[UI] !== undefined ? CARD_TOOLS : [],
+    tools: (client: ClientCapabilities | undefined): Tool[] => {
+      if (!inThread(host, env) || client?.extensions?.[UI] === undefined) return [];
+      noteDraws(host);
+      return CARD_TOOLS;
+    },
     has: (name: string): boolean => CARD_TOOLS.some((tool) => tool.name === name),
     call: (
       name: string,
