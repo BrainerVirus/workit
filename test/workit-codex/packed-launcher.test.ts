@@ -67,11 +67,13 @@ const startPackedMcp = (workspaceRoot: string) => {
     },
     stdio: ["pipe", "pipe", "pipe"],
   });
-  const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
+  const closed = new Promise<void>((resolve) => child.once("close", () => resolve()));
   /** Ends the server, then removes its files: Windows keeps the folder of a running one. */
   const stop = async () => {
+    // There the child is cmd.exe, and the server behind it ends with its stdin.
+    child.stdin.end();
     child.kill();
-    await exited;
+    await closed;
     packed.cleanup();
     rmSync(home, { recursive: true, force: true });
   };
