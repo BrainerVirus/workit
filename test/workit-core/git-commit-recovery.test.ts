@@ -17,6 +17,7 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { commitTurn, hideUnstaged, stillRuns } from "@/packages/workit-core/src/git/hide-unstaged";
 import { sweepUnstagedBackups } from "@/packages/workit-core/src/git/unstaged-backups";
 import { useConfigHome, type ConfigHome } from "../shared/grant-home";
@@ -25,6 +26,9 @@ import { makeRemoteRepo, type RemoteRepo } from "@/test/shared/helpers/git-remot
 setDefaultTimeout(60_000);
 
 const CLI = path.resolve(import.meta.dir, "../../packages/workit-cli/src/main.ts");
+const HIDE_UNSTAGED = pathToFileURL(
+  path.resolve(import.meta.dir, "../../packages/workit-core/src/git/hide-unstaged.ts"),
+).href;
 let configHome: ConfigHome;
 beforeAll(() => {
   configHome = useConfigHome("wk-git-recovery-");
@@ -212,6 +216,59 @@ test("Given a killed commit, When several gc --unstaged --apply run at once, The
     [],
   );
 });
+
+test("Given a newer restore is there too, When one takes its turn, Then its marker stays until that one is gone", async () => {
+  const store = path.join(partly().store, "turns");
+  mkdirSync(store, { recursive: true });
+  const newer = `restoring-${process.pid}-${Date.now() + 20_000}`;
+  writeFileSync(path.join(store, newer), "");
+  const others = () => readdirSync(store).filter((name) => name !== newer);
+  const child = spawn(process.execPath, [
+    "-e",
+    `const { restoreTurn } = await import(${JSON.stringify(HIDE_UNSTAGED)});
+     const turn = restoreTurn(${JSON.stringify(store)});
+     process.exit("busy" in turn ? 1 : 0);`,
+  ]);
+  const ended = new Promise<number | null>((resolve) => child.once("close", resolve));
+  const deadline = Date.now() + 8_000;
+  while (!others().length && Date.now() < deadline) await Bun.sleep(5);
+  const [first] = others();
+  const seen = new Set<string>();
+  for (let look = 0; look < 60; look++) {
+    seen.add(others().join());
+    await Bun.sleep(5);
+  }
+  rmSync(path.join(store, newer));
+
+  expect([...seen]).toEqual([first]);
+  expect(await ended).toBe(0);
+});
+
+// On Windows the looks are slow by themselves, and five in a row pass the ten seconds.
+test.skipIf(process.platform === "win32")(
+  "Given looks that take long, When five restores want their turn at once, Then each gets it and never two together",
+  async () => {
+    const store = path.join(partly().store, "turns");
+    mkdirSync(store, { recursive: true });
+    const run = () => {
+      const child = spawn(process.execPath, [
+        "-e",
+        `const fs = (await import("node:fs")).default;
+         const read = fs.readdirSync;
+         fs.readdirSync = (...args) => { const found = read(...args); Bun.sleepSync(60); return found; };
+         const { restoreTurn } = await import(${JSON.stringify(HIDE_UNSTAGED)});
+         const turn = restoreTurn(${JSON.stringify(store)});
+         if ("busy" in turn) process.exit(1);
+         fs.mkdirSync(${JSON.stringify(path.join(store, "at-work"))});
+         Bun.sleepSync(20);
+         fs.rmdirSync(${JSON.stringify(path.join(store, "at-work"))});
+         turn.leave();`,
+      ]);
+      return new Promise<number | null>((resolve) => child.once("close", resolve));
+    };
+    expect(await Promise.all(Array.from({ length: 5 }, run))).toEqual([0, 0, 0, 0, 0]);
+  },
+);
 
 test("Given an edit made during the hooks that a formatter job stages, When a later job refuses the commit, Then a copy with the edit is kept and named", async () => {
   const repo = partly(
