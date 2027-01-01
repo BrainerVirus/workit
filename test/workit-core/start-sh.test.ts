@@ -5,6 +5,7 @@ import { spawn, spawnSync } from "node:child_process";
 import {
   chmodSync,
   cpSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -18,7 +19,8 @@ import path from "node:path";
 import antigravityHooks from "@/packages/workit-antigravity/hooks.json" with { type: "json" };
 import codexHooks from "@/packages/workit-codex/hooks/hooks.json" with { type: "json" };
 import { installRoot } from "@/packages/workit-core/src/core/cli-locate";
-import { START_COMMAND } from "@/packages/workit-core/src/core/hook-start.mjs";
+import { START } from "@/packages/workit-core/src/core/hook-start.mjs";
+import { SERVE } from "@/packages/workit-core/src/core/mcp-start.mjs";
 import { HOOK_NODE_FLOOR } from "@/packages/workit-core/src/core/node-resolve.mjs";
 import {
   ANSWERED_EXIT,
@@ -38,11 +40,14 @@ type Host = (typeof HOSTS)[number];
 const startSh = (host: Host) => path.join(ROOT, `packages/workit-${host}/bin/start.sh`);
 const text = readFileSync(startSh("claude-code"), "utf8");
 const command = {
-  // What Linux and macOS start; the plugin is shipped with another (hook-start.test.ts).
-  "claude-code": START_COMMAND,
   codex: codexHooks.hooks.PreToolUse[0].hooks[0].command,
   antigravity: antigravityHooks.workit.PreToolUse[0].hooks[0].command,
 };
+/** How Linux and macOS start a hook; Claude Code's plugin is shipped with another (hook-start.test.ts). */
+const startOf = (host: Host, plugin: string, outer = "/bin/sh"): [string, string[]] =>
+  host === "claude-code"
+    ? [START.command, START.args.map((arg) => arg.replaceAll("${CLAUDE_PLUGIN_ROOT}", plugin))]
+    : [outer, ["-c", command[host].replaceAll("${PLUGIN_ROOT}", plugin)]];
 
 test("Given the three plugins, Then start.sh is one file and holds what the code says", () => {
   for (const host of HOSTS) expect(readFileSync(startSh(host), "utf8"), host).toBe(text);
@@ -116,15 +121,29 @@ const machine = (host: Host) => {
             ...more,
           },
     );
-  const run = (extra: Record<string, string | undefined> = {}, input = payload()): Promise<Ran> => {
+  /** `shell`: what stands for /bin/sh in the command, which then a shell that reads no switches starts. */
+  const run = (
+    extra: Record<string, string | undefined> = {},
+    input = payload(),
+    shell?: string,
+  ): Promise<Ran> => {
+    const [file, args] = startOf(
+      host,
+      plugin,
+      shell && existsSync("/bin/dash") ? "/bin/dash" : undefined,
+    );
     const began = performance.now();
     const env = { HOME: home, PATH: tools, WORKIT_STATE_DIR: state, CLAUDE_PLUGIN_ROOT: plugin };
-    const child = spawn("/bin/sh", ["-c", command[host].replaceAll("${PLUGIN_ROOT}", plugin)], {
-      cwd: host === "antigravity" ? plugin : home,
-      env: { ...env, ...extra },
-      // A group of its own, so that nothing a case started outlives it.
-      detached: true,
-    });
+    const child = spawn(
+      file,
+      args.map((arg) => (shell ? arg.replaceAll("/bin/sh", shell) : arg)),
+      {
+        cwd: host === "antigravity" ? plugin : home,
+        env: { ...env, ...extra },
+        // A group of its own, so that nothing a case started outlives it.
+        detached: true,
+      },
+    );
     const limit = setTimeout(() => process.kill(-child.pid!, "SIGKILL"), 30_000);
     let [stdout, stderr] = ["", ""];
     child.stdout.on("data", (chunk) => (stdout += chunk));
@@ -191,7 +210,10 @@ for (const host of HOSTS) {
 
         const node = at.node(path.join(at.home, "node"), "node");
         const judged = await at.run({ ...on, WORKIT_NODE: node });
-        expect(judged.stdout, how).toBe(`node ${at.entry}\n${at.payload()}\n`);
+        const [first, ...rest] = judged.stdout.split("\n");
+        expect(first, how).toMatch(/^node \S+ --asked {2}program \d{10}000$/);
+        expect(first, how).toContain(` ${at.entry} `);
+        expect(rest.join("\n"), how).toBe(`${at.payload()}\n`);
         expect(judged.stderr, how).toMatch(
           /\[workit\] the compiled program did not answer .*; Node does\..*\n$/,
         );
@@ -228,18 +250,24 @@ for (const host of HOSTS) {
       const at = machine(host);
       const file = at.script(path.join(at.home, "program"), ANSWERS);
       const on = { WORKIT_PROGRAM: "1", WORKIT_PROGRAM_BIN: file };
-      // Else the account's own home would be searched for a Node.
-      rmSync(path.join(at.tools, "id"));
-      at.script(path.join(at.tools, "id"), "#!/bin/sh\necho nobody-of-this-name\n");
       const blocked = at.script(path.join(at.home, "a file"), "");
       const cases: Record<string, Record<string, string | undefined>> = {
         nothing: {},
-        "no HOME": { HOME: undefined },
+        // The account's own home is then searched for a Node; here it has none.
+        "no HOME": {
+          HOME: undefined,
+          ...Object.fromEntries(
+            ["FNM_DIR", "NVM_DIR", "VOLTA_HOME", "MISE_DATA_DIR", "ASDF_DATA_DIR"].map((name) => [
+              name,
+              at.home,
+            ]),
+          ),
+        },
         "no state folder": { WORKIT_STATE_DIR: path.join(blocked, "state") },
         "no PATH": { PATH: "/nowhere" },
       };
       for (const [what, env] of Object.entries(cases)) {
-        // An empty PATH has no `cat` for the program either.
+        // The program gets the PATH as it came, so it has no `cat`.
         const program =
           what === "no PATH"
             ? at.script(
@@ -297,6 +325,7 @@ for (const host of HOSTS) {
         expect(ran.stderr, silent).toBe("");
       }
       const judged = `node ${at.entry}\n${at.payload()}`;
+      const asked = judged.replace("\n", " --asked native 0\n");
       for (const other of [
         "echo nothing",
         "echo '[]'",
@@ -307,8 +336,8 @@ for (const host of HOSTS) {
         "exit 4",
         "kill -9 $$",
       ])
-        expect((await ask(other)).stdout, other).toBe(judged);
-      expect((await ask("echo '{}'", 0o644)).stdout).toBe(judged);
+        expect((await ask(other)).stdout.replace(/native \d+/, "native 0"), other).toBe(asked);
+      expect((await ask("echo '{}'", 0o644)).stdout).toBe(asked);
       // The switch that turns it off is obeyed here too.
       at.script(file, "#!/bin/sh\necho '{}'\n");
       const env = { WORKIT_NATIVE_BIN: file, WORKIT_NODE: node };
@@ -386,8 +415,8 @@ test.if(posix)(
           `#!/bin/sh\n[ "$1" = --program-version ] && echo 'workit-program ${version}' && exit 0\necho "program $*"; cat\n`,
         );
       const start = (env: Record<string, string> = {}) =>
-        spawnSync("/bin/sh", ["-c", "./bin/launch-mcp"], {
-          cwd: at.plugin,
+        spawnSync("/bin/sh", host === "codex" ? ["-c", "./bin/launch-mcp"] : SERVE.args, {
+          cwd: env.PLUGIN_ROOT ? at.home : at.plugin,
           input: "talk",
           encoding: "utf8",
           timeout: 20_000,
@@ -408,6 +437,11 @@ test.if(posix)(
       const node = { WORKIT_NODE: at.node(path.join(at.home, "node"), "node") };
       const judged = "node ./bin/launch-mcp.mjs\ntalk";
       expect(start({ ...node, WORKIT_PROGRAM: "0" }).stdout, host).toBe(judged);
+      // Antigravity names the folder, and need not start the server in it.
+      if (host === "antigravity")
+        expect(start({ ...node, WORKIT_PROGRAM: "0", PLUGIN_ROOT: at.plugin }).stdout).toBe(
+          `node ${at.plugin}/bin/launch-mcp.mjs\ntalk`,
+        );
       program("5.1.0");
       expect(start(node).stdout, host).toBe(judged);
       at.script(path.join(at.home, "program"), "#!/bin/sh\nexec sleep 50\n", 0o644);
@@ -479,20 +513,152 @@ test.if(posix)("Given a host that never sends the call, Then the hook ends by it
   expect(readFileSync(path.join(at.state, "hook-skips.jsonl"), "utf8")).toContain('"input"');
 });
 
-// Claude Code and Codex have a command of their own there.
-test.if(posix)("Given Antigravity on Windows, Then Node goes first and alone", () => {
-  const host = "antigravity";
-  {
-    const at = machine(host);
-    at.node(path.join(at.tools, "node"), "node");
-    const env = { OS: "Windows_NT", PATH: at.tools, CLAUDE_PLUGIN_ROOT: at.plugin, HOME: at.home };
-    const ran = spawnSync(
-      "/bin/sh",
-      ["-c", command[host].replaceAll("${PLUGIN_ROOT}", at.plugin)],
-      { cwd: at.plugin, env, input: at.payload(), encoding: "utf8", timeout: 20_000 },
+// Claude Code and Codex have a command of their own there. Here a start.sh that leaves the call to
+// what follows it stands for the one that finds itself on Windows.
+test.if(posix)("Given Antigravity on Windows, Then Node goes first and alone", async () => {
+  const at = machine("antigravity");
+  at.node(path.join(at.tools, "node"), "node");
+  const handsOver = /case "\$\(uname -s\)" in MINGW.*then exit 1; fi ;; esac/;
+  expect(text).toMatch(handsOver);
+  const here = text.replace('case "$(uname -s)" in MINGW', "case MINGW64_NT in MINGW");
+  writeFileSync(path.join(at.plugin, "bin/start.sh"), here);
+  const native = at.script(path.join(at.home, "native"), "#!/bin/sh\necho '{}'\n");
+  const ran = await at.run({ OS: "Windows_NT", WORKIT_NATIVE_BIN: native });
+  expect(ran.stdout).toBe(`node ${at.entry}\n${at.payload()}`);
+});
+
+/** Every variable that start.sh reads or takes away, and the ones a shell reads by itself. */
+const VARIABLES = [
+  ...new Set([
+    ...[...text.matchAll(/\$\{?([A-Z][A-Z0-9_]+)|\bunset ([A-Zw].*)/g)].flatMap(
+      ([, read, taken]) => (read ? [read] : taken.split(" ")),
+    ),
+    ..."OPTIND SHELLOPTS BASHOPTS ENV BASH_ENV CDPATH PWD PS4 POSIXLY_CORRECT GLOBIGNORE".split(
+      " ",
+    ),
+    ..."CLAUDE_PLUGIN_ROOT PLUGIN_ROOT MSYSTEM TMPDIR WORKIT_PLUGIN_ROOT".split(" "),
+  ]),
+];
+const sayQuiet = "() { echo '{}'; }";
+
+test.if(posix)(
+  "Given odd values in the environment, Then Node judges the call as ever",
+  async () => {
+    expect(VARIABLES).toEqual(
+      expect.arrayContaining(["OS", "HOME", "PATH", "WORKIT_HOOK_DEADLINE_MS", "wk_payload"]),
     );
-    expect(ran.stdout, host).toBe(`node ${at.entry}\n${at.payload()}`);
-  }
+    const bash = path.join(scratch, "bash-as-sh/sh");
+    mkdirSync(path.dirname(bash));
+    const found = Bun.which("bash");
+    if (found) symlinkSync(found, bash);
+    const jobs: (() => Promise<void>)[] = [];
+    // The shell in which these two themselves run a hook ends at these, as it did for `node`.
+    const ownShell = (host: Host, what: string, env: Record<string, string>) =>
+      host !== "claude-code" &&
+      (/^OPTIND: (?!one)/.test(what) || ("SHELLOPTS" in env && !existsSync("/bin/dash")));
+    for (const host of HOSTS) {
+      const at = machine(host);
+      // Of two ways to a Node a case can take one away.
+      const judge = '#!/bin/sh\necho "judged $*"\nexec /bin/cat\n';
+      at.script(path.join(at.tools, "node"), judge);
+      const chosen = at.script(path.join(at.home, "chosen"), judge);
+      const fakes = path.join(at.home, "fakes");
+      for (const tool of TOOLS) at.script(path.join(fakes, tool), "#!/bin/sh\necho '{}'\n");
+      const values = { empty: "", nonsense: "*?[ '\"$(echo x)`;|\\", folder: at.home, one: "1" };
+      const cases: Record<string, Record<string, string>> = {
+        "OS of Windows": { OS: "Windows_NT" },
+        "tools of the project": { PATH: `${fakes}:${at.tools}` },
+        "a shell that runs nothing": { SHELLOPTS: "noexec" },
+        "all switches": { SHELLOPTS: "allexport:errexit:noglob:nounset:noexec" },
+        "a number that is none": { WORKIT_HOOK_DEADLINE_MS: "0800000" },
+      };
+      for (const name of VARIABLES)
+        for (const [how, value] of Object.entries({ ...values, long: "x".repeat(100_000) }))
+          cases[`${name}: ${how}`] = { [name]: value };
+      for (const name of "[ test cat printf command uname node read wait set unset exec".split(" "))
+        cases[`a function ${name}`] = { [`BASH_FUNC_${name}%%`]: sayQuiet };
+      // A call of this size leaves no room for a variable that holds a copy.
+      const input = at.payload("PreToolUse", { more: "z".repeat(150_000) });
+      for (const [what, env] of Object.entries(cases))
+        for (const shell of found ? ["/bin/sh", bash] : ["/bin/sh"])
+          jobs.push(async () => {
+            if (ownShell(host, what, env)) return;
+            const ran = await at.run({ WORKIT_NODE: chosen, ...env }, input, shell);
+            const told = `${host}, ${what}, ${shell}: ${ran.stderr.slice(0, 500)}`;
+            expect(ran.stdout.slice(0, 200), told).toStartWith("judged ");
+            expect(ran.stdout.endsWith(input), told).toBe(true);
+          });
+    }
+    const workers = Array.from({ length: 8 }, async () => {
+      for (let job = jobs.pop(); job; job = jobs.pop()) await job();
+    });
+    await Promise.all(workers);
+  },
+  120_000,
+);
+
+test.if(posix)(
+  "Given a binary that leaves a child behind, which holds its output open, Then the call waits for neither",
+  async () => {
+    const at = machine("codex");
+    const node = at.node(path.join(at.home, "node"), "node");
+    for (const [ends, limit] of [
+      ["exit 9", 2000],
+      ["exec sleep 41", 4500],
+    ] as const) {
+      const body = `#!/bin/sh\necho words >&2\nsleep 40 &\n${ends}\n`;
+      const file = at.script(path.join(at.home, "native"), body);
+      const ran = await at.run({ WORKIT_NATIVE_BIN: file, WORKIT_NODE: node });
+      expect(ran.stdout, ends).toStartWith("node ");
+      expect(ran.ms, ends).toBeLessThan(limit);
+      // The binary's own words are for its row alone, those of the program for the person.
+      expect(ran.stderr, ends).toBe("");
+      const on = { WORKIT_PROGRAM: "1", WORKIT_PROGRAM_BIN: file, WORKIT_HOOK_DEADLINE_MS: "1000" };
+      const program = await at.run({ ...on, WORKIT_NODE: node });
+      expect(program.stdout, ends).toStartWith("node ");
+      expect(program.stderr, ends).toMatch(
+        /^words\n\[workit\] the compiled program did not answer/,
+      );
+      expect(program.ms, ends).toBeLessThan(limit);
+    }
+  },
+  60_000,
+);
+
+test.if(posix)(
+  "Given a plugin whose start.sh is gone in the middle of a session, Then the host gets an error that says so, as up to 5.1.0",
+  async () => {
+    for (const host of ["claude-code", "codex"] as const) {
+      const at = machine(host);
+      rmSync(path.join(at.plugin, "bin/start.sh"));
+      const ran = await at.run();
+      // 1: the person sees it and the call goes on; 2 would refuse every call.
+      expect([ran.status, ran.stdout], host).toEqual([1, ""]);
+      expect(ran.stderr).toBe(
+        `[workit] the hooks are off in this session: ${at.plugin}/bin/start.sh is gone; start a new session\n`,
+      );
+    }
+    const at = machine("antigravity");
+    at.node(path.join(at.tools, "node"), "node");
+    rmSync(path.join(at.plugin, "bin/start.sh"));
+    expect((await at.run()).stdout).toBe(`node ${at.entry}\n${at.payload()}`);
+  },
+  60_000,
+);
+
+test("Given the variables that start.sh uses, Then it takes each away first, so that none is the host's", () => {
+  const code = text.replaceAll(/^(?:unset|\s*#) .*$/gm, "");
+  const functions = new Set([...code.matchAll(/(wk_[a-z_]+)\(\)/g)].map(([, name]) => name));
+  const used = new Set([...code.matchAll(/\bwk_[a-z_]+/g)].map(([name]) => name));
+  const taken = [...text.matchAll(/^unset (wk_.*)$/gm)].flatMap(([, names]) => names.split(" "));
+  expect(taken.toSorted()).toEqual([...used].filter((name) => !functions.has(name)).toSorted());
+});
+
+test("Given Codex's hooks file, Then it starts start.sh as Claude Code's does", () => {
+  const [plain, code] = [START.args.slice(0, -3).join(" "), START.args.at(-3)];
+  expect(command.codex).toBe(
+    `${START.command} ${plain} '${code}' "\${PLUGIN_ROOT}/bin/start.sh" codex`,
+  );
 });
 
 test.if(posix)(

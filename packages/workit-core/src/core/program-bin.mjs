@@ -28,8 +28,22 @@ export const CANNOT_JUDGE_EXIT = 70;
 export const ASKED_BY_SHELL_ENV = "WORKIT_PROGRAM_ASKED";
 /** How the program then ends when it judged the call: no damaged or other file ends like this. */
 export const ANSWERED_EXIT = 90;
-/** What bin/start.sh asked before it started this Node: `native`, `program` or both. */
-export const ASKED_ENV = "WORKIT_HOOK_ASKED";
+/**
+ * bin/start.sh gives it to this Node with what it asked before, `native`, `program` or both, and
+ * since when.
+ */
+export const ASKED_FLAG = "--asked";
+
+/** The longest that a host waits for a hook, in ms. */
+const HOST_WAITS_MS = 60_000;
+/**
+ * When the call began, as a launcher said it; undefined for a time that no hook call can have.
+ * @param {string | undefined} said
+ */
+export const startedAt = (said, now = Date.now()) => {
+  const at = Number(said);
+  return at > now - HOST_WAITS_MS && at <= now ? at : undefined;
+};
 
 /**
  * How long the program may take. Less than the hook may (hooks/deadline.ts HOST_HARD_LIMITS), so
@@ -37,9 +51,9 @@ export const ASKED_ENV = "WORKIT_HOOK_ASKED";
  * @param {string} host
  */
 export const programLimitMs = (host, env = process.env) => {
+  const limit = host === "claude_code" ? 8_000 : 16_000;
   const given = Number(env.WORKIT_HOOK_DEADLINE_MS);
-  if (given > 0) return given;
-  return host === "claude_code" ? 8_000 : 16_000;
+  return given > 0 ? Math.min(given, limit) : limit;
 };
 
 /** From here on a tool call that nobody judges in time is refused: programFailed() in core/compiled.ts reads it. */
@@ -48,16 +62,15 @@ const noteFailed = () => {
 };
 
 /**
- * Reads, for a launcher, what bin/start.sh did before it, and takes it out of the environment.
- * The time that a program which did not answer took counts for this hook's deadline.
+ * Reads, for a launcher, what bin/start.sh did before it. The time that a program which did not
+ * answer took counts for this hook's deadline.
  */
-export const takeAsked = (env = process.env) => {
-  const asked = (env[ASKED_ENV] ?? "").split(" ");
-  const started = Number(env[STARTED_ENV]);
-  delete env[ASKED_ENV];
-  delete env[STARTED_ENV];
+export const takeAsked = (argv = process.argv) => {
+  const [flag, what = "", since] = argv.slice(2);
+  const asked = flag === ASKED_FLAG ? what.split(" ") : [];
+  const started = flag === ASKED_FLAG ? startedAt(since) : undefined;
   // processStart() in core/compiled.ts reads it.
-  if (started > 0) /** @type {any} */ (globalThis).workitStartedAt = started;
+  if (started) /** @type {any} */ (globalThis).workitStartedAt = started;
   // start.sh goes on to Node only when the program gave no answer.
   const program = asked.includes("program");
   if (program) noteFailed();
@@ -178,7 +191,7 @@ export const askProgram = ({ script, version, payload, limitMs, env = process.en
     killSignal: "SIGKILL",
     maxBuffer: 64 * 1024 * 1024,
     windowsHide: true,
-    env: { ...env, [STARTED_ENV]: String(performance.timeOrigin) },
+    env: { ...env, [STARTED_ENV]: String(performance.timeOrigin), [ASKED_BY_SHELL_ENV]: undefined },
   });
   const failed = (/** @type {string} */ how) => {
     noteFailed();

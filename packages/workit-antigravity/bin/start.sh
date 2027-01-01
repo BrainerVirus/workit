@@ -10,10 +10,33 @@
 # When none can: with the program off the hooks are off, as they always were without a Node, and
 # the session is told. With it on, a tool call is refused: nobody judged it.
 # On Windows Claude Code does not come here, and for the others Node goes first and alone.
-# Claude Code sources this file, so it has no $0 there (core/hook-start.mjs); every name starts
-# with wk_, since an assignment would change a variable of the host that is exported.
+# The hooks files start it through `env -u`, without the variables that change how a shell itself
+# reads a file. Every name here starts with wk_.
 # macOS reads it with bash 3.2, which ends $( ) at the `)` of a case pattern without its `(`, and
 # takes an apostrophe of a comment in there for a quote.
+
+# This file works alike in every environment: with no function, and none of its own names, from
+# outside, with the tools of the system first; Node and the program get the PATH as it came. A new
+# variable here belongs in the lists below (a test compares them).
+unset -f cat command date echo head id kill mkdir node printf read sed set sleep sort tail test
+unset -f uname unset wait
+case ${BASH_VERSION:-} in
+  # These take a name like this one away only while they do not keep to POSIX.
+  3.* | 4.*) if (set +o posix) 2>/dev/null; then set +o posix && unset -f [ && set -o posix; fi ;;
+  *) unset -f [ ;;
+esac
+unset FUNCNEST IFS TMOUT WORKIT_HOOK_ASKED WORKIT_PROGRAM_ASKED WORKIT_PROGRAM_STARTED
+unset wk_answered wk_asked wk_began wk_both wk_cause wk_child wk_count wk_dir wk_end wk_event
+unset wk_failed wk_file wk_flag wk_floor wk_found wk_given wk_home wk_host wk_host_path wk_id
+unset wk_install wk_key wk_label wk_left wk_limit wk_line wk_major wk_name wk_native wk_newest
+unset wk_out wk_own wk_packages wk_path wk_payload wk_program wk_record wk_rest wk_root wk_script
+unset wk_secs wk_sleep wk_spec wk_spent wk_state wk_target wk_targets wk_text wk_user wk_v
+unset wk_watch wk_what
+wk_host_path=${PATH:-}
+PATH=/usr/bin:/bin${PATH:+:$PATH}
+
+# wk_which <name>: where the PATH of the host has it.
+wk_which() { (PATH=$wk_host_path && command -v "$1") 2>/dev/null; }
 
 wk_host=$1
 wk_what=${2:-hook}
@@ -22,7 +45,6 @@ case $0 in */bin/*) wk_root=${0%/bin/*} ;; *) wk_root=. ;; esac
 wk_limit=16
 case $wk_host in
   claude-code)
-    wk_root=${CLAUDE_PLUGIN_ROOT:-$wk_root}
     wk_label=claude_code wk_name="Claude Code" wk_limit=8 wk_what=hook
     wk_script=$wk_root/bin/workit-hook.mjs
     ;;
@@ -39,9 +61,10 @@ case $wk_host in
     ;;
 esac
 
-if [ "${OS:-}" = Windows_NT ] && command -v node >/dev/null 2>&1; then
-  # hooks.json goes on with `node` itself, which still has the payload.
-  exit 1
+# On Windows Antigravity's hooks.json goes on with `node` itself, which still has the payload. The
+# others have nothing behind this file.
+if [ "$wk_name:${OS:-}" = Antigravity:Windows_NT ]; then
+  case "$(uname -s)" in MINGW* | MSYS* | CYGWIN*) if wk_which node >/dev/null; then exit 1; fi ;; esac
 fi
 
 # The state dir as core/workit-paths.mjs resolves it (STATE_DIR_SH; a test holds it verbatim).
@@ -75,7 +98,7 @@ wk_wait() {
     sleep "$1" &
     wk_sleep=$!
     wait $wk_sleep && kill -9 $wk_child
-  ) </dev/null >/dev/null 2>&1 3<&- 4>&- &
+  ) </dev/null >/dev/null 2>&1 3>&- 4>&- &
   wk_watch=$!
   wait $wk_child
   wk_end=$?
@@ -83,15 +106,29 @@ wk_wait() {
   return $wk_end
 }
 
-# wk_ask <seconds> <command…>: gives it the payload and keeps what it prints in $wk_out. Its own
-# words go out through 4; what the shell says when it crashes goes nowhere.
+# wk_ask <seconds> <command…>: gives it the payload, keeps what it prints in $wk_out and passes on
+# its own words; what the shell says when it crashes goes nowhere. Both are read up to a last line
+# that is written when it has ended, not up to the end of the pipe: a process that it left behind
+# can hold that open for as long as it likes.
 wk_ask() {
   wk_secs=$1
   shift
   wk_out=$(
-    exec 4>&2 2>/dev/null
-    printf '%s' "$wk_payload" | "$@" 2>&4 4>&- &
-    wk_wait "$wk_secs"
+    exec 5>&2 2>/dev/null
+    {
+      {
+        printf '%s' "$wk_payload" | PATH=$wk_host_path "$@" 2>&4 3>&- 4>&- &
+        wk_wait "$wk_secs"
+        wk_end=$?
+        printf '\nwk-ended %s\n' "$wk_end" >&4
+        printf '\nwk-ended %s\n' "$wk_end"
+      } 4>&1 >&3 5>&- | while IFS= read -r wk_line; do
+        case $wk_line in ('wk-ended '*) exit ;; (?*) printf '%s\n' "$wk_line" >&5 ;; esac
+      done 3>&-
+    } 3>&1 | while IFS= read -r wk_line; do
+      case $wk_line in ('wk-ended '*) exit "${wk_line#wk-ended }" ;; esac
+      printf '%s\n' "$wk_line"
+    done
   )
 }
 
@@ -100,7 +137,10 @@ wk_row() {
   if [ -z "${HOME:-}" ]; then HOME=$wk_home; fi
   wk_state=$(workit_state_dir)
   wk_file=$wk_state/hook-runs/${wk_label}__$1__failed.json
+  if [ -e "$wk_file" ] && [ ! -f "$wk_file" ]; then return; fi
   wk_count=$(sed -n 's/.*"count":\([0-9]*\).*/\1/p' "$wk_file" 2>/dev/null | head -n 1)
+  # A number that no shell counts with ends the shell.
+  case $wk_count in 0* | ?????????*) wk_count=0 ;; esac
   wk_cause=$2
   case $wk_cause in *[\"\\]*) wk_cause="the path holds a character that is not written here" ;; esac
   mkdir -p "$wk_state/hook-runs" 2>/dev/null &&
@@ -150,7 +190,7 @@ wk_on() {
 # wk_version <package.json>
 wk_version() {
   wk_found=
-  if [ ! -r "$1" ]; then return 1; fi
+  if [ ! -f "$1" ] || [ ! -r "$1" ]; then return 1; fi
   while IFS= read -r wk_line || [ -n "$wk_line" ]; do
     case $wk_line in
       *'"version"'*)
@@ -187,7 +227,7 @@ wk_find_program() {
 # wk_nodes <function>: calls it with one Node after the other, in the order of node-resolve.mjs.
 wk_floor=24
 wk_nodes() {
-  "$1" "$(command -v node 2>/dev/null)"
+  "$1" "$(wk_which node)"
   "$1" "${WORKIT_NODE:-}"
   wk_record=$(HOME=$wk_home; workit_state_dir)/node.json
   wk_path=$(sed -n 's/.*"path"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$wk_record" 2>/dev/null | head -n 1)
@@ -213,7 +253,7 @@ wk_nodes() {
   )
   "$1" "$wk_newest"
   if [ "$wk_label" = antigravity_cli ] || [ "$wk_label" = antigravity_t3 ]; then
-    "$1" "$(command -v agy-node 2>/dev/null)"
+    "$1" "$(wk_which agy-node)"
   fi
 }
 
@@ -224,12 +264,18 @@ if [ "$wk_what" = mcp ]; then
     wk_ask 10 "$wk_program" --program-version 2>/dev/null
     wk_version "$wk_root/package.json"
     # One of another version refuses this plugin's files, and nothing could follow it.
-    if [ "$wk_out" = "workit-program $wk_found" ]; then exec "$wk_program" "$wk_root/dist/launch-mcp.js"; fi
+    if [ "$wk_out" = "workit-program $wk_found" ]; then
+      PATH=$wk_host_path
+      exec "$wk_program" "$wk_root/dist/launch-mcp.js"
+    fi
     printf '[workit] the compiled program %s does not start, or is not of version %s; Node runs the MCP server\n' \
       "$wk_program" "$wk_found" >&2
   fi
   wk_serve() {
-    if [ -x "$1" ] && "$1" -v >/dev/null 2>&1 </dev/null; then exec "$1" "$wk_root/bin/launch-mcp.mjs"; fi
+    if [ -x "$1" ] && PATH=$wk_host_path "$1" -v >/dev/null 2>&1 </dev/null; then
+      PATH=$wk_host_path
+      exec "$1" "$wk_root/bin/launch-mcp.mjs"
+    fi
   }
   wk_nodes wk_serve
   printf '[workit] %s MCP server unavailable: no Node %s or newer was found; run `workit setup` in a terminal\n' \
@@ -238,8 +284,14 @@ if [ "$wk_what" = mcp ]; then
 fi
 
 # --- A hook ----------------------------------------------------------------------------------------
-# For tests: the hook's own deadline, in whole seconds.
-case ${WORKIT_HOOK_DEADLINE_MS:-} in '' | *[!0-9]*) ;; *) wk_limit=$(((WORKIT_HOOK_DEADLINE_MS + 999) / 1000)) ;; esac
+# The hook's own deadline, in whole seconds, where it is a shorter one than this.
+case ${WORKIT_HOOK_DEADLINE_MS:-} in
+  '' | 0* | *[!0-9]* | ??????*) ;;
+  *)
+    wk_given=$(((WORKIT_HOOK_DEADLINE_MS + 999) / 1000))
+    if [ "$wk_given" -lt "$wk_limit" ]; then wk_limit=$wk_given; fi
+    ;;
+esac
 
 # wk_refuse <reason>: the answer that stops a tool call.
 wk_refuse() {
@@ -424,17 +476,19 @@ if wk_find_program && ! wk_from_source; then
 fi
 
 # --- 3. Node ---------------------------------------------------------------------------------------
-if [ -n "$wk_asked" ]; then
-  # So that the launcher does not ask them again (takeAsked in core/program-bin.mjs).
-  WORKIT_HOOK_ASKED=$wk_asked
-  export WORKIT_HOOK_ASKED
-  # What they took counts for the launcher's time (STARTED_ENV of core/program-bin.mjs).
-  if [ -z "$wk_began" ] && [ "$wk_spent" -gt 0 ]; then wk_began=$(($(date +%s) - wk_spent)); fi
-  if [ -n "$wk_began" ]; then
-    WORKIT_PROGRAM_STARTED=$((wk_began * 1000))
-    export WORKIT_PROGRAM_STARTED
-  fi
+# wk_node <node>: the launcher is told what was asked, so that it does not ask again, and since when:
+# that time counts for its own (takeAsked in core/program-bin.mjs).
+if [ -n "$wk_asked" ] && [ -z "$wk_began" ] && [ "$wk_spent" -gt 0 ]; then
+  wk_began=$(($(date +%s) - wk_spent))
 fi
+wk_node() {
+  if [ -n "$wk_asked" ]; then
+    set -- "$1" "$wk_script" --asked "$wk_asked" "$((${wk_began:-0} * 1000))"
+  else
+    set -- "$1" "$wk_script"
+  fi
+  if [ -n "$wk_both" ]; then wk_ask "$wk_left" "$@"; else printf '%s' "$wk_payload" | PATH=$wk_host_path "$@"; fi
+}
 # After a program that gave no answer Node has a limit too: when the host ends a hook that is late,
 # the call goes on, judged by nobody. These seconds are for both, and less than the host waits.
 wk_both=
@@ -451,7 +505,7 @@ wk_run() {
   if [ -n "$wk_both" ]; then
     wk_left=$((wk_both - $(date +%s) + wk_began))
     if [ "$wk_left" -lt 1 ]; then wk_left=1; fi
-    wk_ask "$wk_left" "$1" "$wk_script"
+    wk_node "$1"
     wk_end=$?
     if [ "$wk_end" = 137 ]; then
       wk_row PreToolUse "the compiled program gave no answer, and Node none in time"
@@ -463,11 +517,11 @@ wk_run() {
       exit 0
     fi
   else
-    printf '%s' "$wk_payload" | "$1" "$wk_script"
+    wk_node "$1"
     wk_end=$?
     if [ "$wk_end" = 0 ]; then exit 0; fi
   fi
-  wk_v=$("$1" -v 2>/dev/null </dev/null) || return 0
+  wk_v=$(PATH=$wk_host_path "$1" -v 2>/dev/null </dev/null) || return 0
   wk_v=${wk_v#v}
   if [ "$wk_name" != Antigravity ] && { [ "$wk_end" = 2 ] || ! wk_on ''; }; then exit "$wk_end"; fi
   wk_give_up "the hook ran on Node ${wk_v%%[!0-9.]*} and failed" \

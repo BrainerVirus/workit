@@ -12,11 +12,12 @@ import {
   ANSWERED_EXIT,
   ASKED_BY_SHELL_ENV,
   STARTED_ENV,
+  startedAt,
 } from "@workit-dev/core/src/core/program-bin.mjs";
 import { NPM_STAND_IN } from "./install/node";
 import pkg from "../package.json" with { type: "json" };
 
-const startedAt = Number(process.env[STARTED_ENV]) || performance.timeOrigin;
+const began = startedAt(process.env[STARTED_ENV]) ?? performance.timeOrigin;
 const byShell = process.env[ASKED_BY_SHELL_ENV] === "1";
 // Meant for this process alone.
 delete process.env[STARTED_ENV];
@@ -29,7 +30,7 @@ setCompiledParts(
     "ytrack-guard.js": () =>
       require("@workit-dev/core/src/hooks/ytrack-guard") as typeof import("@workit-dev/core/src/hooks/ytrack-guard"),
   },
-  startedAt,
+  began,
 );
 
 const cli = async (): Promise<unknown> => (await import("./main")).runCli();

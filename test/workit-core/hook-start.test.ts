@@ -10,12 +10,13 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { startClaudeHooksWithoutNode } from "@/packages/workit-cli/src/admin/host-install";
-import { START_COMMAND, startWithoutNode } from "@/packages/workit-core/src/core/hook-start.mjs";
+import { START, startWithoutNode } from "@/packages/workit-core/src/core/hook-start.mjs";
 import { installedPlugin, PLUGIN_DIR } from "@/test/workit-claude-code/plugin-helpers";
 import { isolatedEnv } from "@/test/shared/helpers/packages";
 
@@ -51,11 +52,9 @@ test("Given the installed plugin on Linux or macOS, Then every hook starts throu
   for (const platform of ["linux", "darwin"] as const) {
     const at = installed();
     expect(startWithoutNode(at.root, platform)).toBe(true);
-    expect(new Set(hooksIn(at.text()).map((hook) => JSON.stringify(hook.command)))).toEqual(
-      new Set([JSON.stringify(START_COMMAND)]),
-    );
+    for (const { command, args } of hooksIn(at.text())) expect({ command, args }).toEqual(START);
     const back = JSON.parse(at.text(), (_key, value) => {
-      if (value?.command !== START_COMMAND) return value;
+      if (value?.command !== START.command) return value;
       const args = ["${CLAUDE_PLUGIN_ROOT}/bin/workit-hook.mjs"];
       return { ...value, command: "node", args };
     });
@@ -77,6 +76,26 @@ test("Given Windows, a checkout, a release without start.sh or a file that canno
   const checkout = installed("code/workit/packages/workit-claude-code");
   expect(startWithoutNode(checkout.root, "linux")).toBe(false);
   expect(checkout.text()).toBe(shipped);
+
+  // A folder that is only named as Claude Code's, the whole profile in git, and links to a checkout.
+  const named = installed("cache/workit/workit/5.2.0");
+  expect(startWithoutNode(named.root, "linux")).toBe(false);
+  expect(named.text()).toBe(shipped);
+  const tracked = installed();
+  mkdirSync(path.join(tracked.home, ".git"));
+  expect(startWithoutNode(tracked.root, "linux")).toBe(false);
+  expect(tracked.text()).toBe(shipped);
+  if (process.platform !== "win32") {
+    for (const part of ["", "hooks", "hooks/hooks.json"]) {
+      const source = installed("code/packages/workit-claude-code");
+      const at = installed();
+      rmSync(path.join(at.root, part), { recursive: true });
+      symlinkSync(path.join(source.root, part), path.join(at.root, part));
+      expect(startWithoutNode(at.root, "linux"), part).toBe(false);
+      expect(source.text(), part).toBe(shipped);
+      expect(at.text(), part).toBe(shipped);
+    }
+  }
 
   const older = installed();
   rmSync(path.join(older.root, "bin/start.sh"));
@@ -108,7 +127,7 @@ test.if(process.platform !== "win32")(
     expect(start.status, start.stderr).toBe(0);
     expect(start.stdout).toContain("additionalContext");
     expect(new Set(hooksIn(at.text()).map(({ command }) => command))).toEqual(
-      new Set([START_COMMAND]),
+      new Set([START.command]),
     );
   },
   60_000,
@@ -128,7 +147,7 @@ test("Given setup or upgrade, Then it is the plugins Claude Code has on record w
     }),
   );
   startClaudeHooksWithoutNode(at.home, { HOME: at.home });
-  const wanted = process.platform === "win32" ? "node" : START_COMMAND;
+  const wanted = process.platform === "win32" ? "node" : START.command;
   expect(hooksIn(at.text())[0].command).toBe(wanted);
   expect(readFileSync(hooksFile(other), "utf8")).toBe(shipped);
 });
