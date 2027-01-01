@@ -223,7 +223,7 @@ test("Given an install whose launcher does not name its program, When an upgrade
     writeLaunchers({ env: on, installNode: "" });
     expect(planned(on), name).toBe(false);
     // bin/start.sh reads it, until Workit is uninstalled.
-    expect(existsSync(mark)).toBe(true);
+    expect(existsSync(mark)).toBe(process.platform !== "win32");
     const current = path.join(root, "current");
     expect(applyOwnedRemoval({ part: "current", path: current }, on).status).toBe("removed");
     expect(existsSync(mark)).toBe(false);

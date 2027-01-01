@@ -43,8 +43,8 @@ a file damaged without a change of size can still open that dialog.
 A program that cannot start cannot say so once the shell has become it. So `workit` starts it for its
 version first, and after that only once: the launcher empties `workit-program.started` beside it, and the
 program fills it as soon as it runs. When it is empty, or older than the program, the version is asked
-again. A program that a system blocks later, its file unchanged, thus costs one command; Node does the
-next and says so. `workit.cmd` on Windows still starts it twice.
+again. A program that a system blocks later, its file unchanged, or that is replaced by a file of an older
+date thus costs one command; Node does the next and says so. `workit.cmd` on Windows still starts it twice.
 
 `BUN_OPTIONS` with `--preload` in the user's environment stops the program at its start (Bun
 refuses it there), so Node runs Workit for them.

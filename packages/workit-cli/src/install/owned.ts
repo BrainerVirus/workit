@@ -106,9 +106,9 @@ const installedProgram = (
 };
 
 /** Leaves INSTALL_MARK. Without it bin/start.sh goes by the install alone. */
-const markInstall = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform): void =>
+const markInstall = (env: NodeJS.ProcessEnv): void =>
   bestEffort(() => {
-    const dir = stateDir(env, platform);
+    const dir = stateDir(env);
     mkdirSync(dir, { recursive: true });
     writeFileSync(path.join(dir, INSTALL_MARK), "bin/start.sh of the plugins reads this\n");
   });
@@ -170,7 +170,8 @@ export const writeLaunchers = (context: {
   const platform = context.platform ?? process.platform;
   const paths = ownedPaths(context.env, platform);
   const program = installedProgram(context.env, platform);
-  if (program) markInstall(context.env, platform);
+  // On Windows no call comes to bin/start.sh.
+  if (program && platform !== "win32") markInstall(context.env);
   const options = {
     root: paths.root,
     installNode: context.installNode,

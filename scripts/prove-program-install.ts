@@ -17,6 +17,7 @@ import {
   rmSync,
   statSync,
   truncateSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
@@ -160,6 +161,8 @@ const BROKEN: Record<string, (file: string) => void> = {
   "another program": (file) => {
     rmSync(file);
     copyFileSync(Bun.which("git"), file);
+    // A copy can keep an old date on macOS; the launcher sees by the date that the file is another.
+    utimesSync(file, new Date(), new Date());
   },
   ...(WINDOWS
     ? {
@@ -253,7 +256,10 @@ const main = async (): Promise<void> => {
       await says(both, candidate);
       need(existsSync(programIn(both)), "no compiled program was installed");
       need((await runtime(both)) === "program", "Node still runs it");
-      need(existsSync(path.join(stateDir(both.env), INSTALL_MARK)), "nothing says so to start.sh");
+      need(
+        WINDOWS || existsSync(path.join(stateDir(both.env), INSTALL_MARK)),
+        "nothing says so to start.sh",
+      );
       const { files, mb } = sizeOf(ownedPaths(both.env).current);
       return `the program runs it; ${files} files, ${mb} MB`;
     });
