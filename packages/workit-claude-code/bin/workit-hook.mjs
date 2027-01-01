@@ -65,7 +65,11 @@ import {
 
 // In the compiled program (workit-core core/compiled.ts) this file is the script it was started with.
 const compiled = globalThis.workitCompiledParts;
-const self = compiled ? realpathSync(process.argv[1]) : fileURLToPath(import.meta.url);
+const self = !compiled
+  ? fileURLToPath(import.meta.url)
+  : existsSync(process.argv[1])
+    ? realpathSync(process.argv[1])
+    : process.argv[1];
 const root = path.resolve(path.dirname(self), "..");
 const source = path.join(root, "src", "run.ts");
 const dist = path.join(root, "dist", "workit-hook.js");

@@ -12,7 +12,7 @@ stays on Node: nothing stands behind a program that is missing there ([below](#h
 
 - One program holds the command, and the hooks and MCP servers of the plugins. It takes the place of `node` in front of the same entry script: `<program> <package>/dist/index.js <args>`.
 - It accepts an entry script only from a package of its own version (else exit 126), so code and
-  program never mix versions.
+  program never mix versions. For a plugin of another version it has [a way of its own](#a-plugin-of-another-version).
 - `core/program-bin.mjs` is the one place that knows whether it is on, where it is and how a hook
   asks it. Claude Code's launcher runs a copy, `bin/program-bin.mjs`; a test holds them equal.
 - On Linux and macOS hooks and MCP servers start through `bin/start.sh`, which needs no Node
@@ -56,12 +56,13 @@ holds the copies equal, and equal to the constants of `program-bin.mjs`. A hook 
 that can judge the call answers:
 
 1. Rust. Only its "nothing to say" is taken here, word for word; for anything else the next is asked.
-2. The program, where it is on and of the plugin's version. It ends with 90 (`ANSWERED_EXIT`) when it
+2. The program, where it is on and of the plugin's version: the install's own, or one in `versions/` that an upgrade kept. It ends with 90 (`ANSWERED_EXIT`) when it
    judged the call, so no damaged or other file is taken for it: `sh` runs an empty file with exit 0.
 3. Node: `PATH`, `$WORKIT_NODE`, the recorded one, a version manager's newest, Antigravity's own.
    `--asked <what> <since>` tells the launcher what was asked already, and since when. After a program that gave no
    answer a tool call that Node does not judge in time is refused, whichever file started them.
-4. Nobody. With the program on a tool call is refused where Workit itself is or was installed, and the
+4. The program of [another version](#a-plugin-of-another-version).
+5. Nobody. With the program on a tool call is refused where Workit itself is or was installed, and the
    session is told. With the program off, or with a plugin alone, the hooks are off and the session is
    told, as on a machine without a Node before.
 
@@ -74,6 +75,20 @@ add a place but hide none, except `HOME`, with which the host itself lives elsew
 Each that is asked has a time limit: 2 s for Rust, 8 s (Claude Code) or 16 s for the program
 (`programLimitMs`), and for Node after a failed program 5 s more than that. Its output is read up to
 a last line written when it has ended, so a process it left behind keeps nobody waiting.
+
+### A plugin of another version
+
+A session that was open at an upgrade runs the older plugin, and a plugin can come before its command or
+after it. Nobody is stopped for that. With a Node the plugin's own code goes on; without one the program of
+another version judges, that of the install first, else the newest it kept:
+
+    <program> --for-plugin <claude-code|codex|antigravity> <hook|mcp> <the plugin's folder>
+
+Released plugins say this line to every later program, so it is only ever added to
+(`workit-cli/src/program-plugin.ts`). The program judges whole, with its own code and the `assets/` of the
+CLI beside it. It reads one thing from the plugin: its version, for the line that the session start then says.
+An event that it does not know gets no answer, but a tool call before it runs is refused with that line. It
+does not put Codex's agents in place: they are the plugin's own.
 
 `start.sh` works alike in every environment: it takes functions and its own names away, puts the
 system's tools first and gives Node the `PATH` as it came. A variable that it newly reads joins the

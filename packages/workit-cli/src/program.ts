@@ -11,6 +11,7 @@ import { setCompiledParts } from "@workit-dev/core/src/core/compiled";
 import {
   ANSWERED_EXIT,
   ASKED_BY_SHELL_ENV,
+  FOR_PLUGIN,
   STARTED_ENV,
   STARTED_SUFFIX,
   startedAt,
@@ -78,6 +79,14 @@ const entryAt = (file: string): (() => Promise<unknown>) | null => {
   }
 };
 
+/** For bin/start.sh: this program judged the call. Registered last, so what the hook's own exit handler decides is already in. */
+const sayAnswered = (): void => {
+  if (byShell)
+    process.once("exit", (code) => {
+      if (Number(process.exitCode ?? code) === 0) process.exitCode = ANSWERED_EXIT;
+    });
+};
+
 const [own, first, ...rest] = [process.argv[0] ?? process.execPath, ...process.argv.slice(2)];
 if (first === "-e") {
   // One of Workit's own small scripts, as `node -e` runs it.
@@ -89,16 +98,18 @@ if (first === "-e") {
   process.exitCode = await (await import("./install/registry")).npmStandIn(rest);
 } else if (first === "--program-version") {
   process.stdout.write(`workit-program ${pkg.version}\n`);
+} else if (first === FOR_PLUGIN) {
+  if (await (await import("./program-plugin")).servePlugin(rest)) sayAnswered();
+  else {
+    process.stderr.write(`workit-program: Workit ${pkg.version} does not know ${rest.join(" ")}\n`);
+    process.exitCode = 126;
+  }
 } else {
   const entry = first === undefined ? null : entryAt(first);
   if (entry) {
     process.argv = [own, path.resolve(first), ...rest];
     await entry();
-    // Registered last, so what the hook's own exit handler decides is already in.
-    if (byShell)
-      process.once("exit", (code) => {
-        if (Number(process.exitCode ?? code) === 0) process.exitCode = ANSWERED_EXIT;
-      });
+    sayAnswered();
   } else {
     process.stderr.write(`workit-program: ${first} is no entry of Workit ${pkg.version}\n`);
     process.exitCode = 126;

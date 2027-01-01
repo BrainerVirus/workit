@@ -6,7 +6,9 @@
 #   1. the Rust binary, which answers the calls nobody has anything to say about;
 #   2. the compiled program, where it is on (docs/agents/compiled.md);
 #   3. Node: the one on the PATH, $WORKIT_NODE, the one `workit setup` recorded, the newest of a
-#      version manager, and Antigravity's own.
+#      version manager, and Antigravity's own;
+#   4. the program of another version, with its own code for the whole call: this plugin only says
+#      which host it is for.
 # When none can: with the program off the hooks are off, as they always were without a Node, and
 # the session is told. With it on, a tool call is refused where Workit itself was installed, since
 # nobody judged it; with a plugin alone the hooks are off there too (wk_refuses).
@@ -27,10 +29,10 @@ case ${BASH_VERSION:-} in
   *) unset -f [ ;;
 esac
 unset FUNCNEST IFS TMOUT WORKIT_HOOK_ASKED WORKIT_PROGRAM_ASKED WORKIT_PROGRAM_STARTED
-unset wk_answered wk_asked wk_began wk_both wk_cause wk_child wk_count wk_dir wk_end wk_event
+unset wk_again wk_answered wk_asked wk_began wk_both wk_cause wk_child wk_count wk_dir wk_end wk_event
 unset wk_failed wk_file wk_flag wk_floor wk_found wk_given wk_home wk_host wk_host_path wk_id
 unset wk_install wk_key wk_label wk_left wk_limit wk_line wk_major wk_name wk_native wk_newest
-unset wk_out wk_own wk_packages wk_path wk_payload wk_program wk_record wk_rest wk_root wk_script
+unset wk_other wk_out wk_own wk_packages wk_path wk_payload wk_program wk_record wk_rest wk_root wk_script
 unset wk_secs wk_sleep wk_spec wk_spent wk_state wk_target wk_targets wk_text wk_user wk_v
 unset wk_watch wk_what
 wk_host_path=${PATH:-}
@@ -169,6 +171,8 @@ wk_compacts() { wk_says '"PreCompact"' || wk_says '"PostCompact"'; }
 wk_targets="linux-x64 linux-arm64 darwin-arm64 darwin-x64"
 wk_answered=90
 wk_program=
+# Bun reads these two before any code of the program.
+unset BUN_OPTIONS BUN_BE_BUN
 
 # Whether the program is on for <system>: programOn() of core/program-bin.mjs.
 wk_on() {
@@ -205,23 +209,46 @@ wk_version() {
   return 1
 }
 
-# The program to start in $wk_program, as findProgram(): only one of this plugin's own version.
+# The program to start in $wk_program: one of this plugin's own version, of the install or of a
+# version that it kept, for the sessions that were open at an upgrade.
 wk_find_program() {
   if [ -n "${WORKIT_PROGRAM_BIN:-}" ]; then
     if ! wk_on ''; then return 1; fi
     wk_program=$WORKIT_PROGRAM_BIN
     return 0
   fi
-  for wk_dir in "$wk_packages"/program-*; do
+  wk_version "$wk_root/package.json"
+  wk_own=$wk_found
+  for wk_dir in "$wk_packages"/program-* "$wk_install"/versions/*/node_modules/@workit-dev/program-*; do
     if [ ! -f "$wk_dir/bin/workit-program" ] || ! wk_on "${wk_dir##*/program-}"; then continue; fi
-    wk_version "$wk_root/package.json"
-    wk_own=$wk_found
     if wk_version "$wk_dir/package.json" && [ "$wk_found" = "$wk_own" ]; then
       wk_program=$wk_dir/bin/workit-program
       return 0
     fi
   done
   return 1
+}
+
+# wk_newest_of <folder…>: the version of the newest program in them, and its folder.
+wk_newest_of() {
+  for wk_dir in "$@"; do
+    if [ -f "$wk_dir/bin/workit-program" ] && wk_on "${wk_dir##*/program-}" &&
+      wk_version "$wk_dir/package.json"; then printf '%s %s\n' "$wk_found" "$wk_dir"; fi
+  done | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1
+}
+
+# The program of another version in $wk_program, and its version in $wk_other: that of the install,
+# else the newest that it kept.
+wk_find_other() {
+  wk_other=$(wk_newest_of "$wk_packages"/program-*)
+  if [ -z "$wk_other" ]; then
+    wk_other=$(wk_newest_of "$wk_install"/versions/*/node_modules/@workit-dev/program-*)
+  fi
+  if [ -z "$wk_other" ]; then return 1; fi
+  wk_program=${wk_other#* }/bin/workit-program
+  wk_other=${wk_other%% *}
+  wk_version "$wk_root/package.json"
+  wk_own=$wk_found
 }
 
 # --- 3. Node -------------------------------------------------------------------------------------
@@ -279,8 +306,18 @@ if [ "$wk_what" = mcp ]; then
     fi
   }
   wk_nodes wk_serve
-  printf '[workit] %s MCP server unavailable: no Node %s or newer was found; run `workit setup` in a terminal\n' \
-    "$wk_name" "$wk_floor" >&2
+  if wk_find_other; then
+    wk_ask 10 "$wk_program" --program-version 2>/dev/null
+    if [ "$wk_out" = "workit-program $wk_other" ]; then
+      printf '[workit] this plugin is %s, the installed Workit is %s: run workit upgrade\n' \
+        "$wk_own" "$wk_other" >&2
+      PATH=$wk_host_path
+      exec "$wk_program" --for-plugin "$wk_host" mcp "$wk_root"
+    fi
+  fi
+  wk_cause="no Node $wk_floor or newer was found; run \`workit setup\` in a terminal"
+  if wk_on ''; then wk_cause="neither Workit's own program nor a Node $wk_floor or newer starts"; fi
+  printf '[workit] %s MCP server unavailable: %s\n' "$wk_name" "$wk_cause" >&2
   exit 1
 fi
 
@@ -335,10 +372,10 @@ wk_give_up() {
   case $wk_event in '' | *[!A-Za-z]*) wk_event=unknown ;; esac
   wk_row "$wk_event" "$1"
   if wk_says '"PreToolUse"' && wk_refuses; then
-    wk_refuse "workit: nobody judged this call, so it does not run: $1. Ask the person: $2 workit doctor shows it."
+    wk_refuse "workit: nobody judged this call, so it does not run: $1. Ask the person: $2"
     exit 0
   fi
-  wk_text="Workit hooks are off: $1. Branch policy, task context and verifier sessions are off until one runs. $2 workit doctor shows it."
+  wk_text="Workit hooks are off: $1. Branch policy, task context and verifier sessions are off until one runs. $2"
   case $wk_name:$wk_event in
     Antigravity:SessionStart | Antigravity:PreInvocation)
       printf '{"injectSteps":[{"systemMessage":{"systemMessage":"%s","metadata":{"user_markdown":"%s"}}}]}\n' "$wk_text" "$wk_text"
@@ -460,14 +497,13 @@ wk_from_source() {
   [ -f "$wk_root/src/run.ts" ] && [ -f "$wk_root/../workit-core/src/hooks/index.ts" ]
 }
 
-wk_failed=
-wk_began=
-if wk_find_program && ! wk_from_source; then
-  wk_began=$(($(date +%s) - wk_spent))
-  # It ends with $wk_answered only when it judged the call, which no other file here does.
+# wk_judge <argument…>: has the program judge the call, and ends with its answer; else $wk_failed
+# says why there is none. It ends with $wk_answered only when it judged the call, which no other
+# file here does.
+wk_judge() {
   WORKIT_PROGRAM_ASKED=1
   export WORKIT_PROGRAM_ASKED
-  wk_ask "$wk_limit" "$wk_program" "$wk_script"
+  wk_ask "$wk_limit" "$wk_program" "$@"
   wk_end=$?
   unset WORKIT_PROGRAM_ASKED
   if [ "$wk_end" = "$wk_answered" ]; then
@@ -490,6 +526,13 @@ if wk_find_program && ! wk_from_source; then
     wk_failed="$wk_program $(wk_ended "$wk_end")"
   fi
   wk_row program_fallback "$wk_failed"
+}
+
+wk_failed=
+wk_began=
+if wk_find_program && ! wk_from_source; then
+  wk_began=$(($(date +%s) - wk_spent))
+  wk_judge "$wk_script"
   wk_asked="$wk_asked program"
 fi
 
@@ -543,13 +586,26 @@ wk_run() {
   wk_v=${wk_v#v}
   if [ "$wk_name" != Antigravity ] && { [ "$wk_end" = 2 ] || ! wk_refuses; }; then exit "$wk_end"; fi
   wk_give_up "the hook ran on Node ${wk_v%%[!0-9.]*} and failed" \
-    "Run workit upgrade in a terminal, then start a new session;"
+    "Run workit upgrade in a terminal, then start a new session; workit doctor shows it."
 }
 wk_nodes wk_run
 
+# Without a program and a Node the command does not run either.
+wk_again="Install Workit again in a terminal (curl -fsSL https://raw.githubusercontent.com/BrainerVirus/workit/main/scripts/install.sh | sh), or remove the Workit plugin from this app."
+# --- 4. The program of another version ---------------------------------------------------------------
+# A session that was open at an upgrade, or a plugin that came before its command or after it.
+if [ -z "$wk_program" ] && ! wk_from_source && wk_find_other; then
+  wk_judge --for-plugin "$wk_host" hook "$wk_root"
+  wk_give_up "this plugin is $wk_own, the installed Workit is $wk_other, and that did not answer: $wk_failed" \
+    "$wk_again"
+fi
+
 if [ -n "$wk_failed" ]; then
-  wk_give_up "the compiled program did not answer and there is no Node $wk_floor or newer" \
-    "Run workit upgrade in a terminal, or install Node $wk_floor;"
+  wk_give_up "the compiled program did not answer and there is no Node $wk_floor or newer" "$wk_again"
+fi
+if wk_refuses; then
+  wk_give_up "the compiled program of this Workit is missing, and there is no Node $wk_floor or newer" \
+    "$wk_again"
 fi
 wk_give_up "no Node $wk_floor or newer was found: none on the PATH of the app, none recorded by workit setup" \
-  "Install Node $wk_floor, run workit setup in a terminal, then start the app again;"
+  "Install Node $wk_floor, run workit setup in a terminal, then start the app again; workit doctor shows it."

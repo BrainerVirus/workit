@@ -30,6 +30,8 @@ export const CANNOT_JUDGE_EXIT = 70;
 export const ASKED_BY_SHELL_ENV = "WORKIT_PROGRAM_ASKED";
 /** How the program then ends when it judged the call: no damaged or other file ends like this. */
 export const ANSWERED_EXIT = 90;
+/** How bin/start.sh starts the program for a plugin of another version (workit-cli program-plugin.ts). */
+export const FOR_PLUGIN = "--for-plugin";
 /**
  * bin/start.sh gives it to this Node with what it asked before, `native`, `program` or both, and
  * since when.
@@ -104,7 +106,8 @@ export const programOn = (env = process.env, target = programTarget()) => {
 
 /**
  * The installed program, or null. `version` is that of the code that would start it: a program
- * of another version holds other code, so it is passed over.
+ * of another version holds other code, so it is passed over. This Node can judge in its place; where
+ * there is none bin/start.sh looks further.
  * @param {string} version
  * @param {NodeJS.ProcessEnv} env
  * @returns {{ file: string, version: string } | null}

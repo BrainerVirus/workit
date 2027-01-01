@@ -24,6 +24,7 @@ import { SERVE } from "@/packages/workit-core/src/core/mcp-start.mjs";
 import { HOOK_NODE_FLOOR } from "@/packages/workit-core/src/core/node-resolve.mjs";
 import {
   ANSWERED_EXIT,
+  FOR_PLUGIN,
   INSTALL_MARK,
   PROGRAM_TARGETS,
   programLimitMs,
@@ -54,6 +55,7 @@ test("Given the three plugins, Then start.sh is one file and holds what the code
   for (const host of HOSTS) expect(readFileSync(startSh(host), "utf8"), host).toBe(text);
   expect(text).toContain(`\nwk_targets="${PROGRAM_TARGETS.join(" ")}"\n`);
   expect(text).toContain(`\nwk_answered=${ANSWERED_EXIT}\n`);
+  expect(text.split(` ${FOR_PLUGIN} "$wk_host" `)).toHaveLength(3);
   expect(text).toContain(`\nwk_floor=${HOOK_NODE_FLOOR[0]}\n`);
   expect(text).toContain(`\nwk_limit=${programLimitMs("codex_cli", {}) / 1000}\n`);
   expect(text).toContain(` wk_limit=${programLimitMs("claude_code", {}) / 1000} `);
@@ -185,6 +187,10 @@ const ANSWER = '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalC
 /** A program that reads its call, answers it and says so with its exit code. */
 const ANSWERS = `#!/bin/sh\ncat >/dev/null\nprintf '%s\\n' '${ANSWER}'\nexit ${ANSWERED_EXIT}\n`;
 
+/** The same, with its name and what it was asked in its answer. */
+const saying = (name: string): string =>
+  `#!/bin/sh\ncat >/dev/null\nprintf '{"hookSpecificOutput":{"hookEventName":"PreToolUse","additionalContext":"%s"}}\\n' "${name} $*"\nexit ${ANSWERED_EXIT}\n`;
+
 /** Each way in which a program fails; `says` is what doctor is told. */
 const BROKEN: Record<string, { body: string | null; mode?: number; says: RegExp }> = {
   missing: { body: null, says: /exited 127/ },
@@ -301,22 +307,53 @@ for (const host of HOSTS) {
   );
 
   test.if(posix)(
-    `Given ${host} and an installed program, Then it answers only the plugin of its own version`,
+    `Given ${host}, no Node and programs in the install, Then that of the plugin's version judges, else the install's own, else the newest it kept, each told that the plugin is another`,
     async () => {
       const at = machine(host);
       const install = path.join(at.home, "install");
-      const dir = path.join(install, "current/node_modules/@workit-dev/program-any-system");
       at.install(install);
-      at.script(path.join(dir, "bin/workit-program"), ANSWERS);
+      rmSync(path.join(install, "current"));
       const on = { WORKIT_PROGRAM: "1", WORKIT_INSTALL_ROOT: install };
-      const release = (version: string) =>
-        writeFileSync(path.join(dir, "package.json"), `${JSON.stringify({ version }, null, 2)}\n`);
-      release("5.2.0");
-      expect((await at.run(on)).stdout).toBe(`${ANSWER}\n`);
-      release("5.1.0");
-      expect((await at.run(on)).stdout).toMatch(DENIED);
-      // Off, as it is released: no one asks it.
-      release("5.2.0");
+      /** A program of `version` that says who it is and what it was asked. */
+      const keep = (version: string, body = saying(version)) => {
+        const dir = path.join(
+          install,
+          `versions/${version}/node_modules/@workit-dev/program-any-system`,
+        );
+        at.script(path.join(dir, "bin/workit-program"), body);
+        at.script(path.join(dir, "package.json"), JSON.stringify({ version }, null, 2));
+      };
+      const judge = async (env: Record<string, string> = {}) =>
+        /"additionalContext":"(.*)"/.exec((await at.run({ ...on, ...env })).stdout)?.[1];
+      const root = host === "antigravity" ? "." : at.plugin;
+      const other = `${FOR_PLUGIN} ${host} hook ${root}`;
+      const own = host === "claude-code" ? `${at.plugin}/bin/workit-hook.mjs` : at.entry;
+      keep("5.0.9");
+      keep("5.10.0");
+      keep("5.9.0");
+      expect(await judge()).toBe(`5.10.0 ${other}`);
+      // The one that `workit` itself is comes first, whatever a rollback left beside it.
+      symlinkSync("versions/5.9.0", path.join(install, "current"));
+      expect(await judge()).toBe(`5.9.0 ${other}`);
+      // With a Node the plugin's own code judges, as ever.
+      const node = { WORKIT_NODE: at.node(path.join(at.home, "node"), "node") };
+      expect((await at.run({ ...on, ...node })).stdout).toStartWith(`node ${at.entry}\n`);
+      // That of the plugin's own version, kept for a session that was open at an upgrade.
+      keep("5.2.0");
+      expect(await judge()).toBe(`5.2.0 ${own}`);
+      expect(await judge(node)).toBe(`5.2.0 ${own}`);
+      rmSync(path.join(install, "versions/5.2.0"), { recursive: true });
+      // One that does not answer: refused, with both versions and what to do.
+      keep("5.9.0", "#!/bin/sh\nexit 126\n");
+      const refused = await at.run(on);
+      expect(refused.stdout).toMatch(DENIED);
+      expect(refused.stdout).toContain("this plugin is 5.2.0, the installed Workit is 5.9.0");
+      expect(refused.stdout).toContain("scripts/install.sh | sh");
+      expect(refused.stdout).not.toContain("no Node");
+      const start = await at.run(on, at.payload("SessionStart"));
+      expect(JSON.stringify(JSON.parse(start.stdout))).toContain("the installed Workit is 5.9.0");
+      expect((await at.run(on, at.payload("Stop"))).stdout).toBe("{}\n");
+      // Turned off: no one asks it.
       expect((await at.run({ WORKIT_INSTALL_ROOT: install })).stdout).toBe("{}\n");
     },
     60_000,
@@ -445,7 +482,7 @@ test.if(posix)(
         });
       const none = start();
       expect([none.status, none.stdout], host).toEqual([1, ""]);
-      expect(none.stderr, host).toContain("MCP server unavailable: no Node 24");
+      expect(none.stderr, host).toContain("MCP server unavailable: neither Workit's own program");
       program("5.2.0");
       expect(start().stdout, host).toBe("program ./dist/launch-mcp.js\ntalk");
       const node = { WORKIT_NODE: at.node(path.join(at.home, "node"), "node") };
@@ -458,6 +495,19 @@ test.if(posix)(
         );
       program("5.1.0");
       expect(start(node).stdout, host).toBe(judged);
+      // Without a Node that of another version serves, and says so.
+      const other = path.join(at.home, "install/current/node_modules/@workit-dev/program-any");
+      mkdirSync(other, { recursive: true });
+      writeFileSync(path.join(other, "package.json"), '{\n  "version": "5.1.0"\n}');
+      cpSync(program("5.1.0"), path.join(other, "bin/workit-program"));
+      const install = { WORKIT_INSTALL_ROOT: path.join(at.home, "install") };
+      for (const bin of [path.join(at.home, "program"), ""]) {
+        const served = start({ ...install, WORKIT_PROGRAM_BIN: bin });
+        expect(served.stdout, host).toBe(`program ${FOR_PLUGIN} ${host} mcp .\ntalk`);
+        expect(served.stderr, host).toContain(
+          "this plugin is 5.2.0, the installed Workit is 5.1.0",
+        );
+      }
       at.script(path.join(at.home, "program"), "#!/bin/sh\nexec sleep 50\n", 0o644);
       expect(start(node).stdout, host).toBe(judged);
     }
@@ -523,7 +573,13 @@ for (const host of HOSTS) {
         // No other event is refused, and the session is told wherever no Node is found.
         const on = { WORKIT_PROGRAM: "1" };
         const start = await at.run(on, at.payload("SessionStart"));
-        expect(start.stdout, place).toContain("Workit hooks are off: no Node 24");
+        // A Node alone is missing only where no program should be.
+        expect(start.stdout, place).toContain(
+          `Workit hooks are off: ${refused ? "the compiled program of this Workit is missing, and there is no" : "no"} Node 24`,
+        );
+        expect(start.stdout.includes("or remove the Workit plugin from this app"), place).toBe(
+          refused,
+        );
         expect((await at.run(on, at.payload("Stop"))).stdout, place).toBe("{}\n");
         // The person turned the program off: as without it.
         expect((await at.run({ WORKIT_PROGRAM: "0" })).stdout, place).toBe("{}\n");
