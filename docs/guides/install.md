@@ -21,8 +21,8 @@ is `%LOCALAPPDATA%\workit\install`, and the launcher is `workit.cmd` in its `bin
 
 After 5.1.0, on Linux and macOS (x64 and arm64), Workit also comes compiled into one program that needs no Node.
 
-- **What gets faster:** most commands, and the hooks that say something, answer 2 to 6 times as fast on Linux
-  and Apple silicon, and up to twice as fast on an Intel Mac. The MCP servers of Codex and Antigravity take
+- **What gets faster:** most commands, and the hooks that say something, answer about 3 to 8 times as fast on
+  Linux and 2 to 4 times as fast on a Mac. The MCP servers of Codex and Antigravity take
   23 to 41 MB less memory each.
 - **What you download:** 37 to 46 MB more for each version, 12 to 15 seconds at 25 Mbit/s. npm fetches it
   with the CLI, as the package `@workit-dev/program-<system>`.

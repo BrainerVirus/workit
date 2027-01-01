@@ -37,7 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- On Linux and macOS Workit needs no Node any more: it also comes as one compiled program, and most commands and hooks answer about twice to eight times as fast. Each version is 37 to 46 MB more to download; `WORKIT_PROGRAM=0` switches it off. Windows and Alpine stay on Node
+- On Linux and macOS Workit needs no Node any more: it also comes as one compiled program, and most commands, and the hooks that say something, answer about 3 to 8 times as fast on Linux and 2 to 4 times on a Mac. Each version is 37 to 46 MB more to download; `WORKIT_PROGRAM=0` switches it off. Windows and Alpine stay on Node
 - `workit git commit` refreshes Workit's own commit hook, so `workit doctor --fix` is no longer needed for it
 - `workit setup` allows the commands that ask in Workit's own window in Claude Code and Codex, so you get one question; `workit upgrade` does it for an earlier setup
 - On Linux and macOS the hooks start without Node and judge a harmless command about ten times faster; after this upgrade Codex asks once to trust the Workit hooks again
