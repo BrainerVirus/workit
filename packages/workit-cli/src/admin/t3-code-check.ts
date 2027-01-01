@@ -17,6 +17,8 @@ type Agent = {
   host: HostId;
   driver: string;
   name: string;
+  /** Off there until the person adds it. */
+  isOptIn?: true;
   /** The variable that T3 Code sets to `homePath`, and who looks for Workit there. */
   own?: [variable: string, has: (home: string, env: NodeJS.ProcessEnv) => boolean];
 };
@@ -33,8 +35,8 @@ const AGENTS: readonly Agent[] = [
     name: "Codex",
     own: ["CODEX_HOME", (home, env) => isCodexWorkitInstalled(home, env)],
   },
-  { host: "opencode", driver: "opencode", name: "OpenCode" },
-  { host: "antigravity", driver: "antigravity", name: "Antigravity" },
+  { host: "opencode", driver: "opencode", name: "OpenCode", isOptIn: true },
+  { host: "antigravity", driver: "antigravity", name: "Antigravity", isOptIn: true },
 ];
 
 const instancesIn = (data: string): Instance[] => {
@@ -63,14 +65,14 @@ export const checkT3Code = ({
   const found = detectHosts({ home, env });
   const ready: string[] = [];
   const lacking: { name: string; fix: string }[] = [];
-  for (const { host, driver, name, own } of AGENTS) {
+  for (const { host, driver, name, own, isOptIn } of AGENTS) {
     if (!found[host].detected) continue;
     const named = all.filter((each) => each.driver === driver);
-    // Antigravity is off there until the person adds it.
-    const mine = named.length || host === "antigravity" ? named : [{} as Instance];
+    const mine = named.length || isOptIn ? named : [{} as Instance];
     const install = `workit install --hosts=${host} --yes`;
     for (const { enabled, config } of mine) {
       if (enabled === false || config?.enabled === false) continue;
+      if (isOptIn && !(enabled ?? config?.enabled)) continue;
       const dir = config?.homePath?.trim().replace(/^~(?=$|[\\/])/u, () => home);
       const isIn = own && dir ? own[1](home, { ...env, [own[0]]: dir }) : found[host].configured;
       const label = own && dir ? `${name} (${dir})` : name;

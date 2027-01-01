@@ -101,4 +101,17 @@ describe("Given workit doctor", () => {
     });
     expect(row([], off)?.status).toBe("info");
   });
+  test("When OpenCode or Antigravity is here, Then it counts only once the person turned it on there", () => {
+    const agents = ["opencode", "agy"];
+    expect(row(agents, () => ({}))?.status).toBe("info");
+    const added = { a: { driver: "opencode" }, b: { driver: "antigravity", config: {} } };
+    expect(row(agents, () => added)?.status).toBe("info");
+    const on = {
+      a: { driver: "opencode", enabled: true },
+      b: { driver: "antigravity", config: { enabled: true } },
+    };
+    expect(row(agents, () => on)?.detail).toBe(
+      "threads of T3 Code without it: OpenCode, Antigravity",
+    );
+  });
 });
