@@ -53,8 +53,9 @@ import { forgetPersonSeen, personSession, typedByPerson, type PersonSession } fr
 import type { HookInput } from "./protocol";
 import { sessionMarkerFile } from "./session-marker";
 
-const TEXT_MAX = 300;
-const RECOMMEND_MAX = 160;
+/** So much of a question and of its recommendation the ledger keeps. */
+export const TEXT_MAX = 300;
+export const RECOMMEND_MAX = 160;
 
 export const cut = (text: string, max: number): string => {
   const letters = Array.from(text);
@@ -101,6 +102,8 @@ const listed = <T extends Ask>(
   });
 
 type Row = { type: string } & Record<string, unknown>;
+/** A question as the agent wrote it, before the ledger cuts it. */
+export type Listed = Ask & { item: string };
 
 /** Where an ask was found: a whole list, one that does not replace the older one (it was cut, or the person is away), the question tool, or `workit away`. */
 type AskSource = "list" | "other" | "tool" | "park";
@@ -184,7 +187,7 @@ const rowsFor = (
   read: readonly StoredRow[],
   written: readonly StoredRow[],
   { asks: found, via, by, at, settled = [] }: Found,
-): Row[] => {
+): { rows: Row[]; asks: Listed[] } => {
   const before = [...read, ...written];
   const { open, left } = asksIn(before);
   const ever = askedIn(before);
@@ -209,7 +212,7 @@ const rowsFor = (
   const over = new Set(closed.map(({ item }) => item));
   const gone = by === "list" && asks.length ? leftOut(until, session, said) : [];
   const lineFor = (ask: OpenAsk) => settled.findLast(({ id }) => id === shortId(ask));
-  return [
+  const rows = [
     ...gone.filter(({ item }) => !over.has(item)).map((ask): Row => settledRow(ask, "left")),
     ...closed.map((ask): Row => {
       const { words = "", theirs } = lineFor(ask) ?? {};
@@ -234,6 +237,7 @@ const rowsFor = (
     // What was settled after this answer says more than the answer does.
     ({ item }) => at === undefined || !settledSince(read, item, at),
   );
+  return { rows, asks };
 };
 
 /** Stops at the first row that cannot be written, so nothing is kept in part. */
@@ -355,17 +359,20 @@ const overBefore = (ask: OpenAsk, before: Asks, after: Asks): Over | null => {
   return repeatOf(ask, after) ? "named" : null;
 };
 
-const keep = (input: HookInput, found: readonly Found[]): void => {
+/** The questions of `found`, with their items. */
+const keep = (input: HookInput, found: readonly Found[]): Listed[] => {
   const some = found.filter(({ asks, settled }) => asks.length || settled?.length);
   const person = some.length ? personSession(input) : null;
-  if (!person) return;
+  if (!person) return [];
   const file = shownFile(input, person);
   const last = readShown(file);
   const read = sessionAskRows(input.cwd, person.session);
-  if (!read.ok) return;
+  if (!read.ok) return [];
   const written: StoredRow[] = [];
+  const all: Listed[] = [];
   for (const each of some) {
-    const rows = rowsFor(person.session, read.value, written, each);
+    const { rows, asks } = rowsFor(person.session, read.value, written, each);
+    all.push(...asks);
     // Before the rows: a hook that is killed in between leaves nothing that nobody looks for.
     if (rows.length && !written.length) writeShown(file, dueNow(last));
     written.push(...write(input, person, rows));
@@ -390,6 +397,7 @@ const keep = (input: HookInput, found: readonly Found[]): void => {
   }
   // An answer often comes within the minute in which a second message is not recorded.
   forgetPersonSeen(input, person);
+  return all;
 };
 
 /**
@@ -419,12 +427,12 @@ const whole = (answers: readonly Answer[]): Answer[] => {
   return joined;
 };
 
-/** The answers of one run, oldest first: the list of each, and what its last lines settle. */
-export function recordRunAsks(input: HookInput, answers: readonly Answer[]): void {
+/** The answers of one run, oldest first: the list of each, and what its last lines settle. What they ask. */
+export function recordRunAsks(input: HookInput, answers: readonly Answer[]): Listed[] {
   try {
     // Nobody read the older list yet: while the person is away a list only adds to it.
     const away = readAway() !== null;
-    keep(
+    return keep(
       input,
       whole(answers).map(({ text: said, at, cut: part }): Found => {
         // The end of an answer that was cut is not its end, and its list not the whole one.
@@ -435,11 +443,12 @@ export function recordRunAsks(input: HookInput, answers: readonly Answer[]): voi
     );
   } catch {
     // Fail open: the answer itself still says it.
+    return [];
   }
 }
 
 /** The end of an answer, on a host that hands over its last message. */
-export const recordAnswerAsks = (input: HookInput, message: string | null): void =>
+export const recordAnswerAsks = (input: HookInput, message: string | null): Listed[] =>
   recordRunAsks(input, message ? [{ text: message }] : []);
 
 /** So many repeats the hint names. */
@@ -930,10 +939,10 @@ const quotesIn = (metadata: unknown) => {
     body: typeof displayText === "string" ? displayText : "",
     quotes: (Array.isArray(comments) ? comments : [])
       .filter(isRecord)
-      .flatMap(({ type, text: quote, subject, comment }) => {
+      .flatMap(({ type, text: quote, subject, comment, item }) => {
         const text = type === "note" ? subject : type === "quote" ? quote : null;
         return typeof text === "string"
-          ? [{ text, comment: typeof comment === "string" ? comment.trim() : "" }]
+          ? [{ text, item, comment: typeof comment === "string" ? comment.trim() : "" }]
           : [];
       }),
   };
@@ -959,8 +968,11 @@ export function quotedAsksNote(input: HookInput, metadata: unknown): string | nu
     const read = at && sessionAskRows(input.cwd, at.session);
     if (!read?.ok) return null;
     const { open, left } = asksIn(read.value);
-    const keys = new Set(on.map(({ text }) => askKey(quotedQuestion(text))));
-    const asks = [...open, ...leftToSee({ left })].filter(({ text }) => keys.has(askKey(text)));
+    // By its item where the card knows it, else by the words that the ledger keeps of it.
+    const keys = new Set(on.map(({ text, item }) => item ?? askKey(short(quotedQuestion(text)))));
+    const asks = [...open, ...leftToSee({ left })].filter(
+      ({ item, text }) => keys.has(item) || keys.has(askKey(text)),
+    );
     if (!asks.length) return null;
     const texts = cutApart(
       asks.map(({ text }) => quoted(text)),

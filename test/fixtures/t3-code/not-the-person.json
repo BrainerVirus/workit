@@ -15,6 +15,7 @@
     "watched pull request that was closed": "Pull request #7 (https://example.com/pr/7) was closed without merging, so T3 Code stopped watching it. If it is reopened, call watch_pull_request to watch it again.\n\nA merged or closed PR can settle this thread when your turn ends. If you leave work unfinished or need the user's answer, first call t3_thread_organize with action unsettle to keep it open. A later wake clears that, so call it again if that turn also leaves something open."
   },
   "notices": {
+    "the next message that it has the model predict after a turn (Codex)": "Predict the human user's next message in their own words, under 20 words. Never mimic automatic notifications. If there's no clear follow-up, reply with nothing. Output only the message. Do not use tools.",
     "one delegated task": "Delegated task finished. Read the result with task_status {\"taskId\":\"node:task-1\"}",
     "more delegated tasks": "Delegated tasks finished. Call task_status once per taskId in [\"node:task-1\",\"node:task-2\"]",
     "delegated task without its result": "Delegated task [failed] (…sk-1). Use task_status with taskId node:task-1 to read the result.",

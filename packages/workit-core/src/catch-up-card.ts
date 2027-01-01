@@ -40,7 +40,7 @@ export type CatchUpCard = {
 };
 
 /** A picture would be fetched from wherever the agent's words say. */
-const noPictures = (text: string): string => text.replaceAll(/!+\[/gu, "[");
+export const noPictures = (text: string): string => text.replaceAll(/!+\[/gu, "[");
 
 const cardAsk = ({ text, recommend, piece, due }: OpenAsk, words: Words): CardAsk => {
   const advice = recommend ? words.recommend(recommend) : "";

@@ -1,0 +1,424 @@
+<!doctype html>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Workit</title>
+<style>
+  /* The app gives its own colors, font and corners; the second value is for the moment before. */
+  :root {
+    color-scheme: light dark;
+    --text: var(--color-text-primary, CanvasText);
+    --weak: var(--color-text-secondary, GrayText);
+    --line: var(--color-border-primary, #8884);
+    --edge: var(--color-border-secondary, #8886);
+    --corner: var(--border-radius-md, 8px);
+  }
+  body {
+    margin: 0;
+    padding: 12px 14px;
+    background: var(--color-background-secondary, transparent);
+    color: var(--text);
+    font: 14px/1.5 var(--font-sans, system-ui, sans-serif);
+    overflow-wrap: anywhere;
+  }
+  [hidden] {
+    display: none !important;
+  }
+  header {
+    display: flex;
+    gap: 12px;
+    justify-content: space-between;
+    align-items: baseline;
+  }
+  h2 {
+    margin: 0;
+    font-size: 14px;
+    font-weight: 550;
+  }
+  .weak {
+    color: var(--weak);
+  }
+  .small {
+    font-size: 12px;
+  }
+  ol {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  li {
+    display: grid;
+    grid-template-columns: 20px 1fr;
+    margin-top: 12px;
+  }
+  textarea {
+    box-sizing: border-box;
+    width: 100%;
+    margin-top: 6px;
+    padding: 5px 9px;
+    border: 1px solid var(--edge);
+    border-radius: var(--corner);
+    background: var(--color-background-primary, Canvas);
+    color: inherit;
+    font: inherit;
+    resize: none;
+    field-sizing: content;
+    max-height: 200px;
+  }
+  textarea::placeholder {
+    color: var(--weak);
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-ring-primary, Highlight);
+    outline-offset: 1px;
+  }
+  code {
+    padding: 1px 4px;
+    border-radius: 4px;
+    background: var(--color-background-tertiary, #8882);
+    font: 12px var(--font-mono, ui-monospace, monospace);
+  }
+  a {
+    color: inherit;
+  }
+  .said {
+    margin-top: 6px;
+    padding-left: 9px;
+    border-left: 2px solid var(--edge);
+    white-space: pre-wrap;
+  }
+  dl {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 3px 14px;
+    margin: 12px 0 0;
+    padding-top: 10px;
+    font-size: 13px;
+  }
+  ol:not(:empty) + dl {
+    border-top: 1px solid var(--line);
+  }
+  dd {
+    margin: 0;
+    white-space: pre-wrap;
+  }
+  dd.whole {
+    grid-column: 1 / -1;
+  }
+  #unread {
+    margin: 12px 0 0 20px;
+  }
+  footer {
+    display: flex;
+    gap: 12px;
+    justify-content: flex-end;
+    align-items: center;
+    margin-top: 12px;
+  }
+  button {
+    padding: 4px 12px;
+    border: 0;
+    border-radius: var(--corner);
+    background: var(--color-background-inverse, CanvasText);
+    color: var(--color-text-inverse, Canvas);
+    font: inherit;
+    font-size: 13px;
+    cursor: pointer;
+  }
+  button:disabled {
+    opacity: 0.4;
+    cursor: default;
+  }
+</style>
+<main>
+  <header>
+    <h2 id="title"></h2>
+    <span id="away" class="weak small"></span>
+  </header>
+  <ol id="asks"></ol>
+  <p id="unread" class="weak small" role="status" hidden></p>
+  <dl id="rows"></dl>
+  <footer id="foot">
+    <span id="status" class="weak small" role="status"></span>
+    <button id="send" type="button" disabled></button>
+  </footer>
+</main>
+<script id="data" type="application/json">
+  null
+</script>
+<script>
+  // The card of the catch-up. It draws what came with it, asks the server for the newest state, and
+  // sends the comments as the person's own message. Words of agents only ever become text.
+  const $ = (id) => document.getElementById(id);
+  const waits = new Map();
+  let last = 0;
+  let isBusy = false;
+  let shown = JSON.parse($("data").textContent);
+  const fields = new Map();
+  /** By item: what was sent from here. */
+  const sent = new Map();
+  /** The items whose words the server does not have yet. */
+  const unkept = new Set();
+  let pause;
+  let keeping = Promise.resolve();
+  /** The server gave what they wrote on this card before. */
+  let isRead = false;
+  /** Why the last try failed: one of the card's words, or none. */
+  let trouble = "";
+
+  const post = (message) => parent.postMessage({ jsonrpc: "2.0", ...message }, "*");
+  const ask = (method, params) =>
+    new Promise((resolve, reject) => {
+      waits.set(++last, { resolve, reject });
+      post({ id: last, method, params });
+    });
+  const make = (tag, className, ...inside) => {
+    const element = document.createElement(tag);
+    element.className = className;
+    element.append(...inside);
+    return element;
+  };
+
+  /** Code and links of an agent's text; all the rest stays as it is written. */
+  const MARK = /(`+)(.+?)\1|\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/gu;
+  const rich = (text) => {
+    const parts = [];
+    let from = 0;
+    for (const found of text.matchAll(MARK)) {
+      parts.push(text.slice(from, found.index));
+      if (found[2] !== undefined) parts.push(make("code", "", found[2].trim()));
+      else {
+        const link = make("a", "", found[3]);
+        link.href = link.title = found[4];
+        link.onclick = (event) => {
+          event.preventDefault();
+          ask("ui/open-link", { url: found[4] }).catch(() => {});
+        };
+        parts.push(link);
+      }
+      from = found.index + found[0].length;
+    }
+    return [...parts, text.slice(from)];
+  };
+
+  const measure = () =>
+    post({
+      method: "ui/notifications/size-changed",
+      params: { height: Math.ceil(document.body.getBoundingClientRect().height) },
+    });
+  const written = () => [...fields].filter(([, { box }]) => box.value.trim());
+  const say = (element, text) => {
+    if (element.textContent !== text) element.textContent = text;
+    element.hidden = !text;
+  };
+  const update = () => {
+    for (const [item, { box, note }] of fields)
+      say(note, unkept.has(item) && box.value.trim() ? trouble : "");
+    say($("unread"), trouble && !isRead && fields.size ? shown.words.notRead : "");
+    $("send").disabled = isBusy || written().length === 0;
+    measure();
+  };
+
+  /** The app starts no agent for a page: in a thread whose agent stopped, each call fails. */
+  const call = async (args) => {
+    let timer;
+    const late = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error("No answer.")), 10_000);
+    });
+    const params = { name: "workit_card_data", arguments: { card: shown.id, ...args } };
+    try {
+      const reply = await Promise.race([ask("tools/call", params), late]);
+      // An error of the server may come as a reply too: its text is no JSON.
+      return JSON.parse(reply.content[0].text);
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+  /**
+   * This page has no storage, and the app loads it anew when the thread is opened: its server keeps
+   * their words. First it reads them: what it has must not be lost to what they write meanwhile.
+   */
+  const save = async () => {
+    const items = [];
+    try {
+      if (!isRead) {
+        bringBack(await call());
+        isRead = true;
+        draw();
+      }
+      items.push(...unkept);
+      unkept.clear();
+      const words = (item) => ({ sent: sent.get(item), draft: fields.get(item)?.box.value ?? "" });
+      const said = Object.fromEntries(items.map((item) => [item, words(item)]));
+      if (items.length && !(await call({ said })).isKept) throw new Error("It was not kept.");
+      trouble = "";
+    } catch (error) {
+      for (const item of items) unkept.add(item);
+      const { notKept, notKeptStopped } = shown.words;
+      // Only what the app says itself is given as the reason.
+      trouble = /not running/u.test(error.message) ? notKeptStopped : notKept;
+      pause ??= setTimeout(keep, 3000);
+    }
+    update();
+  };
+  const keep = () => {
+    clearTimeout(pause);
+    pause = undefined;
+    // One after the other, so that an older one is never the last.
+    if (shown && (!isRead || unkept.size)) keeping = keeping.then(save);
+  };
+  /** The newest state: what was settled meanwhile, and what they wrote before the page was loaded anew. */
+  const bringBack = ({ said = {}, ...next }) => {
+    if (next.card) shown = next;
+    for (const [item, { sent: words, draft }] of Object.entries(said)) {
+      if (words && !sent.has(item)) sent.set(item, words);
+      if (!draft || !shown.items.includes(item)) continue;
+      const { box } = entry(item);
+      // They wrote anew while it could not be read: both stay.
+      if (!box.value.startsWith(draft)) box.value = [draft, box.value].filter(Boolean).join("\n");
+    }
+  };
+
+  /** The box of a question and the line below it, as long as the page is there. */
+  const entry = (item) => {
+    const known = fields.get(item);
+    if (known) return known;
+    const { words, items } = shown;
+    const box = make("textarea", "");
+    box.rows = 1;
+    box.maxLength = 10_000;
+    box.placeholder = words.comment;
+    box.setAttribute("aria-label", `${words.add} ${items.indexOf(item) + 1}`);
+    box.oninput = () => {
+      unkept.add(item);
+      // Also while they go on: the app lets no call of a page through that it is about to drop.
+      pause ??= setTimeout(keep, 400);
+      update();
+    };
+    box.onkeydown = (event) => {
+      if (event.key !== "Enter" || event.shiftKey || event.isComposing) return;
+      event.preventDefault();
+      void send();
+    };
+    const note = make("div", "weak small");
+    note.setAttribute("role", "status");
+    const made = { box, note, quote: "" };
+    fields.set(item, made);
+    return made;
+  };
+
+  const question = ({ text, advice, quote }, at) => {
+    const { words, items, over = [] } = shown;
+    const item = items[at];
+    const body = make("div", "", make("div", "", ...rich(text)));
+    if (advice) body.append(make("div", "weak", ...rich(advice)));
+    const isOver = over.includes(item);
+    if (isOver && !sent.has(item)) body.append(make("div", "weak small", words.over));
+    if (sent.has(item)) body.append(make("div", "said", sent.get(item)));
+    // What they are writing stays under their hands when the newest state comes.
+    if ((!isOver && !sent.has(item)) || fields.get(item)?.box.value) {
+      const made = entry(item);
+      made.quote = quote;
+      body.append(made.box, made.note);
+    } else fields.delete(item);
+    return make("li", "", make("span", "weak", `${at + 1}.`), body);
+  };
+  const row = ({ label, text }) =>
+    label ? [make("dt", "weak", label), make("dd", "", text)] : [make("dd", "weak whole", text)];
+
+  const draw = () => {
+    if (!shown) return;
+    const { card, words } = shown;
+    const focused = document.activeElement;
+    document.documentElement.lang = words.lang ?? "";
+    document.title = card.name;
+    // Without a question the title is the absence, and its line says the rest.
+    $("title").textContent = card.asks.length ? card.title : `${card.title} ${card.line}`.trim();
+    // Once: its own row says more, where there is one.
+    const isBelow = card.rows.some(({ label }) => label && card.away.startsWith(`${label} `));
+    $("away").textContent = isBelow ? "" : card.away;
+    $("asks").replaceChildren(...card.asks.map(question));
+    $("rows").replaceChildren(...card.rows.flatMap(row));
+    $("rows").hidden = card.rows.length === 0;
+    $("send").textContent = words.send;
+    $("send").hidden = fields.size === 0;
+    $("foot").hidden = fields.size === 0 && !$("status").textContent;
+    if (focused instanceof HTMLTextAreaElement && focused.isConnected) focused.focus();
+    update();
+  };
+
+  /**
+   * One message for all that they wrote: each question as a quote, and their words below it. A line of
+   * theirs that begins like a quote is none of ours: Markdown shows it as they wrote it.
+   */
+  async function send() {
+    const parts = written().map(([item, { box, quote }]) => [item, box, quote, box.value.trim()]);
+    if (isBusy || parts.length === 0) return;
+    isBusy = true;
+    update();
+    const text = parts
+      .map(
+        ([, , quote, comment]) =>
+          `${quote
+            .split("\n")
+            .map((line) => `> ${line}`)
+            .join("\n")}\n\n${comment.replace(/^>/gm, "\\>")}`,
+      )
+      .join("\n\n");
+    const { words } = shown;
+    try {
+      await ask("ui/message", { role: "user", content: [{ type: "text", text }] });
+      for (const [item, box, , comment] of parts) {
+        sent.set(item, comment);
+        // What they added while the app asked them was not sent.
+        if (box.value.trim() === comment) box.value = "";
+        unkept.add(item);
+      }
+      $("status").textContent = words.sent;
+    } catch (error) {
+      $("status").textContent = `${words.notSent} ${error.message}`;
+    }
+    isBusy = false;
+    draw();
+    keep();
+    parts[0][1].focus();
+  }
+  $("send").onclick = send;
+
+  const context = ({ theme, styles } = {}) => {
+    const { style } = document.documentElement;
+    if (theme) style.colorScheme = theme;
+    for (const [name, value] of Object.entries(styles?.variables ?? {}))
+      style.setProperty(name, value);
+  };
+  addEventListener("message", ({ source, data }) => {
+    if (source !== parent || data?.jsonrpc !== "2.0") return;
+    if (data.method === "ui/notifications/host-context-changed") context(data.params);
+    else if (data.method && data.id !== undefined) {
+      if (data.method === "ui/resource-teardown") keep();
+      post({ id: data.id, result: {} });
+    } else if (waits.has(data.id)) {
+      const { resolve, reject } = waits.get(data.id);
+      waits.delete(data.id);
+      if (data.error) reject(new Error(data.error.message));
+      else resolve(data.result);
+    }
+  });
+  // A press on another thread takes the keyboard from here before the app drops this page.
+  addEventListener("blur", keep);
+  addEventListener("pagehide", keep);
+  new ResizeObserver(measure).observe(document.body);
+  context({ theme: new URLSearchParams(location.search).get("t3-color-scheme") });
+  draw();
+  ask("ui/initialize", {
+    protocolVersion: "2026-01-26",
+    appInfo: { name: "workit", version: "1" },
+    appCapabilities: {},
+  })
+    .then(({ hostContext }) => {
+      context(hostContext);
+      post({ method: "ui/notifications/initialized", params: {} });
+    })
+    .catch(() => {})
+    // Where it fails, what came with the page stands.
+    .then(keep);
+</script>

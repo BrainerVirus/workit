@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { OPERATION_FAMILIES } from "@/packages/workit-core/src/core";
+import { WORKIT_DIR_OVERRIDES } from "@/packages/workit-core/src/core/workit-paths.mjs";
 import { codexCapabilities, detectCodexSurface } from "@/packages/workit-codex/hooks/workit-hook";
 
 /**
@@ -61,8 +62,19 @@ test("Codex plugin ships the current manifest layout and the canonical method sk
     command: "./bin/launch-mcp",
     args: [],
     cwd: ".",
-    // Codex gives a server a few variables alone; these are start.sh's.
-    env_vars: ["WORKIT_PROGRAM", "WORKIT_PROGRAM_BIN", "WORKIT_INSTALL_ROOT"],
+    // Codex gives a server few variables of its own: without the first ones the card of T3 Code is
+    // not offered, or the server looks in another folder than the hooks (tried in the app on
+    // 2026-12-31). The last three are start.sh's.
+    env_vars: [
+      "CODEX_INTERNAL_ORIGINATOR_OVERRIDE",
+      ...WORKIT_DIR_OVERRIDES.config,
+      ...WORKIT_DIR_OVERRIDES.state,
+      "XDG_CONFIG_HOME",
+      "XDG_STATE_HOME",
+      "WORKIT_PROGRAM",
+      "WORKIT_PROGRAM_BIN",
+      "WORKIT_INSTALL_ROOT",
+    ],
   });
   // Windows finds the other by PATHEXT; without the bit no other system starts the first.
   expect(existsSync(path.join(packageRoot, "bin/launch-mcp.cmd"))).toBe(true);

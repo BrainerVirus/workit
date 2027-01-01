@@ -345,7 +345,9 @@ const HOOK_ENTRIES = [
 // Native Antigravity & T3 Code adapter (#1436, 2026-12-26, Bun 1.4.5): hosts/antigravity.ts and
 // hosts/antigravity-descriptor.ts take core run from 838,309 B to 850,332 B (+12,023 B; T3 SQLite
 // stays out of core hooks). The ceiling is that plus 2 KiB.
-const BUDGET = 852_400;
+// The catch-up as a card in T3 Code (#1563, 2026-12-31, Bun 1.5.0): hooks/catch-up-thread.ts with the words of
+// the page takes core run from 851,079 B to 856,345 B (+5,266 B). The ceiling is that plus 2 KiB.
+const BUDGET = 858_400;
 const PINNED_BUN = (
   JSON.parse(readFileSync(path.join(ROOT, "package.json"), "utf8")) as { packageManager?: string }
 ).packageManager?.replace(/^bun@/, "");

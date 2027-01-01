@@ -74,6 +74,7 @@ test("Given hook-read markers older than their retention and fresh ones, When gc
     binding(state, "gone", path.join(state, "removed-worktree"), DAY),
     marker(path.join(state, "stale-plugin", "old"), week + DAY),
     marker(path.join(state, "drafts-shown", "old.json"), MARKER_RETENTION_MS["drafts-shown"] + DAY),
+    marker(path.join(state, "thread-cards", "old.json"), MARKER_RETENTION_MS["thread-cards"] + DAY),
     marker(path.join(state, "said-once", "old"), MARKER_RETENTION_MS["said-once"] + DAY),
   ];
   const stamps = path.join(state, "agent-stamps", "old-session");
@@ -85,6 +86,7 @@ test("Given hook-read markers older than their retention and fresh ones, When gc
     marker(path.join(state, "stale-plugin", "fresh"), DAY),
     marker(path.join(state, "said-once", "fresh"), week + DAY),
     marker(path.join(state, "drafts-shown", "fresh.json"), week + DAY),
+    marker(path.join(state, "thread-cards", "fresh.whole"), week + DAY),
     marker(path.join(state, "agent-stamps", "fresh-session", "argv.agent.nonce"), 60_000),
   ];
 
@@ -92,7 +94,7 @@ test("Given hook-read markers older than their retention and fresh ones, When gc
 
   for (const file of [...old, stamps]) expect(existsSync(file)).toBe(false);
   for (const file of fresh) expect(existsSync(file)).toBe(true);
-  expect(report.removed).toBe(6);
+  expect(report.removed).toBe(7);
   expect(report.dirs["live-sessions"]).toEqual({ removed: 1, kept: 2 });
   expect(report.dirs["agent-stamps"]).toEqual({ removed: 1, kept: 1 });
 });

@@ -1,9 +1,14 @@
 # Claude Code
 
 Workit ships as a native Claude Code plugin: hooks, the skills
-(`/workit:<name>`), [agents](#agents), and `workit` on the Bash tool's `PATH`. No MCP
-server is registered: Claude has a shell, and tool schemas cost context. To
-opt in anyway, add `workit-mcp` to your own Claude settings.
+(`/workit:<name>`), [agents](#agents), and `workit` on the Bash tool's `PATH`.
+
+`/mcp` lists one server, `plugin:workit:workit`. It draws the
+[catch-up card in T3 Code](hosts.md#t3-code) and nothing else. In every other app it has
+no tools and adds nothing to what Claude reads; it waits as a small idle process until
+the session ends. You can turn it off in `/mcp`; then the catch-up comes as a
+notice with your next message. Workit's other tools are not registered: Claude has a shell, and tool schemas
+cost context. To opt in anyway, add `workit-mcp` to your own Claude settings.
 
 ## Install
 
