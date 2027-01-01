@@ -114,6 +114,19 @@ describe("Given the first message of an Antigravity thread, which T3 Code wraps 
   });
 });
 
+test("Given megabytes of pasted blocks of that kind, When the message is taken out, Then nothing of it is lost, and no form of them is read again for each", () => {
+  const ends = "</pull_request_linking>\n<workspace_folders>\n";
+  const middle = "\n</t3_code_instructions>\n\n<user_request>\n";
+  // No time is measured: linear work takes a few ms, quadratic work outlasts the runner's limit.
+  for (const block of [RUNTIME, `${RUNTIME}${ends}`, ends, middle, "<runtime_info>"]) {
+    const pasted = `Look:\n${block.repeat(Math.ceil(6_000_000 / block.length))}\nWhat is this?`;
+    expect(withoutT3Guidance(pasted) === pasted).toBe(true);
+    for (const guided of Object.values(GUIDED))
+      expect(withoutT3Guidance(guided(pasted)) === pasted).toBe(true);
+    expect(withoutT3Guidance(`${pasted}\n${RUNTIME}`) === pasted).toBe(true);
+  }
+});
+
 /** A conversation of `agy`, whose transcript is in `app`. */
 const TALK = "00000000-0000-4000-8000-00000000000a";
 const talk = (cwd: string, app = "antigravity-cli") => {
