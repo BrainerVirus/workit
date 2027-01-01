@@ -28,7 +28,8 @@
 // verbs; `workit run --bg -- <cmd>` is not (decider ruling A, wave 9): the
 // shell hook's dev-server route rewrites to it, and the host's own permission
 // flow judges the rewrite. Never: `workit check -- …`, `workit lock run -- …`,
-// `workit run …`, `workit grant …`, or any verb outside WORKIT_ALLOWED_VERBS. The user-only calls (WORKIT_USER_ONLY,
+// `workit run …`, or any verb outside WORKIT_ALLOWED_VERBS, but for the calls that ask the user in a
+// window themselves (WINDOW_PREFIXES). The other user-only calls (WORKIT_USER_ONLY,
 // #615) are asked (Claude Code, Codex) on top of that.
 // `workit feedback` (#777) is asked on Claude Code, Codex and OpenCode (V2
 // shell ask rules, OPENCODE_ASK), so a report reaches the Workit tracker only with the

@@ -51,7 +51,8 @@ export const WORKIT_BYPASS_FLAGS = ["--unverified", "--overwrite-unintegrated"] 
  * `install` and `workspace seal` as whole verbs, `--preview` and `--dry-run` included,
  * because they write host config, grants or seals). The CLI's TTY and agent-marker check
  * deters a cooperating agent; the host's prompt is what stops a determined
- * one, so no host rule or hook allow may cover these. `release` is an allowed
+ * one, so no host rule or hook allow may cover these, but for the ones that
+ * ask in a window themselves (WINDOW_CALLS). `release` is an allowed
  * verb and `release notes approve` is inside it, so each host also asks or
  * denies these words explicitly.
  */
