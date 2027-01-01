@@ -54,16 +54,20 @@ export type WindowDeps = {
 
 /** Hosts often end a call at 120 s: the window is gone before that. */
 const WAIT_MS = 100_000;
-/** What fits on a small screen with its buttons. Never cut: a yes is to all of it. */
-const MAX_ROWS = 30;
+/** What fits on a screen of 800 x 600 with its buttons. Never cut: a yes is to all of it. */
+const MAX_ROWS = 20;
 /** So wide is the window: in letters of the text, and in those of bold text or code. */
 const COLUMNS = { text: 76, wide: 68 };
 const KEPT_NOS = 200;
 /** So many windows of one session without a yes, and the person has to say something first. */
 const MAX_UNANSWERED = 3;
 
-/** One line as it is read: no control or invisible character of an agent's text gets through. */
-const visible = (text: string): string => text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "\uFFFD");
+/**
+ * One line as it is read: no control or invisible character of an agent's text
+ * gets through, nor a third mark on one letter, which would cover other lines.
+ */
+const visible = (text: string): string =>
+  text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "\uFFFD").replace(/(?<=\p{M}{2})\p{M}/gu, "\uFFFD");
 
 /** About how many columns a character takes; one that nobody can tell counts as wide. */
 const cells = (char: string): number => {

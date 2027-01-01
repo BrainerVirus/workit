@@ -116,8 +116,12 @@ the theme. One window opens at a time on the machine and closes with the call th
 while the person is away, and a "Don't allow" holds for that change for the rest of the session.
 After three windows of a session without a yes none opens until the person types a message
 (`person.seen`). The hook leaves its own question out only for the plain call, where a window can
-open; a call with anything before it (`env …`) is still asked or denied by the host.
-Pinned by `test/workit-cli/person-window.test.ts`.
+open; a call with anything before it (`env …`) or as another session (`--session`) is still asked
+or denied by the host. `workit setup` allows these calls on Claude Code and Codex, so the window is
+the one question: only calls that ask, refuse, show or lower by themselves, never `workspace
+add|set|rm`, which write some settings unasked. On Codex an allowed call runs outside the sandbox;
+without that no window opens. Pinned by `test/workit-cli/person-window.test.ts` and, per call and
+host, by `test/workit-cli/window-calls.test.ts`.
 
 ### Gaps with no forge gate
 

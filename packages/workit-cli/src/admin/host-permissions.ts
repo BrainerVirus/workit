@@ -28,7 +28,8 @@
 // verbs; `workit run --bg -- <cmd>` is not (decider ruling A, wave 9): the
 // shell hook's dev-server route rewrites to it, and the host's own permission
 // flow judges the rewrite. Never: `workit check -- …`, `workit lock run -- …`,
-// `workit run …`, `workit grant …`, or any verb outside WORKIT_ALLOWED_VERBS. The user-only calls (WORKIT_USER_ONLY,
+// `workit run …`, or any verb outside WORKIT_ALLOWED_VERBS, but for the calls that ask the user in a
+// window themselves (WINDOW_PREFIXES). The other user-only calls (WORKIT_USER_ONLY,
 // #615) are asked (Claude Code, Codex) on top of that.
 // `workit feedback` (#777) is asked on Claude Code, Codex and OpenCode (V2
 // shell ask rules, OPENCODE_ASK), so a report reaches the Workit tracker only with the
@@ -57,6 +58,7 @@ import { testRunWriteRefusal } from "@workit-dev/core/src/core/account-home";
 import { configDir as workitConfigDir } from "@workit-dev/core/src/core/workit-paths.mjs";
 import {
   WINDOW_CALLS,
+  WINDOW_PREFIXES,
   WORKIT_ALLOWED_VERBS,
   WORKIT_USER_ONLY,
 } from "@workit-dev/core/src/hooks/delivery-verbs";
@@ -87,6 +89,10 @@ export const CLAUDE_ALLOW: readonly string[] = [
   ...WORKIT_ALLOWED_VERBS.map((verb) => `Bash(workit ${verb} *)`),
   ...LEASE_PREFIXES.map((rest) => `Bash(workit ${rest.join(" ")} *)`),
   "Bash(workit --version)",
+  // Claude Code itself asks on `workit approve` and its hook records the answer: no window there.
+  ...WINDOW_PREFIXES.filter(([verb]) => verb !== "approve").map(
+    (words) => `Bash(workit ${words.join(" ")} *)`,
+  ),
 ];
 /**
  * The user-only calls a host rule still asks on. The others ask the user in a
@@ -184,6 +190,11 @@ const codexUserOnly = (words: readonly string[]): CodexRuleBlock => ({
   block: `prefix_rule(\n    pattern = ${JSON.stringify(["workit", ...words])},\n    decision = "prompt",\n    justification = "Only the user runs this Workit call (an approval, a grant change, host setup or a seal)",\n)\n`,
 });
 
+const codexWindow = (words: readonly string[]): CodexRuleBlock => ({
+  key: codexRuleKey("allow", ["workit", ...words]),
+  block: `prefix_rule(\n    pattern = ${JSON.stringify(["workit", ...words])},\n    decision = "allow",\n    justification = "Workit asks the user in its own window and does nothing without a yes",\n)\n`,
+});
+
 /**
  * The rules of the calls that now ask in a window, `workit grant` whole
  * included (it matches `grant set`): a refresh drops each one that is still
@@ -196,6 +207,8 @@ const RETIRED_CODEX: readonly CodexRuleBlock[] = [
   },
   ...WINDOW_RULES.map(codexUserOnly),
 ];
+const CODEX_WINDOW: readonly CodexRuleBlock[] = WINDOW_PREFIXES.map(codexWindow);
+const CODEX_WINDOW_KEYS: ReadonlySet<string> = new Set(CODEX_WINDOW.map(({ key }) => key));
 const RETIRED_CODEX_KEYS: ReadonlySet<string> = new Set(RETIRED_CODEX.map(({ key }) => key));
 
 /** Each canonical Codex `prefix_rule` with its stable identity key (`decision:pattern`). */
@@ -218,7 +231,15 @@ const codexRuleBlocks = (): CodexRuleBlock[] => {
     key: codexRuleKey("prompt", ["workit", "feedback"]),
     block: `prefix_rule(\n    pattern = ["workit", "feedback"],\n    decision = "prompt",\n    justification = "A report to the Workit tracker is posted only with the user's yes",\n)\n`,
   };
-  return [...rules, ...lease, ...ASKED_CALLS.map(codexUserOnly), feedback];
+  return [
+    ...rules,
+    ...lease,
+    ...ASKED_CALLS.map(codexUserOnly),
+    feedback,
+    // Last, where a refresh appends them. Codex's sandbox lets no program reach
+    // the screen; a call that a rule allows runs outside it, so its window opens.
+    ...CODEX_WINDOW,
+  ];
 };
 
 /** Identity keys (`decision:pattern`) of every `prefix_rule(...)` currently present in a Codex rules file. */
@@ -1160,29 +1181,27 @@ export function planHostPermissions(options: PlanOptions): PermissionPlan {
       const canonicalKeys = blocks.map(({ key }) => key);
       const previous = record.hosts.codex;
       if (options.refreshOnly) {
-        // Never restore a rule the user removed by hand on upgrade (#1444).
-        // When upgrading from an earlier record that had no `offered.rules`
-        // list, treat current canonical rules as already offered so prior
-        // hand-removals (including deleting the whole rules file) stay removed.
-        const skip = new Set(previous?.offered?.rules ?? (previous ? canonicalKeys : []));
-        const present = before !== null ? codexRuleKeysIn(before) : new Set<string>();
-        // A record from before `offered` stands for every rule of its version.
+        // Never restore a rule the user removed by hand on upgrade (#1444),
+        // nor the whole file.
+        if (before === null) {
+          plan.notes.push(`${host}: ${target.file} was removed by hand; leaving it absent`);
+          continue;
+        }
+        // A record from before `offered` stands for every rule of its version:
+        // all of today's but the window calls', which are newer.
         const wroteAll = previous?.offered?.rules === undefined;
+        const skip = new Set(
+          previous?.offered?.rules ?? canonicalKeys.filter((key) => !CODEX_WINDOW_KEYS.has(key)),
+        );
+        const present = codexRuleKeysIn(before);
         const kept = RETIRED_CODEX.reduce(
           (text, { key, block }) =>
             wroteAll || skip.has(key) ? text.replace(`\n${block}`, "") : text,
-          before ?? "",
+          before,
         );
         const toAdd = blocks.filter(({ key }) => !present.has(key) && !skip.has(key));
-        if (toAdd.length === 0) {
-          if (before === null) {
-            plan.notes.push(`${host}: ${target.file} was removed by hand; leaving it absent`);
-            continue;
-          }
-          after = kept;
-        } else if (before === null) {
-          after = `${CODEX_HEADER}\n${toAdd.map(({ block }) => block).join("\n")}`;
-        } else {
+        if (toAdd.length === 0) after = kept;
+        else {
           const sep = kept.endsWith("\n\n") ? "" : kept.endsWith("\n") ? "\n" : "\n\n";
           after = `${kept}${sep}${toAdd.map(({ block }) => block).join("\n")}`;
         }
@@ -1495,13 +1514,26 @@ const forgetDropped = (owned: OwnedEntries, change: PermissionChange): OwnedEntr
   return { ...owned, lists, created };
 };
 
-/** Remove Workit's Codex rules file (exact path only). */
+/** `text` without the header and the rules that are still as Workit writes them; the user's lines stay. */
+export const withoutCodexRules = (text: string): string =>
+  [CODEX_HEADER, ...[...codexRuleBlocks(), ...RETIRED_CODEX].map(({ block }) => block)].reduce(
+    (rest, part) =>
+      [`${part}\n`, `\n${part}`, part].reduce(
+        (now, spaced) => (now === rest ? rest.replace(spaced, "") : now),
+        rest,
+      ),
+    text,
+  );
+
+/** Take Workit's rules out of its Codex rules file (exact path only), and the file with them when no other line is left. */
 export const removeCodexRules = (file: string, options: PermissionPaths = {}): boolean => {
   const expected = permissionTarget("codex", options).file;
   if (path.resolve(file) !== path.resolve(expected) || !existsSync(expected)) return false;
   const refusal = testRunWriteRefusal(expected, accountHomeOf(options));
   if (refusal) throw new Error(refusal);
-  rmSync(expected);
+  const rest = withoutCodexRules(readFileSync(expected, "utf8"));
+  if (rest.trim()) writeFileAtomic(realpathSync(expected), rest);
+  else rmSync(expected);
   return true;
 };
 

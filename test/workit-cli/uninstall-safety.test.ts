@@ -223,22 +223,35 @@ test("D2b: Given a host command that fails, When --yes runs, Then it ran first, 
   expect(text).toContain("workit uninstall --hosts=claude-code --yes");
 });
 
-test("O1: Given Workit's Codex rules file with a line the user added, When uninstall runs, Then the preview says it changed and --yes keeps it with the manual step", async () => {
+test("O1: Given Workit's Codex rules file with a line the user added, When uninstall runs, Then Workit's rules go and that line stays", async () => {
   const home = path.join(scratch, "codex-changed");
   mkdirSync(path.join(home, ".codex"), { recursive: true });
   expect(await setup(["--hosts=codex", "--no-shell", "--yes"], io(home).io)).toBe(0);
   const rules = path.join(home, ".codex/rules/workit.rules");
-  writeFileSync(rules, `${readFileSync(rules, "utf8")}# my own rule\n`);
-  const changed = readFileSync(rules, "utf8");
-  const preview = io(home);
-  expect(await uninstall(["--hosts=codex", "--preview"], preview.io)).toBe(0);
-  expect(preview.all()).toContain(`${rules} differs from what this Workit version writes`);
-  const run = io(home);
-  expect(await uninstall(["--hosts=codex", "--yes"], run.io)).toBe(0);
-  expect(readFileSync(rules, "utf8")).toBe(changed);
-  expect(run.all()).toContain(
-    `skipped ${rules} (${rules} differs from what this Workit version writes, so it is kept.`,
-  );
+  const written = readFileSync(rules, "utf8");
+  const mine = `# my own rule\nprefix_rule(\n    pattern = ["workit", "grant", "set"],\n    decision = "prompt",\n)\n`;
+  // At the end, before Workit's rules, between two of them, and one of Workit's that the user changed.
+  const changed = written.replace('"allow"', '"prompt"');
+  for (const [text, left] of [
+    [`${written}${mine}`, mine],
+    [`${written}\n${mine}`, mine],
+    [`${mine}\n${written}`, mine],
+    [written.replace(")\n\nprefix_rule", `)\n\n${mine}\nprefix_rule`), mine],
+    [changed, `${changed.slice(changed.indexOf("prefix_rule"), changed.indexOf(")\n") + 2)}`],
+  ] as const) {
+    writeFileSync(rules, text);
+    const preview = io(home);
+    expect(await uninstall(["--hosts=codex", "--preview"], preview.io)).toBe(0);
+    expect(preview.all()).toContain(`remove-rules ${rules}`);
+    const run = io(home);
+    expect(await uninstall(["--hosts=codex", "--yes"], run.io)).toBe(0);
+    expect(run.all()).toContain(`edited ${rules}`);
+    expect(readFileSync(rules, "utf8").trim()).toBe(left.trim());
+  }
+  // Nothing of Workit's is left there, so its record of the file went too.
+  const after = io(home);
+  expect(await uninstall(["--hosts=codex", "--preview"], after.io)).toBe(0);
+  expect(after.all()).not.toContain("host-permissions.json");
 });
 
 test("O1: Given Workit's Codex rules file unchanged, When --yes runs, Then it is deleted", async () => {
@@ -330,12 +343,12 @@ async function previewThenApply(home: string, host: string, env: NodeJS.ProcessE
 const recordedHosts = (record: string): string[] =>
   Object.keys(JSON.parse(readFileSync(record, "utf8")).hosts);
 
-test("V1: Given a Codex rules file with a line the user added, When --preview then --yes run, Then each preview row is what --yes reports: the file and its record entry are kept", async () => {
+test("V1: Given a Codex rules file with no rule as Workit writes it (its line endings changed), When --preview then --yes run, Then each preview row is what --yes reports: the file and its record entry are kept", async () => {
   const home = path.join(scratch, "codex-kept");
   mkdirSync(path.join(home, ".codex"), { recursive: true });
   expect(await setup(["--hosts=codex", "--no-shell", "--yes"], io(home).io)).toBe(0);
   const rules = path.join(home, ".codex/rules/workit.rules");
-  writeFileSync(rules, `${readFileSync(rules, "utf8")}# my own rule\n`);
+  writeFileSync(rules, readFileSync(rules, "utf8").replaceAll("\n", "\r\n"));
   const kept = await previewThenApply(home, "codex");
   expect(kept.code).toBe(0);
   expect(kept.rows.map((row) => [row.kind, path.basename(row.path)])).toEqual([
@@ -343,10 +356,7 @@ test("V1: Given a Codex rules file with a line the user added, When --preview th
     ["keep-foreign", "host-permissions.json"],
   ]);
   expect(reported(kept.outcomes)).toEqual(promised(kept.rows));
-  // True whether the user edited it or an older Workit wrote it.
-  expect(kept.rows[0].detail).toContain("differs from what this Workit version writes");
-  expect(kept.rows[0].detail).toContain("`workit upgrade` rewrites it and uninstall then removes");
-  expect(kept.rows[0].detail).toContain("if you added rules, move them out and delete it");
+  expect(kept.rows[0].detail).toContain("has no rule as this Workit version writes it");
   const record = kept.rows[1].path;
   expect(recordedHosts(record)).toEqual(["codex"]);
   // Nothing in this plan is removed, and neither run says otherwise.

@@ -36,7 +36,7 @@ import {
   ownershipFile,
   permissionTarget,
   readOwnership,
-  codexRulesText,
+  withoutCodexRules,
   removeCodexRules,
   removeOwnedEntries,
   type PermissionHost,
@@ -79,8 +79,8 @@ export type UninstallHost =
 export type UninstallAction =
   | { kind: "edit-json-remove"; path: string; detail: string }
   | { kind: "remove-dir"; path: string; detail: string }
-  /** Workit's own Codex rules file (exact path only). */
-  | { kind: "remove-file"; path: string; detail: string }
+  /** Workit's own Codex rules file (exact path only), or only its rules where the user has lines there. */
+  | { kind: "remove-file" | "remove-rules"; path: string; detail: string }
   /** An agent file the Workit plugin copied into Codex's agents folder. */
   | { kind: "remove-codex-agent"; path: string; detail: string }
   /** A host-native removal (Claude Code and Codex own their plugin cache and registry). */
@@ -496,18 +496,20 @@ export function uninstallKeyChanges(action: UninstallAction, paths: UninstallPat
   return droppedKeys(existing.value, cleaner(existing.value).next, "");
 }
 
-/** Workit's Codex rules file as this version writes it, changed by someone, or unreadable. */
-const codexRulesState = (file: string): "unchanged" | "changed" | "unreadable" => {
+/** What a Codex rules file holds: only Workit's rules, some of them, none as Workit writes them, or it is unreadable. */
+const codexRulesState = (file: string): "only" | "some" | "none" | "unreadable" => {
   try {
-    return readFileSync(file, "utf8") === codexRulesText() ? "unchanged" : "changed";
+    const text = readFileSync(file, "utf8");
+    const rest = withoutCodexRules(text);
+    if (rest === text) return "none";
+    return rest.trim() ? "some" : "only";
   } catch {
     return "unreadable";
   }
 };
 
-/** Why a Codex rules file is kept: true of the user's own edits and of an older Workit's text alike. */
 const codexRulesKept = (file: string): string =>
-  `${file} differs from what this Workit version writes, so it is kept. If an older Workit wrote it, \`workit upgrade\` rewrites it and uninstall then removes it; if you added rules, move them out and delete it.`;
+  `${file} has no rule as this Workit version writes it, so it is kept; delete it if you do not need it.`;
 
 const COMPLETION_NOT_OURS = "not Workit's completion script, left untouched";
 
@@ -765,23 +767,28 @@ export function planUninstall(paths: UninstallPaths = {}): UninstallPlan {
   if (existsSync(res.codexRules)) {
     const rules = codexRulesState(res.codexRules);
     codex.actions.push(
-      rules === "unchanged"
-        ? {
-            kind: "remove-file",
-            path: res.codexRules,
-            detail: "remove Workit's Codex rules file",
-          }
-        : rules === "changed"
-          ? {
-              kind: "keep-foreign",
-              path: res.codexRules,
-              detail: codexRulesKept(res.codexRules),
-            }
-          : {
-              kind: "unreadable",
-              path: res.codexRules,
-              detail: "not readable; fix or restore it, then run again",
-            },
+      {
+        only: {
+          kind: "remove-file" as const,
+          path: res.codexRules,
+          detail: "remove Workit's Codex rules file",
+        },
+        some: {
+          kind: "remove-rules" as const,
+          path: res.codexRules,
+          detail: "remove Workit's rules; the lines you added or changed stay",
+        },
+        none: {
+          kind: "keep-foreign" as const,
+          path: res.codexRules,
+          detail: codexRulesKept(res.codexRules),
+        },
+        unreadable: {
+          kind: "unreadable" as const,
+          path: res.codexRules,
+          detail: "not readable; fix or restore it, then run again",
+        },
+      }[rules],
     );
   }
 
@@ -1102,8 +1109,11 @@ function applyAction(
     status = "failed";
     detail = action.detail;
   } else if (action.kind === "forget-ownership") {
-    // The plan keeps the record with a kept rules file; this covers one changed after the plan.
-    const kept = action.permissionHost === "codex" && existsSync(res.codexRules);
+    // The record stays while the file still holds Workit's rules.
+    const kept =
+      action.permissionHost === "codex" &&
+      existsSync(res.codexRules) &&
+      codexRulesState(res.codexRules) !== "none";
     if (!kept) forgetOwnership(action.permissionHost, permissionPathsOf(paths));
     status = kept ? "skipped" : "edited";
     detail = kept ? CODEX_RECORD_KEPT : undefined;
@@ -1140,13 +1150,17 @@ function applyAction(
     const outcome = applyOwnedRemoval(action, cliEnvOf(paths), paths.platform);
     status = outcome.status;
     detail = outcome.detail;
-  } else if (action.kind === "remove-file" && codexRulesState(action.path) === "changed") {
+  } else if (
+    (action.kind === "remove-file" || action.kind === "remove-rules") &&
+    codexRulesState(action.path) === "none"
+  ) {
     status = "skipped";
     detail = codexRulesKept(action.path);
-  } else if (action.kind === "remove-file") {
+  } else if (action.kind === "remove-file" || action.kind === "remove-rules") {
     try {
       const removed = removeCodexRules(action.path, permissionPathsOf(paths));
-      status = removed ? "removed" : "failed";
+      if (removed) status = existsSync(action.path) ? "edited" : "removed";
+      else status = "failed";
       detail = removed ? undefined : `${action.path} is not Workit's Codex rules file`;
     } catch (error) {
       status = "failed";
