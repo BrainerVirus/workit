@@ -112,6 +112,7 @@ export function publishOrder(root: string): string[] {
 const HOST_PLUGIN_MANIFESTS = [
   "packages/workit-codex/.codex-plugin/plugin.json",
   "packages/workit-claude-code/.claude-plugin/plugin.json",
+  "packages/workit-antigravity/plugin.json",
 ] as const;
 
 /**

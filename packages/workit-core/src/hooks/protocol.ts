@@ -17,6 +17,8 @@ export type Session = {
   parentId: string | null;
   /** Host-provisioned linked worktree path (e.g. T3 Code isolation:"worktree"), when known. */
   worktreePath?: string | null;
+  /** The types this subagent may have while the host has not said which one it is. */
+  openTypes?: string[];
 };
 
 export type SessionSource = "startup" | "resume" | "clear" | "compact" | "fork";

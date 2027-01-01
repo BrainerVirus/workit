@@ -599,10 +599,10 @@ describe("Antigravity & T3 Code adapter", () => {
 
   test("descriptor matches observed capabilities and rewrite preserves original command arg key", () => {
     expect(antigravityAdapter.descriptor.events["question.post"]).toEqual({
-      support: "none",
-      native: null,
+      support: "native",
+      native: "PostToolUse",
     });
-    expect(antigravityAdapter.descriptor.interaction.questions).toBe("none");
+    expect(antigravityAdapter.descriptor.interaction.questions).toBe("native");
     const writeCap = antigravityAdapter.descriptor.capabilities.find(
       (c) => c.name === "known_product_writes",
     );
@@ -619,7 +619,7 @@ describe("Antigravity & T3 Code adapter", () => {
       {},
     );
     expect(postQ.ok).toBe(true);
-    if (postQ.ok) expect(postQ.input.event.kind).toBe("tool.pre");
+    if (postQ.ok) expect(postQ.input.event.kind).toBe("question.post");
 
     const rendered = antigravityAdapter.render(
       {

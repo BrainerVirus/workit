@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - On Antigravity the start of a helper is judged in both forms of the call, and `workit doctor` names the `agy` version and warns below 1.5.30
 - On Claude Code, Codex and OpenCode Workit's checks also judge a call whose folder no longer exists
 - `workit install` and `workit upgrade` work when an old Node comes first in the terminal, and say in one line when there is no Node 24
+- On Antigravity the questions of an agent are kept and closed by their answer, a helper has the orders and limits of its role, and the hooks start where the app has no `node` on its path
+- Several `workit gc --unstaged --apply` at once no longer give way to each other until all give up
 
 ## [5.1.0] - 2026-12-31
 
