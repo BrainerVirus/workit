@@ -10,8 +10,8 @@ export type BandPort = {
   session(): Promise<string>;
   read(file: string): Promise<string>;
   write(file: string, text: string): Promise<void>;
-  /** The catch-up as of now, from the plugin's own process (src/catch-up.ts); `isStanding`: for a band that stands there. */
-  ask(last: BandAbsence | null, isStanding?: boolean): Promise<unknown>;
+  /** The catch-up as of now, from the plugin's own process (src/catch-up.ts); for a band that stands there, or for the person's command. */
+  ask(last: BandAbsence | null, why?: "isStanding" | "isAsked"): Promise<unknown>;
   /** A line in the conversation that the model does not get. */
   log(text: string): void;
   redraw(): void;
@@ -99,7 +99,7 @@ export const createBandFlow = () => {
       const before = band;
       if (!before) return;
       const nth = ++asked;
-      const answer = await port.ask(before.data.absence, true).catch(() => null);
+      const answer = await port.ask(before.data.absence, "isStanding").catch(() => null);
       const isOff = (answer as { isOff?: unknown } | null)?.isOff === true;
       const data = parseBand(answer);
       if ((!data && !isOff) || band !== before || nth < drawn) return;
@@ -108,11 +108,13 @@ export const createBandFlow = () => {
       else band = null;
       port.redraw();
     },
-    /** All of it, as of now. */
-    all: async (port: BandPort): Promise<BandData | null> => {
+    /** All of it, as of now: as text for an app that cannot show a pane. */
+    all: async (port: BandPort): Promise<BandData | string | null> => {
       const session = await port.session();
       const own = band?.session === session ? band.data.absence : null;
-      return newest(port, own);
+      const answer = await port.ask(own, "isAsked").catch(() => null);
+      const text = (answer as { text?: unknown } | null)?.text;
+      return typeof text === "string" ? text : parseBand(answer);
     },
   };
 };

@@ -18,7 +18,14 @@ import { askedLines, briefLines, ownLines, returnLine, tellsMore } from "../catc
 import { configuredLocale, timeOf, wordsFor } from "../catch-up-words";
 import { catchUpMode } from "../core/config";
 import { drawsNothing, keepSaying, takeSaid } from "./catch-up-say";
-import { answersCard, askForCard, mayStillCome, type CardOwed } from "./catch-up-thread";
+import {
+  answersCard,
+  askForAsked,
+  askForCard,
+  inThread,
+  mayStillCome,
+  type CardOwed,
+} from "./catch-up-thread";
 import {
   giveUp,
   holdReturn,
@@ -301,6 +308,8 @@ export function overviewOnReturn(
   options: ShowOptions = {},
 ): Overview | null {
   try {
+    const asked = askedInThread(input);
+    if (asked) return asked;
     if (at && drawsNothing(input)) return askToSay(input, at, options);
     // Before it counts as a try: there are only three.
     if (at && mayStillCome(input, at)) return null;
@@ -310,16 +319,16 @@ export function overviewOnReturn(
       owed.take();
       return null;
     }
-    const asked = at && owed ? askForCard(input, at, owed) : null;
-    if (asked) return { text: "", note: asked };
+    const note = at && owed ? askForCard(input, at, owed) : null;
+    if (note) return { text: "", note };
     if (!at || !owed?.take()) return null;
-    const { state, text, note } = owed;
+    const { state, text } = owed;
     if (!state || input.host !== "claude_code" || !handToBand(at.session, state, text))
-      return { text, note };
+      return { text, note: owed.note };
     if (!state.away)
       return {
         text: state.needsYou.length ? returnLine(state, wordsFor(configuredLocale())) : text,
-        note,
+        note: owed.note,
       };
     // Said twice on one screen it is noise: beside the band one line stays in the conversation.
     return {
@@ -371,4 +380,29 @@ export const catchUpNow = (input: HookInput, running: RunningReader): Overview |
     }),
     note: `Workit: the user ran /${CATCH_UP_COMMAND}. The catch-up is on their screen${foldedIn(input.host)}; nothing to do now; ${MORE}`,
   };
+};
+
+/** The text goes to the screen right away, in an app that has nothing else for it. Null when it cannot be read. */
+export const textNow = (input: HookInput): Overview | null => {
+  const found = catchUpNow(input, runningChecks);
+  if (found) settleAsked(input);
+  return found;
+};
+
+/** The message is the command, typed in a thread of T3 Code. */
+export const asksInThread = ({ event, host }: HookInput): boolean =>
+  event.kind === "context.turn" &&
+  !event.scheduled &&
+  event.prompt?.trim() === `/${CATCH_UP_COMMAND}` &&
+  inThread(host, process.env);
+
+/**
+ * What that gives. Codex has no command of a plugin there, so the words come as
+ * a message. Null for any other one, and for a catch-up that cannot be read: the agent has the words.
+ */
+const askedInThread = (input: HookInput): Overview | null => {
+  if (!asksInThread(input)) return null;
+  const card = catchUpNow(input, runningChecks)?.card?.();
+  const note = card ? askForAsked(input, card) : null;
+  return note ? { text: "", note } : textNow(input);
 };

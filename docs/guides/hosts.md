@@ -635,7 +635,9 @@ What works in its threads:
   an agent that has nothing to do, after 2 minutes while you are in another thread and after 8
   with its thread open. From then on the card says that new text is **not saved**, and shows
   what was saved once the agent has run. Send still works and starts the agent.
-  In OpenCode and Antigravity threads the agent begins its answer with it. In OpenCode's `/wk-catch-up` brings all of it.
+  In OpenCode and Antigravity threads the agent begins its answer with it.
+- `/wk-catch-up`, typed in a thread, brings all of it at any time: as text in Claude Code
+  threads, as the card in Codex threads, and from the agent in OpenCode threads.
 - [Away](concepts.md#i-am-away) stays on when another agent, a scheduled task or a tool
   writes into a thread, also when a delegated task ends or a watched pull request changes.
   Some look like yours and still end it: "Continue where you left off.", which T3 Code
@@ -646,8 +648,8 @@ What works in its threads:
 What does not:
 
 - **Codex** runs the hooks only after you trusted them in Codex itself
-  ([Codex](#codex-cli--desktop)). Until then they are skipped and T3 Code shows
-  nothing; `workit doctor` warns with `codex_hooks`.
+  ([Codex](#codex-cli--desktop)), and since October 2026 asks again after each update of
+  the plugin. Until then they are skipped and T3 Code shows nothing, no catch-up either.
 - **OpenCode** threads have no [password field](#a-password-for-one-command), so the
   command is not run: run it yourself in a terminal.
 - **A terminal inside T3 Code** counts as an agent's shell, so what only you may run,

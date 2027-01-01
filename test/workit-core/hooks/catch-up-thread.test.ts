@@ -7,6 +7,7 @@ import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { createMcpServer } from "@/packages/workit-mcp/src/index";
+import { catchUpStep } from "@/packages/workit-claude-code/src/catch-up";
 import { serveCard } from "@/packages/workit-mcp/src/card/serve";
 import { dispatchHook, recordAnswerAsks } from "@/packages/workit-core/src/hooks/index";
 import { RECOMMEND_MAX, TEXT_MAX, cut } from "@/packages/workit-core/src/hooks/needs-you";
@@ -431,6 +432,52 @@ for (const host of [CLAUDE, CODEX]) {
     expect(types(root, "s-a", { prompt }, host).model).not.toContain("wrote on a quote");
   });
 }
+
+test("codex_cli: Given the person types /wk-catch-up in a thread, Then the agent is asked for nothing but the card, which has it as of now and tells it once", async () => {
+  inT3(CODEX);
+  const root = away();
+  const shown = types(root, "s-a", { prompt: "/wk-catch-up" }, CODEX);
+  expect(shown.screen).toBeUndefined();
+  expect(shown.model).toContain(`Your only action this turn is one call to ${TOOL.codex_cli}.`);
+  const { show, fetch } = await app(CODEX, root);
+  const { data } = await show();
+  expect(data.card.asks.map(({ text }: { text: string }) => text)).toEqual([PUBLISH]);
+  await fetch(data.id);
+  const next = types(root, "s-a", {}, CODEX);
+  expect(next.screen).toBeUndefined();
+  expect(asked(CODEX, next)).toBe(false);
+});
+
+test("codex_cli: Given the card that they asked for was never drawn, When they write again, Then their return still tells it", () => {
+  inT3(CODEX);
+  const root = away();
+  types(root, "s-a", { prompt: "/wk-catch-up" }, CODEX);
+  expect(asked(CODEX, types(root, "s-a", {}, CODEX))).toBe(true);
+});
+
+test("codex_cli: Given an app that draws no page, When they type /wk-catch-up, Then the text comes, also without a return, and it answers no question", () => {
+  put(MARKS.codex_cli);
+  const root = away();
+  for (const _ of ["back after hours", "a moment later"])
+    expect(types(root, "s-a", { prompt: "/wk-catch-up" }, CODEX).screen).toContain(PUBLISH);
+  expect(types(root, "s-a", {}, CODEX).screen).toBeUndefined();
+  const read = asksInSession(root, "s-a");
+  expect(read.ok && read.value.open.map(({ text }) => text)).toEqual([PUBLISH]);
+  put({ CODEX_INTERNAL_ORIGINATOR_OVERRIDE: undefined });
+  expect(types(root, "s-a", { prompt: "/wk-catch-up" }, CODEX).screen).toBeUndefined();
+});
+
+test("claude_code: Given the person runs /wk-catch-up in a thread, Then the mod gets the text, and their next message tells nothing twice", () => {
+  const root = away();
+  const runs = () =>
+    catchUpStep({ cwd: root, session_id: "s-a", last: null, isAsked: true }) as { text?: string };
+  expect(runs()).toHaveProperty("tabs");
+  inT3(CLAUDE);
+  expect(runs().text).toContain(PUBLISH);
+  const next = types(root);
+  expect(next.screen).toBeUndefined();
+  expect(asked(CLAUDE, next)).toBe(false);
+});
 
 test("Given words of an agent with markup, Then the page has them as data that ends no element", async () => {
   inT3(CLAUDE);

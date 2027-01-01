@@ -202,6 +202,15 @@ test("the pane has all of it, with links only to the hosts of the catch-up", asy
   expect(drawn).not.toContain("evil.example");
 });
 
+test("the command: an app that cannot show a pane gets the text, and no pane opens", async ($, on) => {
+  const { asked, opened } = world(on as never, { answer: '{"text":"Needs you (1)"}' });
+  await settle($);
+  const ran = await $.command.run({ command: "wk-catch-up", args: "" });
+  expect(ran).toMatchObject({ text: "Needs you (1)" });
+  expect(asked[0].isAsked).toBe(true);
+  expect(opened).toEqual([]);
+});
+
 test("a collapsed band, a survey or a program's prompt: the hook is not told that it shows", async ($, on) => {
   const { files, asked } = world(on as never);
   for (const more of [{ isCollapsed: true }, { hasSurvey: true }, { maxRows: 5 }]) {

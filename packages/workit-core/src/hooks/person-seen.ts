@@ -115,9 +115,9 @@ export const atLead = (input: HookInput): boolean =>
   Boolean(input.session.id) && !input.session.agentId && !headless(input);
 
 /** The absence that this message ended, also in a folder where Workit keeps nothing. */
-const endedBy = (input: HookInput, prompt: string | null | undefined): Away | null => {
+const endedBy = (input: HookInput, isTyped: boolean): Away | null => {
   try {
-    return prompt && atLead(input) && typed(input, prompt) ? typedWhileAway(process.env) : null;
+    return isTyped && atLead(input) ? typedWhileAway(process.env) : null;
   } catch {
     // It cannot be ended: `workit away --end` says why.
     return null;
@@ -375,9 +375,11 @@ export function recordPersonSeen(
   { isAnswer = true, isLook = false }: { isAnswer?: boolean; isLook?: boolean } = {},
 ): PersonHere | null {
   let back: PersonHere | null = null;
-  const ended = isLook ? null : endedBy(input, prompt);
+  // What is no answer was seen to be the person's: no command tells that by itself.
+  const isTyped = Boolean(prompt && (typed(input, prompt) || (!isAnswer && COMMAND.test(prompt))));
+  const ended = isLook ? null : endedBy(input, isTyped);
   try {
-    if (!prompt || !atLead(input) || !typed(input, prompt)) return null;
+    if (!isTyped || !atLead(input)) return null;
     const now = Date.now();
     const at = personSession(input);
     // One stamp for all sessions, also where Workit keeps nothing: to type in another one is to be
