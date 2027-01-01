@@ -27,6 +27,7 @@ import { briefInspectResult } from "@workit-dev/core/src/core/task-evaluation";
 import { escalateToolFailure, type FailureMemo } from "@workit-dev/core/src/hooks/repeat-failure";
 import { redactSecrets } from "@workit-dev/core/src/core/logger";
 import { readExternalContext } from "@workit-dev/core/src/core/context-read";
+import { cardsFor } from "./card/card";
 import { isSessionTool, runSessionTool, SESSION_TOOLS } from "./sessions";
 import { GitStopped } from "@workit-dev/core/src/git/run";
 
@@ -214,6 +215,15 @@ const thrownResult = (tool: string, error: unknown, workspaceRoot?: string): Cal
   return resultForClient(result, workspaceRoot);
 };
 
+const fieldsOf = (value: unknown): Record<string, unknown> =>
+  typeof value === "object" && value !== null ? (value as Record<string, unknown>) : {};
+/** The session and the folder of a call, as Codex sends them along with it. */
+const codexCallOf = (meta: unknown): { session: string; root: string | null } => {
+  const { threadId, "x-codex-turn-metadata": turn } = fieldsOf(meta);
+  const [root] = Object.keys(fieldsOf(fieldsOf(turn).workspaces));
+  return { session: typeof threadId === "string" ? threadId : "", root: root ?? null };
+};
+
 /** `env` locates the session index and the hosts' stores for the read-only session tools. */
 export function createMcpServer(
   host: McpHost,
@@ -234,6 +244,7 @@ export function createMcpServer(
   let staleWarned = false;
   // Per process: one MCP server serves one host session.
   const failures: FailureMemo = new Map();
+  const cards = cardsFor(host, env);
   const server = new Server(
     { name: "workit", version: VERSION },
     { capabilities: { tools: {}, resources: {} } },
@@ -247,7 +258,13 @@ export function createMcpServer(
     } catch {
       attested = false;
     }
-    return { tools: [...advertisedToolSchemas(attested), ...SESSION_TOOLS] };
+    return {
+      tools: [
+        ...advertisedToolSchemas(attested),
+        ...SESSION_TOOLS,
+        ...cards.tools(server.getClientCapabilities()),
+      ],
+    };
   });
 
   server.setRequestHandler(ListResourcesRequestSchema, async () => ({
@@ -271,6 +288,8 @@ export function createMcpServer(
   }));
 
   server.setRequestHandler(ReadResourceRequestSchema, async (request) => {
+    const page = cards.read(request.params.uri);
+    if (page) return page;
     let workspaceRoot: string | undefined;
     try {
       const context = await contextProvider.current();
@@ -355,6 +374,16 @@ export function createMcpServer(
     const toolName = request.params.name;
     let workspaceRoot: string | undefined;
     try {
+      if (cards.has(toolName)) {
+        const { _meta: meta } = request.params;
+        const call = codexCallOf(meta);
+        // The plugin's own folder is no workspace: then the call says where the thread works.
+        const root = await contextProvider.current().then(
+          (context) => context.root,
+          () => call.root,
+        );
+        return cards.call(toolName, request.params.arguments, call.session, root);
+      }
       if (isSessionTool(toolName)) {
         workspaceRoot = (await contextProvider.current()).root;
         return resultForClient(

@@ -52,15 +52,18 @@ import { withContextLine } from "./prompt-text";
 import { recordSkillLoad, skillReadIn } from "./skill-load";
 import { compactionRequest, recapAfterCompaction, recordCompaction } from "./compaction";
 import { overviewOnReturn } from "./catch-up-show";
+import { commentsIn, keepWhole } from "./catch-up-thread";
 import { awayNote, awayShown, leavingNote, parkQuestions } from "./away";
 import { recordPersonSeen } from "./person-seen";
 import {
   forgetNote,
   openAsksNote,
+  quotedAsksNote,
   toldByRecap,
   recordAnswerAsks,
   recordAnswers,
   recordQuestions,
+  withoutQuotes,
 } from "./needs-you";
 import { spawnDecision } from "./spawn-gate";
 import { helperRole, helperRoles, helperTold, noteHelperCall } from "./antigravity-helpers";
@@ -488,6 +491,7 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
       if (!usable(descriptor.context.perTurn)) return NONE;
       const overview = overviewOnReturn(input, back);
       const asks = openAsksNote(input, typed);
+      const comments = typed ? commentsIn(input, typed) : null;
       const current = turnContextText(input, descriptor);
       const turn = resendsOnChange(descriptor) ? changedTurnContext(input, current) : current;
       // A model switch (#435): the compact contract again, once.
@@ -499,9 +503,10 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
           : turn;
       const decision = [
         asks,
+        comments && quotedAsksNote(input, comments),
         overview?.note ?? null,
         whenAnswered(() => awayNote(input)),
-        whenAnswered(() => leavingNote(input, typed)),
+        whenAnswered(() => leavingNote(input, typed && withoutQuotes(typed, comments))),
       ].reduce(withContextLine, text ? { kind: "context", text } : NONE);
       const shown = overview?.text ?? (typed ? awayShown(input) : null);
       if (!shown) return decision;
@@ -820,7 +825,7 @@ function decide(input: HookInput, deps: HookDeps): HookDecision {
       return NONE;
     case "stop": {
       if (input.host === "claude_code") observeClaudeAnswer(input.transcriptPath);
-      recordAnswerAsks(input, event.lastMessage);
+      keepWhole(input, recordAnswerAsks(input, event.lastMessage));
       if (event.backgroundIds) agentsLeft(input, event.backgroundIds);
       const stopDec = usable(descriptor.events.stop.support)
         ? withAwayShown(input, stopDecision(input, descriptor))

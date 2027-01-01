@@ -3,7 +3,15 @@
     "workit": {
       "command": "node",
       "args": ["bin/launch-mcp.mjs"],
-      "cwd": "."
+      "cwd": ".",
+      "env_vars": [
+        "CODEX_INTERNAL_ORIGINATOR_OVERRIDE",
+        "WORKIT_CONFIG",
+        "WORKIT_CONFIG_DIR",
+        "WORKIT_STATE_DIR",
+        "XDG_CONFIG_HOME",
+        "XDG_STATE_HOME"
+      ]
     }
   }
 }
