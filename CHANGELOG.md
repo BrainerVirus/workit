@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- On Windows two sessions that hit a usage limit at the same moment no longer both send the same helper again
 - In T3 Code `/wk-catch-up` works in Claude Code and Codex threads, Antigravity's agent says the catch-up that no screen showed, and `workit doctor` names the agents there without Workit
 - `workit pr land` goes on when another merge makes only the changelog conflict
 - `workit sessions search` finds what you wrote below a pasted line of Claude Code
