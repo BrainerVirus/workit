@@ -1,9 +1,10 @@
 // The MCP servers of the Codex and Antigravity plugins inside the compiled program (program.ts).
 // Their own entry, scripts/launch-mcp.ts, runs only where it is the script that was started.
 import path from "node:path";
-import { useOwnedWorkitCli } from "@workit-dev/core/src/core/cli-locate";
+// No React hook: its rules go by the name.
+import { useOwnedWorkitCli as putOwnCliOnPath } from "@workit-dev/core/src/core/cli-locate";
 import { ownFile } from "@workit-dev/core/src/core/compiled";
-import { runStdioServer } from "@workit-dev/mcp/src/server";
+import { runStdioServer } from "../../workit-mcp/src/server";
 import { detectAntigravitySurface } from "../../workit-antigravity/hooks/workit-hook";
 import { antigravityContextProvider } from "../../workit-antigravity/scripts/launch-mcp";
 import { detectCodexSurface } from "../../workit-codex/hooks/workit-hook";
@@ -20,7 +21,7 @@ export const codexServer = async (): Promise<void> => {
     if (results.length === 0) process.stdout.write(`no agents bundled in ${root}\n`);
     return;
   }
-  useOwnedWorkitCli();
+  putOwnCliOnPath();
   syncCodexAgents(root);
   await runStdioServer(detectCodexSurface(process.env), codexContextProvider());
 };
@@ -28,6 +29,6 @@ export const codexServer = async (): Promise<void> => {
 export const antigravityServer = async (): Promise<void> => {
   // Else the provider looks for the plugin beside its own code, which is inside the program.
   process.env.PLUGIN_ROOT ||= pluginRoot();
-  useOwnedWorkitCli();
+  putOwnCliOnPath();
   await runStdioServer(detectAntigravitySurface(process.env), antigravityContextProvider());
 };

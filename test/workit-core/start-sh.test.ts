@@ -357,7 +357,7 @@ test.if(posix)(
           `#!/bin/sh\n[ "$1" = --program-version ] && echo 'workit-program ${version}' && exit 0\necho "program $*"; cat\n`,
         );
       const start = (env: Record<string, string> = {}) =>
-        spawnSync("./bin/launch-mcp", {
+        spawnSync("/bin/sh", ["-c", "./bin/launch-mcp"], {
           cwd: at.plugin,
           input: "talk",
           encoding: "utf8",
