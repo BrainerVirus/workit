@@ -33,6 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- On Linux and macOS the hooks start without Node and judge a harmless command about ten times faster; after this upgrade Codex asks once to trust the Workit hooks again
 - `workit git commit` refreshes Workit's own commit hook, so `workit doctor --fix` is no longer needed for it
 
 ## [5.1.0] - 2026-12-31
