@@ -365,14 +365,16 @@ the runtime, as the next section shows.
 
 ## Naming the binary in hooks.json
 
-Today every `hooks.json` starts Node, and the launcher starts the binary.
+On Windows every `hooks.json` starts Node, and the launcher starts the binary. On Linux
+and macOS `bin/start.sh` of each plugin asks the binary first
+([compiled.md](compiled.md#hooks-and-mcp-servers-without-node)). The numbers are from before that.
 **Measured** in Claude Code 2.1.358 on Linux, 30 `PreToolUse` hooks each, with an
 isolated config and a local stand-in for the API, at a load average of 25 to 31.
 The times are the host's own, median / p95 in ms:
 
 | Hook command | The binary answers (`ls`) | Handed to the runtime (`git status`, as it was then) |
 | --- | --- | --- |
-| `node` launcher (today) | 257 / 416 | 457 / 752 |
+| `node` launcher (then the only way) | 257 / 416 | 457 / 752 |
 | Binary with `args`, launcher as fallback | 19 / 76 | 576 / 825 |
 | Shell line: the binary if it exists, else the launcher | 41 / 78 | 558 / 1,577 |
 | Binary with `args`, file missing | hook fails to start, **the tool runs** | the same |
@@ -392,18 +394,17 @@ Antigravity uses `cmd.exe` on Windows and lets the tool run when a hook cannot
 start; Codex has a separate `commandWindows` and wants a changed hook trusted
 again (**read**). What Codex does when the command is missing: **open**.
 
-Not built, for three reasons:
+No `hooks.json` names the binary itself, for three reasons:
 
 - A missing binary must not turn a gate off, so only the shell line is safe, and
   it is not portable to Windows. Claude Code's `"onFailure": "block"` would
   instead stop every tool call when the binary is missing.
 - A `hooks.json` is the same file on every system, while the binary's path names
   the system and the processor.
-- At today's share, more than 90% of the calls still start Node.
+- A call the binary cannot answer still needs the next runtime behind it.
 
-The way that works, once the binary answers most calls: the shell line on Linux
-and macOS, and the `node` launcher on Windows until a `.exe` with a fixed path
-ships in the plugin.
+So it is a shell line on Linux and macOS, and the `node` launcher on Windows until a
+`.exe` with a fixed path ships in the plugin.
 
 ## The six systems
 
