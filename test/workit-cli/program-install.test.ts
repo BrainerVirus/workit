@@ -321,13 +321,13 @@ test.if(process.platform !== "win32")(
     put(program, starts);
     writeLaunchers({ env: on, installNode: "" });
     /** The plan, and how often the registry was asked for the program. */
-    const planned = (has: boolean, given = on) => {
+    const planned = (has: boolean, given = on, stderr = "npm error code E404") => {
       const plan = { skipped: [], failed: [] } as unknown as UpgradePlan;
       let asked = 0;
       const npm = (_command: string, args: string[]) => {
         if (args[1] !== `${PROGRAM}@9.0.0`) return { status: 0, stdout: "9.0.0\n" };
         asked += 1;
-        return has ? { status: 0, stdout: "9.0.0\n" } : { status: 1, stdout: "" };
+        return has ? { status: 0, stdout: "9.0.0\n" } : { status: 1, stdout: "", stderr };
       };
       planCli(plan, npm, { env: given, home });
       const { install, program: why, latest } = plan.cli ?? {};
@@ -348,6 +348,8 @@ test.if(process.platform !== "win32")(
       expect(lacking.said).toBe(
         `already current (9.0.0); its compiled program ${why} and the registry does not have ${PROGRAM}@9.0.0, so Node runs Workit`,
       );
+      const silent = planned(false, on, "npm error code E502");
+      expect(silent.said, why).toContain(`and the registry did not give ${PROGRAM}@9.0.0`);
     }
     // Turned off, or a release that came without one: nothing is missing.
     expect(planned(true, { ...on, WORKIT_PROGRAM: "0" })).toMatchObject(current);
@@ -361,6 +363,7 @@ const row = (
   extra: Record<string, string>,
   stateDir?: string,
   platform: NodeJS.Platform = process.platform,
+  id = "compiled_program",
 ) => {
   const home = path.join(scratch, `home-${(homes += 1)}`);
   mkdirSync(home, { recursive: true });
@@ -375,8 +378,29 @@ const row = (
     dev: path.join(home, "no-dev"),
     env: { HOME: home, PATH: process.env.PATH, ...extra },
     scopeProbe: () => ({ effective: false, supported: false, reason: "test", delegate: null }),
-  }).checks.find((check) => check.id === "compiled_program");
+  }).checks.find((check) => check.id === id);
 };
+
+test("Given the program runs doctor and no node is on PATH, Then only Windows is told that its hooks need one", () => {
+  const holder = globalThis as { workitCompiledParts?: unknown };
+  holder.workitCompiledParts = {};
+  try {
+    const runtime = (platform: NodeJS.Platform) =>
+      row({ PATH: path.join(scratch, "no-node") }, undefined, platform, "runtime");
+    for (const platform of ["linux", "darwin"] as const)
+      expect(runtime(platform), platform).toMatchObject({
+        status: "pass",
+        detail: expect.stringMatching(/no node is on PATH$/),
+      });
+    expect(runtime("win32")).toMatchObject({
+      status: "warn",
+      detail: expect.stringContaining("host hooks need one"),
+      fix: expect.stringContaining("Put Node"),
+    });
+  } finally {
+    delete holder.workitCompiledParts;
+  }
+});
 
 test("Given the program turned off, Then doctor says so; asked for and not installed, that Node runs Workit", () => {
   // No row where no system has it.

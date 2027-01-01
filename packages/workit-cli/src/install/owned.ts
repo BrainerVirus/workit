@@ -4,7 +4,7 @@
 // leaves `current` (and so the launcher) on the previous version. Installers
 // may overlap: each stages under its own pid, and the move, the swap and the
 // cleanup run under one lock.
-import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readdirSync, readlinkSync, statSync } from "node:fs";
 import path from "node:path";
 import {
   chmodSync,
@@ -47,8 +47,6 @@ export type InstallContext = {
 
 /** Staging directories are `.staging-<version>-<pid>`; a dead installer's is removed next time. */
 const STAGING = ".staging-";
-/** Versions kept besides `current`: the previous one, for a hand rollback. */
-const KEEP_PREVIOUS = 1;
 /** How long an installer waits for another one's swap and cleanup. */
 const SWAP_LOCK = { waitMs: 60_000, staleMs: 10 * 60_000 };
 
@@ -248,6 +246,18 @@ const pruneVersions = (versions: string, keep: string[]): void => {
       bestEffort(() => rmSync(path.join(versions, name), { recursive: true, force: true }));
 };
 
+/** The last installed folder in `versions` of another version: the one before, for a hand rollback. */
+const previousOf = (versions: string, version: string): string[] =>
+  listOr(versions)
+    .filter((name) => {
+      const held = packageVersion(packageDirOf(path.join(versions, name)));
+      return /^\d/.test(name) && held !== null && held !== version;
+    })
+    .map((name) => ({ name, at: statSync(path.join(versions, name)).mtimeMs }))
+    .toSorted((a, b) => b.at - a.at)
+    .map(({ name }) => name)
+    .slice(0, 1);
+
 /**
  * Make the finished `staging` current, under the swap lock. The directory
  * `current` points to (`.current-old` after a Windows swap was killed) is never
@@ -269,7 +279,13 @@ const activate = (
   rmSync(dir, { recursive: true, force: true });
   retryTransient(() => renameSync(staging, dir));
   swapCurrent(env, dir, platform);
-  pruneVersions(paths.versions, [name, live].slice(0, 1 + KEEP_PREVIOUS));
+  // After a reinstall `live` is the same version: this very upgrade may still run from it.
+  const again = packageVersion(packageDirOf(path.join(paths.versions, live))) === version;
+  pruneVersions(paths.versions, [
+    name,
+    live,
+    ...(again ? previousOf(paths.versions, version) : []),
+  ]);
   return dir;
 };
 

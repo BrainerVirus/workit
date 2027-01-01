@@ -24,7 +24,7 @@ After 5.1.0, on Linux and macOS (x64 and arm64), Workit also comes compiled into
 - **What gets faster:** most commands, and the hooks that say something, answer about 3 to 8 times as fast on
   Linux and 2 to 4 times as fast on a Mac. The MCP servers of Codex and Antigravity take
   23 to 41 MB less memory each.
-- **What you download:** 37 to 46 MB more for each version, 12 to 15 seconds at 25 Mbit/s. npm fetches it
+- **What you download:** 37 to 46 MB more for each version, 13 to 16 seconds at 25 Mbit/s. npm fetches it
   with the CLI, as the package `@workit-dev/program-<system>`.
 - **What it takes on the disk:** Workit keeps two versions, this one and the one before. Together they take
   205 to 235 MB, where they took about 40.

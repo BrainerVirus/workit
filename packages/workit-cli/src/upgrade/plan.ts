@@ -42,7 +42,7 @@ import { OPENCODE_V1_FIX } from "../admin/doctor";
 import { SUPPORT_MATRIX } from "@workit-dev/core/src/core/support-matrix";
 import { describeInstall, isOwnedWrapper } from "../install/discover";
 import { migrationCopies } from "../install/migrate";
-import { isOwnedLauncher, lacksProgram } from "../install/owned";
+import { isOwnedLauncher, isRegistryNotFound, lacksProgram } from "../install/owned";
 import { entryOf, ownedPaths, ownedVersion, realpathOr, versionDir } from "../install/paths";
 import { programTrouble } from "../install/program";
 import { programPackage, programTarget } from "@workit-dev/core/src/core/program-bin.mjs";
@@ -651,6 +651,9 @@ export const planCli = (
   const offered = program && run("npm", ["view", `${program}@${owned}`, "version"]);
   const again = offered && offered.status === 0 && offered.stdout.trim() === owned;
   const install = !reached || again === true;
+  // Any other failure (a 502, no network) says nothing about what it has.
+  const unsure = offered && offered.status !== 0 && !isRegistryNotFound(offered.stderr ?? "");
+  const lacks = unsure ? "did not give" : "does not have";
   // A hand-written wrapper at the launcher's place that execs the launcher is ready too.
   const launcherReady =
     isOwnedLauncher(paths.launcher) &&
@@ -659,7 +662,7 @@ export const planCli = (
   if (!install && !copies.length && launcherReady) {
     plan.skipped.push({
       host: "cli",
-      reason: `already current (${owned})${trouble ? `; its compiled program ${trouble} and the registry does not have ${program}@${owned}, so Node runs Workit` : ""}`,
+      reason: `already current (${owned})${trouble ? `; its compiled program ${trouble} and the registry ${lacks} ${program}@${owned}, so Node runs Workit` : ""}`,
     });
     return;
   }
