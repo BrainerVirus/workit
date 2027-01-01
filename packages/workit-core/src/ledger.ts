@@ -600,20 +600,31 @@ const lockAgeMs = (lock: string): number | null => {
  * removes it, and neither removes a lock the other has since acquired.
  */
 const TRANSIENT_LOCK_FS = new Set(["EPERM", "EBUSY", "EACCES"]);
+/** Remove a lock that was renamed aside. It blocks nobody, so one that Windows keeps is no error. */
+const removeTomb = (tomb: string): void => {
+  try {
+    fs.rmSync(tomb, { recursive: true, force: true });
+  } catch {
+    // Another process looks inside it just now.
+  }
+};
 
 export const ledgerLock = {
   /** mkdir + token; null when the lock is held. */
   acquire(lock: string): string | null {
-    try {
-      fs.mkdirSync(lock);
-    } catch (error) {
-      const code = (error as NodeJS.ErrnoException).code ?? "";
-      if (
-        code === "EEXIST" ||
-        (process.platform === "win32" && TRANSIENT_LOCK_FS.has(code) && fs.existsSync(lock))
-      )
-        return null;
-      throw error;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        fs.mkdirSync(lock);
+        break;
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code ?? "";
+        if (code === "EEXIST") return null;
+        if (process.platform !== "win32" || !TRANSIENT_LOCK_FS.has(code)) throw error;
+        if (fs.existsSync(lock)) return null;
+        // Its holder is releasing it: Windows refuses the name until that is over.
+        if (attempt >= 20) throw error;
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 5);
+      }
     }
     const token = `${process.pid}-${randomBytes(8).toString("hex")}`;
     fs.writeFileSync(path.join(lock, LOCK_OWNER), token);
@@ -648,7 +659,7 @@ export const ledgerLock = {
       }
       return false;
     }
-    fs.rmSync(tomb, { recursive: true, force: true });
+    removeTomb(tomb);
     return true;
   },
   /** The lock's current token (null when absent or not yet written). */
@@ -662,14 +673,14 @@ export const ledgerLock = {
       return false; // another taker got there first, or the holder released
     }
     if (lockToken(tomb) === observed) {
-      fs.rmSync(tomb, { recursive: true, force: true });
+      removeTomb(tomb);
       return true;
     }
     try {
       fs.renameSync(tomb, lock);
     } catch {
       // Someone acquired a fresh lock meanwhile; leave theirs alone.
-      fs.rmSync(tomb, { recursive: true, force: true });
+      removeTomb(tomb);
     }
     return false;
   },
