@@ -1,7 +1,7 @@
 // What Workit does in the threads of T3 Code that have no card, and in the terminal of the same app. The payloads came from
 // the real app (test/fixtures/antigravity); the wrapping is the one of T3 Code's source.
 import { afterAll, afterEach, beforeEach, describe, expect, setSystemTime, test } from "bun:test";
-import { appendFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { useConfigHome, type ConfigHome } from "@/test/shared/grant-home";
@@ -10,6 +10,7 @@ import { readAway, setAway } from "@/packages/workit-core/src/catch-up-away";
 import fixture from "../../fixtures/t3-code/not-the-person.json";
 import { MINUTE, ask, clockAt, merged, repo, roots, seen } from "./catch-up-fixture";
 import { antigravityFixture } from "./hook-fixtures";
+import { commit, git, land, merged as landed, reset, setup, sweep } from "../cleanup-world";
 
 const saved = process.env.WORKIT_STATE_DIR;
 let home: ConfigHome;
@@ -140,5 +141,49 @@ describe("Given the person is back in an app that draws nothing of a hook", () =
     const { answer, block } = talk(back(), "antigravity").types("I am back");
     expect(block).toBeUndefined();
     expect(answer).toContain(`"user_markdown":"`);
+  });
+});
+
+describe("Given the worktree of a thread, which T3 Code made and whose branch is merged", () => {
+  afterEach(reset);
+  /** In the folder that T3 Code has by itself, or in the one of its settings. */
+  const thread = (place: "own" | "chosen" | "chosen before", depth = ["proj", "t3-1a2b3c4d"]) => {
+    const world = setup();
+    const base = path.join(world.root, "t3");
+    Object.assign(world.env, { T3CODE_HOME: base });
+    const chosen = path.join(world.root, "trees");
+    mkdirSync(path.join(base, "userdata"), { recursive: true });
+    const settings = {
+      own: {},
+      chosen: { worktreesDirectory: chosen },
+      "chosen before": { worktreesDirectory: "", previousWorktreesDirectories: [chosen] },
+    }[place];
+    writeFileSync(path.join(base, "userdata", "settings.json"), JSON.stringify(settings));
+    const dir = path.join(place === "own" ? path.join(base, "worktrees") : chosen, ...depth);
+    mkdirSync(path.dirname(dir), { recursive: true });
+    git(world.main, "worktree", "add", "-q", "-b", "feature/x", dir, "main");
+    commit(dir, "x.txt");
+    const item = land(world, dir, "x");
+    git(world.main, "fetch", "-q", "origin");
+    return { world, dir, item };
+  };
+  for (const place of ["own", "chosen", "chosen before"] as const)
+    test(`When a merge and gc clean up (${place} folder), Then it stays with its branch, and gc says whose it is`, async () => {
+      const { world, dir, item } = thread(place);
+      for (const cwd of [world.main, dir]) {
+        const { notes, branchDeleted } = await landed(world, item, cwd);
+        expect(notes.join("\n")).toContain("a worktree of a T3 Code thread");
+        expect(branchDeleted).toBe(false);
+      }
+      expect(git(dir, "branch", "--show-current")).toBe("feature/x");
+      expect(sweep(world).kept).toContainEqual(
+        expect.objectContaining({ reason: "a worktree of a T3 Code thread; remove it there" }),
+      );
+      expect(existsSync(dir)).toBe(true);
+    });
+  test("When another worktree stands in the folder that the person chose, Then gc treats it as before", () => {
+    const { world, dir } = thread("chosen", ["mine"]);
+    sweep(world);
+    expect(existsSync(dir)).toBe(false);
   });
 });

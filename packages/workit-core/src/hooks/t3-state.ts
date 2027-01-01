@@ -25,18 +25,42 @@ const TERMINAL_SUBAGENT_STATUSES = new Set([
   "rolled_back",
 ]);
 
+/** T3 Code takes `~` for the home folder in its settings, since an app has no shell to do it. */
+const fromHome = (dir: string, home: string): string =>
+  dir.trim().replace(/^~(?=$|[\\/])/, () => home);
+const t3BaseDir = (home: string, env: NodeJS.ProcessEnv): string =>
+  fromHome(env.T3CODE_HOME ?? "", home) || path.join(home, ".t3");
 /** Where T3 Code keeps its data: `userdata` in its base folder, which `T3CODE_HOME` moves. */
-export const t3UserdataDir = (home: string, env: NodeJS.ProcessEnv = process.env): string => {
-  // T3 Code takes `~` for the home folder there, since an app has no shell to do it.
-  const base = env.T3CODE_HOME?.trim().replace(/^~(?=$|[\\/])/, () => home);
-  return env.T3_USERDATA_DIR?.trim() || path.join(base || path.join(home, ".t3"), "userdata");
+export const t3UserdataDir = (home: string, env: NodeJS.ProcessEnv = process.env): string =>
+  env.T3_USERDATA_DIR?.trim() || path.join(t3BaseDir(home, env), "userdata");
+
+// Tests never silently read the developer's real ~/.t3 store unless they name a folder.
+const isHidden = (env: NodeJS.ProcessEnv): boolean =>
+  !env.T3_USERDATA_DIR?.trim() && !env.T3CODE_HOME?.trim() && env.WORKIT_TEST_RUN !== undefined;
+
+/**
+ * The folders in which T3 Code makes worktrees, as `<folder>/<project>/<branch>`: the one in its base
+ * folder, the one of its settings, and those that stood there before.
+ */
+export const t3WorktreesDirs = (env: NodeJS.ProcessEnv = process.env): string[] => {
+  if (isHidden(env)) return [];
+  const home = env.HOME?.trim() || os.homedir();
+  const dirs = [path.join(t3BaseDir(home, env), "worktrees")];
+  try {
+    const text = fs.readFileSync(path.join(t3UserdataDir(home, env), "settings.json"), "utf8");
+    const { worktreesDirectory, previousWorktreesDirectories } = JSON.parse(text);
+    for (const dir of [worktreesDirectory, previousWorktreesDirectories].flat())
+      if (typeof dir === "string" && path.isAbsolute(fromHome(dir, home)))
+        dirs.push(fromHome(dir, home));
+  } catch {
+    // It has no settings, or no T3 Code is there.
+  }
+  return dirs;
 };
 
 /** Path to T3 Code's local `statev2.sqlite`, or null when unavailable. */
 export const t3StateDbPath = (env: NodeJS.ProcessEnv = process.env): string | null => {
-  // Tests never silently read the developer's real ~/.t3 store unless they name a folder.
-  const isNamed = env.T3_USERDATA_DIR?.trim() || env.T3CODE_HOME?.trim();
-  if (!isNamed && env.WORKIT_TEST_RUN !== undefined) return null;
+  if (isHidden(env)) return null;
   const dbPath = path.join(t3UserdataDir(env.HOME?.trim() || os.homedir(), env), "statev2.sqlite");
   return fs.existsSync(dbPath) ? dbPath : null;
 };
