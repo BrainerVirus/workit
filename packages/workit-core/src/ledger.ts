@@ -600,6 +600,14 @@ const lockAgeMs = (lock: string): number | null => {
  * removes it, and neither removes a lock the other has since acquired.
  */
 const TRANSIENT_LOCK_FS = new Set(["EPERM", "EBUSY", "EACCES"]);
+/** Remove a lock that was renamed aside. It blocks nobody, so one that Windows keeps is no error. */
+const removeTomb = (tomb: string): void => {
+  try {
+    fs.rmSync(tomb, { recursive: true, force: true });
+  } catch {
+    // Another process looks inside it just now.
+  }
+};
 
 export const ledgerLock = {
   /** mkdir + token; null when the lock is held. */
@@ -651,7 +659,7 @@ export const ledgerLock = {
       }
       return false;
     }
-    fs.rmSync(tomb, { recursive: true, force: true });
+    removeTomb(tomb);
     return true;
   },
   /** The lock's current token (null when absent or not yet written). */
@@ -665,14 +673,14 @@ export const ledgerLock = {
       return false; // another taker got there first, or the holder released
     }
     if (lockToken(tomb) === observed) {
-      fs.rmSync(tomb, { recursive: true, force: true });
+      removeTomb(tomb);
       return true;
     }
     try {
       fs.renameSync(tomb, lock);
     } catch {
       // Someone acquired a fresh lock meanwhile; leave theirs alone.
-      fs.rmSync(tomb, { recursive: true, force: true });
+      removeTomb(tomb);
     }
     return false;
   },

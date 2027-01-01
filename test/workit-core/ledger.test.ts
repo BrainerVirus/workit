@@ -1109,3 +1109,18 @@ test("Given Windows, When the name of a lock is refused while its holder release
     rmSync(path.dirname(lock), { recursive: true, force: true });
   }
 });
+
+test("Given a lock that is released, When its folder cannot be removed for a moment, Then what ran under it keeps its answer and the next taker gets the lock", () => {
+  const dir = mkdtempSync(path.join(os.tmpdir(), "wk-lock-"));
+  const file = path.join(dir, "x");
+  const rm = spyOn(fs, "rmSync").mockImplementation(() => {
+    throw Object.assign(new Error("refused"), { code: "EPERM" });
+  });
+  try {
+    expect(withLedgerLock(file, () => "ran")).toBe("ran");
+    expect(withLedgerLock(file, () => "ran again", 0)).toBe("ran again");
+  } finally {
+    rm.mockRestore();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
