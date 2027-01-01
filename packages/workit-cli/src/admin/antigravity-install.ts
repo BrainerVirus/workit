@@ -19,6 +19,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { ownFile } from "@workit-dev/core/src/core/compiled";
+import { serveWithoutNode } from "@workit-dev/core/src/core/mcp-start.mjs";
 import { t3UserdataDir } from "@workit-dev/core/src/hooks/t3-state";
 import { cpSync, mkdirSync, rmSync, symlinkSync } from "./guarded-fs";
 
@@ -229,6 +230,7 @@ export const installAntigravityPlugin = (
     const src = path.join(source, entry);
     if (existsSync(src)) cpSync(src, path.join(canonical, entry), { recursive: true });
   }
+  serveWithoutNode(canonical);
 
   const linked: string[] = [];
   for (const pluginsDir of t3AntigravityPluginDirs(home, env)) {
