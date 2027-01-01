@@ -287,6 +287,25 @@ test("Given a packed file with one changed byte, When it is restored or searched
   expect(readOldNotes(world.env).notes).toHaveLength(2);
 });
 
+test("Given a folder that is only read, Then reading puts packing off for 7 days, but not past 30 days after the last write", async () => {
+  const world = setup();
+  const write = (name: string, days: number, readDays: number) => {
+    const dir = scratch(world, name);
+    put(dir, "a.md", `${name}\n`);
+    const [written, read] = [days, readDays].map((ago) => new Date(Date.now() - ago * DAY));
+    fs.utimesSync(path.join(dir, "a.md"), read, written);
+    fs.utimesSync(dir, written, written);
+  };
+  write("read-yesterday", 29, 1);
+  write("read-long-ago", 29, 8);
+  write("searched", 31, 0);
+  await pack(world, 0);
+  expect(readOldNotes(world.env).notes.map((note) => note.name)).toEqual([
+    "proj/read-long-ago",
+    "proj/searched",
+  ]);
+});
+
 const TAG = "Signature: 8a477f597d28d172789f06886806bc55\n";
 
 test("Given dependencies, caches and build output, Then only what a command makes again goes; what git tracks, and what may be somebody's, is packed", async () => {

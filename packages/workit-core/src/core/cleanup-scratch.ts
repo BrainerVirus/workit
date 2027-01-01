@@ -49,6 +49,8 @@ const SCRATCH_IDLE_MS = LIVE_SESSION_TTL_MS;
 
 /** A folder that nobody used for this long is packed. */
 export const PACK_AFTER_MS = 7 * DAY_MS;
+/** Reading puts that off until this long after the last write: one search over the disk reads every folder. */
+const READS_COUNT_MS = 30 * DAY_MS;
 
 const KEEP_FILE = "KEEP";
 const SAFE_SESSION_DIR = /^[A-Za-z0-9_.@+][A-Za-z0-9_.:@/+-]{0,127}$/u;
@@ -73,7 +75,7 @@ export type ScratchEntry = {
   scope: "state" | "checkout";
   bytes: number;
   ageMs: number;
-  /** Since a file in it was last written or read. */
+  /** Since a file in it was last written, or read in the first 30 days after that. */
   unusedMs: number;
   ownerSession: string | null;
   ownerState: ScratchOwnerState;
@@ -759,7 +761,7 @@ export const scratchJudge = (cwd: string, options: Omit<ScratchSweepOptions, "ap
           alive: options.alive ?? processAlive,
           machine: options.machine ?? os.hostname(),
         });
-    const unusedMs = Math.max(0, snap.now - stats.newestUseMs);
+    const unusedMs = ageMs >= READS_COUNT_MS ? ageMs : Math.max(0, snap.now - stats.newestUseMs);
     const as = (action: ScratchEntry["action"], reason: string): ScratchEntry => ({
       path: dir.path,
       scope: dir.scope,

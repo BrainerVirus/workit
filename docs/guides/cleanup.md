@@ -505,7 +505,8 @@ since last modification, owner session (from `.workit-owner.json`, the
 and whether a running process uses it.
 
 - A folder is [packed](#old-notes), not deleted, once nobody wrote or read a
-  file in it for 7 days, no `KEEP` file, process or heavy-check lease holds it,
+  file in it for 7 days (reading puts it off for at most 30 days after the last
+  write, since one search over the disk reads every folder), no `KEEP` file, process or heavy-check lease holds it,
   its session has ended and its worktree is gone. `workit gc --auto` does the
   same by itself, except in a checkout's own `.workit-scratch`.
 - One whose owner is **unknown** is packed after 7 days too. It is **never**
