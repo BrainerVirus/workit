@@ -68,6 +68,11 @@ on:
       - ".github/workflows/program.yml"
   workflow_call:
   workflow_dispatch:
+    inputs:
+      measure:
+        description: Also measure the command, hooks, MCP servers and install on Node and in the program
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -143,6 +148,11 @@ jobs:
       - name: Install, break and remove
         if: ${{ !cancelled() }}
         run: bun scripts/prove-program-install.ts "$EXE"
+
+      # By hand alone: what it gives a person (docs/agents/compiled.md#what-a-person-gets).
+      - name: Measure against Node
+        if: ${{ !cancelled() && inputs.measure && runner.os != 'Windows' }}
+        run: bun scripts/measure-program.ts "$EXE" | tee -a "$GITHUB_STEP_SUMMARY"
 
       # The arm64 and Intel twins run the same code; the comparison above covers them.
       - name: Tests of the shipped code
