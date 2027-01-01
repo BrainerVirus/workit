@@ -24,6 +24,7 @@ import { SERVE } from "@/packages/workit-core/src/core/mcp-start.mjs";
 import { HOOK_NODE_FLOOR } from "@/packages/workit-core/src/core/node-resolve.mjs";
 import {
   ANSWERED_EXIT,
+  INSTALL_MARK,
   PROGRAM_TARGETS,
   programLimitMs,
 } from "@/packages/workit-core/src/core/program-bin.mjs";
@@ -171,7 +172,12 @@ const machine = (host: Host) => {
       : host === "codex"
         ? `${plugin}/dist/workit-hook.js`
         : "./dist/workit-hook.js";
-  return { home, plugin, tools, state, script, node, payload, run, entry };
+  /** Workit's own install, as the CLI leaves it. */
+  const install = (root = path.join(home, ".local/share/workit")) => {
+    mkdirSync(path.join(root, "versions/5.2.0"), { recursive: true });
+    symlinkSync("versions/5.2.0", path.join(root, "current"));
+  };
+  return { home, plugin, tools, state, script, node, payload, run, entry, install };
 };
 
 const DENIED = /"(?:permissionDecision|decision)":"deny"/;
@@ -300,6 +306,7 @@ for (const host of HOSTS) {
       const at = machine(host);
       const install = path.join(at.home, "install");
       const dir = path.join(install, "current/node_modules/@workit-dev/program-any-system");
+      at.install(install);
       at.script(path.join(dir, "bin/workit-program"), ANSWERS);
       const on = { WORKIT_PROGRAM: "1", WORKIT_INSTALL_ROOT: install };
       const release = (version: string) =>
@@ -459,6 +466,81 @@ test.if(posix)(
 );
 
 /** A Node that starts, and whose hook ends with `code` after `first`. */
+for (const host of HOSTS) {
+  test.if(posix)(
+    `Given ${host}, the program on and nobody who can judge a call, Then it is refused where Workit is or was installed, and with the plugin alone the hooks are off and the session is told`,
+    async () => {
+      const own = ".local/share/workit";
+      const mark = (at: ReturnType<typeof machine>, dir: string) =>
+        at.script(path.join(dir, INSTALL_MARK), "");
+      /** What is on the machine, and whether a call is then refused. */
+      const places: Record<string, [(at: ReturnType<typeof machine>) => void, boolean]> = {
+        "the plugin alone": [() => {}, false],
+        "folders that anyone could make": [
+          (at) => mkdirSync(path.join(at.home, own, "versions"), { recursive: true }),
+          false,
+        ],
+        "an install": [(at) => at.install(), true],
+        "an install whose version is gone": [
+          (at) => {
+            at.install();
+            rmSync(path.join(at.home, own, "versions"), { recursive: true });
+          },
+          true,
+        ],
+        "an install that was deleted": [(at) => mark(at, at.state), true],
+        "the same, by the account's own state dir": [
+          (at) => mark(at, path.join(at.home, ".local/state/workit")),
+          true,
+        ],
+      };
+      const broken = (at: ReturnType<typeof machine>) =>
+        at.script(path.join(at.home, "old-node"), failing("cat >/dev/null"));
+      /** Each way in which nobody judges a call. No variable takes the install out of sight. */
+      const ways: Record<string, (at: ReturnType<typeof machine>) => Record<string, string>> = {
+        "no Node": () => ({}),
+        "a Node that does not start": (at) => ({
+          WORKIT_NODE: at.script(path.join(at.home, "shim"), "#!/bin/sh\nexit 1\n"),
+        }),
+        "a Node whose hook fails": (at) => ({ WORKIT_NODE: broken(at) }),
+        "folders that are somewhere else": () => ({
+          WORKIT_INSTALL_ROOT: "/nowhere",
+          XDG_DATA_HOME: "/nowhere",
+        }),
+      };
+      for (const [place, [make, refused]] of Object.entries(places)) {
+        const at = machine(host);
+        make(at);
+        for (const [way, env] of Object.entries(ways)) {
+          const on = { WORKIT_PROGRAM: "1", ...env(at) };
+          const what = `${place}, ${way}`;
+          const call = await at.run(on);
+          if (refused) expect(call.stdout, `${what}: ${call.stderr}`).toMatch(DENIED);
+          else if (way === "a Node whose hook fails" && host !== "antigravity")
+            expect([call.status, call.stdout], what).toEqual([3, ""]);
+          else expect([call.status, call.stdout], what).toEqual([0, "{}\n"]);
+        }
+        // No other event is refused, and the session is told wherever no Node is found.
+        const on = { WORKIT_PROGRAM: "1" };
+        const start = await at.run(on, at.payload("SessionStart"));
+        expect(start.stdout, place).toContain("Workit hooks are off: no Node 24");
+        expect((await at.run(on, at.payload("Stop"))).stdout, place).toBe("{}\n");
+        // The person turned the program off: as without it.
+        expect((await at.run({ WORKIT_PROGRAM: "0" })).stdout, place).toBe("{}\n");
+      }
+      const at = machine(host);
+      at.install();
+      const moved = {
+        WORKIT_PROGRAM: "1",
+        WORKIT_STATE_DIR: "/nowhere",
+        XDG_STATE_HOME: "/nowhere",
+      };
+      expect((await at.run(moved)).stdout).toMatch(DENIED);
+    },
+    120_000,
+  );
+}
+
 const failing = (first: string, code = 3) =>
   `#!/bin/sh\n[ "$1" = -v ] && echo v24.3.0 && exit 0\n${first}\nexit ${code}\n`;
 
@@ -477,8 +559,11 @@ test.if(posix)(
           expect.objectContaining({ failure: "the hook ran on Node 24.3.0 and failed" }),
         ]);
       } else expect([ran.status, ran.stdout], host).toEqual([3, ""]);
-      // With the program on, nobody judged it.
+      // With the program on, nobody judged it: refused where Workit is installed, else as before.
       const on = { ...other, WORKIT_PROGRAM: "1", WORKIT_INSTALL_ROOT: path.join(at.home, "none") };
+      const alone = await at.run(on);
+      expect([alone.status, alone.stdout], host).toEqual([ran.status, ran.stdout]);
+      at.install();
       expect((await at.run(on)).stdout, host).toMatch(DENIED);
     }
   },

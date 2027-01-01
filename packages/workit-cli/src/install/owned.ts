@@ -16,11 +16,13 @@ import {
   writeFileSync,
 } from "../admin/guarded-fs";
 import {
+  INSTALL_MARK,
   programFile,
   programOn,
   programPackage,
   programTarget,
 } from "@workit-dev/core/src/core/program-bin.mjs";
+import { stateDir } from "@workit-dev/core/src/core/workit-paths.mjs";
 import { retryTransient } from "@workit-dev/core/src/store/event-log";
 import { takeMoveLock } from "@workit-dev/core/src/store/folder-store";
 import { CURRENT_OLD, launcherCmd, launcherScript, programLine } from "./launcher";
@@ -103,6 +105,14 @@ const installedProgram = (
   return programOn(env, target) && existsSync(file) ? file : null;
 };
 
+/** Leaves INSTALL_MARK. Without it bin/start.sh goes by the install alone. */
+const markInstall = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform): void =>
+  bestEffort(() => {
+    const dir = stateDir(env, platform);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(path.join(dir, INSTALL_MARK), "bin/start.sh of the plugins reads this\n");
+  });
+
 /** Whether the launcher at `file` was written before the compiled program was here. */
 export const lacksProgram = (file: string, env: NodeJS.ProcessEnv): boolean => {
   const program = installedProgram(env);
@@ -160,6 +170,7 @@ export const writeLaunchers = (context: {
   const platform = context.platform ?? process.platform;
   const paths = ownedPaths(context.env, platform);
   const program = installedProgram(context.env, platform);
+  if (program) markInstall(context.env, platform);
   const options = {
     root: paths.root,
     installNode: context.installNode,

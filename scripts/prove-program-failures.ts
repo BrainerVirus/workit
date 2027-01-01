@@ -8,7 +8,15 @@
 //
 // Build the packages first (`bun run build`). Linux and macOS: Windows has no program.
 import { spawnSync } from "node:child_process";
-import { existsSync, lstatSync, mkdirSync, readFileSync, renameSync, symlinkSync } from "node:fs";
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  symlinkSync,
+} from "node:fs";
 import path from "node:path";
 import { ownedPaths } from "../packages/workit-cli/src/install/paths";
 import { programPackage } from "../packages/workit-core/src/core/program-bin.mjs";
@@ -195,6 +203,27 @@ const main = async (): Promise<void> => {
       ]),
     );
     return onNode(home);
+  });
+
+  await step(
+    "no Node and only the plugin: the hooks are off, and the session is told",
+    async () => {
+      const home = await homeOn("plugin", registry.url, false);
+      for (const host of HOSTS) {
+        const call = await registered(home.env, host, plugins[host]);
+        need(call.status === 0 && call.stdout === "{}\n", `${host}: ${call.stdout}${call.stderr}`);
+        need(call.stderr.includes("hook unavailable: no Node"), `${host}: ${call.stderr}`);
+      }
+      return "three hosts";
+    },
+  );
+  await step("no Node and an install that is deleted by hand: a tool call is refused", async () => {
+    const home = await homeOn("deleted", registry.url, false);
+    await must("install.sh", run(home.env, "sh", [script]));
+    await guards(home);
+    rmSync(ownedPaths(home.env).root, { recursive: true });
+    await guards(home, true);
+    return "three hosts";
   });
 
   const old = await startCandidateRegistry({

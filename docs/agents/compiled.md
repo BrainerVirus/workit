@@ -40,6 +40,12 @@ On Windows `cmd.exe` answers a file that is not a program with a dialog that wai
 package therefore holds the program's size, and `workit.cmd` compares it before it starts anything;
 a file damaged without a change of size can still open that dialog.
 
+A program that cannot start cannot say so once the shell has become it. So `workit` starts it for its
+version first, and after that only once: the launcher empties `workit-program.started` beside it, and the
+program fills it as soon as it runs. When it is empty, or older than the program, the version is asked
+again. A program that a system blocks later, its file unchanged, thus costs one command; Node does the
+next and says so. `workit.cmd` on Windows still starts it twice.
+
 `BUN_OPTIONS` with `--preload` in the user's environment stops the program at its start (Bun
 refuses it there), so Node runs Workit for them.
 
@@ -55,8 +61,15 @@ that can judge the call answers:
 3. Node: `PATH`, `$WORKIT_NODE`, the recorded one, a version manager's newest, Antigravity's own.
    `--asked <what> <since>` tells the launcher what was asked already, and since when. After a program that gave no
    answer a tool call that Node does not judge in time is refused, whichever file started them.
-4. Nobody. With the program on a tool call is refused and the session is told. With it off the hooks
-   are off and the session is told, as on a machine without a Node before.
+4. Nobody. With the program on a tool call is refused where Workit itself is or was installed, and the
+   session is told. With the program off, or with a plugin alone, the hooks are off and the session is
+   told, as on a machine without a Node before.
+
+What tells a machine with Workit from one with a plugin alone (`wk_refuses`): the link `current` of its
+install, or `issued-install` in the state dir. The CLI writes that file when it has installed the program,
+and only `workit uninstall` removes it. No agent does: the registry guard refuses a command that names
+`issued*` or takes the state dir whole. Both are looked for in the default folders too, so a variable can
+add a place but hide none, except `HOME`, with which the host itself lives elsewhere.
 
 Each that is asked has a time limit: 2 s for Rust, 8 s (Claude Code) or 16 s for the program
 (`programLimitMs`), and for Node after a failed program 5 s more than that. Its output is read up to
@@ -112,7 +125,8 @@ the command, the hooks and the MCP servers work as without the program.
 | Windows, and a Linux of musl (Alpine) | npm passes the package over by its `os`, `cpu` and `libc`; `doctor` says "none for this system" |
 | `current` put back by hand to a version without the program | each `workit` says in one line that Node runs it, until the next `workit upgrade` |
 | A home where no file may start (`noexec`) | the hooks go on with Node and say so in one line; `workit` itself cannot start there, as without the program |
-| No Node, and a program that does not start | each tool call is refused |
+| No Node, and a program that does not start or is gone | each tool call is refused, also when the install was deleted |
+| No Node, and only the plugin of a marketplace | the hooks are off and the session is told |
 
 - macOS: what npm or `curl` downloads carries no quarantine mark, and `bun compile` signs ad hoc, as arm64
   asks. A CI machine starts the program also with the mark and without a signature, so it cannot show
@@ -123,8 +137,8 @@ the command, the hooks and the MCP servers work as without the program.
   plugins publishes all four (`PROGRAM_FAMILY` in `publish-changed-packages.ts`).
 - npm never empties its cache, so an upgrade gives npm a cache of its own and removes it. What `npx`
   downloads stays in npm's cache.
-- **Open:** with the switch on, a plugin on a machine that has neither a Node nor the program refuses every
-  tool call, where it was off and said so before. Somebody who installed only the plugin is in that place.
+- Its size is Bun's own: on Linux x64 48 MB packed and 100 MB unpacked, npm's packing being gzip at its
+  best already. `strip` cannot read the file, and minified code saves 0.2 MB packed and 1.3 MB unpacked.
 
 ## What a person gets
 

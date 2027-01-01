@@ -3,7 +3,7 @@
 // recorded, then the version-manager installs), never just whichever Node the
 // shell's version manager put first, and runs <install root>/current.
 import { STATE_DIR_SH } from "@workit-dev/core/src/core/workit-paths.mjs";
-import { PROGRAM_ENV } from "@workit-dev/core/src/core/program-bin.mjs";
+import { PROGRAM_ENV, STARTED_SUFFIX } from "@workit-dev/core/src/core/program-bin.mjs";
 import { LAUNCHER_MARKER, entryOf } from "./paths";
 
 const FLOOR_MAJOR = 24;
@@ -23,14 +23,20 @@ export const programLine = (program: string, platform: NodeJS.Platform): string 
     : `program=${shSingle(program)}`;
 
 /**
- * A program that is missing, damaged or blocked cannot say so once the shell has become it, so it
- * first starts for its version (17 ms on Linux).
+ * A program that is missing, damaged or blocked cannot say so once the shell has become it, so the
+ * first time it starts for its version alone. After that, once: the shell empties `started` and the
+ * program, as soon as it runs, fills it (program.ts). Empty, or older than the program, it starts
+ * for its version again. So one that a system blocks later costs one command, and Node does the next.
  */
 const programSh = (program: string): string => `${programLine(program, "linux")}
+started=$program${STARTED_SUFFIX}
 case \${${PROGRAM_ENV}:-} in 0|false|off|no) ;; *)
+  if [ -s "$started" ] && [ "$started" -nt "$program" ] && [ -x "$program" ] && { true >"$started"; } 2>/dev/null; then
+    exec "$program" "$entry" "$@"
+  fi
   # The braces keep the shell's own word on a crash off the screen too.
   case $({ "$program" --program-version; } 2>/dev/null) in
-    "workit-program "*) exec "$program" "$entry" "$@";;
+    "workit-program "*) { true >"$started"; } 2>/dev/null; exec "$program" "$entry" "$@";;
   esac
   echo "workit: the compiled program $program does not start; Node runs Workit instead (workit doctor says more)" >&2;;
 esac

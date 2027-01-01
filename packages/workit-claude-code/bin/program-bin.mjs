@@ -20,6 +20,8 @@ export const PROGRAM_TARGETS = [];
 export const PROGRAM_ENV = "WORKIT_PROGRAM";
 /** A program to start in place of the installed one (tests). */
 export const PROGRAM_BIN_ENV = "WORKIT_PROGRAM_BIN";
+/** Beside the program: the `workit` command empties it, and the program that it started fills it. */
+export const STARTED_SUFFIX = ".started";
 /** When the launcher that starts the program began: its time counts for the hook's deadline. */
 export const STARTED_ENV = "WORKIT_PROGRAM_STARTED";
 /** How the program ends when it cannot judge: the launcher then does, on Node. */
@@ -33,6 +35,13 @@ export const ANSWERED_EXIT = 90;
  * since when.
  */
 export const ASKED_FLAG = "--asked";
+
+/**
+ * In the state dir: Workit's own install once had the program here. Where nobody can judge a tool
+ * call, bin/start.sh then refuses it, whatever became of the install. Agents cannot remove it: the
+ * registry guard keeps all of `issued*` (hooks/write-reach.ts).
+ */
+export const INSTALL_MARK = "issued-install";
 
 /** The longest that a host waits for a hook, in ms. */
 const HOST_WAITS_MS = 60_000;

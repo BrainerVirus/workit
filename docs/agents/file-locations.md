@@ -51,6 +51,7 @@ imported once on the CLI's first open and deleted
 | `live-sessions/` | hooks (write gate) | file | `workit gc`: 30 days (TTL 15 min), as long as issued ids, whose guard reads it |
 | `worktree-bind/` | hooks (`hooks/worktree-confine.ts`) | file | `workit gc`: once the bound worktree is gone (written once, never refreshed, so never by age while it exists); an unreadable one after 30 days |
 | `issued/`, `issued-tokens/` | hooks and CLI (`host-session.ts`) | file | `workit gc`: a lead's ids and tokens together, once all are 30 days old and no live-session marker of that lead is left (#312); 64 per lead at issue |
+| `issued-install` | the CLI, once it installed the [compiled program](compiled.md#hooks-and-mcp-servers-without-node); `bin/start.sh` reads it where nobody can judge a tool call | file | `workit uninstall` |
 | `antigravity-helpers/` | Antigravity hooks (`hooks/antigravity-helpers.ts`): the role of each helper a lead started, by conversation id | file | the hooks: a lead's dir after 30 days, at a later start |
 | `agent-stamps/` | written by hooks, read by the CLI | file | 2 minutes at the next stamp; `workit gc`: a session's dir after 7 days |
 | `stale-plugin/` | Claude Code hooks | file | `workit gc`: 7 days |

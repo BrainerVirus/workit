@@ -8,7 +8,8 @@
 #   3. Node: the one on the PATH, $WORKIT_NODE, the one `workit setup` recorded, the newest of a
 #      version manager, and Antigravity's own.
 # When none can: with the program off the hooks are off, as they always were without a Node, and
-# the session is told. With it on, a tool call is refused: nobody judged it.
+# the session is told. With it on, a tool call is refused where Workit itself was installed, since
+# nobody judged it; with a plugin alone the hooks are off there too (wk_refuses).
 # On Windows Claude Code does not come here, and for the others Node goes first and alone.
 # The hooks files start it through `env -u`, without the variables that change how a shell itself
 # reads a file. Every name here starts with wk_.
@@ -293,6 +294,22 @@ case ${WORKIT_HOOK_DEADLINE_MS:-} in
     ;;
 esac
 
+# Whether a tool call that nobody judged is refused: where the program is on, and Workit has an
+# install of its own or had one with the program in it. The CLI then left `issued-install` in the
+# state dir, which the registry guard keeps from agents as all of `issued*`. A variable can only add
+# a place to look in.
+wk_refuses() {
+  if ! wk_on ''; then return 1; fi
+  if [ -n "$wk_program" ]; then return 0; fi
+  for wk_dir in "$wk_install" "$wk_home/.local/share/workit"; do
+    if [ -L "$wk_dir/current" ]; then return 0; fi
+  done
+  for wk_dir in "$(HOME=$wk_home; workit_state_dir)" "$wk_home/.local/state/workit"; do
+    if [ -e "$wk_dir/issued-install" ]; then return 0; fi
+  done
+  return 1
+}
+
 # wk_refuse <reason>: the answer that stops a tool call.
 wk_refuse() {
   if [ "$wk_name" = Antigravity ]; then
@@ -316,7 +333,7 @@ wk_give_up() {
   done
   case $wk_event in '' | *[!A-Za-z]*) wk_event=unknown ;; esac
   wk_row "$wk_event" "$1"
-  if wk_on '' && wk_says '"PreToolUse"'; then
+  if wk_says '"PreToolUse"' && wk_refuses; then
     wk_refuse "workit: nobody judged this call, so it does not run: $1. Ask the person: $2 workit doctor shows it."
     exit 0
   fi
@@ -348,7 +365,7 @@ case $? in
     mkdir -p "$wk_state" 2>/dev/null &&
       { printf '{"at":"%s","host":"%s","event":null,"outcome":"skip","stage":"input","elapsedMs":%s}\n' \
         "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$wk_label" "$((wk_limit * 1000))" >>"$wk_state/hook-skips.jsonl"; } 2>/dev/null
-    if wk_on '' && wk_says '"PreToolUse"'; then
+    if wk_says '"PreToolUse"' && wk_refuses; then
       wk_refuse "workit: host under load, this call was not judged. Retry once; if it repeats, stop and report."
     else
       printf '{}\n'
@@ -523,7 +540,7 @@ wk_run() {
   fi
   wk_v=$(PATH=$wk_host_path "$1" -v 2>/dev/null </dev/null) || return 0
   wk_v=${wk_v#v}
-  if [ "$wk_name" != Antigravity ] && { [ "$wk_end" = 2 ] || ! wk_on ''; }; then exit "$wk_end"; fi
+  if [ "$wk_name" != Antigravity ] && { [ "$wk_end" = 2 ] || ! wk_refuses; }; then exit "$wk_end"; fi
   wk_give_up "the hook ran on Node ${wk_v%%[!0-9.]*} and failed" \
     "Run workit upgrade in a terminal, then start a new session;"
 }

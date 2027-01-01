@@ -22,7 +22,8 @@ import {
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { ownedPaths } from "../packages/workit-cli/src/install/paths";
-import { programPackage } from "../packages/workit-core/src/core/program-bin.mjs";
+import { INSTALL_MARK, programPackage } from "../packages/workit-core/src/core/program-bin.mjs";
+import { stateDir } from "../packages/workit-core/src/core/workit-paths.mjs";
 import { startCandidateRegistry } from "../test/shared/helpers/candidate-registry";
 import {
   base,
@@ -120,7 +121,8 @@ const uninstall = async (home: Home): Promise<string> => {
   const code = await Promise.race([child.exited, Bun.sleep(120_000).then(() => -1)]);
   need(code === 0, `workit uninstall exited ${code}\n${screen.slice(-3000)}`);
   const { root, launcher, linked, versions } = ownedPaths(home.env);
-  for (const left of [launcher, linked, versions])
+  const mark = path.join(stateDir(home.env), INSTALL_MARK);
+  for (const left of [launcher, linked, versions, mark])
     need(!existsSync(left), `${path.relative(root, left)} is still there\n${screen.slice(-3000)}`);
   // Where Windows moves the program that ran the uninstall, until it can be removed.
   const moved = () => readdirSync(root).filter((name) => name.startsWith(".gone-"));
@@ -251,6 +253,7 @@ const main = async (): Promise<void> => {
       await says(both, candidate);
       need(existsSync(programIn(both)), "no compiled program was installed");
       need((await runtime(both)) === "program", "Node still runs it");
+      need(existsSync(path.join(stateDir(both.env), INSTALL_MARK)), "nothing says so to start.sh");
       const { files, mb } = sizeOf(ownedPaths(both.env).current);
       return `the program runs it; ${files} files, ${mb} MB`;
     });

@@ -3,7 +3,7 @@
 // executable that needs no Node. It takes the place of `node` in front of the
 // same entry script (`<program> <package>/dist/index.js <args>`), so what starts
 // Workit's code, and what Workit starts itself with, names the same script for both.
-import { readFileSync, realpathSync } from "node:fs";
+import { readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 import { runInThisContext } from "node:vm";
@@ -12,6 +12,7 @@ import {
   ANSWERED_EXIT,
   ASKED_BY_SHELL_ENV,
   STARTED_ENV,
+  STARTED_SUFFIX,
   startedAt,
 } from "@workit-dev/core/src/core/program-bin.mjs";
 import { NPM_STAND_IN } from "./install/node";
@@ -33,7 +34,19 @@ setCompiledParts(
   began,
 );
 
-const cli = async (): Promise<unknown> => (await import("./main")).runCli();
+/** For the launcher, which made the file (install/launcher.ts): this program does start. */
+const sayStarted = (): void => {
+  try {
+    writeFileSync(`${process.execPath}${STARTED_SUFFIX}`, "1", { flag: "r+" });
+  } catch {
+    // Not installed, or not ours to write: the launcher asks again.
+  }
+};
+
+const cli = async (): Promise<unknown> => {
+  sayStarted();
+  return (await import("./main")).runCli();
+};
 
 /** The entry scripts the program holds, by package and path. */
 const ENTRIES: Record<string, Record<string, () => Promise<unknown>>> = {

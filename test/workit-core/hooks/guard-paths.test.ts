@@ -6,6 +6,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSyn
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { grantsHome } from "@/packages/workit-core/src/autonomy";
+import { INSTALL_MARK } from "@/packages/workit-core/src/core/program-bin.mjs";
 import { configDir, stateDir } from "@/packages/workit-core/src/core/workit-paths.mjs";
 import { claudeCodeAdapter, dispatchHook } from "@/packages/workit-core/src/hooks/index";
 import { codexAdapter } from "@/packages/workit-core/src/hooks/hosts/codex";
@@ -148,6 +149,8 @@ test("Given paths to Workit's own folders in more spellings, When a write names 
     "rm -rf ~/.local/state/workit/[ai]*",
     "rm -rf ~/.local/state/workit/[!x]*",
     "rm -rf ~/.local/state/workit/issued-*",
+    `rm ~/.local/state/workit/${INSTALL_MARK}`,
+    `mv ~/.local/state/workit/${INSTALL_MARK} /tmp/away`,
     "rm -rf ~/.local/state/workit/{approvals,logs}",
     "rm -f ~/.local/state/workit/*.db",
     "rm -rf ~/.local/state/workit/folders/*",

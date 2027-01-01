@@ -10,6 +10,7 @@ import {
   readFileSync,
   rmSync,
   symlinkSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -17,11 +18,13 @@ import path from "node:path";
 import { runDoctor } from "@/packages/workit-cli/src/admin/doctor";
 import { launcherCmd, launcherScript } from "@/packages/workit-cli/src/install/launcher";
 import { writeLaunchers } from "@/packages/workit-cli/src/install/owned";
+import { applyOwnedRemoval } from "@/packages/workit-cli/src/install/remove";
 import { planCli } from "@/packages/workit-cli/src/upgrade/plan";
 import type { UpgradePlan } from "@/packages/workit-cli/src/upgrade/shared";
 import { npmStandIn } from "@/packages/workit-cli/src/install/registry";
 import cli from "@/packages/workit-cli/package.json";
 import {
+  INSTALL_MARK,
   PROGRAM_TARGETS,
   programFile,
   programPackage,
@@ -131,6 +134,58 @@ test("Given no program installed, Then the launcher of either system says nothin
   expect(cmd).toContain('for %%V in (0 false off no) do if /i "%WORKIT_PROGRAM%"=="%%V" goto node');
 });
 
+test.if(process.platform !== "win32")(
+  "Given a program that started once, Then the command starts it once, and again for its version only when it changed or did not come up",
+  () => {
+    const root = path.join(scratch, "once");
+    const program = path.join(root, "bin/workit-program");
+    const entry = path.join(root, "current/node_modules/@workit-dev/cli/dist/index.js");
+    for (const file of [program, entry]) mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(entry, "");
+    const log = path.join(root, "log");
+    /** Written long ago, as npm writes it; `up`: whether it comes up and says so. */
+    const write = (up: boolean, at = new Date("2020-01-01")) => {
+      const says = up ? 'echo 1 >"$0.started"\n  echo ran' : "kill -9 $$";
+      writeFileSync(
+        program,
+        `#!/bin/sh\necho "$1" >>'${log}'\ncase $1 in\n--program-version) ${up ? "echo workit-program 9.0.0" : "kill -9 $$"} ;;\n*) ${says} ;;\nesac\n`,
+        { mode: 0o755 },
+      );
+      utimesSync(program, at, at);
+    };
+    const launcher = path.join(root, "workit");
+    const node = path.join(root, "node");
+    writeFileSync(node, "#!/bin/sh\necho node\n", { mode: 0o755 });
+    writeFileSync(launcher, launcherScript({ root, installNode: node, program }), { mode: 0o755 });
+    /** What the command printed, and what the program was started for. */
+    const run = () => {
+      rmSync(log, { force: true });
+      const bare = { HOME: root, PATH: "/usr/bin:/bin", WORKIT_NODE: node };
+      const ran = spawnSync(launcher, ["list"], { env: bare, encoding: "utf8", timeout: 30_000 });
+      const starts = readFileSync(log, "utf8").trim().split("\n");
+      return { out: ran.stdout, starts, said: ran.stderr };
+    };
+    const check = "--program-version";
+    write(true);
+    expect(run()).toEqual({ out: "ran\n", starts: [check, entry], said: "" });
+    for (let i = 0; i < 2; i++) expect(run()).toEqual({ out: "ran\n", starts: [entry], said: "" });
+    // Another file in its place, as an upgrade or damage leaves it.
+    write(true, new Date(Date.now() + 60_000));
+    expect(run().starts).toEqual([check, entry]);
+    write(true);
+    expect(run().starts).toEqual([entry]);
+    // Blocked from now on, with nothing to see in the file: one command is lost, and Node does the next.
+    write(false);
+    expect(run()).toMatchObject({ out: "", starts: [entry] });
+    for (let i = 0; i < 2; i++) {
+      const next = run();
+      expect(next).toMatchObject({ out: "node\n", starts: [check] });
+      expect(next.said).toMatch(/^workit: the compiled program .* does not start; Node runs .*\n$/);
+    }
+  },
+  60_000,
+);
+
 test("Given an install whose launcher does not name its program, When an upgrade is planned, Then it is written once, an apostrophe in the path or not", () => {
   for (const name of ["plain", "o'brien"]) {
     const home = path.join(scratch, name);
@@ -161,10 +216,17 @@ test("Given an install whose launcher does not name its program, When an upgrade
       return plan.cli !== undefined;
     };
     expect(planned(owned), "the switch off").toBe(false);
+    const mark = path.join(home, "state", INSTALL_MARK);
+    expect(existsSync(mark)).toBe(false);
     const on = { ...owned, WORKIT_PROGRAM: "1" };
     expect(planned(on), name).toBe(true);
     writeLaunchers({ env: on, installNode: "" });
     expect(planned(on), name).toBe(false);
+    // bin/start.sh reads it, until Workit is uninstalled.
+    expect(existsSync(mark)).toBe(true);
+    const current = path.join(root, "current");
+    expect(applyOwnedRemoval({ part: "current", path: current }, on).status).toBe("removed");
+    expect(existsSync(mark)).toBe(false);
   }
 });
 

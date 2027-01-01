@@ -7,6 +7,8 @@ import { existsSync, lstatSync, readdirSync, readlinkSync, realpathSync } from "
 import os from "node:os";
 import path from "node:path";
 import { isCompiled } from "@workit-dev/core/src/core/compiled";
+import { INSTALL_MARK } from "@workit-dev/core/src/core/program-bin.mjs";
+import { stateDir } from "@workit-dev/core/src/core/workit-paths.mjs";
 import { mkdtempSync, renameSync, rmSync, rmdirSync, unlinkSync } from "../admin/guarded-fs";
 import { isOwnedLauncher } from "./owned";
 import { ownedPaths, packageDirOf, packageVersion, realpathOr } from "./paths";
@@ -326,6 +328,8 @@ export const applyOwnedRemoval = (
         } catch {
           rmdirSync(step.path);
         }
+        // A plugin that stays is then one without Workit: its hooks are off without a Node.
+        rmSync(path.join(stateDir(env, platform), INSTALL_MARK), { force: true });
         break;
       }
       case "versions": {
