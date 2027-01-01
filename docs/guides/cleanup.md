@@ -170,7 +170,10 @@ worktree's own refs, also when `git gc --prune=now` ran meanwhile.
   directory you deleted by hand has no entry, so its scratch dir stays where it
   is when the stale registration goes, and the output names it: see
   [Scratch folders](#sweeping-scratch-folders-workit-gc---scratch).
-- An old in-tree `.workit-scratch` stays in the worktree and comes back with it.
+- The worktree's own `.workit-scratch`, where reviewers and verifiers write, stays
+  in it and comes back with it. When the entry is deleted for good, what it holds
+  is [packed and kept](#old-notes), as `<repo>/<name>-tree`; when it cannot be
+  handed over, the entry stays.
 - Every branch cleanup deletes keeps its commit under `refs/workit/trash/`, so
   its name works with `--restore` too. Workit never pushes or fetches these
   refs.
@@ -552,8 +555,9 @@ workit gc --restore <name>             # put a folder back in its place
   in its `node_modules` a package is left out when `bun.lock` names it with that
   version. A name such as `build`, `dist` or `.cache` proves nothing, nor does
   that git ignores it: all that is packed. So is a marked folder that git tracks,
-  or that holds a repository or an `.env`. What you changed by hand inside a
-  package is not noticed.
+  or that holds a repository or an `.env`, or a note, picture, patch or database
+  directly in it. What you changed or added by hand deeper in it, or inside a
+  package of Bun, is not noticed and goes with it.
 - The index names each folder that was left out, with its files and size;
   `--packed`, `--apply` and `--json` show it, also when there was nothing else.
 - Links are kept as links and never followed.
@@ -590,8 +594,9 @@ workit gc --restore <name>             # put a folder back in its place
 - The notice comes with a message that you type. Where the app draws no line of a
   hook (Antigravity's terminal, an OpenCode or Antigravity thread of T3 Code) the
   agent is asked to say it, and it counts only once its answer has it. A Claude
-  Code or Codex thread of T3 Code does not show it: it waits until you write in
-  another window, and nothing is deleted before.
+  Code or Codex thread of T3 Code does not show it, and Codex Desktop and Codex in
+  an editor were not tried: there it waits until you write in another window, and
+  nothing is deleted before.
 - Listing with `--packed`, a search that finds a folder, and a restore count as
   use: the 400 days begin again.
 - A folder that cannot be packed stays as it is, is named with the reason, and

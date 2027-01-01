@@ -125,6 +125,28 @@ test("Given folders that only have the name of what a tool makes, or a mark that
   expect(filesOf(dir)).toEqual(expect.arrayContaining(names));
 });
 
+test("Given something put by hand directly into a folder that a tool marked, Then the whole folder is packed", async () => {
+  const world = setup();
+  const dir = scratch(world);
+  put(dir, "py/.venv/pyvenv.cfg", "home = /usr/bin\n");
+  put(dir, "py/.venv/findings.md", "by hand\n");
+  put(dir, "npm/node_modules/.package-lock.json", "{}");
+  put(dir, "npm/node_modules/a/index.js", "a");
+  put(dir, "npm/node_modules/fix.patch", "by hand\n");
+  for (const file of ["shot.PNG", "data.sqlite"]) {
+    put(dir, `${path.extname(file).slice(1)}/CACHEDIR.TAG`, TAG);
+    put(dir, `${path.extname(file).slice(1)}/${file}`, "by hand\n");
+  }
+  // Deeper in it a tool has its own.
+  put(dir, "rust/CACHEDIR.TAG", TAG);
+  put(dir, "rust/doc/README.md", "a tool's\n");
+  const before = filesOf(dir);
+  const { packed } = await pack(world);
+  expect(packed[0].leftOut.map((one) => one.path)).toEqual(["rust"]);
+  await back(world);
+  expect(filesOf(dir)).toEqual(before.filter((file) => !file.startsWith("rust/")));
+});
+
 test("Given dependencies that git tracks, Then they are packed whatever mark they have", async () => {
   const world = setup();
   const repo = path.join(scratch(world), "repo");
@@ -203,14 +225,18 @@ test("Given a worktree of a repository outside, or a repository with a worktree 
   const own = path.join(scratch(world, "y"), "repo");
   git(world.root, "clone", "-q", world.bare, own);
   git(own, "worktree", "add", "-q", "--detach", path.join(world.root, "outside"));
+  const bare = path.join(scratch(world, "bare"), "b.git");
+  git(world.root, "clone", "-q", "--bare", world.bare, bare);
+  git(bare, "worktree", "add", "-q", "--detach", path.join(world.root, "outside-bare"), "main");
   // One that is whole in the folder is packed with it.
   const whole = path.join(scratch(world, "z"), "repo");
   git(world.root, "clone", "-q", world.bare, whole);
   git(whole, "worktree", "add", "-q", "--detach", path.join(scratch(world, "z"), "beside"));
   const { left, packed } = await pack(world);
   expect(packed).toEqual([expect.objectContaining({ name: "proj/z" })]);
-  expect(left.map((one) => path.basename(one.path)).toSorted()).toEqual(["x", "y"]);
-  for (const { reason } of left) expect(reason).toContain("is a git worktree tied to");
+  expect(left.map((one) => path.basename(one.path)).toSorted()).toEqual(["bare", "x", "y"]);
+  for (const { reason } of left)
+    expect(reason).toMatch(/is a git worktree tied to|has a git worktree at/u);
   expect(git(nested, "cat-file", "-t", sha)).toBe("commit");
 });
 

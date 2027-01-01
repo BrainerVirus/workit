@@ -108,6 +108,16 @@ for (const host of HOSTS) {
   });
 }
 
+for (const app of ["Codex Desktop", "codex_vscode"])
+  test(`Given ${app}, where nobody saw a hook's line yet, Then it waits for another window`, () => {
+    process.env.CODEX_INTERNAL_ORIGINATOR_OVERRIDE = app;
+    const codex = HOSTS.find(({ adapter }) => adapter === codexAdapter)!;
+    leaveOldNotesLine(LINE);
+    types(codex, repo([seen(1)]), "go on");
+    expect(oldNotesToldAt()).toBeNull();
+    expect(oldNotesLine()).toBe(LINE);
+  });
+
 /** An index of a packed folder of `session`, and its file. */
 const packedFor = (session: string): string => {
   const dir = path.join(state, "old-notes", "proj");
@@ -207,4 +217,7 @@ test("Given a stamp from a clock that was ahead, Then nobody was told", () => {
   expect(oldNotesToldAt()).toBeNull();
   stamp(Date.now() - 60_000);
   expect(oldNotesToldAt()).not.toBeNull();
+  // Its time comes while another line waits: nobody saw that one.
+  expect(leaveOldNotesLine(LINE)).toBe(true);
+  expect(oldNotesToldAt()).toBeNull();
 });

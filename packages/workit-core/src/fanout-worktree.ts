@@ -379,12 +379,14 @@ const untracked = (tree: string, ...only: string[]): string[] =>
  * 2. the admin dir but its links, the index first and HEAD last;
  * 3. `<tree>/.git`, the tree (rmdir: it goes only when it is empty), the links.
  *
- * `late` is asked once, before the tracked files go: why to stop there, or null.
+ * `keep` runs before anything goes; when it throws, all of it stays. `late` is
+ * asked once, before the tracked files go: why to stop there, or null.
  */
 function removeOurs(
   cwd: string,
   tree: string,
   token: string,
+  keep: () => void,
   late?: () => string | null,
 ): string | null {
   try {
@@ -396,6 +398,7 @@ function removeOurs(
       removeTree(file);
     };
     if (proof.ok) {
+      keep();
       if (fs.existsSync(path.join(proof.admin, "index")))
         // Without the slash: a link goes, never what it points at.
         for (const file of untracked(tree)) drop(path.join(tree, file.replace(/\/+$/u, "")));
@@ -1272,6 +1275,28 @@ export function endWorkerScratch(
 }
 
 /**
+ * Before the worktree `tree` is deleted: hand over what agents wrote into its
+ * own `.workit-scratch`, to be packed and kept as the rest. `from` is the place
+ * the worktree had; a restore puts the notes into the scratch dir `<name>-tree`.
+ * Gives the dir it took, or null when that held nothing. Throws when it cannot be: the tree stays then.
+ */
+export function keepTreeScratch(
+  tree: string,
+  work: { cwd: string; from: string; branch: string | null; landed: boolean },
+  env: NodeJS.ProcessEnv = process.env,
+): string | null {
+  const dir = path.join(tree, SCRATCH_DIR);
+  if (!fs.lstatSync(dir, { throwIfNoEntry: false })?.isDirectory()) return null;
+  const isNote = (entry: fs.Dirent) => !entry.isDirectory() && !OWN_SCRATCH_FILES.has(entry.name);
+  if (!fs.readdirSync(dir, { recursive: true, withFileTypes: true }).some(isNote)) return null;
+  const { cwd, branch, landed } = work;
+  const from = workerScratch(cwd, `${path.basename(work.from)}-tree`, env);
+  const repoDir = path.basename(path.dirname(from));
+  handOver(dir, repoDir, { from, repo: mainCheckout(cwd), branch, landed }, env);
+  return dir;
+}
+
+/**
  * Where cleanup puts the scratch dir `dir` with the trash entry `name`:
  * `<state>/scratch/<repo>/.trash/<name>/<its own name>`, or null when it is not
  * there or not one endWorkerScratch would touch.
@@ -1825,11 +1850,16 @@ function finishRelease(
   actor: LedgerActor,
   late?: () => string | null,
 ): FanoutResult<{ scratch: string[] }> {
-  let failed = removeOurs(cwd, target, token, late);
+  const branch = typeof row.branch === "string" ? row.branch : null;
   let scratch: string[] = [];
+  const keep = () => {
+    const kept = keepTreeScratch(target, { cwd, from: target, branch, landed: false });
+    if (kept) scratch.push(kept);
+  };
+  let failed = removeOurs(cwd, target, token, keep, late);
   if (failed === null)
     try {
-      scratch = endScratches(cwd, target, row.branch);
+      scratch = [...scratch, ...endScratches(cwd, target, row.branch)];
       if (row.dirExisted === true) fs.mkdirSync(target, { recursive: true });
     } catch (error) {
       failed = (error as Error).message;

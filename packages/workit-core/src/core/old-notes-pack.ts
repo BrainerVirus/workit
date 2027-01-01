@@ -174,10 +174,10 @@ const refuseTied = (root: string, at: string, gone: GoneGit["first"]): void => {
   for (const target of gitElsewhere(at)) {
     const place = missingPlace(target);
     if (isIn(fs.realpathSync.native(root), place ?? fs.realpathSync.native(target))) continue;
-    const dir = path.dirname(at);
+    const dir = path.basename(at) === ".git" ? path.dirname(at) : at;
     if (place === null)
       throw new Unfit(
-        `${dir} is a git worktree tied to ${target}, outside this folder; remove it with git worktree remove first`,
+        `${dir} ${fs.lstatSync(at).isDirectory() ? "has a git worktree at" : "is a git worktree tied to"} ${target}, outside this folder; remove it with git worktree remove first`,
       );
     if (!isNearby(place))
       throw new Unfit(
@@ -187,13 +187,25 @@ const refuseTied = (root: string, at: string, gone: GoneGit["first"]): void => {
   }
 };
 
-/** Size of `dir`; null when it holds a repository, an `.env` or another user's file: somebody's, whatever mark it has. */
+/** What `refuseTied` has to look at for `name` in `dir`: a worktree's `.git` file, or a repository, also a bare one, that has worktrees. */
+const gitAt = (dir: string, name: string, isDir: boolean): string | null =>
+  isDir ? (name === "worktrees" ? dir : null) : name === ".git" ? path.join(dir, name) : null;
+
+/** What a person or an agent puts down beside the files of a tool. */
+const BY_HAND =
+  /\.(?:md|markdown|txt|rst|adoc|org|pdf|png|jpe?g|gif|webp|avif|heic|bmp|tiff?|svg|patch|diff|db3?|sqlite3?)$/iu;
+
+/**
+ * Size of `dir`; null when it is somebody's, whatever mark it has: it holds a
+ * repository, an `.env` or another user's file, or a note, a picture, a patch
+ * or a database lies directly in it.
+ */
 const sizeOfAgain = (
   root: string,
   dir: string,
   gone: GoneGit["first"],
   /** What a package or a test brought along is theirs. */
-  { env = false, git = false },
+  { env = false, git = false, byHand = false },
 ): { files: number; bytes: number } | null => {
   let [files, bytes] = [0, 0];
   const pending = [dir];
@@ -201,9 +213,12 @@ const sizeOfAgain = (
     const at = pending.pop() as string;
     for (const entry of fs.readdirSync(at, { withFileTypes: true })) {
       const file = path.join(at, entry.name);
-      if (entry.name === ".git") {
-        if (!git) return null;
-        refuseTied(root, file, gone);
+      if (!git && entry.name === ".git") return null;
+      if (!byHand && at === dir && !entry.isDirectory() && BY_HAND.test(entry.name)) return null;
+      const tied = gitAt(at, entry.name, entry.isDirectory());
+      if (tied) {
+        if (!git && gitElsewhere(tied).length) return null;
+        refuseTied(root, tied, gone);
       }
       if (!env && /^\.env(?:\.|$)/u.test(entry.name)) return null;
       const { size, uid } = fs.lstatSync(file);
@@ -249,7 +264,8 @@ const scan = (root: string): Scan => {
         mtimeMs: stat.mtimeMs,
         ino: stat.ino,
       };
-      if (name === ".git") refuseTied(root, full, out.gone);
+      const tied = gitAt(path.join(root, dir), name, stat.isDirectory());
+      if (tied) refuseTied(root, tied, out.gone);
       if (stat.isSymbolicLink()) {
         const link = fs.readlinkSync(full, { encoding: "buffer" });
         const text = link.toString("utf8");
@@ -274,7 +290,10 @@ const scan = (root: string): Scan => {
         pending.push(rel);
         if (!isDeps || isInGit()) continue;
         for (const one of bunPackages(root, full)) {
-          const found = sizeOfAgain(root, path.join(full, one), out.gone, { env: true });
+          const found = sizeOfAgain(root, path.join(full, one), out.gone, {
+            env: true,
+            byHand: true,
+          });
           if (!found) continue;
           proven.add(`${rel}/${one}`);
           out.again.push({ path: `${rel}/${one}`, ...found, in: rel });

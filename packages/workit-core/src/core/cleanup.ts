@@ -28,6 +28,7 @@ import { defaultTrunk, gitRun, nulList, trunkRef } from "../fanout";
 import {
   TRASH_REASON,
   endWorkerScratch,
+  keepTreeScratch,
   isTrashed,
   listWorktrees,
   registeredWorktrees,
@@ -1623,6 +1624,12 @@ const purgeEntry = (
       keepHold(cwd, [entry.path, entry.from], entry.branch, keeps);
     if (held) return held;
     if (fs.existsSync(entry.path)) {
+      // First: when that fails, the entry is whole and stays.
+      keepTreeScratch(
+        entry.path,
+        { cwd, from: entry.from, branch: entry.branch, landed: true },
+        env,
+      );
       writeRecord(admin, entry.path, record?.bytes ?? null, true);
       removeTree(entry.path);
     }

@@ -44,8 +44,10 @@ export const leaveOldNotesLine = (line: string, env = process.env): boolean => {
   return oldNotesLine(env) === line;
 };
 
-/** When the person last saw such a line; null when never, and for a time that is still to come. */
+/** When the person last saw such a line; null when never, while one waits, and for a time that is still to come. */
 export const oldNotesToldAt = (env = process.env, now = Date.now()): number | null => {
+  // The stamp of a clock that was ahead would count for the line that waits once that time has come.
+  if (oldNotesLine(env)) return null;
   const told = Number.parseInt(textIn(TOLD, env), 10);
   return told > 0 && told <= now ? told : null;
 };
@@ -62,6 +64,16 @@ export const oldNotesFor = (input: HookInput, prompt: string): string => {
   const line = oldNotesLine();
   return line && typedByPerson(input, prompt) ? line : "";
 };
+
+/**
+ * Where nobody saw a hook's line on the screen yet, it waits for another window:
+ * a thread of T3 Code, and Codex in an app or an editor (each names itself in
+ * that variable). In Codex's terminal it was seen (docs/specs/catch-up.md).
+ */
+const isUnseen = (host: HookInput["host"]): boolean =>
+  inThread(host, process.env) ||
+  host === "codex_desktop" ||
+  (host === "codex_cli" && Boolean(process.env.CODEX_INTERNAL_ORIGINATOR_OVERRIDE));
 
 const ASK_AGAIN_MS = 24 * 60 * 60 * 1000;
 type Asked = { line: string; since: number };
@@ -92,8 +104,7 @@ export const showOldNotes = (
   try {
     const since = drawsNothing(input) ? (settleOldNotes(input)?.since ?? 0) : null;
     const line = oldNotesFor(input, prompt);
-    // A thread of T3 Code draws no hook's line of these hosts: it waits for another window.
-    if (!line || inThread(input.host, process.env)) return {};
+    if (!line || isUnseen(input.host)) return {};
     if (since === null) {
       toldOldNotes(line);
       return { shown: line };
