@@ -8,7 +8,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "set claude-code \"\\\"; node ($env:CLAUDE_PLUGIN_ROOT+'/bin/workit-hook.mjs'); exit $LASTEXITCODE #\"; test -f \"$CLAUDE_PLUGIN_ROOT/bin/start.sh\" && . \"$CLAUDE_PLUGIN_ROOT/bin/start.sh\"",
+            "command": "node",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/bin/workit-hook.mjs"],
             "timeout": 20
           }
         ]
@@ -19,7 +20,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "set claude-code \"\\\"; node ($env:CLAUDE_PLUGIN_ROOT+'/bin/workit-hook.mjs'); exit $LASTEXITCODE #\"; test -f \"$CLAUDE_PLUGIN_ROOT/bin/start.sh\" && . \"$CLAUDE_PLUGIN_ROOT/bin/start.sh\"",
+            "command": "node",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/bin/workit-hook.mjs"],
             "timeout": 10
           }
         ]
@@ -30,7 +32,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "set claude-code \"\\\"; node ($env:CLAUDE_PLUGIN_ROOT+'/bin/workit-hook.mjs'); exit $LASTEXITCODE #\"; test -f \"$CLAUDE_PLUGIN_ROOT/bin/start.sh\" && . \"$CLAUDE_PLUGIN_ROOT/bin/start.sh\"",
+            "command": "node",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/bin/workit-hook.mjs"],
             "timeout": 15
           }
         ]
@@ -42,7 +45,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "set claude-code \"\\\"; node ($env:CLAUDE_PLUGIN_ROOT+'/bin/workit-hook.mjs'); exit $LASTEXITCODE #\"; test -f \"$CLAUDE_PLUGIN_ROOT/bin/start.sh\" && . \"$CLAUDE_PLUGIN_ROOT/bin/start.sh\"",
+            "command": "node",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/bin/workit-hook.mjs"],
             "timeout": 15
           }
         ]
@@ -52,7 +56,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "set claude-code \"\\\"; node ($env:CLAUDE_PLUGIN_ROOT+'/bin/workit-hook.mjs'); exit $LASTEXITCODE #\"; test -f \"$CLAUDE_PLUGIN_ROOT/bin/start.sh\" && . \"$CLAUDE_PLUGIN_ROOT/bin/start.sh\"",
+            "command": "node",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/bin/workit-hook.mjs"],
             "timeout": 15
           }
         ]
@@ -62,7 +67,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "set claude-code \"\\\"; node ($env:CLAUDE_PLUGIN_ROOT+'/bin/workit-hook.mjs'); exit $LASTEXITCODE #\"; test -f \"$CLAUDE_PLUGIN_ROOT/bin/start.sh\" && . \"$CLAUDE_PLUGIN_ROOT/bin/start.sh\"",
+            "command": "node",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/bin/workit-hook.mjs"],
             "timeout": 15
           }
         ]
@@ -72,7 +78,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "set claude-code \"\\\"; node ($env:CLAUDE_PLUGIN_ROOT+'/bin/workit-hook.mjs'); exit $LASTEXITCODE #\"; test -f \"$CLAUDE_PLUGIN_ROOT/bin/start.sh\" && . \"$CLAUDE_PLUGIN_ROOT/bin/start.sh\"",
+            "command": "node",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/bin/workit-hook.mjs"],
             "timeout": 15
           }
         ]
@@ -82,7 +89,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "set claude-code \"\\\"; node ($env:CLAUDE_PLUGIN_ROOT+'/bin/workit-hook.mjs'); exit $LASTEXITCODE #\"; test -f \"$CLAUDE_PLUGIN_ROOT/bin/start.sh\" && . \"$CLAUDE_PLUGIN_ROOT/bin/start.sh\"",
+            "command": "node",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/bin/workit-hook.mjs"],
             "timeout": 15
           }
         ]
@@ -92,7 +100,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "set claude-code \"\\\"; node ($env:CLAUDE_PLUGIN_ROOT+'/bin/workit-hook.mjs'); exit $LASTEXITCODE #\"; test -f \"$CLAUDE_PLUGIN_ROOT/bin/start.sh\" && . \"$CLAUDE_PLUGIN_ROOT/bin/start.sh\"",
+            "command": "node",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/bin/workit-hook.mjs"],
             "timeout": 15
           }
         ]
@@ -104,7 +113,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "set claude-code \"\\\"; node ($env:CLAUDE_PLUGIN_ROOT+'/bin/workit-hook.mjs'); exit $LASTEXITCODE #\"; test -f \"$CLAUDE_PLUGIN_ROOT/bin/start.sh\" && . \"$CLAUDE_PLUGIN_ROOT/bin/start.sh\"",
+            "command": "node",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/bin/workit-hook.mjs"],
             "timeout": 15
           }
         ]
@@ -114,7 +124,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "set claude-code \"\\\"; node ($env:CLAUDE_PLUGIN_ROOT+'/bin/workit-hook.mjs'); exit $LASTEXITCODE #\"; test -f \"$CLAUDE_PLUGIN_ROOT/bin/start.sh\" && . \"$CLAUDE_PLUGIN_ROOT/bin/start.sh\"",
+            "command": "node",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/bin/workit-hook.mjs"],
             "timeout": 15
           }
         ]
@@ -125,7 +136,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "set claude-code \"\\\"; node ($env:CLAUDE_PLUGIN_ROOT+'/bin/workit-hook.mjs'); exit $LASTEXITCODE #\"; test -f \"$CLAUDE_PLUGIN_ROOT/bin/start.sh\" && . \"$CLAUDE_PLUGIN_ROOT/bin/start.sh\"",
+            "command": "node",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/bin/workit-hook.mjs"],
             "timeout": 15
           }
         ]
@@ -136,7 +148,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "set claude-code \"\\\"; node ($env:CLAUDE_PLUGIN_ROOT+'/bin/workit-hook.mjs'); exit $LASTEXITCODE #\"; test -f \"$CLAUDE_PLUGIN_ROOT/bin/start.sh\" && . \"$CLAUDE_PLUGIN_ROOT/bin/start.sh\"",
+            "command": "node",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/bin/workit-hook.mjs"],
             "timeout": 15
           }
         ]
@@ -147,7 +160,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "set claude-code \"\\\"; node ($env:CLAUDE_PLUGIN_ROOT+'/bin/workit-hook.mjs'); exit $LASTEXITCODE #\"; test -f \"$CLAUDE_PLUGIN_ROOT/bin/start.sh\" && . \"$CLAUDE_PLUGIN_ROOT/bin/start.sh\"",
+            "command": "node",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/bin/workit-hook.mjs"],
             "timeout": 20
           }
         ]
@@ -158,7 +172,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "set claude-code \"\\\"; node ($env:CLAUDE_PLUGIN_ROOT+'/bin/workit-hook.mjs'); exit $LASTEXITCODE #\"; test -f \"$CLAUDE_PLUGIN_ROOT/bin/start.sh\" && . \"$CLAUDE_PLUGIN_ROOT/bin/start.sh\"",
+            "command": "node",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/bin/workit-hook.mjs"],
             "timeout": 15
           }
         ]
@@ -169,7 +184,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "set claude-code \"\\\"; node ($env:CLAUDE_PLUGIN_ROOT+'/bin/workit-hook.mjs'); exit $LASTEXITCODE #\"; test -f \"$CLAUDE_PLUGIN_ROOT/bin/start.sh\" && . \"$CLAUDE_PLUGIN_ROOT/bin/start.sh\"",
+            "command": "node",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/bin/workit-hook.mjs"],
             "timeout": 15
           }
         ]
@@ -180,7 +196,8 @@
         "hooks": [
           {
             "type": "command",
-            "command": "set claude-code \"\\\"; node ($env:CLAUDE_PLUGIN_ROOT+'/bin/workit-hook.mjs'); exit $LASTEXITCODE #\"; test -f \"$CLAUDE_PLUGIN_ROOT/bin/start.sh\" && . \"$CLAUDE_PLUGIN_ROOT/bin/start.sh\"",
+            "command": "node",
+            "args": ["${CLAUDE_PLUGIN_ROOT}/bin/workit-hook.mjs"],
             "timeout": 15
           }
         ]

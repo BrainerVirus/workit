@@ -387,7 +387,7 @@ runs the binary twice, once before and once inside the launcher.
 | --- | --- | --- |
 | Linux | works; a missing file turns every gate off without a refusal (**measured**) | works and falls back (**measured**) |
 | macOS | the same rules ([Claude Code](https://code.claude.com/docs/en/hooks), **read**); times **open** | `sh -c` (**read**); times **open** |
-| Windows | needs a real `.exe` (**read**); times **open** | Git Bash, or PowerShell without it, so one line does not fit both (**read**); **open** |
+| Windows | needs a real `.exe`; as fast as `node` directly (**measured**) | 0.05 s more in Git Bash, 0.3 to 0.7 s more in PowerShell (**measured**) |
 
 Codex and Antigravity take a shell command and no `args` form (**read**).
 Antigravity uses `cmd.exe` on Windows and lets the tool run when a hook cannot
@@ -403,8 +403,9 @@ No `hooks.json` names the binary itself, for three reasons:
   the system and the processor.
 - A call the binary cannot answer still needs the next runtime behind it.
 
-So it is a shell line on Linux and macOS, and the `node` launcher on Windows until a
-`.exe` with a fixed path ships in the plugin.
+So it is a shell line on Linux and macOS, and the `node` launcher on Windows. There an `.exe`
+beside a shell file of the same name does start (Claude Code 2.1.358, **measured**), but each
+plugin would carry an unsigned program for each processor, and it adds a process.
 
 ## The six systems
 

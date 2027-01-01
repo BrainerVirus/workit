@@ -62,6 +62,7 @@ test(
       "types/index.d.ts",
       "bin/workit-hook.mjs",
       "bin/start.sh",
+      "bin/hook-start.mjs",
       "bin/workit",
       "agents/verifier.md",
       "agents/reviewer.md",

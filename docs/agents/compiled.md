@@ -53,19 +53,28 @@ that can judge the call answers:
 2. The program, where it is on and of the plugin's version. It ends with 90 (`ANSWERED_EXIT`) when it
    judged the call, so no damaged or other file is taken for it: `sh` runs an empty file with exit 0.
 3. Node: `PATH`, `$WORKIT_NODE`, the recorded one, a version manager's newest, Antigravity's own.
-   `WORKIT_HOOK_ASKED` tells the launcher what was asked already.
+   `WORKIT_HOOK_ASKED` tells the launcher what was asked already. After a program that gave no
+   answer a tool call that Node does not judge in time is refused, whichever file started them.
 4. Nobody. With the program on a tool call is refused and the session is told. With it off the hooks
    are off and the session is told, as on a machine without a Node before.
 
-Each that is asked has a time limit: 2 s for Rust, 8 s (Claude Code) or 16 s for the program.
+Each that is asked has a time limit: 2 s for Rust, 8 s (Claude Code) or 16 s for the program
+(`programLimitMs`), and for Node after a failed program 5 s more than that.
 
 | Host | Linux, macOS | Windows |
 | --- | --- | --- |
-| Claude Code | sources `start.sh` | the same line: Git Bash goes on to `node`, PowerShell reads a `node` call in it |
+| Claude Code | sources `start.sh`, put in place by Workit (below) | `node` with `args`, so no shell |
 | Codex | `command` | `commandWindows`: `node` |
 | Antigravity | `/bin/sh ./bin/start.sh antigravity` | no `/bin/sh` there, so `node` after the `\|\|` |
 | MCP server of Codex and Antigravity | `bin/launch-mcp` | `bin/launch-mcp.cmd`: `node` |
 
+- `hooks.json` of Claude Code can name no system, and its `args` form cannot start a script on Windows.
+  A line for both costs Windows a shell: in the real host without Git a tool call's hook then took
+  560 to 800 ms, and 2.1 to 2.7 s as the first PowerShell of an account, against 130 ms and 0.1 s. So
+  the plugin is shipped with `node` and `args`, and `core/hook-start.mjs` changes the installed copy on
+  Linux and macOS: at `workit setup`, at `workit upgrade` and at each session start. When Claude Code
+  updates the plugin by itself, the next session starts its hooks with `node`, as up to 5.1.0, and the
+  one after it with `start.sh`. Hooks that need `node` and find none are an error line in that session.
 - Codex asks the person to trust a hook again when its command changes, and since October 2026 when any
   file of the plugin does, so at each upgrade. The command names neither Node, Rust nor the program:
   switching one on changes only `start.sh`.

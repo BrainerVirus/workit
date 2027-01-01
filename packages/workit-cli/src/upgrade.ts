@@ -11,6 +11,7 @@ import {
   permissionDiff,
   planHostPermissions,
 } from "./admin/host-permissions";
+import { startClaudeHooksWithoutNode } from "./admin/host-install";
 import { createProgress } from "./progress";
 import { createStyle } from "./style";
 import { agentHostMarker } from "./update-check";
@@ -258,6 +259,7 @@ async function upgradeOnce(
         ...(entry.status === "written" ? {} : { fix: `workit setup --hosts=${entry.host}` }),
       });
   }
+  startClaudeHooksWithoutNode(home, env);
   // ytrack keeps its own skill: the per-host copies an older Workit made go.
   const skill = retireYtrackSkillCopies({ home, env });
   if (skill) result.hosts.push(skill);

@@ -7,11 +7,6 @@ import path from "node:path";
 import Ajv from "ajv";
 
 export const PLUGIN_DIR = path.resolve(import.meta.dir, "../../packages/workit-claude-code");
-/**
- * What hooks.json starts. Claude Code runs it in `sh`, in Git Bash, or in PowerShell on a Windows
- * without Git: the quoted word is an argument for the first two, and a command for PowerShell.
- */
-export const HOOK_COMMAND = String.raw`set claude-code "\"; node ($env:CLAUDE_PLUGIN_ROOT+'/bin/workit-hook.mjs'); exit $LASTEXITCODE #"; test -f "$CLAUDE_PLUGIN_ROOT/bin/start.sh" && . "$CLAUDE_PLUGIN_ROOT/bin/start.sh"`;
 const BUILD = path.join(PLUGIN_DIR, "scripts", "build.ts");
 
 let installed: string | null = null;
