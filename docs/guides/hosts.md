@@ -184,7 +184,8 @@ PATH shows a `blocked` row, and the Workit config is never written. Like
 Write the verb first: `workit <verb> --cwd <dir> …`. A host rule cannot match
 a variable directory before the verb, so `workit --cwd <dir> git push` would
 still prompt; on Claude Code the Workit hook reorders `workit --cwd <dir>
-<verb>` and `cd <dir> && workit <verb>` for you (under auto mode, which
+<verb>` and `cd <dir> && workit <verb>` for you, and the same for a call that
+asks you in a window (`workit grant set --cwd <dir> …`) (under auto mode, which
 refuses a changed call, `cd <dir> && workit <verb>` is denied with
 `Retry as: workit <verb> --cwd <dir> …` and `workit --cwd <dir> <verb>` runs
 as written). Limit: Codex

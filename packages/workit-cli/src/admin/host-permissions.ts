@@ -58,6 +58,7 @@ import { testRunWriteRefusal } from "@workit-dev/core/src/core/account-home";
 import { configDir as workitConfigDir } from "@workit-dev/core/src/core/workit-paths.mjs";
 import {
   WINDOW_CALLS,
+  WINDOW_PREFIXES,
   WORKIT_ALLOWED_VERBS,
   WORKIT_USER_ONLY,
 } from "@workit-dev/core/src/hooks/delivery-verbs";
@@ -83,18 +84,6 @@ const LEASE_PREFIXES: readonly (readonly string[])[] = [
   ...CHECK_NAMES.map((name) => ["check", name]),
   ...LOCK_VERBS.map((verb) => ["lock", verb]),
 ];
-
-/**
- * The calls a host runs unasked because each one asks the user in a window
- * itself, refuses without a yes, or only shows or lowers something
- * (person-window.ts). Each rule starts with the whole call, so `--session` or
- * anything else before the verb meets none of them. Left out: `ledger void`,
- * which the `ledger` rule covers, and `workspace add|set|rm`, which write some
- * settings with no question at all.
- */
-const WINDOW_PREFIXES: readonly (readonly string[])[] = [...WINDOW_CALLS, "grant unset"]
-  .filter((call) => call !== "ledger void")
-  .map((call) => call.split(" "));
 
 export const CLAUDE_ALLOW: readonly string[] = [
   ...WORKIT_ALLOWED_VERBS.map((verb) => `Bash(workit ${verb} *)`),

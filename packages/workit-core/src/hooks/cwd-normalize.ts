@@ -13,7 +13,7 @@
 // `--cwd` and `--json` mean the same anywhere before `--` (main.ts
 // parseGlobals), so moving them never changes what runs.
 import path from "node:path";
-import { WORKIT_ALLOWED_VERBS } from "./delivery-verbs";
+import { WINDOW_PREFIXES, WORKIT_ALLOWED_VERBS } from "./delivery-verbs";
 import { existingDirectory, nonEmpty } from "./hosts/fields";
 import type { HookInput } from "./protocol";
 import { segmentsOf, type Segment } from "./shell-words";
@@ -156,13 +156,24 @@ export const namesSet = (segments: readonly Segment[]): Set<string> => {
   return names;
 };
 
+/**
+ * The verbs a host rule lists, and the whole calls one lists (`grant set`).
+ * Not `approve`: a host acts on it only as a plain call (approvals/call.ts).
+ */
+const CALLS = WINDOW_PREFIXES.map((words) => words.join(" ")).filter((call) => call !== "approve");
+const LISTED = new Set<string>([...WORKIT_ALLOWED_VERBS, ...CALLS]);
+const CALL = String.raw`(${CALLS.join("|").replaceAll(" ", String.raw`\s+`)}|[a-z][a-z-]*)(?=\s|$)`;
+/** A matched call as a rule spells it, or null when no rule lists it. */
+const listed = (call: string | undefined): string | null => {
+  const spelled = call?.replaceAll(/\s+/gu, " ") ?? "";
+  return LISTED.has(spelled) ? spelled : null;
+};
 // `workit` then `--json` / `--cwd <dir>` globals, then the verb.
 const GLOBALS_FIRST = new RegExp(
-  String.raw`^(\s*workit)((?:\s+(?:--json|--cwd(?:=|\s+)(?:${DIR})))+)\s+([a-z][a-z-]*)(?=\s|$)`,
+  String.raw`^(\s*workit)((?:\s+(?:--json|--cwd(?:=|\s+)(?:${DIR})))+)\s+${CALL}`,
   "u",
 );
-const VERB_FIRST = /^((?:--json\s+)*)([a-z][a-z-]*)(?=\s|$)/u;
-const VERBS = new Set<string>(WORKIT_ALLOWED_VERBS);
+const VERB_FIRST = new RegExp(String.raw`^((?:--json\s+)*)${CALL}`, "u");
 const FILTERS = new Set(["tail", "head", "grep"]);
 
 const clean = (s: Segment): boolean =>
@@ -209,9 +220,10 @@ export const cwdRewrite = (command: string): string | null => {
   if (head.words.some((w) => w.startsWith("--cwd="))) return null;
   const args = rest.slice("workit".length).trimStart();
   const verb = VERB_FIRST.exec(args);
-  if (!verb?.[2] || !VERBS.has(verb[2])) return `workit --cwd ${dir} ${args}`.trimEnd();
+  const call = listed(verb?.[2]);
+  if (!verb || !call) return `workit --cwd ${dir} ${args}`.trimEnd();
   const json = verb[1] ? " --json" : "";
-  return `workit ${verb[2]} --cwd ${dir}${json}${args.slice(verb[0].length)}`.trimEnd();
+  return `workit ${call} --cwd ${dir}${json}${args.slice(verb[0].length)}`.trimEnd();
 };
 
 /**
@@ -222,8 +234,9 @@ export const cwdRewrite = (command: string): string | null => {
  */
 export const verbFirst = (command: string): string | null => {
   const match = GLOBALS_FIRST.exec(command);
-  const [whole, lead, globals, verb] = match ?? [];
-  if (!whole || !verb || !VERBS.has(verb) || !globals?.includes("--cwd")) return null;
+  const [whole, lead, globals] = match ?? [];
+  const verb = listed(match?.[3]);
+  if (!whole || !verb || !globals?.includes("--cwd")) return null;
   const segments = segmentsOf(command);
   if (segments.length !== 1 || !segments.every(clean)) return null;
   return `${lead} ${verb}${globals}${command.slice(whole.length)}`;

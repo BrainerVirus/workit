@@ -21,6 +21,7 @@ import {
   codexAdapter,
   dispatchHook,
 } from "@/packages/workit-core/src/hooks/index";
+import { segmentsOf } from "@/packages/workit-core/src/hooks/shell-words";
 import { useConfigHome, type ConfigHome } from "../shared/grant-home";
 import { ALLOW, standIn } from "../shared/person-window";
 
@@ -40,6 +41,7 @@ beforeAll(() => {
     `-C ${repo} -c user.name=T -c user.email=t@example.invalid -c commit.gpgsign=false commit -q --allow-empty -m x`,
   ])
     expect(spawnSync("git", args.split(" "), { timeout: 30_000 }).status).toBe(0);
+  for (const dir of ["sub", "with two  spaces"]) fs.mkdirSync(path.join(repo, dir));
 });
 afterAll(() => {
   config.restore();
@@ -78,9 +80,11 @@ const MARKER = { "claude-code": "CLAUDECODE", codex: "CODEX_THREAD_ID" } as cons
 const runs = async (command: string, host: Host, program: string | null) => {
   const spy = spyOn(verbs, "windowProgram").mockReturnValue(program);
   let out = "";
+  const steps = segmentsOf(command).map(({ words }) => words);
+  const cd = steps[0]?.[0] === "cd" ? (steps[0][1] ?? "") : "";
   try {
-    const code = await main([...command.split(" ").slice(1), "--json"], {
-      cwd: repo,
+    const code = await main([...(steps.at(-1) ?? []).slice(1), "--json"], {
+      cwd: path.resolve(repo, cd),
       env: {
         HOME: home,
         PATH: process.env.PATH,
@@ -97,8 +101,13 @@ const runs = async (command: string, host: Host, program: string | null) => {
   }
 };
 
+type Said = {
+  permissionDecision?: string;
+  permissionDecisionReason?: string;
+  updatedInput?: { command: string };
+};
 /** What the host's hook says of it, on a machine with or without a screen. */
-const hookSays = (command: string, host: Host, screen: boolean): string | undefined => {
+const hookSays = (command: string, host: Host, screen: boolean): Said => {
   const fixture = path.join(import.meta.dir, `../fixtures/hooks/${host}/pre-tool-use-bash.json`);
   const payload = {
     ...JSON.parse(fs.readFileSync(fixture, "utf8")),
@@ -116,8 +125,7 @@ const hookSays = (command: string, host: Host, screen: boolean): string | undefi
     for (const name of names) delete process.env[name];
     process.env.DISPLAY = ":no-such-display";
     const adapter = host === "codex" ? codexAdapter : claudeCodeAdapter;
-    const said = dispatchHook(adapter, payload).json.hookSpecificOutput;
-    return (said as { permissionDecision?: string } | undefined)?.permissionDecision;
+    return dispatchHook(adapter, payload).json.hookSpecificOutput ?? {};
   } finally {
     spy.mockRestore();
     for (const [name, value] of before)
@@ -149,13 +157,16 @@ const allowedBy = (command: string, host: Host): string[] =>
 
 /** Who asks or refuses, in order. `rule`: with the rules for these calls, or only those before them. */
 const whoAsks = async (
-  command: string,
+  written: string,
   host: Host,
   rule: boolean,
   screen: boolean,
 ): Promise<string> => {
   const who: string[] = [];
-  const hook = hookSays(command, host, screen);
+  const said = hookSays(written, host, screen);
+  const hook = said.permissionDecision;
+  // The host judges and runs what the hook makes of it.
+  const command = said.updatedInput?.command ?? written;
   if (hook === "deny") return "host refuses";
   const allowed = rule
     ? allowedBy(command, host).length > 0
@@ -198,12 +209,20 @@ const CODEX: Row = [
   ["window", "host refuses"],
   ["refused", "host refuses"],
 ];
+/** Codex: the hook names the call to send instead (its own test below). */
+const REFUSED: Row = [
+  ["host refuses", "host refuses"],
+  ["host refuses", "host refuses"],
+];
 const FREE: Row = [
   ["nobody", "nobody"],
   ["host", "host"],
 ];
 test.each<[string, string | (() => string | Promise<string>), Row, Row]>([
   ["a raise", "workit grant set shop merge=true", CLAUDE, CODEX],
+  ["a raise after a cd", "cd sub && workit grant set shop merge=true", CLAUDE, REFUSED],
+  ["a raise, the folder first", "workit --cwd sub grant set shop merge=true", CLAUDE, REFUSED],
+  ["the seal after a cd", "cd sub && workit workspace seal", CLAUDE, REFUSED],
   // No user-only call for the hook, which so says nothing where no window can open.
   [
     "a raise by unset",
@@ -306,8 +325,50 @@ test.each([
   "env -u CLAUDECODE workit setup --yes",
   "workit grant set shop merge=true && workit workspace seal",
 ])("Given `%s` on a machine with a screen, Then the hook decides and not the rule", (command) => {
-  expect(hookSays(command, "claude-code", true)).toBe("ask");
-  expect(hookSays(command, "codex", true)).toBe("deny");
+  expect(hookSays(command, "claude-code", true).permissionDecision).toBe("ask");
+  expect(hookSays(command, "codex", true).permissionDecision).toBe("deny");
+});
+
+test.each([
+  ["a folder", "sub", "window"],
+  ["one with spaces", '"with two  spaces"', "window"],
+  // As the `cd` would have failed: nobody is asked and nothing is written.
+  ["one that does not exist", "/no/such/folder", "refused"],
+])(
+  "Given %s in a `cd` before the call, Then both hosts get it in the form of the rule, with that folder",
+  async (_, dir, expected) => {
+    const call = `workit grant set --cwd ${dir} shop merge=true`;
+    for (const written of [
+      `cd ${dir} && workit grant set shop merge=true`,
+      `cd ${dir} && workit grant  set shop merge=true`,
+      `workit --cwd ${dir} grant set shop merge=true`,
+    ]) {
+      expect(hookSays(written, "claude-code", true).updatedInput?.command).toBe(call);
+      expect(hookSays(written, "codex", true).permissionDecisionReason).toContain(`\`${call}\``);
+    }
+    for (const host of ["claude-code", "codex"] as const) {
+      fresh();
+      const { permissionDecision, updatedInput } = hookSays(call, host, true);
+      expect([permissionDecision, updatedInput]).toEqual([undefined, undefined]);
+      expect(await whoAsks(call, host, true, true)).toBe(expected);
+    }
+  },
+);
+
+test("Given a pipe after the call, Then Codex is not told that a window can ask there", () => {
+  const written = "cd sub && workit grant set shop merge=true | tail -5";
+  expect(hookSays(written, "codex", true).permissionDecision).toBeUndefined();
+});
+
+test.each([
+  // What only looks like one of the calls, or has no rule, keeps the folder first.
+  ["cd sub && workit grant settle shop", "workit --cwd sub grant settle shop"],
+  ["cd sub && workit workspace set shop docs=off", "workit --cwd sub workspace set shop docs=off"],
+  // The host asks on `approve` only as a plain call.
+  ["workit --cwd sub approve", undefined],
+])("Given `%s`, Then the hook makes it %p, which no rule covers", (written, call) => {
+  expect(hookSays(written, "claude-code", true).updatedInput?.command).toBe(call);
+  expect(allowedBy(call ?? written, "claude-code")).toEqual([]);
 });
 
 test("Given Claude Code, Then no rule covers `workit approve`, which it asks on itself, and no ask rule stands beside an allowed window call", () => {

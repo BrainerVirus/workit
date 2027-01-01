@@ -103,6 +103,7 @@ calls without a question of their own, as they are written here:
 | `workit approve`, `pr merge --unreported-ok` | Claude Code asks, and no window opens | the window asks |
 | `workit ledger void` | the window asks | the window asks |
 | `workit workspace add`, `set`, `rm` | no rule, because some settings need no yes: Claude Code asks first, then the window where it is needed | no rule: refused in Codex's sandbox |
+| The calls of the first row after one `cd <dir> &&`, or with `--cwd <dir>` before the verb | the window asks: Workit runs them as `workit grant set --cwd <dir> …` | refused, naming that call to run instead |
 | One of these with `--session`, `env` or another command around it | the host decides | the host decides |
 
 - Where no window can open, Claude Code asks or the command refuses; Codex

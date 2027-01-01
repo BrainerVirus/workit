@@ -312,6 +312,18 @@ export const WINDOW_CALLS: ReadonlySet<string> = new Set([
   "uninstall",
 ]);
 
+/**
+ * The calls a host runs unasked because each one asks the user in a window
+ * itself, refuses without a yes, or only shows or lowers something
+ * (the CLI's person-window.ts). Each rule starts with the whole call, so `--session` or
+ * anything else before the verb meets none of them. Left out: `ledger void`,
+ * which the `ledger` rule covers, and `workspace add|set|rm`, which write some
+ * settings with no question at all.
+ */
+export const WINDOW_PREFIXES: readonly (readonly string[])[] = [...WINDOW_CALLS, "grant unset"]
+  .filter((call) => call !== "ledger void")
+  .map((call) => call.split(" "));
+
 /** Where each system keeps a program that can ask, by absolute path. */
 const windowPrograms = (env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string[] => {
   if (platform === "linux") return ["/usr/bin/zenity", "/usr/bin/kdialog"];
