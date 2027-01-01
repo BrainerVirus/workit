@@ -3,7 +3,8 @@
     "workit": {
       "command": "./bin/launch-mcp",
       "args": [],
-      "cwd": "."
+      "cwd": ".",
+      "env_vars": ["WORKIT_PROGRAM", "WORKIT_PROGRAM_BIN", "WORKIT_INSTALL_ROOT"]
     }
   }
 }

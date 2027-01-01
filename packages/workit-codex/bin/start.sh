@@ -222,10 +222,11 @@ if [ "$wk_what" = mcp ]; then
   if wk_find_program; then
     wk_payload=
     wk_ask 10 "$wk_program" --program-version 2>/dev/null
-    case $wk_out in
-      "workit-program "*) exec "$wk_program" "$wk_root/dist/launch-mcp.js" ;;
-    esac
-    printf '[workit] the compiled program %s does not start; Node runs the MCP server\n' "$wk_program" >&2
+    wk_version "$wk_root/package.json"
+    # One of another version refuses this plugin's files, and nothing could follow it.
+    if [ "$wk_out" = "workit-program $wk_found" ]; then exec "$wk_program" "$wk_root/dist/launch-mcp.js"; fi
+    printf '[workit] the compiled program %s does not start, or is not of version %s; Node runs the MCP server\n' \
+      "$wk_program" "$wk_found" >&2
   fi
   wk_serve() {
     if [ -x "$1" ] && "$1" -v >/dev/null 2>&1 </dev/null; then exec "$1" "$wk_root/bin/launch-mcp.mjs"; fi

@@ -346,6 +346,48 @@ for (const host of HOSTS) {
   );
 }
 
+test.if(posix)(
+  "Given an MCP server, Then a program of this version becomes it, else a Node does, and with neither it says what is missing",
+  async () => {
+    for (const host of ["codex", "antigravity"] as const) {
+      const at = machine(host);
+      const program = (version: string) =>
+        at.script(
+          path.join(at.home, "program"),
+          `#!/bin/sh\n[ "$1" = --program-version ] && echo 'workit-program ${version}' && exit 0\necho "program $*"; cat\n`,
+        );
+      const start = (env: Record<string, string> = {}) =>
+        spawnSync("./bin/launch-mcp", {
+          cwd: at.plugin,
+          input: "talk",
+          encoding: "utf8",
+          timeout: 20_000,
+          env: {
+            HOME: at.home,
+            PATH: at.tools,
+            WORKIT_STATE_DIR: at.state,
+            WORKIT_PROGRAM: "1",
+            WORKIT_PROGRAM_BIN: path.join(at.home, "program"),
+            ...env,
+          },
+        });
+      const none = start();
+      expect([none.status, none.stdout], host).toEqual([1, ""]);
+      expect(none.stderr, host).toContain("MCP server unavailable: no Node 24");
+      program("5.2.0");
+      expect(start().stdout, host).toBe("program ./dist/launch-mcp.js\ntalk");
+      const node = { WORKIT_NODE: at.node(path.join(at.home, "node"), "node") };
+      const judged = "node ./bin/launch-mcp.mjs\ntalk";
+      expect(start({ ...node, WORKIT_PROGRAM: "0" }).stdout, host).toBe(judged);
+      program("5.1.0");
+      expect(start(node).stdout, host).toBe(judged);
+      at.script(path.join(at.home, "program"), "#!/bin/sh\nexec sleep 50\n", 0o644);
+      expect(start(node).stdout, host).toBe(judged);
+    }
+  },
+  60_000,
+);
+
 /** A Node that starts, and whose hook ends with `code` after `first`. */
 const failing = (first: string, code = 3) =>
   `#!/bin/sh\n[ "$1" = -v ] && echo v24.3.0 && exit 0\n${first}\nexit ${code}\n`;

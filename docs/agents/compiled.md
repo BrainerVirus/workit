@@ -1,7 +1,7 @@
 # The compiled program
 
 Read before touching `packages/workit-cli/src/program.ts`, `core/compiled.ts`,
-`core/program-bin.mjs` or `.github/workflows/program.yml`.
+`core/program-bin.mjs`, a plugin's `bin/start.sh` or `.github/workflows/program.yml`.
 
 Workit's TypeScript, compiled ahead of time by `bun compile` into one executable per system that
 needs neither Node nor Bun (#1539). It is a bridge until the Rust port (#1254) is done: Rust answers
@@ -10,15 +10,14 @@ and nothing publishes, installs or starts it.
 
 ## How it works
 
-- One program holds the command and the hooks of Claude Code, Codex and Antigravity. It takes the
-  place of `node` in front of the same entry script: `<program> <package>/dist/index.js <args>`.
+- One program holds the command, and the hooks and MCP servers of the plugins. It takes the place of `node` in front of the same entry script: `<program> <package>/dist/index.js <args>`.
 - It accepts an entry script only from a package of its own version (else exit 126), so code and
   program never mix versions.
 - `core/program-bin.mjs` is the one place that knows whether it is on, where it is and how a hook
   asks it. Claude Code's launcher runs a copy, `bin/program-bin.mjs`; a test holds them equal.
-- Hooks still start with `node`: the launcher asks Rust, then the program. So they need a Node, and
-  they gain less than the command does.
-- The launchers of MCP servers (`launch-mcp`) stay on Node.
+- On Linux and macOS hooks and MCP servers start through `bin/start.sh`, which needs no Node
+  ([below](#hooks-and-mcp-servers-without-node)). On Windows they start with `node`, and the launcher
+  asks Rust, then the program.
 - Without npm, the program answers the few npm calls Workit makes (`install/registry.ts`) and
   checks each download against the registry's sha512.
 - Its package is `@workit-dev/program-<os>-<cpu>`, an exact optional dependency of the CLI.
@@ -44,14 +43,37 @@ a file damaged without a change of size can still open that dialog.
 `BUN_OPTIONS` with `--preload` in the user's environment stops the program at its start (Bun
 refuses it there), so Node runs Workit for them.
 
-### Hooks that start without Node
+## Hooks and MCP servers without Node
 
-Tried on 2026-12-30 on six systems with a static hook entry, and not built. Linux and macOS: yes for
-all three hosts, through a small `sh` file that starts the program, else Node; a missing or damaged
-program still ended in a refusal of a guarded command. Windows: the program starts, but nothing stands
-behind it, so when it is missing or damaged the host gets no answer and the call goes on. Claude Code
-can refuse there with `"onFailure": "block"` on the hook (2.1.295 or later, read, not tried), which
-stops every matching call; for Codex and Antigravity no such setting was looked for.
+`bin/start.sh <host> [mcp]` is one file with a copy in each plugin; `test/workit-core/start-sh.test.ts`
+holds the copies equal, and equal to the constants of `program-bin.mjs`. A hook asks, and the first
+that can judge the call answers:
+
+1. Rust. Only its "nothing to say" is taken here, word for word; for anything else the next is asked.
+2. The program, where it is on and of the plugin's version. It ends with 90 (`ANSWERED_EXIT`) when it
+   judged the call, so no damaged or other file is taken for it: `sh` runs an empty file with exit 0.
+3. Node: `PATH`, `$WORKIT_NODE`, the recorded one, a version manager's newest, Antigravity's own.
+   `WORKIT_HOOK_ASKED` tells the launcher what was asked already.
+4. Nobody. With the program on a tool call is refused and the session is told. With it off the hooks
+   are off and the session is told, as on a machine without a Node before.
+
+Each that is asked has a time limit: 2 s for Rust, 8 s (Claude Code) or 16 s for the program.
+
+| Host | Linux, macOS | Windows |
+| --- | --- | --- |
+| Claude Code | sources `start.sh` | the same line: Git Bash goes on to `node`, PowerShell reads a `node` call in it |
+| Codex | `command` | `commandWindows`: `node` |
+| Antigravity | `/bin/sh ./bin/start.sh antigravity` | no `/bin/sh` there, so `node` after the `\|\|` |
+| MCP server of Codex and Antigravity | `bin/launch-mcp` | `bin/launch-mcp.cmd`: `node` |
+
+- Codex asks the person to trust a hook again when its command changes, and since October 2026 when any
+  file of the plugin does, so at each upgrade. The command names neither Node, Rust nor the program:
+  switching one on changes only `start.sh`.
+- Codex gives an MCP server few variables; `env_vars` in `.mcp.json` names those `start.sh` reads.
+- macOS runs `start.sh` with bash 3.2, which cannot read some of what newer shells can (see its head).
+  To try it there is an image: `docker run --rm -v "$PWD:/w:ro" bash:3.2 bash -n /w/<plugin>/bin/start.sh`.
+- Windows stays on `node`: nothing stands behind a program that is missing there, so the host would
+  get no answer and the call would go on.
 
 ## What it cannot do
 

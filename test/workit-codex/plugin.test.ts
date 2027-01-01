@@ -57,7 +57,13 @@ test("Codex plugin ships the current manifest layout and the canonical method sk
     },
   ]);
   const mcp = JSON.parse(readFileSync(path.join(packageRoot, ".mcp.json"), "utf8"));
-  expect(mcp.mcpServers.workit).toEqual({ command: "./bin/launch-mcp", args: [], cwd: "." });
+  expect(mcp.mcpServers.workit).toEqual({
+    command: "./bin/launch-mcp",
+    args: [],
+    cwd: ".",
+    // Codex gives a server a few variables alone; these are start.sh's.
+    env_vars: ["WORKIT_PROGRAM", "WORKIT_PROGRAM_BIN", "WORKIT_INSTALL_ROOT"],
+  });
   // Windows finds the other by PATHEXT; without the bit no other system starts the first.
   expect(existsSync(path.join(packageRoot, "bin/launch-mcp.cmd"))).toBe(true);
   if (process.platform !== "win32")
