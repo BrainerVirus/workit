@@ -22,7 +22,7 @@ import {
 } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { ownedPaths } from "../packages/workit-cli/src/install/paths";
+import { entryOf, ownedPaths } from "../packages/workit-cli/src/install/paths";
 import {
   INSTALL_MARK,
   programPackage,
@@ -230,15 +230,24 @@ const main = async (): Promise<void> => {
     packs: [cliOn, programPack],
     previous,
   });
+  /** 5.2.0's compiled binary re-execs itself on the new entry (fixed in 5.3.0+); run 5.2.0 directly on Node so env stays untouched. */
+  const upgradeFromPrevious = (home: Home) =>
+    previous === "5.2.0"
+      ? run(home.env, Bun.which("node"), [
+          entryOf(ownedPaths(home.env).current),
+          "upgrade",
+          "--cli",
+          "--yes",
+        ])
+      : run(home.env, home.workit, ["upgrade", "--cli", "--yes"]);
+
   try {
     const plain = await makeHome("off", off.url, true);
     await step(`switch off: upgrade from ${previous}`, async () => {
       await npxUpgrade(plain, previous);
       await says(plain, previous);
       off.release();
-      // 5.2.0's compiled binary re-execs itself on the new entry (fixed in 5.3.0+); run 5.2.0 on Node for that one hop.
-      const upgradeEnv = previous === "5.2.0" ? { ...plain.env, WORKIT_PROGRAM: "0" } : plain.env;
-      await must("workit upgrade", run(upgradeEnv, plain.workit, ["upgrade", "--cli", "--yes"]));
+      await must("workit upgrade", upgradeFromPrevious(plain));
       await says(plain, candidate);
       need(!existsSync(programDir(plain)), "a compiled program was installed");
       const { launcher, current } = ownedPaths(plain.env);
@@ -258,8 +267,7 @@ const main = async (): Promise<void> => {
       await npxUpgrade(both, previous);
       await says(both, previous);
       on.release();
-      const upgradeEnv = previous === "5.2.0" ? { ...both.env, WORKIT_PROGRAM: "0" } : both.env;
-      await must("workit upgrade", run(upgradeEnv, both.workit, ["upgrade", "--cli", "--yes"]));
+      await must("workit upgrade", upgradeFromPrevious(both));
       await says(both, candidate);
       need(existsSync(programIn(both)), "no compiled program was installed");
       need((await runtime(both)) === "program", "Node still runs it");

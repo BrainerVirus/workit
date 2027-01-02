@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { reexecRuntime } from "@/packages/workit-cli/src/install/node";
@@ -28,7 +28,7 @@ const makeInstall = (name: string, cliVersion: string, progVersion?: string) => 
     writeFileSync(path.join(progDir, "package.json"), JSON.stringify({ version: progVersion }));
     writeFileSync(progBin, "#!/bin/sh\n");
   }
-  return { entry, progBin };
+  return { prefix, entry, progBin };
 };
 
 test("G a non-compiled Node process, W reexecRuntime runs, T it returns process.execPath directly", () => {
@@ -38,8 +38,8 @@ test("G a non-compiled Node process, W reexecRuntime runs, T it returns process.
   );
 });
 
-test("G a compiled workit-program upgrading to a version with its own matching workit-program, W reexecRuntime runs with no Node on PATH, T it returns the new version's workit-program", () => {
-  const { entry, progBin } = makeInstall("compiled-to-compiled", "5.3.0", "5.3.0");
+test("G a compiled workit-program upgrading to a version with its own matching workit-program (including via symlinked current), W reexecRuntime runs with no Node on PATH, T it returns the new version's workit-program", () => {
+  const { prefix, entry, progBin } = makeInstall("compiled-to-compiled", "5.3.0", "5.3.0");
   expect(
     reexecRuntime(
       entry,
@@ -47,9 +47,28 @@ test("G a compiled workit-program upgrading to a version with its own matching w
       { compiled: true, execPath: "/old/versions/5.2.0/workit-program" },
     ),
   ).toBe(progBin);
+
+  // Symlinked `current -> versions/5.3.0` layout used by defaultReexec.
+  const currentLink = path.join(root, "current-link");
+  symlinkSync(prefix, currentLink);
+  const linkedEntry = path.join(
+    currentLink,
+    "node_modules",
+    "@workit-dev",
+    "cli",
+    "dist",
+    "index.js",
+  );
+  expect(
+    reexecRuntime(
+      linkedEntry,
+      { PATH: "", WORKIT_PROGRAM: "1" },
+      { compiled: true, execPath: "/old/versions/5.2.0/workit-program" },
+    ),
+  ).toBe(progBin);
 });
 
-test("G a compiled workit-program with WORKIT_PROGRAM=0 or no program package beside entry, W reexecRuntime runs, T it never returns the old compiled binary and falls back to null when no Node exists", () => {
+test("G a compiled workit-program with WORKIT_PROGRAM=0 or no matching program package, W reexecRuntime runs with Node >= 24 available vs absent, T it falls back to Node >= 24 (never the old compiled binary) or null", () => {
   const { entry } = makeInstall("switch-off", "5.3.0", "5.3.0");
   expect(
     reexecRuntime(
@@ -67,4 +86,16 @@ test("G a compiled workit-program with WORKIT_PROGRAM=0 or no program package be
       { compiled: true, execPath: "/old/versions/5.2.0/workit-program" },
     ),
   ).toBeNull();
+
+  const nodeOnHost = Bun.which("node");
+  if (nodeOnHost) {
+    const resolved = reexecRuntime(
+      mismatch.entry,
+      { PATH: path.dirname(nodeOnHost), HOME: root, WORKIT_PROGRAM: "1" },
+      { compiled: true, execPath: "/old/versions/5.2.0/workit-program" },
+    );
+    expect(resolved).not.toBe("/old/versions/5.2.0/workit-program");
+    expect(resolved).not.toBeNull();
+    expect(path.basename(resolved!).toLowerCase()).toMatch(/^node(?:\.exe)?$/);
+  }
 });
