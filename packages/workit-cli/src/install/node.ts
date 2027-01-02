@@ -3,7 +3,7 @@
 // `node npm-cli.js`, so neither the PATH `npm` nor its `#!/usr/bin/env node`
 // shebang can pick another Node's global prefix.
 import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import {
   HOOK_NODE_FLOOR,
@@ -12,6 +12,12 @@ import {
   resolveHookNode,
 } from "@workit-dev/core/src/core/node-resolve.mjs";
 import { isCompiled } from "@workit-dev/core/src/core/compiled";
+import {
+  programFile,
+  programOn,
+  programPackage,
+  programTarget,
+} from "@workit-dev/core/src/core/program-bin.mjs";
 import { realpathOr } from "./paths";
 
 export type InstallNode = { node: string; npmCli: string; version: string | null };
@@ -78,4 +84,58 @@ export const resolveInstallNode = (
     if (npmCli) return { ...candidate, npmCli };
   }
   return isCompiled() ? { node: execPath, npmCli: NPM_STAND_IN, version: null } : null;
+};
+
+/**
+ * The runtime executable that can run `entry` (a newly installed CLI version):
+ * - On Node, `process.execPath` runs any version's entry script directly.
+ * - On the compiled `workit-program`, `process.execPath` refuses entries of any
+ *   other version (program.ts `entryAt`), so prefer the newly installed
+ *   version's own `workit-program` when present and enabled, else a resolved
+ *   Node >= 24 (never the old compiled binary itself).
+ */
+export const reexecRuntime = (
+  entry: string,
+  env: NodeJS.ProcessEnv = process.env,
+  options: {
+    compiled?: boolean;
+    execPath?: string;
+    platform?: NodeJS.Platform;
+    arch?: NodeJS.Architecture;
+  } = {},
+): string | null => {
+  const compiled = options.compiled ?? isCompiled();
+  const execPath = options.execPath ?? process.execPath;
+  if (!compiled) return execPath;
+  const platform = options.platform ?? process.platform;
+  const arch = options.arch ?? process.arch;
+  const target = programTarget(platform, arch);
+  if (programOn(env, target)) {
+    try {
+      const real = realpathSync(entry);
+      const cliRoot = path.resolve(path.dirname(real), "..");
+      const targetVersion = JSON.parse(
+        readFileSync(path.join(cliRoot, "package.json"), "utf8"),
+      ).version;
+      const nodeModules = path.resolve(cliRoot, "..", "..");
+      const progRoot = path.join(nodeModules, ...programPackage(target).split("/"));
+      const progBin = path.join(progRoot, "bin", programFile(platform));
+      const progVersion = JSON.parse(
+        readFileSync(path.join(progRoot, "package.json"), "utf8"),
+      ).version;
+      if (
+        typeof targetVersion === "string" &&
+        progVersion === targetVersion &&
+        statSync(progBin).isFile()
+      )
+        return progBin;
+    } catch {
+      // No matching compiled program beside `entry`; fall through to Node.
+    }
+  }
+  const resolved = resolveHookNode({ env, floor: HOOK_NODE_FLOOR, platform });
+  if (resolved) return resolved.path;
+  const onPath = pathNode(env);
+  if (onPath) return onPath.node;
+  return null;
 };

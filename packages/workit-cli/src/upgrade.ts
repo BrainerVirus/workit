@@ -16,6 +16,7 @@ import { createProgress } from "./progress";
 import { createStyle } from "./style";
 import { agentHostMarker } from "./update-check";
 import { cliVersionOnDisk } from "./update-settings";
+import { reexecRuntime } from "./install/node";
 import { nameProgram } from "./install/owned";
 import { newTerminalPath, applyUpgrade } from "./upgrade/apply";
 import { runUpdateCheck, runSetUpdates } from "./upgrade/check";
@@ -438,11 +439,14 @@ const spawnUpgrade =
   }) =>
   (argv: string[], extra: Record<string, string>): number | undefined => {
     if (!options.entry) return undefined;
-    const result = spawnSync(process.execPath, [options.entry, "upgrade", ...argv], {
+    const childEnv = { ...process.env, ...extra };
+    const runtime = reexecRuntime(options.entry, childEnv);
+    if (!runtime) return undefined;
+    const result = spawnSync(runtime, [options.entry, "upgrade", ...argv], {
       stdio: ["inherit", options.json ? "pipe" : options.toStderr ? 2 : "inherit", "inherit"],
       encoding: "utf8",
       maxBuffer: 64 * 1024 * 1024,
-      env: { ...process.env, ...extra },
+      env: childEnv,
     });
     if (result.error) return undefined;
     if (options.json && result.stdout) options.out.write(result.stdout);

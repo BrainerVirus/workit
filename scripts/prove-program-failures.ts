@@ -20,7 +20,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import path from "node:path";
-import { ownedPaths } from "../packages/workit-cli/src/install/paths";
+import { entryOf, ownedPaths } from "../packages/workit-cli/src/install/paths";
 import { programPackage } from "../packages/workit-core/src/core/program-bin.mjs";
 import { startCandidateRegistry } from "../test/shared/helpers/candidate-registry";
 import {
@@ -325,10 +325,20 @@ const main = async (): Promise<void> => {
   });
   await step(`from ${previous} by its own upgrade, and back by hand`, async () => {
     const home = await homeOn("back", old.url);
+    // 5.2.0's compiled binary re-execs itself on the new entry (fixed in 5.3.0+); run 5.2.0 directly on Node.
+    const upgradeFromPrevious = () =>
+      previous === "5.2.0"
+        ? run(home.env, Bun.which("node"), [
+            entryOf(ownedPaths(home.env).current),
+            "upgrade",
+            "--cli",
+            "--yes",
+          ])
+        : run(home.env, home.workit, ["upgrade", "--cli", "--yes"]);
     await npxUpgrade(home, previous);
     await command(home, previous, 0);
     old.release();
-    await must("workit upgrade", run(home.env, home.workit, ["upgrade", "--cli", "--yes"]));
+    await must("workit upgrade", upgradeFromPrevious());
     await command(home, version, 0);
     need(existsSync(programIn(home)), "the program was not installed");
     await guards(home);
@@ -340,9 +350,9 @@ const main = async (): Promise<void> => {
     symlinkSync(path.join("versions", previous), path.join(root, "back"));
     renameSync(path.join(root, "back"), current);
     need(lstatSync(current).isSymbolicLink(), "current is no link");
-    const line = await command(home, previous, 1);
+    const line = await command(home, previous, existsSync(programIn(home)) ? 0 : 1);
     await guards(home);
-    await must("workit upgrade", run(home.env, home.workit, ["upgrade", "--cli", "--yes"]));
+    await must("workit upgrade", upgradeFromPrevious());
     await command(home, version, 0);
     return `back: ${line}`;
   });

@@ -11,6 +11,7 @@ import pkg from "../package.json" with { type: "json" };
 import { isPromptAbort } from "./prompt";
 import { createStyle, terminalMode, type TerminalStream } from "./style";
 import { entryOf, ownedPaths, ownedVersion } from "./install/paths";
+import { reexecRuntime } from "./install/node";
 import { registryVersion, runner, versionAtLeast } from "./upgrade/shared";
 
 export const CLI_PACKAGE = "@workit-dev/cli";
@@ -249,9 +250,12 @@ const staleLatest = (cache: UpdateCache, running: string): boolean =>
 const defaultReexec = (argv: readonly string[]): number | undefined => {
   const script = upgradedCli(process.env).script;
   if (!script) return undefined;
-  const result = spawnSync(process.execPath, [script, ...argv], {
+  const childEnv = { ...process.env, [QUIET_ENV]: "0" };
+  const runtime = reexecRuntime(script, childEnv);
+  if (!runtime) return undefined;
+  const result = spawnSync(runtime, [script, ...argv], {
     stdio: "inherit",
-    env: { ...process.env, [QUIET_ENV]: "0" },
+    env: childEnv,
   });
   return result.error ? undefined : (result.status ?? 1);
 };
