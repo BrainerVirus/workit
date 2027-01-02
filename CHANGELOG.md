@@ -21,6 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- `workit upgrade` and automatic updates running inside the compiled `workit-program` binary now hand off to the newly installed version's own `workit-program` (or Node >= 24 when switching off) instead of re-executing the old binary against the new entry script (exit 126)
 - Specific host keys in `models.roles` / `models.lead` (`antigravity_t3`, `antigravity_cli`, `codex_desktop`, `codex_cli`) now take precedence over their broader family key instead of being shadowed by it
 - OpenCode registered `workit-*` role agents now recover immediately to their primary model on the next spawn after a usage limit resets instead of staying on the stale registered fallback
 - `workit sessions` and `workit stats` now read idle WAL-mode Codex SQLite databases cleanly via `?immutable=1` fallback when no `-wal` exists, eliminating `codex: unable to open database file` warnings

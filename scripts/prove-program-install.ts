@@ -236,7 +236,9 @@ const main = async (): Promise<void> => {
       await npxUpgrade(plain, previous);
       await says(plain, previous);
       off.release();
-      await must("workit upgrade", run(plain.env, plain.workit, ["upgrade", "--cli", "--yes"]));
+      // 5.2.0's compiled binary re-execs itself on the new entry (fixed in 5.3.0+); run 5.2.0 on Node for that one hop.
+      const upgradeEnv = previous === "5.2.0" ? { ...plain.env, WORKIT_PROGRAM: "0" } : plain.env;
+      await must("workit upgrade", run(upgradeEnv, plain.workit, ["upgrade", "--cli", "--yes"]));
       await says(plain, candidate);
       need(!existsSync(programDir(plain)), "a compiled program was installed");
       const { launcher, current } = ownedPaths(plain.env);
@@ -256,7 +258,8 @@ const main = async (): Promise<void> => {
       await npxUpgrade(both, previous);
       await says(both, previous);
       on.release();
-      await must("workit upgrade", run(both.env, both.workit, ["upgrade", "--cli", "--yes"]));
+      const upgradeEnv = previous === "5.2.0" ? { ...both.env, WORKIT_PROGRAM: "0" } : both.env;
+      await must("workit upgrade", run(upgradeEnv, both.workit, ["upgrade", "--cli", "--yes"]));
       await says(both, candidate);
       need(existsSync(programIn(both)), "no compiled program was installed");
       need((await runtime(both)) === "program", "Node still runs it");
