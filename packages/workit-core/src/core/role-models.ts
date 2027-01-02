@@ -412,8 +412,9 @@ export const leadSwitchNotice = (
   current: string | null,
   now: Date = new Date(),
   dir?: string,
+  t3 = false,
 ): string | null => {
-  const leads = resolveLeadModels(cwd, host, dir);
+  const leads = resolveLeadModels(cwd, host, dir, t3);
   const model = current ?? leads[0]?.model ?? null;
   if (!model) return null;
   const blocked = exhaustionFor(model, host, now);
@@ -721,18 +722,19 @@ export const t3OptionKey = (provider: string | null | undefined): string => {
  */
 export const antigravitySpawnTable = (cwd: string, host: string, dir?: string): string | null => {
   const isT3 = isT3Context(host);
+  let hasProvider = false;
   const rows = ROLE_SELECTORS.flatMap((selector) => {
     const want = resolveRoleModel(cwd, selector, host, dir);
     if (!want || want.source === "built-in") return [];
     const label = selector.tier ? `${selector.role}:${selector.tier}` : selector.role;
     if (isT3 && want.provider) {
+      hasProvider = true;
       const opt = want.effort ? ` (${t3OptionKey(want.provider)}=${want.effort})` : "";
       return [`${label} ${want.provider}:${want.model}${opt}`];
     }
     return [`${label} ${want.model}${want.effort ? `/${want.effort}` : ""}`];
   });
   if (!rows.length) return null;
-  const hasProvider = isT3 && rows.some((row) => / \S+:\S+/u.test(row));
   return `Configured role models (\`workit models show --role <role>\`): ${rows.join(", ")}. Pass matching ${hasProvider ? "`target.providerInstanceId`, " : ""}\`target.model\` and \`target.options\` on \`delegate_task\` (or \`Model\` on \`invoke_subagent\`).`;
 };
 

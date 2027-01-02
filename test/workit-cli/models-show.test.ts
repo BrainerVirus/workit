@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync
 import os from "node:os";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
+import { markExhausted } from "@/packages/workit-core/src/core/model-fallback";
 import { resolveRoleModel, roleModelIssues } from "@/packages/workit-core/src/core/role-models";
 import { useConfigHome, type ConfigHome } from "../shared/grant-home";
 
@@ -168,6 +169,39 @@ test("G a role with a fallback list and a t3code cross-provider entry, W models 
   });
   expect(agyText).toContain("reviewer: gemini-4-neon (effort medium)");
   expect(agyText).not.toContain("opencode:");
+});
+
+test("G a 3-entry fallback list whose primary provider is exhausted, W models show runs, T fallbacks lists only candidates after the active fallback and never the exhausted primary", async () => {
+  const cwd = project();
+  const state = mkdtempSync(path.join(os.tmpdir(), "wk-models-show-state-"));
+  const saved = process.env.WORKIT_STATE_DIR;
+  process.env.WORKIT_STATE_DIR = state;
+  try {
+    config({
+      models: {
+        roles: {
+          reviewer: {
+            t3code: [
+              { provider: "opencode", model: "google-ai-plan/gemini-4-neon", effort: "high" },
+              { provider: "opencode", model: "commandcode/deepseek-v4.1-flash", effort: "high" },
+              { provider: "opencode", model: "opencode-go/deepseek-v4.1-flash", effort: "high" },
+            ],
+          },
+        },
+      },
+    });
+    markExhausted("google-ai-plan", new Date(Date.now() + 3_600_000), "weekly limit");
+    const result = await show(cwd, "--role", "reviewer", "--host", "antigravity_t3");
+    const reviewer = result.json().data.roles.reviewer;
+    expect(reviewer.model).toBe("commandcode/deepseek-v4.1-flash");
+    expect(reviewer.fallbacks).toEqual([
+      { provider: "opencode", model: "opencode-go/deepseek-v4.1-flash", effort: "high" },
+    ]);
+  } finally {
+    if (saved === undefined) delete process.env.WORKIT_STATE_DIR;
+    else process.env.WORKIT_STATE_DIR = saved;
+    rmSync(state, { recursive: true, force: true });
+  }
 });
 
 test("G no models config, W another host, T no built-in model (the host's own default applies)", async () => {

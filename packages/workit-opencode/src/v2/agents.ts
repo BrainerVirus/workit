@@ -77,12 +77,12 @@ export type AgentEditorLike = {
   update: (id: string, edit: (agent: EditableAgent) => void) => void;
 };
 
-/** The model string actually registered for `(root, agentId)`, so `spawn-model.ts` knows when a reset restores the primary. */
-const registeredModels = new Map<string, string>();
+/** The model string actually registered for `(root, agentId)` (`null` when registered with no model), so `spawn-model.ts` knows when a reset or config edit changes it. */
+const registeredModels = new Map<string, string | null>();
 const registeredKey = (root: string, agentId: string): string => `${root}\0${agentId}`;
 
-/** The model currently registered on `agentId` for `root`, or undefined if not registered in this process. */
-export const registeredAgentModel = (root: string, agentId: string): string | undefined =>
+/** The model currently registered on `agentId` for `root` (`null` if registered with none, `undefined` if not registered in this process). */
+export const registeredAgentModel = (root: string, agentId: string): string | null | undefined =>
   registeredModels.get(registeredKey(root, agentId));
 
 /** Register (or refresh) every Workit role agent on the editor, for `root`. */
@@ -92,8 +92,7 @@ export const registerRoleAgents = (root: string, editor: AgentEditorLike): void 
     const configured = roleModel(root, agent.role);
     const model = configured ? opencodeAgentModel(configured.model) : null;
     const key = registeredKey(root, agent.id);
-    if (configured && model) registeredModels.set(key, configured.model);
-    else registeredModels.delete(key);
+    registeredModels.set(key, configured && model ? configured.model : null);
     editor.update(agent.id, (info) => {
       info.description = description;
       info.system = system;

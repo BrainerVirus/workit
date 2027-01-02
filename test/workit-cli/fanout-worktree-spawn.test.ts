@@ -362,3 +362,13 @@ test("Given a real plan and an unplanned slice the same lead made, When a bare `
   expect(status.code, status.stdout).toBe(0);
   expect(JSON.parse(status.stdout).data.name).toBe("real");
 });
+
+test("Given a real plan exists, When `fanout worktree create` names an unknown slice with --base and no --branch, Then it creates an unplanned slice while a bare unknown slice still fails", async () => {
+  const { root, cwd } = makeRepo();
+  await run(cwd, ["fanout", "plan", writePlan(path.join(root, "real.json"), "real", ["a", "b"])]);
+  const bare = await run(cwd, ["fanout", "worktree", "create", "extra", "--json"]);
+  expect(bare.code).not.toBe(0);
+  const withBase = await run(cwd, ["fanout", "worktree", "create", "extra", "--base", "main"]);
+  expect(withBase.code, withBase.stdout + withBase.stderr).toBe(0);
+  expect(withBase.stdout).toContain("WORKTREE:");
+});

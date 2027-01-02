@@ -53,10 +53,10 @@ const canOpenImmutable = (file: string): boolean => {
 };
 
 const isCantOpen = (error: unknown): boolean => {
-  const code = (error as { code?: unknown } | null)?.code;
-  if (code === "SQLITE_CANTOPEN") return true;
+  const err = error as { code?: unknown; errcode?: unknown } | null;
+  if (err?.code === "SQLITE_CANTOPEN" || err?.errcode === 1544) return true;
   const message = error instanceof Error ? error.message : String(error);
-  return /unable to open database file/iu.test(message);
+  return /unable to open database file|attempt to write a readonly database/iu.test(message);
 };
 
 const openConnection = (file: string): Connection => {

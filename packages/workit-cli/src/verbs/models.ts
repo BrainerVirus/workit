@@ -272,24 +272,18 @@ export async function run(argv: string[], io: Io): Promise<number> {
     host === "t3code" ||
     host.endsWith("_t3") ||
     (!hostFlag && Boolean(io.env.T3CODE_THREAD_ID?.trim()));
-  const extraFallbacks = (
-    all: Array<{ model: string; effort: string | null; provider?: string }>,
-    activeModel: string,
-    activeProvider?: string,
-  ) =>
-    all
-      .filter((one) => one.model !== activeModel || one.provider !== activeProvider)
-      .map((one) => ({
-        model: one.model,
-        effort: one.effort,
-        ...(one.provider ? { provider: one.provider } : {}),
-      }));
+  const mapFallbacks = (rest: Array<{ model: string; effort: string | null; provider?: string }>) =>
+    rest.map((one) => ({
+      model: one.model,
+      effort: one.effort,
+      ...(one.provider ? { provider: one.provider } : {}),
+    }));
   const row = (selector: { role: ModelRole; tier?: AnyRoleTier }): Row => {
     const all = resolveRoleModels(io.cwd, selector, host, undefined, t3);
     const chosen = resolveAvailableRoleModel(io.cwd, selector, host, new Date(), undefined, t3);
     if (!chosen) return { model: null, effort: null, source: "none" };
     const fallback = fallbackText(chosen, whenUsedUp(io.cwd));
-    const fallbacks = extraFallbacks(all, chosen.model, chosen.provider);
+    const fallbacks = chosen.allExhausted ? [] : mapFallbacks(all.slice(chosen.skipped.length + 1));
     return {
       model: chosen.model,
       effort: chosen.effort,
@@ -325,9 +319,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
   }
   const leadAll = role ? [] : resolveLeadModels(io.cwd, host, undefined, t3);
   const leadChosen = role ? null : resolveLeadModel(io.cwd, host, undefined, t3);
-  const leadFallbacks = leadChosen
-    ? extraFallbacks(leadAll, leadChosen.model, leadChosen.provider)
-    : [];
+  const leadFallbacks = leadChosen ? mapFallbacks(leadAll.slice(1)) : [];
   const lead: Row | null = role
     ? null
     : leadChosen
@@ -342,7 +334,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
   if (lead) enforcement.lead = hostsFor("lead");
   const issues = roleModelIssues(io.cwd);
   const exhausted = asWanted(exhaustedProviders(), io.cwd);
-  const leadSwitch = lead ? leadSwitchNotice(io.cwd, host, null) : null;
+  const leadSwitch = lead ? leadSwitchNotice(io.cwd, host, null, new Date(), undefined, t3) : null;
   const data = {
     host,
     ...(lead ? { lead, whenUsedUp: whenUsedUp(io.cwd) } : {}),

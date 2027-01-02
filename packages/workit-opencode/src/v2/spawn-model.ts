@@ -142,12 +142,19 @@ export const applySpawnModel = (
   // A role agent already runs on its registered tier-less default model: nothing to fill or say
   // only when the choice agrees with what was actually registered (#1261). Comparing against the
   // tracked registered model ensures a spawn recovers to the primary after a usage limit resets.
+  const tracked =
+    typeof fields.agent === "string" &&
+    fields.agent.startsWith("workit-") &&
+    selector.role !== "implementer"
+      ? registeredAgentModel(root, fields.agent)
+      : undefined;
   const agentModel =
     typeof fields.agent === "string" &&
     fields.agent.startsWith("workit-") &&
     selector.role !== "implementer"
-      ? (registeredAgentModel(root, fields.agent) ??
-        resolveRoleModels(root, { role: selector.role }, "opencode")[0]?.model)
+      ? tracked !== undefined
+        ? (tracked ?? undefined)
+        : resolveRoleModels(root, { role: selector.role }, "opencode")[0]?.model
       : undefined;
   const plain = choice.model ? withoutVariant(choice.model, listed) : null;
   if (choice.model && choice.model === agentModel && !plain) return;
