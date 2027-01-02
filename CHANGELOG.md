@@ -14,6 +14,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- `models.roles` and `models.lead` now support first-class `t3code` precedence when T3 Code is leading (`T3CODE_THREAD_ID`), plus an optional `provider` (`providerInstanceId`) field for cross-provider `delegate_task` routing with provider-native option keys (`variant`, `thought_level`, `effort`); standalone `agy`, `opencode`, `claude`, and `codex` continue to use their own host configs
+- `workit models show` now displays configured fallback chains even when the primary provider is healthy, includes `antigravity` in enforcement reporting, and shows `models.whenUsedUp` whenever non-default
+
+### Fixed
+
+- Specific host keys in `models.roles` / `models.lead` (`antigravity_t3`, `antigravity_cli`, `codex_desktop`, `codex_cli`) now take precedence over their broader family key instead of being shadowed by it
+- OpenCode registered `workit-*` role agents now recover immediately to their primary model on the next spawn after a usage limit resets instead of staying on the stale registered fallback
+- `workit sessions` and `workit stats` now read idle WAL-mode Codex SQLite databases cleanly via `?immutable=1` fallback when no `-wal` exists, eliminating `codex: unable to open database file` warnings
+- `workit fanout worktree create <slice> --base <base>` (or `--tier <tier>`) now creates an unplanned slice without requiring `--branch` even when another plan exists in the repository
+- `workit doctor` (`config_schema`) now warns when a config file's `$schema` URL still points to the retired `@brainervirus` scope
+- Antigravity SessionStart instructions now remind agents up front to run heavy commands through `workit check`, avoiding avoidable `heavy_command` hook denials
+
 ## [5.2.0] - 2027-01-01
 
 ### Fixed

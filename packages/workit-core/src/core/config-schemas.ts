@@ -162,6 +162,9 @@ const DEFINITIONS: Record<string, JsonSchema> = {
         {
           model: string("The model name."),
           effort: string("The reasoning effort; on OpenCode the model's variant."),
+          provider: string(
+            "The T3 Code providerInstanceId (for example opencode, antigravity, claudeAgent, codex) when delegating cross-provider.",
+          ),
         },
         ["model"],
       ),

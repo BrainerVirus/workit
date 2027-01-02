@@ -9,8 +9,9 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import definition from "@/packages/workit-opencode/src/v2/plugin";
 import { createClaudeDelivery } from "@/packages/workit-opencode/src/v2/injection";
+import { registerRoleAgents } from "@/packages/workit-opencode/src/v2/agents";
 import { applySpawnModel } from "@/packages/workit-opencode/src/v2/spawn-model";
-import { markExhausted } from "@/packages/workit-core/src/core/model-fallback";
+import { clearExhausted, markExhausted } from "@/packages/workit-core/src/core/model-fallback";
 import { useConfigHome, type ConfigHome } from "../shared/grant-home";
 
 let configHome: ConfigHome;
@@ -337,6 +338,62 @@ test("G a role list of two providers, each with an effort, W the first is at its
     expect(spawned()).toBe("claude-agent/opus#medium");
     markExhausted("claude-agent", new Date(Date.now() + 3_600_000), "weekly limit");
     expect(spawned()).toBe("openai/big#high");
+  } finally {
+    if (saved === undefined) delete process.env.WORKIT_STATE_DIR;
+    else process.env.WORKIT_STATE_DIR = saved;
+    rmSync(state, { recursive: true, force: true });
+  }
+});
+
+test("G a registered role agent built during a usage limit, W the limit is cleared and the role spawns again, T applySpawnModel restores the primary model instead of staying on the stale fallback", () => {
+  const state = mkdtempSync(path.join(os.tmpdir(), "wk-oc-spawn-model-reset-"));
+  const saved = process.env.WORKIT_STATE_DIR;
+  process.env.WORKIT_STATE_DIR = state;
+  try {
+    config({
+      roles: {
+        reviewer: {
+          opencode: [
+            { model: "google-ai-plan/gemini-4-neon", effort: "high" },
+            { model: "commandcode/deepseek-v4.1-flash", effort: "high" },
+          ],
+        },
+      },
+    });
+    markExhausted("google-ai-plan", new Date(Date.now() + 3_600_000), "weekly limit");
+    const registered: Record<
+      string,
+      {
+        mode: string;
+        permissions: unknown[];
+        model?: { providerID: string; id: string; variant?: string };
+      }
+    > = {};
+    registerRoleAgents(root, {
+      update(id, edit) {
+        const info: {
+          mode: string;
+          permissions: Array<{
+            action: string;
+            resource: string;
+            effect: "allow" | "deny" | "ask";
+          }>;
+          model?: { providerID: string; id: string; variant?: string };
+        } = { mode: "subagent", permissions: [] };
+        edit(info);
+        registered[id] = info;
+      },
+    });
+    expect(registered["workit-reviewer"]?.model).toEqual({
+      providerID: "commandcode",
+      id: "deepseek-v4.1-flash",
+      variant: "high",
+    });
+
+    clearExhausted("google-ai-plan");
+    const input: Record<string, unknown> = { agent: "workit-reviewer", prompt: "Review PR." };
+    applySpawnModel(root, { sessionID: "ses_reset", input }, new Map());
+    expect(input.model).toBe("google-ai-plan/gemini-4-neon#high");
   } finally {
     if (saved === undefined) delete process.env.WORKIT_STATE_DIR;
     else process.env.WORKIT_STATE_DIR = saved;

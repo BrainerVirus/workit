@@ -70,6 +70,8 @@ export type RoleSelector = {
 export type RoleModel = {
   model: string;
   effort: string | null;
+  /** Optional T3 Code `providerInstanceId` for cross-provider delegation (e.g. `opencode`, `antigravity`, `claudeAgent`). */
+  provider?: string;
   source: string;
 };
 /** A role model chosen past exhausted providers: `skipped` names each model passed over. */
@@ -131,33 +133,51 @@ const isObject = (value: unknown): value is Record<string, unknown> =>
 const name = (value: unknown): string | null =>
   typeof value === "string" && value.trim() ? value.trim() : null;
 
-/** `"model"` or `{ model, effort? }` as a model and effort; null when it names no model. */
-const leaf = (value: unknown): { model: string; effort: string | null } | null => {
+/** `"model"` or `{ model, effort?, provider? }` as a model, effort and optional provider; null when it names no model. */
+const leaf = (value: unknown): Leaf | null => {
   const text = name(value);
-  if (text) return { model: text, effort: null };
+  if (text) return { model: text, effort: null, provider: null };
   if (!isObject(value)) return null;
   const model = name(value.model);
-  return model ? { model, effort: name(value.effort) } : null;
+  return model ? { model, effort: name(value.effort), provider: name(value.provider) } : null;
 };
 
 const isFlat = (value: unknown): boolean =>
   typeof value === "string" || (isObject(value) && Object.hasOwn(value, "model"));
 
-type Leaf = { model: string; effort: string | null };
+type Leaf = { model: string; effort: string | null; provider: string | null };
+
+const isT3Context = (host: string | null, t3 = false): boolean =>
+  t3 || host === "t3code" || (host !== null && host.endsWith("_t3"));
+
+/**
+ * Host lookup precedence in `models.roles` / `models.lead`:
+ * - When T3 Code is leading (`t3code`, `*_t3`, or `t3: true`), a T3-specific host override
+ *   (e.g. `antigravity_t3`) wins first, then `t3code`, then the native host/family, then `default`.
+ * - Outside T3 Code (standalone `agy`, `opencode`, `claude_code`, `codex`), `t3code` is skipped
+ *   and the specific host (e.g. `antigravity_cli`, `codex_desktop`) wins over its family, then `default`.
+ */
+const hostLookupKeys = (host: string | null, t3 = false): string[] => {
+  const family = host ? hostFamily(host) : null;
+  const specificT3 = host && host.endsWith("_t3") ? host : null;
+  const raw = isT3Context(host, t3)
+    ? [specificT3, "t3code", host, family, "default"]
+    : [host, family, "default"];
+  return raw.filter((key, at): key is string => !!key && raw.indexOf(key) === at);
+};
 
 /** The ordered models for `host` in a value: a list, a per-host object or a flat value. */
-const forHostList = (value: unknown, host: string | null): Leaf[] => {
-  if (Array.isArray(value)) return value.flatMap((item) => forHostList(item, host));
+const forHostList = (value: unknown, host: string | null, t3 = false): Leaf[] => {
+  if (Array.isArray(value)) return value.flatMap((item) => forHostList(item, host, t3));
   if (isFlat(value)) {
     const found = leaf(value);
     return found ? [found] : [];
   }
   if (!isObject(value)) return [];
-  const family = host ? hostFamily(host) : null;
-  for (const key of [family, host, "default"])
-    if (key && Object.hasOwn(value, key)) {
+  for (const key of hostLookupKeys(host, t3))
+    if (Object.hasOwn(value, key)) {
       const found = Array.isArray(value[key])
-        ? forHostList(value[key], host)
+        ? forHostList(value[key], host, t3)
         : [leaf(value[key])].filter((one): one is Leaf => !!one);
       if (found.length) return found;
     }
@@ -167,11 +187,31 @@ const forHostList = (value: unknown, host: string | null): Leaf[] => {
 /**
  * `one` as `host` takes it: OpenCode knows an effort only as the model's
  * variant, `provider/model#effort`. A variant in the model's name wins.
+ * Cross-provider T3 entries (carrying `provider` for `delegate_task`) keep
+ * `effort` separate unless the target host itself is OpenCode.
  */
 const asHostTakes = (one: Leaf, host: string | null): Leaf =>
-  one.effort && host && hostFamily(host) === "opencode" && one.model.includes("/")
-    ? { model: one.model.includes("#") ? one.model : `${one.model}#${one.effort}`, effort: null }
+  one.effort &&
+  host &&
+  hostFamily(host) === "opencode" &&
+  (!one.provider || one.provider === "opencode") &&
+  one.model.includes("/")
+    ? {
+        model: one.model.includes("#") ? one.model : `${one.model}#${one.effort}`,
+        effort: null,
+        provider: one.provider,
+      }
     : one;
+
+const toRoleModel = (one: Leaf, host: string | null, source: string): RoleModel => {
+  const taken = asHostTakes(one, host);
+  return {
+    model: taken.model,
+    effort: taken.effort,
+    ...(taken.provider ? { provider: taken.provider } : {}),
+    source,
+  };
+};
 
 const rolesOf = (models: unknown): Record<string, unknown> | null =>
   isObject(models) && isObject(models.roles) ? models.roles : null;
@@ -195,11 +235,12 @@ const forJudgeRole = (
   configured: unknown,
   tier: AnyRoleTier | undefined,
   host: string | null,
+  t3 = false,
 ): Leaf[] => {
-  if (!isJudgeTierObject(configured)) return forHostList(configured, host);
+  if (!isJudgeTierObject(configured)) return forHostList(configured, host, t3);
   for (const candidate of judgeTierChain(tier)) {
     if (!Object.hasOwn(configured, candidate)) continue;
-    const found = forHostList(configured[candidate], host);
+    const found = forHostList(configured[candidate], host, t3);
     if (found.length) return found;
   }
   return [];
@@ -215,9 +256,17 @@ export const resolveRoleModel = (
   selector: RoleSelector,
   host: string | null,
   dir?: string,
+  t3 = false,
 ): RoleModel | null => {
-  const chosen = firstAvailable(resolveRoleModels(cwd, selector, host, dir), host);
-  return chosen ? { model: chosen.model, effort: chosen.effort, source: chosen.source } : null;
+  const chosen = firstAvailable(resolveRoleModels(cwd, selector, host, dir, t3), host);
+  return chosen
+    ? {
+        model: chosen.model,
+        effort: chosen.effort,
+        ...(chosen.provider ? { provider: chosen.provider } : {}),
+        source: chosen.source,
+      }
+    : null;
 };
 
 /** Every model configured for a role on a host, in fallback order (see resolveRoleModel). */
@@ -226,6 +275,7 @@ export const resolveRoleModels = (
   selector: RoleSelector,
   host: string | null,
   dir?: string,
+  t3 = false,
 ): RoleModel[] => {
   const { role, tier } = selector;
   for (const source of modelSources(cwd, dir)) {
@@ -235,16 +285,13 @@ export const resolveRoleModels = (
     const fromRoles =
       role === "implementer"
         ? tier && isObject(configured) && Object.hasOwn(configured, tier)
-          ? forHostList(configured[tier], host)
+          ? forHostList(configured[tier], host, t3)
           : []
         : JUDGE_ROLES.has(role)
-          ? forJudgeRole(configured, tier, host)
-          : forHostList(configured, host);
+          ? forJudgeRole(configured, tier, host, t3)
+          : forHostList(configured, host, t3);
     if (fromRoles.length)
-      return fromRoles.map((one) => ({
-        ...asHostTakes(one, host),
-        source: `models.roles in ${where}`,
-      }));
+      return fromRoles.map((one) => toRoleModel(one, host, `models.roles in ${where}`));
   }
   if (host && hostFamily(host) === "claude_code") {
     const key =
@@ -296,8 +343,9 @@ export const resolveAvailableRoleModel = (
   host: string | null,
   now: Date = new Date(),
   dir?: string,
+  t3 = false,
 ): AvailableRoleModel | null =>
-  firstAvailable(resolveRoleModels(cwd, selector, host, dir), host, now);
+  firstAvailable(resolveRoleModels(cwd, selector, host, dir, t3), host, now);
 
 /**
  * Why a role runs on a fallback (or on an exhausted primary), for notes; null
@@ -320,18 +368,27 @@ export const resolveLeadModel = (
   cwd: string,
   host: string | null,
   dir?: string,
-): RoleModel | null => resolveLeadModels(cwd, host, dir)[0] ?? null;
+  t3 = false,
+): RoleModel | null => resolveLeadModels(cwd, host, dir, t3)[0] ?? null;
 
 /** Every `models.lead` model for a host, in fallback order. */
-export const resolveLeadModels = (cwd: string, host: string | null, dir?: string): RoleModel[] => {
+export const resolveLeadModels = (
+  cwd: string,
+  host: string | null,
+  dir?: string,
+  t3 = false,
+): RoleModel[] => {
   for (const source of modelSources(cwd, dir)) {
     if (!isObject(source.models) || !Object.hasOwn(source.models, "lead")) continue;
-    const found = forHostList(source.models.lead, host);
+    const found = forHostList(source.models.lead, host, t3);
     if (found.length)
-      return found.map((one) => ({
-        ...asHostTakes(one, host),
-        source: `models.lead in ${source.global ? "the global default" : `workspace ${source.name}`}`,
-      }));
+      return found.map((one) =>
+        toRoleModel(
+          one,
+          host,
+          `models.lead in ${source.global ? "the global default" : `workspace ${source.name}`}`,
+        ),
+      );
   }
   return [];
 };
@@ -390,7 +447,7 @@ export const whenUsedUp = (cwd: string, dir?: string): WhenUsedUp =>
   WHEN_USED_UP.find((mode) => mode === modelsKey(cwd, "whenUsedUp", dir)) ?? "ask";
 
 /** The hosts `models show` reports enforcement for, in the order it prints them. */
-export const ENFORCEMENT_HOSTS = ["claude_code", "opencode", "codex"] as const;
+export const ENFORCEMENT_HOSTS = ["claude_code", "opencode", "codex", "antigravity"] as const;
 export type Enforcement = "agent file" | "spawn fill" | "advisory";
 
 const FILE_ROLES = new Set(["decider", "verifier", "reviewer", "babysit"]);
@@ -643,20 +700,40 @@ export const claudeSpawnTable = (cwd: string, dir?: string): string => {
   return `Spawn Workit roles by name (workit:implementer, workit:verifier, workit:reviewer, workit:decider, workit:babysitter; search: Explore), workers with run_in_background: true, and pass no model or effort unless the user named one${rows.length ? `; configured here (pass them): ${rows.join(", ")}` : ""}. Implementer prompt: \`workit fanout brief <slice>\` after \`workit fanout worktree create <slice>\`, even for one slice.`;
 };
 
+/** The `target.options` key T3 Code expects for a provider's reasoning/effort level. */
+export const t3OptionKey = (provider: string | null | undefined): string => {
+  switch (provider) {
+    case "opencode":
+      return "variant";
+    case "antigravity":
+    case "antigravity_t3":
+    case "antigravity_cli":
+      return "thought_level";
+    default:
+      return "effort";
+  }
+};
+
 /**
  * The SessionStart role-model line for Antigravity / T3 Code: names every
  * configured role model and effort so delegated spawns pass them on the first
  * call; returns null when no role models are configured for the host.
  */
 export const antigravitySpawnTable = (cwd: string, host: string, dir?: string): string | null => {
+  const isT3 = isT3Context(host);
   const rows = ROLE_SELECTORS.flatMap((selector) => {
     const want = resolveRoleModel(cwd, selector, host, dir);
     if (!want || want.source === "built-in") return [];
     const label = selector.tier ? `${selector.role}:${selector.tier}` : selector.role;
+    if (isT3 && want.provider) {
+      const opt = want.effort ? ` (${t3OptionKey(want.provider)}=${want.effort})` : "";
+      return [`${label} ${want.provider}:${want.model}${opt}`];
+    }
     return [`${label} ${want.model}${want.effort ? `/${want.effort}` : ""}`];
   });
   if (!rows.length) return null;
-  return `Configured role models (\`workit models show --role <role>\`): ${rows.join(", ")}. Pass matching \`target.model\` and \`target.options\` on \`delegate_task\` (or \`Model\` on \`invoke_subagent\`).`;
+  const hasProvider = isT3 && rows.some((row) => / \S+:\S+/u.test(row));
+  return `Configured role models (\`workit models show --role <role>\`): ${rows.join(", ")}. Pass matching ${hasProvider ? "`target.providerInstanceId`, " : ""}\`target.model\` and \`target.options\` on \`delegate_task\` (or \`Model\` on \`invoke_subagent\`).`;
 };
 
 /**
@@ -713,6 +790,8 @@ const valueIssues = (where: string, value: unknown, out: string[]): void => {
     if (!leaf(value)) out.push(`${where}.model: not a model name; ignored`);
     if (isObject(value) && value.effort !== undefined && !name(value.effort))
       out.push(`${where}.effort: not an effort name; ignored`);
+    if (isObject(value) && value.provider !== undefined && !name(value.provider))
+      out.push(`${where}.provider: not a provider name; ignored`);
     return;
   }
   if (!isObject(value)) {
@@ -726,6 +805,8 @@ const valueIssues = (where: string, value: unknown, out: string[]): void => {
       if (!leaf(entry)) out.push(`${where}.${host}.model: not a model name; ignored`);
       if (isObject(entry) && entry.effort !== undefined && !name(entry.effort))
         out.push(`${where}.${host}.effort: not an effort name; ignored`);
+      if (isObject(entry) && entry.provider !== undefined && !name(entry.provider))
+        out.push(`${where}.${host}.provider: not a provider name; ignored`);
     }
   }
 };

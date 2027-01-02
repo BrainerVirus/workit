@@ -115,3 +115,25 @@ test("Given OpenCode, When builder and judge both run on the lead's model, Then 
   expect(helpers({ roles: { reviewer: { opencode: "a/other" } } })).toEqual([]);
   expect(helpers({ roles: { implementer: { standard: "a/small" } } })).toEqual([]);
 });
+
+test("Given workspaces.json with a legacy @brainervirus $schema URL, When doctor runs, Then config_schema warns with the @workit-dev URL", () => {
+  const dir = path.join(scratch, `legacy-schema-${count++}`);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(
+    path.join(dir, "workspaces.json"),
+    JSON.stringify({
+      $schema: "https://unpkg.com/@brainervirus/workit-core/schemas/workspaces.json",
+    }),
+  );
+  const check = runDoctor({
+    host: "cli",
+    cwd: scratch,
+    home: dir,
+    configDir: dir,
+    stateDir: path.join(scratch, "state"),
+    env: { PATH: process.env.PATH ?? "", WORKIT_CONFIG: dir },
+  }).checks.find((one) => one.id === "config_schema");
+  expect(check?.status).toBe("warn");
+  expect(check?.detail).toContain("@brainervirus");
+  expect(check?.fix).toContain("https://unpkg.com/@workit-dev/core/schemas/workspaces.json");
+});
