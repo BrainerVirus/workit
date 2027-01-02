@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync
 import os from "node:os";
 import path from "node:path";
 import { main } from "@/packages/workit-cli/src/main";
+import { markExhausted } from "@/packages/workit-core/src/core/model-fallback";
 import { resolveRoleModel, roleModelIssues } from "@/packages/workit-core/src/core/role-models";
 import { useConfigHome, type ConfigHome } from "../shared/grant-home";
 
@@ -98,13 +99,18 @@ test("G models.lead and a default role, W models show runs, T the lead is listed
     claude_code: "advisory",
     opencode: "advisory",
     codex: "advisory",
+    antigravity: "advisory",
   });
   expect(data.enforcement.verifier).toEqual({
     claude_code: "agent file",
     opencode: "agent file",
     codex: "agent file",
+    antigravity: "advisory",
   });
-  expect(data.enforcement["implementer hard"]).toMatchObject({ codex: "advisory" });
+  expect(data.enforcement["implementer hard"]).toMatchObject({
+    codex: "advisory",
+    antigravity: "advisory",
+  });
   let text = "";
   await main(["models", "show", "--host", "claude_code"], {
     cwd,
@@ -113,10 +119,10 @@ test("G models.lead and a default role, W models show runs, T the lead is listed
     stderr: () => {},
   });
   expect(text).toContain(
-    "lead: opus  [models.lead in the global default]; advisory on claude_code, opencode, codex",
+    "lead: opus  [models.lead in the global default]; advisory on claude_code, opencode, codex, antigravity",
   );
   expect(text).toContain(
-    "default: haiku  [models.roles in the global default]; spawn fill on claude_code, opencode; advisory on codex",
+    "default: haiku  [models.roles in the global default]; spawn fill on claude_code, opencode; advisory on codex, antigravity",
   );
 });
 
@@ -126,6 +132,76 @@ test("G a malformed models.lead, W the issues are read, T it is named", () => {
   expect(roleModelIssues(cwd)).toEqual([
     "global default models.lead: not a model name or a per-host object; ignored",
   ]);
+});
+
+test("G a role with a fallback list and a t3code cross-provider entry, W models show runs in T3 vs standalone, T fallbacks and provider-native options are shown and t3code wins only when T3 is leading", async () => {
+  const cwd = project();
+  config({
+    models: {
+      whenUsedUp: "auto",
+      roles: {
+        reviewer: {
+          t3code: [
+            { provider: "opencode", model: "google-ai-plan/gemini-4-neon", effort: "high" },
+            { provider: "opencode", model: "commandcode/deepseek-v4.1-flash", effort: "high" },
+          ],
+          antigravity: { model: "gemini-4-neon", effort: "medium" },
+        },
+      },
+    },
+  });
+  let t3Text = "";
+  await main(["models", "show", "--role", "reviewer", "--host", "antigravity_t3"], {
+    cwd,
+    env: { ...process.env, WORKIT_HOST: "", WORKIT_SESSION_ID: "" },
+    stdout: (chunk) => void (t3Text += chunk),
+    stderr: () => {},
+  });
+  expect(t3Text).toContain("opencode:google-ai-plan/gemini-4-neon (variant=high)");
+  expect(t3Text).toContain("fallback: opencode:commandcode/deepseek-v4.1-flash (variant=high)");
+
+  let agyText = "";
+  await main(["models", "show", "--role", "reviewer", "--host", "antigravity_cli"], {
+    cwd,
+    env: { ...process.env, WORKIT_HOST: "", WORKIT_SESSION_ID: "", T3CODE_THREAD_ID: "" },
+    stdout: (chunk) => void (agyText += chunk),
+    stderr: () => {},
+  });
+  expect(agyText).toContain("reviewer: gemini-4-neon (effort medium)");
+  expect(agyText).not.toContain("opencode:");
+});
+
+test("G a 3-entry fallback list whose primary provider is exhausted, W models show runs, T fallbacks lists only candidates after the active fallback and never the exhausted primary", async () => {
+  const cwd = project();
+  const state = mkdtempSync(path.join(os.tmpdir(), "wk-models-show-state-"));
+  const saved = process.env.WORKIT_STATE_DIR;
+  process.env.WORKIT_STATE_DIR = state;
+  try {
+    config({
+      models: {
+        roles: {
+          reviewer: {
+            t3code: [
+              { provider: "opencode", model: "google-ai-plan/gemini-4-neon", effort: "high" },
+              { provider: "opencode", model: "commandcode/deepseek-v4.1-flash", effort: "high" },
+              { provider: "opencode", model: "opencode-go/deepseek-v4.1-flash", effort: "high" },
+            ],
+          },
+        },
+      },
+    });
+    markExhausted("google-ai-plan", new Date(Date.now() + 3_600_000), "weekly limit");
+    const result = await show(cwd, "--role", "reviewer", "--host", "antigravity_t3");
+    const reviewer = result.json().data.roles.reviewer;
+    expect(reviewer.model).toBe("commandcode/deepseek-v4.1-flash");
+    expect(reviewer.fallbacks).toEqual([
+      { provider: "opencode", model: "opencode-go/deepseek-v4.1-flash", effort: "high" },
+    ]);
+  } finally {
+    if (saved === undefined) delete process.env.WORKIT_STATE_DIR;
+    else process.env.WORKIT_STATE_DIR = saved;
+    rmSync(state, { recursive: true, force: true });
+  }
 });
 
 test("G no models config, W another host, T no built-in model (the host's own default applies)", async () => {

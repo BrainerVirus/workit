@@ -745,12 +745,18 @@ Roles: `decider`, `implementer` (one entry per fanout tier: `mundane`,
 `babysit` (PR and CI watching) and `default` (a general spawn: Claude Code's
 `general-purpose`, OpenCode's `general`; a `ROLE: <role>` line in the spawn
 prompt picks another role). A role is an object keyed by host
-(`claude_code`, `opencode`, `codex`, `antigravity`, plus an optional `default`;
-`codex_cli`, `codex_desktop`, `antigravity_cli` and `antigravity_t3` name one app
-and count only when their host has no entry of its own) whose values are a model name or `{ "model": "...", "effort": "..." }`.
+(`claude_code`, `opencode`, `codex`, `antigravity`, `t3code`, plus an optional `default`;
+more specific host keys such as `antigravity_t3`, `antigravity_cli`, `codex_cli`,
+and `codex_desktop` override their family key, and when T3 Code is leading
+(`T3CODE_THREAD_ID` is set) `t3code` wins over the underlying harness while
+standalone `agy`, `opencode`, `claude` and `codex` ignore `t3code` and keep
+their own config) whose values are a model name or `{ "model": "...", "effort": "...", "provider": "..." }`.
+`provider` names a T3 Code `providerInstanceId` (`opencode`, `antigravity`,
+`claudeAgent`, `codex`) for cross-provider delegation via `delegate_task`.
 A bare model name or `{ model, effort }` applies to every host. Effort values
 are the host's own (Claude Code: `low`, `medium`, `high`, `xhigh`, `max`;
-Codex `model_reasoning_effort`; OpenCode: a variant of the model).
+Codex `model_reasoning_effort`; OpenCode: a variant of the model; Antigravity:
+`thought_level`).
 
 ```json
 {
@@ -833,8 +839,12 @@ on a spawn always wins, and no spawn is denied over its model or effort.
   role's file gets `model` and `model_reasoning_effort`. A value in the file
   overrides what a spawn passes, so the implementer file gets one only when
   all three tiers resolve to the same model. Restart Codex after a change.
-- Antigravity: at the start of a session the lead is told the configured roles, and
-  passes them on the spawn itself. In T3 Code that may be a model of another provider.
+- Antigravity & T3 Code: at the start of a session the lead is told the
+  configured roles (including `provider` and the provider-native T3 option key
+  — `variant` for OpenCode, `thought_level` for Antigravity, `effort` for
+  Claude), and passes them on `delegate_task` or `invoke_subagent`. In T3 Code
+  `t3code` takes precedence over the underlying harness so one cross-provider
+  matrix drives all T3 threads, while standalone `agy` uses `antigravity`.
 
 **What ran.** `workit ledger verdict` writes the role, tier, model and effort
 of the judge on its row, and the row of a helper's start in a worktree holds its

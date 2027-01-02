@@ -2,6 +2,8 @@
 // `PRAGMA query_only`: Workit never writes, vacuums or checkpoints it. The
 // threads adapter (../threads/sqlite.ts) opens read-write only, so this loads
 // the same built-in drivers with their read-only flag.
+import fs from "node:fs";
+import { pathToFileURL } from "node:url";
 import type { SqlParams, SqlRow } from "../threads/sqlite";
 
 type ReadOnlyDb = {
@@ -20,28 +22,72 @@ type Connection = { exec(sql: string): void; prepare(sql: string): Statement; cl
 
 const builtin = (id: string): unknown => (process.getBuiltinModule as (id: string) => unknown)(id);
 
-const connect = (file: string): Connection => {
+const connect = (target: string): Connection => {
   if (process.versions.bun) {
     const { Database } = builtin("bun:sqlite") as {
       Database: new (file: string, options: { readonly: boolean; strict: boolean }) => Connection;
     };
-    return new Database(file, { readonly: true, strict: true });
+    return new Database(target, { readonly: true, strict: true });
   }
   const { DatabaseSync } = builtin("node:sqlite") as {
     DatabaseSync: new (file: string, options: { readOnly: boolean }) => Connection;
   };
-  return new DatabaseSync(file, { readOnly: true });
+  return new DatabaseSync(target, { readOnly: true });
+};
+
+/**
+ * A WAL-mode SQLite file whose writer closed cleanly (no `-shm`, no non-empty
+ * `-wal`) fails a plain read-only open with SQLITE_CANTOPEN because SQLite
+ * refuses to create `-shm` in read-only mode. When no uncheckpointed `-wal`
+ * sits beside it, opening with `?immutable=1` reads it safely without touching
+ * disk.
+ */
+const canOpenImmutable = (file: string): boolean => {
+  try {
+    if (!fs.existsSync(file)) return false;
+    const wal = `${file}-wal`;
+    return !fs.existsSync(wal) || fs.statSync(wal).size === 0;
+  } catch {
+    return false;
+  }
+};
+
+const isCantOpen = (error: unknown): boolean => {
+  const err = error as { code?: unknown; errcode?: unknown } | null;
+  if (err?.code === "SQLITE_CANTOPEN" || err?.errcode === 1544) return true;
+  const message = error instanceof Error ? error.message : String(error);
+  return /unable to open database file|attempt to write a readonly database/iu.test(message);
+};
+
+const openConnection = (file: string): Connection => {
+  const tryOpen = (target: string): Connection => {
+    const connection = connect(target);
+    try {
+      connection.exec("PRAGMA query_only = ON");
+      // Force SQLite to read the database header now so WAL-without-shm surfaces SQLITE_CANTOPEN here.
+      const probe = connection.prepare("SELECT 1 FROM sqlite_master LIMIT 1");
+      try {
+        probe.all({});
+      } finally {
+        probe.finalize?.();
+      }
+      return connection;
+    } catch (error) {
+      connection.close();
+      throw error;
+    }
+  };
+  try {
+    return tryOpen(file);
+  } catch (error) {
+    if (!isCantOpen(error) || !canOpenImmutable(file)) throw error;
+    return tryOpen(`${pathToFileURL(file).href}?immutable=1`);
+  }
 };
 
 /** Opens `file` read-only; throws when it is missing or not a database. */
 export const openReadOnly = (file: string): ReadOnlyDb => {
-  const connection = connect(file);
-  try {
-    connection.exec("PRAGMA query_only = ON");
-  } catch (error) {
-    connection.close();
-    throw error;
-  }
+  const connection = openConnection(file);
   return {
     all: (sql, params = {}) => {
       const statement = connection.prepare(sql);

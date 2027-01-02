@@ -1857,6 +1857,16 @@ const checkConfigSchema = (res: Resolved): DoctorCheck => {
   for (const [name, file] of configFiles(res)) {
     const parsed = existsSync(file) ? readJson(file) : null;
     if (!parsed) continue;
+    if (
+      typeof parsed === "object" &&
+      !Array.isArray(parsed) &&
+      typeof (parsed as Record<string, unknown>).$schema === "string" &&
+      String((parsed as Record<string, unknown>).$schema).includes(`${LEGACY_SCOPE}/`)
+    ) {
+      const current = `${CONFIG_SCHEMA_BASE_URL}${name}`;
+      problems.push(`${file} $schema: still points to retired ${LEGACY_SCOPE} scope`);
+      obsolete.push(`set "$schema" to "${current}" in ${file}`);
+    }
     for (const issue of configSchemaIssues(name, parsed)) {
       if (issue.ignored) continue; // checkRemovedSettings names it.
       const why = OBSOLETE_CONFIG_KEYS[name]?.[issue.path];

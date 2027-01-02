@@ -31,6 +31,7 @@ import {
   type LimitSeen,
 } from "@workit-dev/core/src/hooks/model-limit";
 import { sameWorkspace } from "../shared/session";
+import { registeredAgentModel } from "./agents";
 import type { SystemPart } from "./injection";
 import { hostLimit } from "./model-limit";
 
@@ -139,12 +140,14 @@ export const applySpawnModel = (
     { session: event.sessionID },
   );
   // A role agent already runs on its registered tier-less default model: nothing to fill or say
-  // only when the tiered choice agrees with that default (#1261).
+  // only when the choice agrees with what was actually registered (#1261). Comparing against the
+  // tracked registered model ensures a spawn recovers to the primary after a usage limit resets.
   const agentModel =
     typeof fields.agent === "string" &&
     fields.agent.startsWith("workit-") &&
     selector.role !== "implementer"
-      ? resolveRoleModels(root, { role: selector.role }, "opencode")[0]?.model
+      ? (registeredAgentModel(root, fields.agent) ??
+        resolveRoleModels(root, { role: selector.role }, "opencode")[0]?.model)
       : undefined;
   const plain = choice.model ? withoutVariant(choice.model, listed) : null;
   if (choice.model && choice.model === agentModel && !plain) return;

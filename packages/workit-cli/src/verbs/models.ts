@@ -22,10 +22,13 @@ import {
   leadSwitchNotice,
   resolveAvailableRoleModel,
   resolveLeadModel,
+  resolveLeadModels,
   resolveRoleModel,
+  resolveRoleModels,
   roleEnforcement,
   roleForAgentType,
   roleModelIssues,
+  t3OptionKey,
   whenUsedUp,
   type AnyRoleTier,
   type Enforcement,
@@ -56,7 +59,9 @@ const flag = (argv: string[], name: string): string | null | Error => {
 type Row = {
   model: string | null;
   effort: string | null;
+  provider?: string;
   source: string;
+  fallbacks?: Array<{ model: string; effort: string | null; provider?: string }>;
   fallback?: string;
 };
 type HostEnforcement = Record<string, Enforcement>;
@@ -69,12 +74,25 @@ const enforcementText = (hosts: HostEnforcement): string => {
     .join("; ");
 };
 
+const formatModelRef = (entry: {
+  model: string;
+  effort: string | null;
+  provider?: string;
+}): string =>
+  entry.provider
+    ? `${entry.provider}:${entry.model}${entry.effort ? ` (${t3OptionKey(entry.provider)}=${entry.effort})` : ""}`
+    : `${entry.model}${entry.effort ? ` (effort ${entry.effort})` : ""}`;
+
 const line = (label: string, entry: Row, hosts?: HostEnforcement): string =>
   `  ${label}: ${
     entry.model
-      ? `${entry.model}${entry.effort ? ` (effort ${entry.effort})` : ""}  [${entry.source}]`
+      ? `${formatModelRef({ model: entry.model, effort: entry.effort, provider: entry.provider })}  [${entry.source}]`
       : "host default (nothing configured)"
-  }${hosts ? `; ${enforcementText(hosts)}` : ""}${entry.fallback ? `\n    ${entry.fallback}` : ""}`;
+  }${hosts ? `; ${enforcementText(hosts)}` : ""}${
+    entry.fallbacks?.length
+      ? `\n    fallback: ${entry.fallbacks.map(formatModelRef).join(" -> ")}`
+      : ""
+  }${entry.fallback ? `\n    ${entry.fallback}` : ""}`;
 
 type AgentUse = {
   role: string | null;
@@ -250,14 +268,28 @@ export async function run(argv: string[], io: Io): Promise<number> {
   }
   const envHost = actorFromEnv(io.env).host;
   const host = (hostFlag as string | null) ?? (envHost === "cli" ? "claude_code" : envHost);
+  const t3 =
+    host === "t3code" ||
+    host.endsWith("_t3") ||
+    (!hostFlag && Boolean(io.env.T3CODE_THREAD_ID?.trim()));
+  const mapFallbacks = (rest: Array<{ model: string; effort: string | null; provider?: string }>) =>
+    rest.map((one) => ({
+      model: one.model,
+      effort: one.effort,
+      ...(one.provider ? { provider: one.provider } : {}),
+    }));
   const row = (selector: { role: ModelRole; tier?: AnyRoleTier }): Row => {
-    const chosen = resolveAvailableRoleModel(io.cwd, selector, host);
+    const all = resolveRoleModels(io.cwd, selector, host, undefined, t3);
+    const chosen = resolveAvailableRoleModel(io.cwd, selector, host, new Date(), undefined, t3);
     if (!chosen) return { model: null, effort: null, source: "none" };
     const fallback = fallbackText(chosen, whenUsedUp(io.cwd));
+    const fallbacks = chosen.allExhausted ? [] : mapFallbacks(all.slice(chosen.skipped.length + 1));
     return {
       model: chosen.model,
       effort: chosen.effort,
+      ...(chosen.provider ? { provider: chosen.provider } : {}),
       source: chosen.source,
+      ...(fallbacks.length ? { fallbacks } : {}),
       ...(fallback ? { fallback } : {}),
     };
   };
@@ -285,13 +317,24 @@ export async function run(argv: string[], io: Io): Promise<number> {
       enforcement[selector.role] = hostsFor(selector);
     }
   }
+  const leadAll = role ? [] : resolveLeadModels(io.cwd, host, undefined, t3);
+  const leadChosen = role ? null : resolveLeadModel(io.cwd, host, undefined, t3);
+  const leadFallbacks = leadChosen ? mapFallbacks(leadAll.slice(1)) : [];
   const lead: Row | null = role
     ? null
-    : (resolveLeadModel(io.cwd, host) ?? { model: null, effort: null, source: "none" });
+    : leadChosen
+      ? {
+          model: leadChosen.model,
+          effort: leadChosen.effort,
+          ...(leadChosen.provider ? { provider: leadChosen.provider } : {}),
+          source: leadChosen.source,
+          ...(leadFallbacks.length ? { fallbacks: leadFallbacks } : {}),
+        }
+      : { model: null, effort: null, source: "none" };
   if (lead) enforcement.lead = hostsFor("lead");
   const issues = roleModelIssues(io.cwd);
   const exhausted = asWanted(exhaustedProviders(), io.cwd);
-  const leadSwitch = lead ? leadSwitchNotice(io.cwd, host, null) : null;
+  const leadSwitch = lead ? leadSwitchNotice(io.cwd, host, null, new Date(), undefined, t3) : null;
   const data = {
     host,
     ...(lead ? { lead, whenUsedUp: whenUsedUp(io.cwd) } : {}),
@@ -304,7 +347,7 @@ export async function run(argv: string[], io: Io): Promise<number> {
   return emit(io, ok(data), (shown) => [
     `models for ${shown.host} (a model the spawn names wins)`,
     ...(shown.lead ? [line("lead", shown.lead, shown.enforcement.lead)] : []),
-    ...(shown.whenUsedUp && shown.host === "opencode"
+    ...(shown.whenUsedUp && (shown.host === "opencode" || shown.whenUsedUp !== "ask")
       ? [`    at a usage limit: ${AT_LIMIT[shown.whenUsedUp]} (models.whenUsedUp)`]
       : []),
     ...Object.entries(shown.roles).flatMap(([name, entry]) =>

@@ -1252,6 +1252,10 @@
             "effort": {
               "type": "string",
               "description": "The reasoning effort; on OpenCode the model's variant."
+            },
+            "provider": {
+              "type": "string",
+              "description": "The T3 Code providerInstanceId (for example opencode, antigravity, claudeAgent, codex) when delegating cross-provider."
             }
           },
           "required": ["model"],

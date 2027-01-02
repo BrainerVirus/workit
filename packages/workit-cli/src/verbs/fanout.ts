@@ -522,11 +522,12 @@ function createWorktrees(io: Io, slices: string[], flags: Record<string, string>
     branch === null && flags.name === undefined && slices.length === 1
       ? selectFanout(io.cwd, null, currentBranch(io.cwd), io.env.WORKIT_SESSION_ID?.trim() || null)
       : null;
+  const explicitUnplannedFlag = flags.base !== undefined || flags.tier !== undefined;
   const unplanned =
     picked !== null &&
     planHolding(io.cwd, slices[0]) === null &&
-    // Only "no plan here" makes an unplanned slice; an ambiguous pick stays an error.
-    (picked.ok ? isAdhocPlan(picked.data) : picked.code === "not_found");
+    // Only "no plan here" (or explicit --base/--tier on one slice no plan holds) makes an unplanned slice; an ambiguous pick without those flags stays an error.
+    (explicitUnplannedFlag || (picked.ok ? isAdhocPlan(picked.data) : picked.code === "not_found"));
   if (branch === null && !unplanned && (flags.base !== undefined || flags.tier !== undefined))
     return usage(io, "--base and --tier go with an unplanned slice (--branch <b>)", WORKTREE_USAGE);
   if (branch !== null && slices.length !== 1)

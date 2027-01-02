@@ -6,6 +6,7 @@ import {
   antigravitySpawnTable,
   chooseSpawnModel,
   claudeSpawnTable,
+  resolveRoleModel,
   roleEnforcement,
   roleForAgentType,
 } from "@/packages/workit-core/src/core/role-models";
@@ -294,5 +295,61 @@ test("G Antigravity/T3 with models.roles, W the session starts and a spawn names
       target: { model: "claude-opus-5-6", options: { effort: "medium" } },
     });
     expect(advised).toEqual({});
+  });
+});
+
+test("G both family and specific host or t3code entries, W resolved in T3 vs standalone, T specific host beats family and t3code beats native harness only when T3 is leading", () => {
+  const roles = {
+    reviewer: {
+      antigravity: { model: "gemini-4-neon", effort: "medium" },
+      t3code: { provider: "opencode", model: "opencode-go/deepseek-v4.1-flash", effort: "high" },
+      codex: { model: "gpt-5.4", effort: "medium" },
+      codex_desktop: { model: "gpt-5.5", effort: "high" },
+    },
+    verifier: {
+      antigravity: { model: "gemini-helium", effort: "high" },
+      antigravity_t3: { provider: "antigravity", model: "gemini-4-carbon", effort: "high" },
+      t3code: { provider: "opencode", model: "opencode-go/deepseek-v4.1-flash", effort: "high" },
+    },
+  };
+  withConfig({ roles }, () => {
+    // T3 leading on Antigravity: t3code beats antigravity, and antigravity_t3 beats t3code.
+    expect(resolveRoleModel(cwd, { role: "reviewer" }, "antigravity_t3")).toEqual({
+      model: "opencode-go/deepseek-v4.1-flash",
+      effort: "high",
+      provider: "opencode",
+      source: "models.roles in the global default",
+    });
+    expect(resolveRoleModel(cwd, { role: "verifier" }, "antigravity_t3")).toEqual({
+      model: "gemini-4-carbon",
+      effort: "high",
+      provider: "antigravity",
+      source: "models.roles in the global default",
+    });
+    // Standalone agy: t3code is ignored, antigravity applies.
+    expect(resolveRoleModel(cwd, { role: "reviewer" }, "antigravity_cli")).toEqual({
+      model: "gemini-4-neon",
+      effort: "medium",
+      source: "models.roles in the global default",
+    });
+    // Specific codex_desktop beats codex family.
+    expect(resolveRoleModel(cwd, { role: "reviewer" }, "codex_desktop")).toEqual({
+      model: "gpt-5.5",
+      effort: "high",
+      source: "models.roles in the global default",
+    });
+    // T3 leading on OpenCode (t3=true): t3code wins; standalone OpenCode ignores t3code.
+    expect(resolveRoleModel(cwd, { role: "reviewer" }, "opencode", undefined, true)).toEqual({
+      model: "opencode-go/deepseek-v4.1-flash#high",
+      effort: null,
+      provider: "opencode",
+      source: "models.roles in the global default",
+    });
+    expect(resolveRoleModel(cwd, { role: "reviewer" }, "opencode", undefined, false)).toBeNull();
+    // SessionStart spawn table formats provider-native T3 option keys.
+    const table = antigravitySpawnTable(cwd, "antigravity_t3") ?? "";
+    expect(table).toContain("reviewer opencode:opencode-go/deepseek-v4.1-flash (variant=high)");
+    expect(table).toContain("verifier antigravity:gemini-4-carbon (thought_level=high)");
+    expect(table).toContain("target.providerInstanceId");
   });
 });
